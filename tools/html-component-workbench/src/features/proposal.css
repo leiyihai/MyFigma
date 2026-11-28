@@ -9,8 +9,34 @@
 .proposal-status[data-status="valid"]{background:#e7f4ea;border:1px solid #b7ddc1;color:#1c6b38}
 .proposal-status[data-status="unavailable"]{background:#fdf1dc;border:1px solid #e7c98c;color:#8a5a12}
 .proposal-status[data-status="invalid"]{background:#fdf1ef;border:1px solid #e0b7b1;color:#9c2f24}
+.proposal-status[data-status="candidate"]{background:#eef2f9;border:1px solid #c3cfe6;color:#285bd5}
 .proposal-summary{display:block;margin:6px 0 2px;font-weight:600;overflow-wrap:anywhere}
 .proposal-reason{margin:2px 0;color:var(--quiet);overflow-wrap:anywhere}
 .proposal-issue{margin:4px 0 0;color:#9c2f24;overflow-wrap:anywhere}
 .proposal-list li[data-status="invalid"]{border-color:#e0b7b1;background:#fdf8f7}
 .proposal-list li[data-status="unavailable"]{border-color:#e7c98c;background:#fefbf4}
+.proposal-row-meta{margin:2px 0;color:var(--quiet);overflow-wrap:anywhere}
+.proposal-row-note{margin:2px 0;color:#8a5a12;overflow-wrap:anywhere}
+.proposal-row-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.proposal-row-actions button{padding:5px 9px;font-size:12px}
+/* 画布边界高亮：覆盖层只做查看，不拦截任何画布交互。 */
+.proposal-overlay{position:absolute;left:0;top:0;z-index:6}
+.proposal-overlay,.proposal-overlay *{pointer-events:none!important}
+.proposal-highlight{position:absolute;border:2px solid #2e6fd8;border-radius:4px;box-shadow:inset 0 0 0 1px #ffffffaa}
+.proposal-highlight-label{position:absolute;top:-24px;left:-2px;padding:1px 8px;border-radius:3px;font-size:11px;line-height:18px;color:#fff;background:#2e6fd8;white-space:nowrap;box-shadow:0 1px 3px #26344040}
+/* 建议组件稿独立预览（复用提取 seam 的沙箱预览）。 */
+.proposal-preview{padding:14px 0 0;border-top:1px solid var(--line)}
+.proposal-preview-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.proposal-preview-head h2{font-size:15px;margin:0}
+.proposal-preview-actions{display:flex;align-items:center;gap:8px}
+/* 建议关系概览：与候选列表同一份数据。 */
+.proposal-overview{padding:12px 0 0}
+.proposal-overview h2{font-size:15px;margin:0 0 6px}
+.proposal-overview-section{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:10px 12px;margin-top:10px}
+.proposal-overview-section h3{font-size:13px;margin:0 0 6px}
+.proposal-overview-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;font-size:12px}
+.proposal-overview-row+.proposal-overview-row{border-top:1px dashed var(--line)}
+.proposal-overview-row strong{overflow-wrap:anywhere}
+.proposal-overview-meta{color:var(--quiet);overflow-wrap:anywhere}
+.proposal-role-primary{color:#1c6b38}
+.proposal-overview-row button{padding:5px 9px;font-size:12px}

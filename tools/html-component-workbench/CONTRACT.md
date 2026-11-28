@@ -12,7 +12,7 @@
 - 提取任务独占新增 `src/features/extraction.js`、可选 `extraction.css`、`src/bridge-features/extraction.js`、`tests/extraction.spec.cjs`。
 - 关系任务独占新增 `src/features/relations.js`、可选 `relations.css`、`tests/relations.spec.cjs`。
 - 文件任务独占新增 `src/features/files.js`、可选 `files.css`、`tests/files.spec.cjs`。
-- 建议导入任务独占新增 `src/features/proposal.js`、可选 `proposal.css`、`tests/proposal.spec.cjs`；其校验只读当前项目副本，不使用 runCommand/registerGuard/host.request，测试样例放 `tests/fixtures/proposal/`。
+- 建议导入/预览任务独占新增 `src/features/proposal.js`、可选 `proposal.css`、`tests/proposal.spec.cjs`；其校验与预览只读当前项目副本，不使用 runCommand/registerGuard，预览只读复用 host.request 的 inspect/extract 与 navigate/setMode（详见文末「AI 拆分建议文件」），测试样例放 `tests/fixtures/proposal/`。
 - 不并发修改 app/shell/build/本文。需要扩展 Interface 时先通知集成方；测试样例各自放 `tests/fixtures/<任务>/`，不改基础受控样例。
 - 共用模块为 `src/features/common.js` 与 `common.css`（按文件名排序先于 `extraction/files/relations` 加载）：只定义 `window.WorkbenchCommon` 的惰性解析、沙箱预览文档、缩放控件、引用图/槽位重叠/有效映射判定，不注册 feature；特性模块不得各自复制这些实现。
 - 构建按文件名排序自动收集 features 的 JS/CSS 和 bridge-features JS，内联为 `dist/workbench.html`（可直接 file:// 打开）。features 都是普通 JS IIFE，不用 import、依赖和运行服务。
@@ -125,16 +125,24 @@ ctx 为同一个小 Interface：
 
 特性模块只通过此 Interface 更新和重渲染；不编辑 app/shell，不访问私有状态。组件 TAB 默认 `view=relations`；提取模块负责组件列表/独立预览，关系模块负责关系中心/右操作，文件模块负责工具栏载入/保存/改版入口。任何错误显示原因、保留旧成果，不降级为假成功。
 
-## AI 拆分建议文件（#36 导入已实现，预览与落地待后续任务）
+## AI 拆分建议文件（#36 导入、#37 预览已实现，落地待后续任务）
 
-本节是**下一层接入的设计契约**：其中建议文件的解析、逐条校验与候选载入（#36）已实现，见「导入实现与 Interface」；「预览→接受才落地」的预览与落地仍待后续任务。它只新增一份 AI 可产出的建议文件格式和「预览→接受才落地」语义；不改 v1 项目 `format/formatVersion`、字段、关系规则或接口。实现前须先把本节完整核对，再按 /to-spec 进入实现。
+本节是**下一层接入的设计契约**：其中建议文件的解析、逐条校验与候选载入（#36）已实现，见「导入实现与 Interface」；「预览→接受才落地」的预览（边界高亮、组件稿独立预览、建议关系概览，#37）已实现，见「预览实现与 Interface」；落地仍待后续任务（#38）。它只新增一份 AI 可产出的建议文件格式和「预览→接受才落地」语义；不改 v1 项目 `format/formatVersion`、字段、关系规则或接口。实现前须先把本节完整核对，再按 /to-spec 进入实现。
 
 ### 导入实现与 Interface（#36 已实现）
 
-- proposal 特性只读使用 Interface 的 `getProject()` 副本、`notify()` 与自身独占 `slots`（toolbar 提供「载入建议/清除建议」入口，right 呈现候选列表）；不调用 `updateProject/replaceProject/runCommand/registerGuard`，不发 `host.request`、不订阅宿主事件、不注册桥接命令。
+- proposal 特性只读使用 Interface 的 `getProject()` 副本、`notify()` 与自身独占 `slots`（toolbar 提供「载入建议/清除建议」入口，right 呈现候选列表）；不调用 `updateProject/replaceProject/runCommand/registerGuard`。
 - 候选状态只存在于该特性自身的会话内存（建议层），不写入 v1 项目结构；导入不产生 `confirmed`、不生成任何新 draft/group/reference/mapping ID，也不改变画布与当前页面/状态。
 - 逐条校验分三态：`有效`（结构合法且 `source`/组件稿引用与当前原型/项目匹配）、`不可用`（结构合法但原型 ID、页面/状态、稳定节点或既有组件稿引用与当前项目不匹配）、`非法`（结构本身无效并附原因）；失配项单独标记，不整批连坐。顶层 `name` 仅对 component 生效，其余 kind 忽略；`group.id` 由工作台在落地时生成。
 - 文件级校验：唯一 `script#workbench-proposal[type="application/json"]`、惰性 JSON 转义与项目文件一致、文件大小上限 4 MB、顶层必须是非空 `proposals` 数组；任何失败明确报错并保留当前项目、画布与已载入候选列表。
+
+### 预览实现与 Interface（#37 已实现）
+
+- 预览全程只读：不调用 `updateProject/replaceProject/runCommand/registerGuard`，不注册桥接命令、不新增 host.request 命令（复用既有 `inspect` 与 `extract` 语义，两者均不改变现有命令行为），不写任何项目字段；预览任何操作后 `getProject()` 副本与操作前逐字段一致。
+- **边界高亮**：每条有效且带 `source` 的建议（component/reuse）在其来源页面/状态与当前画布一致时，按稳定节点 ID 集合调用 `host.request('inspect')` 得到 bounds 并绘制节点集合并集边界框（叠加层位于画布上方、不拦截画布交互）。不可用/非法条目与来源失配画面绝不高亮；节点当前不可见或 bounds 不可得时不高亮并逐条注明。高亮数据只在运行时内存，不写坐标进建议文件、不依赖 DOM 路径；页面/状态/模式/TAB 切换后只按当前画面重算，不残留到无关画面；清除建议或更换项目时全部清除。
+- **组件稿独立预览**：有效 component 建议复用现有保真提取 seam（先 `navigate` 到建议来源页面/状态、必要时 `setMode('edit')`，再 `host.request('extract',{nodeIds})`，完成或失败后恢复原模式）；结果用沙箱组件稿预览（WorkbenchCommon 缩放控件，50%–200%）核对文字/图片/层叠/裁切。提取失败（如 canvas、滤镜、SVG 引用等无法保真内容）明确报错，不降级成截图、不静默丢内容、不留预览帧。
+- **建议关系概览**：组件 TAB 关系概览画面叠加呈现有效建议的组件稿、组件组（主体/变体按 `primaryId`/`memberIds`）、嵌套引用（方向为使用方 → 被引用组件）与来源复用（候选呈现）；与右侧候选列表使用同一份建议数据。
+- 项目切换（`project.id` 变化）或清除建议时，候选列表、高亮与预览全部清除，不残留。
 
 ### 目标与边界
 
@@ -168,7 +176,7 @@ ctx 为同一个小 Interface：
 
 ### 预览与落地
 
-- **预览**：载入建议后，原画布高亮每条建议的边界（新增稿的节点集合高亮），组件稿可独立预览核对文字/图片/层叠/裁切，关系概览显示建议的同组与引用，来源复用按候选呈现。
+- **预览（#37 已实现，见「预览实现与 Interface」）**：载入建议后，原画布高亮每条建议的边界（新增稿的节点集合高亮），组件稿可独立预览核对文字/图片/层叠/裁切，关系概览显示建议的同组与引用，来源复用按候选呈现。
 - **落地**：人逐条勾选或整批接受；接受的才写正式记录。写入走现有 `runCommand` / `registerGuard`（组件稿 `draft:update` 与新建、`reference:create` 的循环/重叠/覆盖保护），确认前展示引用影响，任一失败整批不落地。AI 建议只作为候选，不越过人的接受写 `confirmed`。
 - **拒绝/纠偏**：不接受或拆错的建议保持候选或标记排除，人定位后可导出反馈给 AI 重拆；手工选区仍是兜底。已有 `confirmed` 且无未解决复核的有效约束不被建议静默覆盖。
 
