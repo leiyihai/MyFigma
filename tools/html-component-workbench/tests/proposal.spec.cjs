@@ -228,6 +228,243 @@ test('无法保真的组件建议预览明确报错，不降级、不留预览�
   assert.deepEqual(after,before,'无法保真的预览不写入项目');
 });
 
+// ---------- #38 逐条与整批接受、原子落地正式记录 ----------
+async function loadProject(page,name){await page.getByLabel('载入项目 HTML').setInputFiles(path.join(fixtures,name));await status(page,'已载入项目');}
+
+test('逐条接受组件建议：工作台生成组件稿 ID，复用提取 seam 一次性写入，模式恢复且其余候选不变',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await page.getByLabel('载入项目 HTML').setInputFiles(projectFixture);await status(page,'已载入项目');
+  await importProposal(page,'accept-mixed.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'accept-component-before.html'));
+  await rightPanel(page).getByRole('button',{name:'接受建议：组件稿：新卡片'}).click();
+  await status(page,/已接受 1 条建议/);
+  await rightPanel(page).locator('li').filter({hasText:'组件稿：新卡片'}).getByText('已接受',{exact:true}).waitFor();
+  // 接受是显式操作，工作台据此写状态；预览模式恢复，画布业务仍可交互。
+  assert.equal(await page.getByRole('button',{name:'预览',exact:true}).getAttribute('aria-pressed'),'true','接受后工作模式恢复为预览');
+  await prototype.getByRole('button',{name:'原型业务按钮'}).click();
+  await prototype.getByRole('button',{name:'业务已运行'}).waitFor();
+  const after=await record(await save(page,'accept-component-after.html'));
+  assert.equal(after.drafts.length,4,'接受组件建议创建组件稿');
+  const added=after.drafts.find(d=>d.name==='新卡片');
+  assert.ok(added);
+  assert.match(added.id,/^draft-/,'新组件稿 ID 由工作台生成');
+  assert.equal(added.source.prototypeId,'manual-kit');
+  assert.equal(added.source.pageId,'home');assert.equal(added.source.stateId,'default');
+  assert.deepEqual(added.source.nodeIds,['action']);
+  assert.equal(added.revision,1);
+  assert.match(added.content.html,/原型业务按钮/,'组件稿内容来自真实提取 seam');
+  // 只接受一条：组、引用、映射与既有确认状态均不变。
+  assert.deepEqual(after.groups,before.groups);
+  assert.deepEqual(after.references,before.references);
+  assert.deepEqual(after.mappings,before.mappings);
+  assert.equal(after.mappings.filter(m=>m.status==='confirmed').length,1,'不接受其他建议不产生新 confirmed');
+  assert.equal(await rightPanel(page).getByRole('button',{name:/^接受建议：/}).count(),4,'其余有效建议保持候选');
+});
+
+test('逐条接受归组建议：与既有组相交时按现有语义更新该组，不另建重复组',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'accept-mixed.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByRole('button',{name:'接受建议：归组：新归组'}).click();
+  await status(page,/已接受 1 条建议/);
+  const saved=await record(await save(page,'accept-group-after.html'));
+  assert.equal(saved.groups.length,1,'与既有组相交时更新而不是新建重复组');
+  const group=saved.groups[0];
+  assert.equal(group.id,'group-card','沿用既有组 ID');
+  assert.equal(group.name,'新归组');
+  assert.equal(group.primaryId,'draft-card');
+  assert.deepEqual(group.memberIds,['draft-card','draft-shared']);
+  assert.equal(saved.references.length,1,'归组不影响嵌套引用');
+  assert.equal(saved.mappings.filter(m=>m.status==='confirmed').length,1,'归组不产生 confirmed');
+});
+
+test('逐条接受复用建议：接受的复用映射由工作台写 confirmed，未处理项保持候选',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'accept-mixed.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'accept-reuse-before.html'));
+  assert.equal(before.mappings.find(m=>m.id==='mapping-candidate').status,'candidate');
+  await rightPanel(page).getByRole('button',{name:'接受建议：来源复用：共享数值'}).click();
+  await status(page,/已接受 1 条建议/);
+  const after=await record(await save(page,'accept-reuse-after.html'));
+  assert.equal(after.mappings.length,3,'逐条接受不新增其他映射');
+  const confirmed=after.mappings.find(m=>m.id==='mapping-candidate');
+  assert.equal(confirmed.status,'confirmed','接受的复用映射由工作台写 confirmed');
+  assert.equal(confirmed.reviewId,null);
+  assert.equal(after.mappings.find(m=>m.id==='mapping-excluded').status,'excluded','未处理的排除项不受影响');
+  assert.equal(after.mappings.find(m=>m.id==='mapping-confirmed').status,'confirmed');
+  assert.equal(await rightPanel(page).getByRole('button',{name:/^接受建议：/}).count(),4,'未处理项保持候选，可继续接受');
+});
+
+test('逐条接受嵌套引用建议：经 reference:create guard 落地共享结构，不绕过保护',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'accept-mixed.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByRole('button',{name:'接受建议：嵌套引用：卡片 → 共享数值'}).click();
+  await status(page,/已接受 1 条建议/);
+  const saved=await record(await save(page,'accept-reference-after.html'));
+  assert.equal(saved.references.length,2);
+  const ref=saved.references.find(r=>r.id!=='ref-amount');
+  assert.match(ref.id,/^ref-/,'引用 ID 由工作台生成');
+  assert.equal(ref.ownerDraftId,'draft-card');
+  assert.equal(ref.targetDraftId,'draft-shared');
+  assert.equal(ref.slotNodeId,'own');
+  assert.deepEqual(ref.overrides,[]);
+  assert.equal(ref.targetRevision,1);
+  const card=saved.drafts.find(d=>d.id==='draft-card');
+  assert.equal((card.content.html.match(/data-wb-ref-root/g)||[]).length,2,'共享结构真实嵌入使用方');
+  assert.equal(card.revision,2,'嵌入后使用方修订推进');
+  assert.equal(saved.references.find(r=>r.id==='ref-amount').targetRevision,1,'既有引用保持原修订');
+});
+
+test('整批接受四类建议：一次操作落地组件稿、组件组、嵌套引用与确认映射',async t=>{
+  const {page}=await openWorkbench(t);
+  await loadProject(page,'accept-fresh-project.html');
+  await importProposal(page,'accept-fresh.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByRole('button',{name:'整批接受',exact:true}).click();
+  await status(page,/已接受 4 条建议/);
+  const saved=await record(await save(page,'accept-batch-fresh.html'));
+  // 组件稿：工作台生成 ID，内容来自提取 seam。
+  assert.equal(saved.drafts.length,3);
+  const added=saved.drafts.find(d=>d.name==='新卡片');
+  assert.match(added.id,/^draft-/);
+  assert.match(added.content.html,/原型业务按钮/);
+  // 组件组：新建正式记录，ID 由工作台生成。
+  assert.equal(saved.groups.length,1);
+  const group=saved.groups[0];
+  assert.match(group.id,/^group-/,'组件组 ID 由工作台生成');
+  assert.equal(group.name,'新组');assert.equal(group.primaryId,'draft-alpha');
+  assert.deepEqual(group.memberIds,['draft-alpha','draft-beta']);
+  // 嵌套引用：共享结构嵌入。
+  assert.equal(saved.references.length,1);
+  const ref=saved.references[0];
+  assert.equal(ref.ownerDraftId,'draft-alpha');assert.equal(ref.targetDraftId,'draft-beta');
+  assert.equal(ref.slotNodeId,'alpha-slot');
+  const alpha=saved.drafts.find(d=>d.id==='draft-alpha');
+  assert.equal((alpha.content.html.match(/data-wb-ref-root/g)||[]).length,1);
+  // 复用映射：confirmed 由工作台在接受时写入。
+  assert.equal(saved.mappings.length,1);
+  const mapping=saved.mappings[0];
+  assert.match(mapping.id,/^mapping-/);
+  assert.equal(mapping.draftId,'draft-alpha');
+  assert.deepEqual(mapping.source.nodeIds,['card']);
+  assert.equal(mapping.status,'confirmed');
+  assert.equal(mapping.reviewId,null);
+  // 列表全部标已接受。
+  assert.equal(await rightPanel(page).locator('li[data-disposition="accepted"]').count(),4);
+});
+
+test('任一项失败整批不落地：循环引用被 guard 拒绝，先前批次成果保持不变',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'accept-mixed.html');await status(page,/已载入建议/);
+  // 先落地一个批次，作为“已落地的先前批次”。
+  await rightPanel(page).getByRole('button',{name:'接受建议：组件稿：新卡片'}).click();
+  await status(page,/已接受 1 条建议/);
+  const first=await record(await save(page,'accept-failed-batch-first.html'));
+  assert.equal(first.drafts.length,4);
+  // 载入含循环引用的建议并整批接受：guard 拒绝 → 整批不落地。
+  await importProposal(page,'accept-cycle.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByRole('button',{name:'整批接受',exact:true}).click();
+  await status(page,/整批接受失败/);
+  await status(page,/循环/);
+  const after=await record(await save(page,'accept-failed-batch-after.html'));
+  assert.deepEqual(after,first,'失败批次整批不落地，先前批次成果不变');
+  assert.equal(await rightPanel(page).locator('li[data-status="valid"]').count(),3,'失败条目保持候选');
+});
+
+test('建立引用先展示影响：取消影响确认则整批不落地，确认后整批落地并同步既有使用方',async t=>{
+  const {page}=await openWorkbench(t);
+  await loadProject(page,'accept-chain-project.html');
+  await importProposal(page,'accept-chain-proposals.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'accept-chain-before.html'));
+  // 取消影响确认：整批（含组件稿建议）不落地。
+  await rightPanel(page).getByRole('button',{name:'整批接受',exact:true}).click();
+  await page.getByRole('heading',{name:'建立引用影响'}).waitFor();
+  await page.getByText(/1 个使用方的共享结构将同步/).waitFor();
+  await page.getByText('外层 · 位置 outer-slot · 覆盖：无',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'取消建立',exact:true}).click();
+  await status(page,/整批接受失败/);
+  const cancelled=await record(await save(page,'accept-chain-cancelled.html'));
+  assert.deepEqual(cancelled,before,'取消影响确认后整批不落地，组件稿与引用均未写入');
+  // 再次接受并确认影响：整批落地，既有使用方同步。
+  await rightPanel(page).getByRole('button',{name:'整批接受',exact:true}).click();
+  await page.getByRole('heading',{name:'建立引用影响'}).waitFor();
+  await page.getByRole('button',{name:'确认建立并同步',exact:true}).click();
+  await status(page,/已接受 2 条建议/);
+  const saved=await record(await save(page,'accept-chain-committed.html'));
+  assert.equal(saved.drafts.length,4);
+  assert.equal(saved.references.length,2);
+  const newRef=saved.references.find(r=>r.ownerDraftId==='draft-shell'&&r.targetDraftId==='draft-inner');
+  assert.ok(newRef);assert.match(newRef.id,/^ref-/);
+  const outer=saved.drafts.find(d=>d.id==='draft-outer');
+  assert.equal((outer.content.html.match(/data-wb-ref-root/g)||[]).length,2,'既有使用方同步间接引用结构');
+  assert.equal(outer.revision,2,'既有使用方修订推进');
+  const shell=saved.drafts.find(d=>d.id==='draft-shell');
+  const shellRef=saved.references.find(r=>r.id==='ref-outer-shell');
+  assert.equal(shellRef.targetRevision,shell.revision,'同步后引用目标修订更新');
+});
+
+test('已有有效确认映射不被建议覆盖：冲突建议明确拒绝且整批不落地',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'accept-conflict.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'accept-conflict-before.html'));
+  await rightPanel(page).getByRole('button',{name:'整批接受',exact:true}).click();
+  await status(page,/整批接受失败/);
+  await status(page,/有效确认映射/);
+  await status(page,/不被建议覆盖/);
+  const after=await record(await save(page,'accept-conflict-after.html'));
+  assert.deepEqual(after,before,'冲突建议整批不落地');
+  const mapping=after.mappings.find(m=>m.id==='mapping-confirmed');
+  assert.equal(mapping.status,'confirmed','有效映射保持确认状态');
+  assert.deepEqual(mapping.source.nodeIds,['card'],'有效映射来源不被改写');
+  // 冲突项保持候选，仍可排除纠偏。
+  assert.equal(await rightPanel(page).getByRole('button',{name:'排除建议：来源复用：卡片'}).count(),1);
+});
+
+test('勾选批量接受与排除：排除项标 excluded，未处理保持候选，confirmed 不在接受前写入',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'accept-mixed.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'accept-select-before.html'));
+  // 勾选复用与组件两条 → 排除所选：只标记建议层。
+  await rightPanel(page).getByLabel('选择建议：来源复用：共享数值').check();
+  await rightPanel(page).getByLabel('选择建议：组件稿：新卡片').check();
+  await rightPanel(page).getByRole('button',{name:'排除所选',exact:true}).click();
+  await status(page,/已排除 2 条建议/);
+  const excluded=await record(await save(page,'accept-select-excluded.html'));
+  assert.deepEqual(excluded,before,'排除只标记建议层，不写入项目');
+  assert.equal(excluded.mappings.find(m=>m.id==='mapping-candidate').status,'candidate','排除不写 confirmed');
+  // 勾选引用与归组 → 接受所选：只落地这两条。
+  await rightPanel(page).getByLabel('选择建议：嵌套引用：卡片 → 共享数值').check();
+  await rightPanel(page).getByLabel('选择建议：归组：新归组').check();
+  await rightPanel(page).getByRole('button',{name:'接受所选',exact:true}).click();
+  await status(page,/已接受 2 条建议/);
+  const accepted=await record(await save(page,'accept-select-accepted.html'));
+  assert.equal(accepted.references.length,2,'接受所选落地嵌套引用');
+  assert.equal(accepted.groups[0].name,'新归组','接受所选落地归组');
+  assert.equal(accepted.mappings.filter(m=>m.status==='confirmed').length,1,'排除与未处理的复用不产生 confirmed');
+  assert.equal(accepted.mappings.find(m=>m.id==='mapping-candidate').status,'candidate','未接受项保持候选');
+  assert.equal(accepted.mappings.find(m=>m.id==='mapping-excluded').status,'excluded');
+  assert.equal(await rightPanel(page).locator('li[data-disposition="excluded"]').count(),2);
+  assert.equal(await rightPanel(page).locator('li[data-disposition="accepted"]').count(),2);
+  assert.equal(await rightPanel(page).locator('li[data-disposition="pending"]').count(),1,'未处理项保持候选');
+});
+
+test('无法保真的组件建议接受明确失败，整批不落地、不留下半提交',async t=>{
+  const {page}=await openWorkbench(t);
+  await loadProject(page,'canvas-project.html');
+  await importProposal(page,'preview-mixed.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'accept-canvas-before.html'));
+  await rightPanel(page).getByRole('button',{name:'接受建议：组件稿：画布组件'}).click();
+  await status(page,/整批接受失败/);
+  await status(page,/不支持 canvas/);
+  const after=await record(await save(page,'accept-canvas-after.html'));
+  assert.deepEqual(after,before,'无法保真的接受不落地');
+  assert.equal(await rightPanel(page).getByRole('button',{name:'接受建议：组件稿：纯文本组件'}).count(),1,'可保真条目不受失败条目连坐，保持候选');
+});
+
 test('关系概览呈现建议的同组（主体/变体）、嵌套引用方向与复用候选，且与候选列表一致',async t=>{
   const {page}=await openWorkbench(t);
   await page.getByLabel('载入项目 HTML').setInputFiles(projectFixture);await status(page,'已载入项目');

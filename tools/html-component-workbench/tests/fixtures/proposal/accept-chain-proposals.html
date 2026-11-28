@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>AI 拆分建议 · 引用影响确认样例</title></head><body>
+<script id="workbench-proposal" type="application/json">
+{
+  "proposals":[
+    {"kind":"component","name":"新卡片","source":{"prototypeId":"manual-kit","pageId":"home","stateId":"default","nodeIds":["action"]},"reason":"与引用同批，取消影响确认时不应落地"},
+    {"kind":"reference","reference":{"ownerDraftId":"draft-shell","targetDraftId":"draft-inner","slotNodeId":"shell-slot"},"reason":"外壳内嵌内层，既有使用方外层将同步"}
+  ]
+}
+</script>
+<p>本文件仅供引用影响确认与取消验收，不包含原型或项目资料。</p></body></html>
