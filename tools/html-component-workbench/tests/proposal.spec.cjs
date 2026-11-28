@@ -10,6 +10,10 @@ async function save(page,name){await fs.mkdir(evidence,{recursive:true});const p
 async function record(file){const html=await fs.readFile(file,'utf8');const match=html.match(/<script\b[^>]*id="workbench-project"[^>]*>([\s\S]*?)<\/script>/i);assert.ok(match,'下载具有可发现的 machine-readable 项目区块');return JSON.parse(match[1]);}
 async function status(page,text){await page.getByRole('status').filter({hasText:text}).waitFor();}
 const panel=page=>page.locator('section[data-feature="proposal"]');
+const rightPanel=page=>page.locator('.proposal-panel');
+const overviewPanel=page=>page.locator('.proposal-overview');
+const previewPanel=page=>page.locator('.proposal-preview');
+const highlights=page=>page.locator('.proposal-highlight');
 async function importProposal(page,name,buffer){
   if(buffer)await page.getByLabel('载入建议 HTML').setInputFiles({name,mimeType:'text/html',buffer});
   else await page.getByLabel('载入建议 HTML').setInputFiles(path.join(fixtures,name));
@@ -115,4 +119,144 @@ test('尚未载入原型的空白会话中导入建议：来源类条目全部�
   await panel(page).getByText(/归组成员组件稿不存在/).waitFor();
   await page.getByText('从一个完整原型开始').waitFor();
   assert.equal(await page.getByRole('button',{name:'打开受控示例'}).isVisible(),true);
+});
+
+test('画布边界高亮：有效建议按稳定节点集合高亮，失配不高亮，切换页面/状态与 TAB 不残留',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await page.getByRole('button',{name:'打开受控示例'}).click();await status(page,'已载入：受控组件样例');
+  await importProposal(page,'controlled-proposals.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByText(/共 5 条/).waitFor();
+  await rightPanel(page).getByText(/有效 4/).waitFor();
+  // cards/default 画面：只有该画面的两条有效组件建议高亮；不可用的复用候选与失配状态不高亮。
+  await highlights(page).first().waitFor();
+  assert.equal(await highlights(page).count(),2,'cards/default 只高亮当前画面的两条有效建议');
+  assert.equal(await page.locator('.proposal-highlight[data-kind="reuse"]').count(),0,'不可用条目不高亮误导');
+  // 边界框与稳定节点的包围盒一致（inspect bounds，无缩放无滚动）。
+  const box=await page.locator('.proposal-highlight[data-kind="component"]').first().boundingBox();
+  const node=await prototype.locator('[data-wb-node="card-a"]').boundingBox();
+  for(const key of ['x','y','width','height'])assert.ok(Math.abs(box[key]-node[key])<1.5,'边界框 '+key+' 与节点包围盒一致');
+  await page.locator('.proposal-highlight-label').filter({hasText:'小屋卡片'}).waitFor();
+  await page.locator('.proposal-highlight-label').filter({hasText:'第二卡片'}).waitFor();
+  await page.screenshot({path:path.join(evidence,'highlight-cards.png')});
+  // 切换页面：高亮换成统计面板，不残留卡片页边界。
+  await page.getByRole('button',{name:'统计 / 默认'}).click();
+  await page.locator('.proposal-highlight-label').filter({hasText:'统计面板'}).waitFor();
+  assert.equal(await highlights(page).count(),1,'dashboard 只高亮统计面板');
+  // 切换状态：卡片详情只高亮详情弹窗。
+  await page.getByRole('button',{name:'卡片 / 详情'}).click();
+  await page.locator('.proposal-highlight-label').filter({hasText:'详情弹窗'}).waitFor();
+  assert.equal(await highlights(page).count(),1,'详情状态只高亮详情弹窗');
+  // 组件 TAB 的关系概览画面不残留高亮；回到界面 TAB 高亮恢复。
+  await page.getByRole('tab',{name:'组件',exact:true}).click();
+  await overviewPanel(page).getByRole('heading',{name:'建议关系概览'}).waitFor();
+  assert.equal(await page.locator('.proposal-overlay').count(),0,'关系概览画面不高亮');
+  await page.getByRole('tab',{name:'界面',exact:true}).click();
+  await page.locator('.proposal-highlight-label').filter({hasText:'详情弹窗'}).waitFor();
+  // 跨页面定位预览：统计面板建议把画布定位到 dashboard，复用提取 seam 生成只读预览，模式恢复。
+  await rightPanel(page).getByRole('button',{name:'定位并预览组件稿：统计面板'}).click();
+  await page.locator('.proposal-preview iframe[title="组件稿：统计面板"]').waitFor();
+  await page.frameLocator('.proposal-preview iframe[title="组件稿：统计面板"]').getByText('营地生产').waitFor();
+  assert.equal(await page.getByRole('button',{name:'统计 / 默认'}).getAttribute('aria-current'),'true','预览把画布定位到建议来源');
+  assert.equal(await page.getByRole('button',{name:'预览',exact:true}).getAttribute('aria-pressed'),'true','预览后模式恢复');
+  await page.locator('.proposal-highlight-label').filter({hasText:'统计面板'}).waitFor();
+  // 切换到组件 TAB：预览帧不残留到关系概览画面；返回后恢复，可关闭。
+  await page.getByRole('tab',{name:'组件',exact:true}).click();
+  assert.equal(await page.locator('.proposal-preview').count(),0,'关系概览画面不残留预览帧');
+  await page.getByRole('tab',{name:'界面',exact:true}).click();
+  await previewPanel(page).getByRole('heading',{name:'建议组件稿预览：统计面板'}).waitFor();
+  await previewPanel(page).getByRole('button',{name:'关闭预览'}).click();
+  // 清除建议：高亮与候选列表一并清除。
+  await page.getByRole('button',{name:'清除建议'}).click();
+  assert.equal(await highlights(page).count(),0,'清除建议后高亮消失');
+  assert.equal(await rightPanel(page).locator('li').count(),0,'清除建议后候选列表消失');
+});
+
+test('组件稿建议复用提取 seam 独立预览：核对内容、缩放、恢复模式、项目不变',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await page.getByLabel('载入项目 HTML').setInputFiles(projectFixture);await status(page,'已载入项目');
+  await importProposal(page,'valid-mixed.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'preview-before.html'));
+  await rightPanel(page).getByRole('button',{name:'定位并预览组件稿：新卡片'}).click();
+  const frame=page.locator('.proposal-preview iframe[title="组件稿：新卡片"]');
+  await frame.waitFor();
+  // 复用现有提取 seam：预览帧包含原型稳定节点的真实文字，来源与只读提示可见。
+  await page.frameLocator('.proposal-preview iframe[title="组件稿：新卡片"]').getByText('原型业务按钮').waitFor();
+  await previewPanel(page).getByText(/home \/ default · action/).waitFor();
+  await previewPanel(page).getByText(/只读/).waitFor();
+  // 预览后工作模式恢复为预览，画布业务仍可交互。
+  assert.equal(await page.getByRole('button',{name:'预览',exact:true}).getAttribute('aria-pressed'),'true');
+  await prototype.getByRole('button',{name:'原型业务按钮'}).click();
+  await prototype.getByRole('button',{name:'业务已运行'}).waitFor();
+  // 缩放是查看辅助，不改变组件稿保存内容。
+  await previewPanel(page).getByRole('button',{name:'放大组件稿'}).click();
+  await previewPanel(page).getByRole('status').filter({hasText:'预览比例 125%'}).waitFor();
+  await page.screenshot({path:path.join(evidence,'preview-component.png')});
+  // 切换到组件 TAB：预览帧不残留到关系概览画面；返回后恢复并可关闭。
+  await page.getByRole('tab',{name:'组件',exact:true}).click();
+  assert.equal(await page.locator('.proposal-preview').count(),0,'关系概览画面不残留预览帧');
+  await page.getByRole('tab',{name:'界面',exact:true}).click();
+  await frame.waitFor();
+  await previewPanel(page).getByRole('button',{name:'关闭预览'}).click();
+  assert.equal(await previewPanel(page).count(),0,'关闭后预览面板消失');
+  // 预览全程不写入项目：保存前后逐字段一致，不产生 confirmed 变化、不生成新组件稿 ID。
+  const after=await record(await save(page,'preview-after.html'));
+  assert.deepEqual(after,before,'组件稿预览不写入 v1 项目结构');
+  assert.equal(after.drafts.length,3,'不生成新组件稿 ID');
+  assert.equal(after.mappings.filter(mapping=>mapping.status==='confirmed').length,1,'不产生 confirmed 变化');
+});
+
+test('无法保真的组件建议预览明确报错，不降级、不留预览帧、不落盘',async t=>{
+  const {page}=await openWorkbench(t);
+  await page.getByLabel('载入项目 HTML').setInputFiles(path.join(fixtures,'canvas-project.html'));await status(page,'已载入项目');
+  await importProposal(page,'preview-mixed.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByText(/共 2 条/).waitFor();
+  await rightPanel(page).getByText(/有效 2/).waitFor();
+  // 边界高亮与可提取性无关：两条有效建议都按节点集合高亮。
+  assert.equal(await highlights(page).count(),2);
+  const before=await record(await save(page,'canvas-before.html'));
+  // 纯文本节点可保真预览。
+  await rightPanel(page).getByRole('button',{name:'定位并预览组件稿：纯文本组件'}).click();
+  await page.frameLocator('.proposal-preview iframe[title="组件稿：纯文本组件"]').getByText('纯文本内容').waitFor();
+  await previewPanel(page).getByRole('button',{name:'关闭预览'}).click();
+  // canvas 节点无法保真：明确报错，不降级成截图，不出现预览帧，模式恢复。
+  await rightPanel(page).getByRole('button',{name:'定位并预览组件稿：画布组件'}).click();
+  await status(page,/无法保真预览「画布组件」/);
+  await status(page,/不支持 canvas/);
+  assert.equal(await page.locator('.proposal-preview').count(),0,'失败不留下预览帧');
+  assert.equal(await page.getByRole('button',{name:'预览',exact:true}).getAttribute('aria-pressed'),'true','失败后模式恢复');
+  const after=await record(await save(page,'canvas-after.html'));
+  assert.deepEqual(after,before,'无法保真的预览不写入项目');
+});
+
+test('关系概览呈现建议的同组（主体/变体）、嵌套引用方向与复用候选，且与候选列表一致',async t=>{
+  const {page}=await openWorkbench(t);
+  await page.getByLabel('载入项目 HTML').setInputFiles(projectFixture);await status(page,'已载入项目');
+  await importProposal(page,'valid-mixed.html');await status(page,/已载入建议/);
+  await page.getByRole('tab',{name:'组件',exact:true}).click();
+  await overviewPanel(page).getByRole('heading',{name:'建议关系概览'}).waitFor();
+  // 建议组件稿与来源。
+  await overviewPanel(page).locator('[data-proposal-section="component"]').getByText('新卡片',{exact:false}).waitFor();
+  // 同组：主体/变体角色正确（primaryId 为主体，其余为变体）。
+  const group=overviewPanel(page).locator('[data-proposal-section="group"]');
+  await group.getByText(/主体：变体/).waitFor();
+  await group.getByText(/变体：卡片/).waitFor();
+  // 嵌套引用方向正确：使用方 → 被引用组件，不得反转。
+  const refs=overviewPanel(page).locator('[data-proposal-section="reference"]');
+  await refs.getByText('卡片 → 共享数值',{exact:false}).waitFor();
+  await refs.getByText(/位置 own/).waitFor();
+  assert.equal(await refs.getByText('共享数值 → 卡片',{exact:false}).count(),0,'嵌套引用方向不得反转');
+  // 来源复用以候选呈现。
+  const reuse=overviewPanel(page).locator('[data-proposal-section="reuse"]');
+  await reuse.getByText('卡片',{exact:false}).waitFor();
+  await reuse.getByText(/候选/).waitFor();
+  await reuse.getByText(/home \/ default · card/).waitFor();
+  // 概览与候选列表同一份数据：右侧列表同步呈现同组/引用/复用。
+  await rightPanel(page).getByText('归组：变体、卡片',{exact:false}).waitFor();
+  await rightPanel(page).getByText('嵌套引用：卡片 → 共享数值',{exact:false}).waitFor();
+  await rightPanel(page).getByText('来源复用：卡片',{exact:false}).waitFor();
+  await page.screenshot({path:path.join(evidence,'overview-proposal.png')});
+  // 回到界面 TAB：概览隐藏，边界高亮恢复。
+  await page.getByRole('tab',{name:'界面',exact:true}).click();
+  assert.equal(await overviewPanel(page).count(),0,'界面 TAB 不显示建议关系概览');
+  await highlights(page).first().waitFor();
 });

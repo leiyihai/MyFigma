@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>AI 拆分建议 · 受控样例边界预览</title></head><body>
+<script id="workbench-proposal" type="application/json">
+{
+  "proposals":[
+    {"kind":"component","name":"小屋卡片","source":{"prototypeId":"controlled-kit","pageId":"cards","stateId":"default","nodeIds":["card-a"]},"reason":"营地小屋卡片，适合独立换皮"},
+    {"kind":"component","name":"第二卡片","source":{"prototypeId":"controlled-kit","pageId":"cards","stateId":"default","nodeIds":["card-b"]},"reason":"工坊卡片与小屋卡片同结构，可归组"},
+    {"kind":"component","name":"统计面板","source":{"prototypeId":"controlled-kit","pageId":"dashboard","stateId":"default","nodeIds":["dashboard-panel"]},"reason":"生产统计面板独立预览"},
+    {"kind":"component","name":"详情弹窗","source":{"prototypeId":"controlled-kit","pageId":"cards","stateId":"detail","nodeIds":["detail-modal"]},"reason":"详情弹窗在详情状态展示"},
+    {"kind":"reuse","reuse":{"draftId":"draft-ghost","source":{"prototypeId":"controlled-kit","pageId":"cards","stateId":"default","nodeIds":["card-a"]}},"reason":"复用候选指向不存在的组件稿，应标不可用且不高亮"}
+  ]
+}
+</script>
+<p>本文件仅供导入与预览验收，不含原型或项目资料。</p></body></html>
