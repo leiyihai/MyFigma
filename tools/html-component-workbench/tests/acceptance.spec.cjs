@@ -469,6 +469,164 @@ test('验收闭环：组件稿、组件组、嵌套引用与映射确认保存�
   t.diagnostic('空白重导入截图 ' + await shot(blank, 'blank-reimport-acceptance.png'));
 });
 
+const proposalLoopProject = path.join(root, 'tests/fixtures/acceptance/proposal-loop-project.html');
+const proposalLoopSuggestions = path.join(root, 'tests/fixtures/acceptance/proposal-loop-suggestions.html');
+
+test('建议闭环：排除反馈导出、接受落地、保存离线重开、空白工作台重载与二次保存一致', async t => {
+  const {browser, page} = await openWorkbench(t, {viewport: {width: 1440, height: 960}, timeout: 8000});
+  await page.getByLabel('载入项目 HTML').setInputFiles(proposalLoopProject);
+  await status(page, '已载入项目');
+  await page.getByLabel('载入建议 HTML').setInputFiles(proposalLoopSuggestions);
+  await status(page, /已载入建议/);
+  await page.locator('.proposal-panel').getByText(/共 5 条/).waitFor();
+  // 复用建议可定位到建议来源画面。
+  await page.locator('.proposal-panel').getByRole('button', {name: '定位来源：乙'}).click();
+  await status(page, /已定位建议来源/);
+  // 排除一条复用建议。
+  await page.locator('.proposal-panel').getByRole('button', {name: '排除建议：来源复用：乙'}).click();
+  await status(page, /已排除 1 条建议/);
+  assert.equal(await page.locator('.proposal-panel li[data-disposition="excluded"]').count(), 1);
+  // 导出反馈：只含被排除的条目，含组件/来源与理由及定位信息；反馈文件与项目文件格式分离。
+  const feedbackFile = await (async () => {
+    await fs.mkdir(evidence, {recursive: true});
+    const pending = page.waitForEvent('download');
+    await page.locator('.proposal-panel').getByRole('button', {name: '导出反馈'}).click();
+    const download = await pending;
+    const file = path.join(evidence, 'proposal-loop-feedback.html');
+    await download.saveAs(file);
+    return file;
+  })();
+  await status(page, /已导出反馈：排除 1 条 · 未接受 4 条/);
+  const feedbackHtml = await fs.readFile(feedbackFile, 'utf8');
+  const feedbackMatch = feedbackHtml.match(/<script\b[^>]*id="workbench-proposal-feedback"[^>]*>([\s\S]*?)<\/script>/i);
+  assert.ok(feedbackMatch, '反馈文件具有可发现的机器可读反馈区块');
+  const feedback = JSON.parse(feedbackMatch[1]);
+  assert.equal(feedback.format, 'workbench-proposal-feedback');
+  assert.equal(feedback.project.id, 'proposal-loop-project');
+  assert.deepEqual(feedback.prototype, {id: 'manual-kit', contentVersion: '1'}, '反馈含原型身份与内容版本的定位信息');
+  assert.equal(feedback.items.length, 5, '反馈含被排除 1 条与未接受 4 条');
+  const feedbackExcluded = feedback.items.find(item => item.disposition === 'excluded');
+  assert.ok(feedbackExcluded, '被排除的条目在反馈中');
+  assert.equal(feedbackExcluded.kind, 'reuse');
+  assert.deepEqual(feedbackExcluded.reuse, {draftId: 'draft-beta', source: {prototypeId: 'manual-kit', pageId: 'home', stateId: 'default', nodeIds: ['title']}});
+  assert.equal(feedbackExcluded.reason, '乙复用标题来源');
+  assert.equal(feedback.items.filter(item => item.disposition === 'pending').length, 4, '未接受条目以 pending 导出');
+  assert.equal((feedbackHtml.match(/<script\b[^>]*id="workbench-project"[^>]*>/gi) || []).length, 0, '反馈文件不含项目区块');
+  // 导出不改变建议层：排除项保持排除，其余仍为候选。
+  assert.equal(await page.locator('.proposal-panel li[data-disposition="excluded"]').count(), 1);
+  assert.equal(await page.locator('.proposal-panel li[data-disposition="pending"]').count(), 4);
+  // 接受其余四条：整批原子落地为 drafts/groups/references/mappings。
+  await page.locator('.proposal-panel').getByRole('button', {name: '整批接受', exact: true}).click();
+  await status(page, /已接受 4 条建议/);
+  assert.equal(await page.locator('.proposal-panel li[data-disposition="accepted"]').count(), 4);
+  // 核对落地：组件 TAB 关系概览出现组件组、嵌套引用与有效复用约束。
+  await components(page);
+  const landedGroup = page.getByRole('group', {name: '组件组：新组', exact: true});
+  await landedGroup.waitFor();
+  assert.equal(await landedGroup.getByRole('button', {name: /^组件：/}).nth(0).getAttribute('aria-label'), '组件：甲（主体）');
+  assert.equal(await landedGroup.getByRole('button', {name: /^组件：/}).nth(1).getAttribute('aria-label'), '组件：乙（变体）');
+  await page.getByRole('img', {name: '引用：甲 → 乙', exact: true}).waitFor();
+  await page.getByText('当前有效复用约束：1 条（仅已确认且无未解决复核）', {exact: true}).waitFor();
+  // 新组件稿由工作台生成并真实落地，可独立预览。
+  await chip(page, '新卡片');
+  await page.getByRole('button', {name: '独立预览：新卡片', exact: true}).click();
+  await page.getByRole('heading', {name: '独立预览', exact: true}).waitFor();
+  await page.frameLocator('iframe[title="组件稿：新卡片"]').getByText('原型业务按钮', {exact: true}).waitFor();
+  await page.getByRole('button', {name: '返回关系概览', exact: true}).click();
+  await page.getByRole('heading', {name: '组件关系概览'}).waitFor();
+  // 保存项目。
+  const savedA = await saveProject(page, 'proposal-loop-a.html');
+  assert.equal(savedA.project.format, 'html-component-workbench');
+  assert.equal(savedA.project.formatVersion, 1);
+  assert.equal(savedA.project.id, 'proposal-loop-project');
+  assert.deepEqual(savedA.project.drafts.map(draft => draft.name).sort(), ['乙', '甲', '新卡片'].sort(), '接受的组件建议落地为组件稿');
+  assert.equal(savedA.project.groups.length, 1);
+  assert.equal(savedA.project.groups[0].name, '新组');
+  assert.equal(savedA.project.groups[0].primaryId, 'draft-alpha');
+  assert.deepEqual(savedA.project.groups[0].memberIds, ['draft-alpha', 'draft-beta']);
+  assert.equal(savedA.project.references.length, 1);
+  const landedRef = savedA.project.references[0];
+  assert.equal(landedRef.ownerDraftId, 'draft-alpha');
+  assert.equal(landedRef.targetDraftId, 'draft-beta');
+  assert.equal(landedRef.slotNodeId, 'alpha-slot');
+  assert.deepEqual(landedRef.overrides, []);
+  assert.equal(landedRef.targetRevision, 1);
+  const alpha = savedA.project.drafts.find(draft => draft.id === 'draft-alpha');
+  assert.equal(alpha.revision, 2, '嵌套引用嵌入后使用方修订推进');
+  assert.equal((alpha.content.html.match(/data-wb-ref-root/g) || []).length, 1, '共享结构真实嵌入使用方');
+  const card = savedA.project.drafts.find(draft => draft.name === '新卡片');
+  assert.match(card.id, /^draft-/, '新组件稿 ID 由工作台生成');
+  assert.match(card.content.html, /原型业务按钮/, '组件稿内容来自真实提取 seam');
+  assert.equal(savedA.project.mappings.length, 1, '被排除的复用建议不落地任何映射');
+  assert.equal(savedA.project.mappings[0].draftId, 'draft-alpha');
+  assert.equal(savedA.project.mappings[0].status, 'confirmed');
+  assert.equal(savedA.project.mappings[0].reviewId, null);
+  assert.deepEqual(savedA.project.mappings[0].source.nodeIds, ['card']);
+  assert.deepEqual(savedA.project.reviews, []);
+  // v1 红线：保存文件只有一个项目区块，不夹带建议/反馈区块或候选语义。
+  assert.equal((savedA.html.match(/<script\b[^>]*id="workbench-proposal"/gi) || []).length, 0, '保存的项目不夹带建议区块');
+  assert.equal((savedA.html.match(/<script\b[^>]*id="workbench-proposal-feedback"/gi) || []).length, 0, '保存的项目不夹带反馈区块');
+  assert.equal(Object.keys(savedA.project).some(key => /proposal/i.test(key)), false, '项目资料不含建议层字段');
+
+  // 全新离线 BrowserContext 直接用 file:// 打开保存文件：落地结果完整可核对，无建议层残留。
+  const offline = await browser.newContext({offline: true, viewport: {width: 1440, height: 960}, reducedMotion: 'reduce'});
+  t.after(() => offline.close());
+  const viewer = await offline.newPage();
+  viewer.setDefaultTimeout(8000);
+  await viewer.goto(pathToFileURL(savedA.file).href);
+  await status(viewer, '已载入项目');
+  assert.equal(await viewer.locator('.proposal-panel').count(), 0, '离线重开不携带任何建议层状态');
+  await viewer.getByRole('tab', {name: '组件', exact: true}).click();
+  await viewer.getByRole('heading', {name: '组件关系概览'}).waitFor();
+  const viewerGroup = viewer.getByRole('group', {name: '组件组：新组', exact: true});
+  await viewerGroup.waitFor();
+  assert.equal(await viewerGroup.getByRole('button', {name: /^组件：/}).nth(0).getAttribute('aria-label'), '组件：甲（主体）');
+  assert.equal(await viewerGroup.getByRole('button', {name: /^组件：/}).nth(1).getAttribute('aria-label'), '组件：乙（变体）');
+  await viewer.getByRole('img', {name: '引用：甲 → 乙', exact: true}).waitFor();
+  await viewer.getByText('当前有效复用约束：1 条（仅已确认且无未解决复核）', {exact: true}).waitFor();
+  await chip(viewer, '甲');
+  await viewer.getByRole('button', {name: '独立预览：甲', exact: true}).click();
+  await viewer.getByRole('heading', {name: '独立预览', exact: true}).waitFor();
+  await viewer.frameLocator('iframe[title="组件稿：甲"]').getByText('乙数值 5', {exact: true}).waitFor();
+  await viewer.frameLocator('iframe[title="组件稿：甲"]').getByText('甲自有文字', {exact: true}).waitFor();
+  await viewer.getByRole('button', {name: '返回关系概览', exact: true}).click();
+  await viewer.getByRole('heading', {name: '组件关系概览'}).waitFor();
+  // 原型业务交互仍可用。
+  await viewer.getByRole('tab', {name: '界面', exact: true}).click();
+  await viewer.getByRole('button', {name: '预览', exact: true}).click();
+  await status(viewer, '原型交互已恢复');
+  await viewer.frameLocator('iframe[title="原型画布"]').getByRole('button', {name: '原型业务按钮'}).click();
+  await viewer.frameLocator('iframe[title="原型画布"]').getByRole('button', {name: '业务已运行'}).waitFor();
+  // 离线重开上下文二次保存：与首次保存逐字段一致。
+  const savedC = await saveProject(viewer, 'proposal-loop-c.html');
+  assert.deepEqual(savedC.project, savedA.project, '离线重开二次保存与首次保存一致');
+
+  // 空白工作台重新载入保存文件：通过既有完整校验，落地结果可核对。
+  const blankContext = await browser.newContext({offline: true, viewport: {width: 1440, height: 960}, reducedMotion: 'reduce'});
+  t.after(() => blankContext.close());
+  const blank = await blankContext.newPage();
+  blank.setDefaultTimeout(8000);
+  await blank.goto(pathToFileURL(path.join(root, 'dist/workbench.html')).href);
+  await blank.getByLabel('载入项目 HTML').setInputFiles(savedA.file);
+  await status(blank, '已载入项目');
+  assert.equal(await blank.locator('.proposal-panel').count(), 0, '空白工作台重载不携带任何建议层状态');
+  await blank.getByRole('tab', {name: '组件', exact: true}).click();
+  await blank.getByRole('heading', {name: '组件关系概览'}).waitFor();
+  await blank.getByRole('group', {name: '组件组：新组', exact: true}).waitFor();
+  await blank.getByRole('img', {name: '引用：甲 → 乙', exact: true}).waitFor();
+  await blank.getByText('当前有效复用约束：1 条（仅已确认且无未解决复核）', {exact: true}).waitFor();
+  await chip(blank, '甲');
+  await blank.getByRole('button', {name: '独立预览：甲', exact: true}).click();
+  await blank.getByRole('heading', {name: '独立预览', exact: true}).waitFor();
+  await blank.frameLocator('iframe[title="组件稿：甲"]').getByText('乙数值 5', {exact: true}).waitFor();
+  await blank.getByRole('button', {name: '返回关系概览', exact: true}).click();
+  await blank.getByRole('heading', {name: '组件关系概览'}).waitFor();
+  // 空白工作台二次保存：与首次保存逐字段一致。
+  const savedB = await saveProject(blank, 'proposal-loop-b.html');
+  assert.deepEqual(savedB.project, savedA.project, '空白工作台二次保存与首次保存一致');
+  t.diagnostic('建议闭环重载截图 ' + await shot(blank, 'proposal-loop-reimport.png'));
+});
+
 test('验收失败保护：不支持提取、循环/悬空引用、损坏与未来版本文件都不覆盖已有成果', async t => {
   const {page, prototype} = await openWorkbench(t, {viewport: {width: 1440, height: 960}, timeout: 8000});
   await page.getByLabel('载入原型 HTML').setInputFiles(acceptanceFixture);
