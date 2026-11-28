@@ -8,6 +8,8 @@ const fixtures=path.join(root,'tests/fixtures/proposal');
 const projectFixture=path.join(root,'tests/fixtures/files/manual-project.html');
 async function save(page,name){await fs.mkdir(evidence,{recursive:true});const pending=page.waitForEvent('download');await page.getByRole('button',{name:'保存项目 HTML',exact:true}).click();const download=await pending;const file=path.join(evidence,name);await download.saveAs(file);return file;}
 async function record(file){const html=await fs.readFile(file,'utf8');const match=html.match(/<script\b[^>]*id="workbench-project"[^>]*>([\s\S]*?)<\/script>/i);assert.ok(match,'下载具有可发现的 machine-readable 项目区块');return JSON.parse(match[1]);}
+async function saveFeedback(page,name){await fs.mkdir(evidence,{recursive:true});const pending=page.waitForEvent('download');await page.getByRole('button',{name:'导出反馈',exact:true}).click();const download=await pending;const file=path.join(evidence,name);await download.saveAs(file);return file;}
+async function feedbackRecord(file){const html=await fs.readFile(file,'utf8');const match=html.match(/<script\b[^>]*id="workbench-proposal-feedback"[^>]*>([\s\S]*?)<\/script>/i);assert.ok(match,'反馈文件具有可发现的 machine-readable 反馈区块');return {html,block:match[1],data:JSON.parse(match[1])};}
 async function status(page,text){await page.getByRole('status').filter({hasText:text}).waitFor();}
 const panel=page=>page.locator('section[data-feature="proposal"]');
 const rightPanel=page=>page.locator('.proposal-panel');
@@ -496,4 +498,106 @@ test('关系概览呈现建议的同组（主体/变体）、嵌套引用方向�
   await page.getByRole('tab',{name:'界面',exact:true}).click();
   assert.equal(await overviewPanel(page).count(),0,'界面 TAB 不显示建议关系概览');
   await highlights(page).first().waitFor();
+});
+
+// ---------- #39 排除/未接受建议的反馈导出 ----------
+
+test('反馈导出：排除与未接受建议的组件/来源/理由与定位信息齐全，导出不改变项目与建议层',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'accept-mixed.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByText(/共 5 条/).waitFor();
+  const before=await record(await save(page,'feedback-before.html'));
+  // 逐条排除两条建议。
+  await rightPanel(page).getByRole('button',{name:'排除建议：组件稿：新卡片'}).click();
+  await status(page,/已排除 1 条建议/);
+  await rightPanel(page).getByRole('button',{name:'排除建议：归组：新归组'}).click();
+  await status(page,/已排除 1 条建议/);
+  await rightPanel(page).locator('li[data-disposition="excluded"]').nth(1).waitFor();
+  // 排除后仍可定位：组件稿可定位并预览，复用可定位来源。
+  assert.equal(await rightPanel(page).getByRole('button',{name:'定位并预览组件稿：新卡片'}).count(),1,'被排除的组件建议仍可定位');
+  await rightPanel(page).getByRole('button',{name:'定位来源：共享数值'}).click();
+  await status(page,/已定位建议来源/);
+  // 导出反馈：排除 2 条 + 未接受 3 条全部导出。
+  const file=await saveFeedback(page,'feedback-mixed.html');
+  await status(page,/已导出反馈：排除 2 条 · 未接受 3 条/);
+  const {html,data}=await feedbackRecord(file);
+  assert.equal(data.format,'workbench-proposal-feedback');
+  assert.equal(data.version,1);
+  assert.deepEqual(data.project,{id:'manual-project',name:'人工关系样例 </ScRiPt-not-a-tag> & 引号 "'});
+  assert.deepEqual(data.prototype,{id:'manual-kit',contentVersion:'1'},'反馈含原型身份与内容版本的定位信息');
+  assert.equal(data.sourceFileName,'accept-mixed.html');
+  assert.equal(data.items.length,5,'排除 2 条 + 未接受 3 条全部导出');
+  const keyOf=item=>item.kind+'|'+(item.name||item.group?.name||item.reference?.ownerDraftId||item.reuse?.draftId);
+  const items=new Map(data.items.map(item=>[keyOf(item),item]));
+  const component=items.get('component|新卡片');
+  assert.equal(component.disposition,'excluded');
+  assert.deepEqual(component.source,{prototypeId:'manual-kit',pageId:'home',stateId:'default',nodeIds:['action']},'组件建议含来源定位信息');
+  assert.equal(component.reason,'营地操作入口，适合独立换皮');
+  const group=items.get('group|新归组');
+  assert.equal(group.disposition,'excluded');
+  assert.deepEqual(group.group,{name:'新归组',primaryId:'draft-card',memberIds:['draft-card','draft-shared']});
+  assert.equal(group.reason,'卡片与共享数值归为一组');
+  const reference=items.get('reference|draft-card');
+  assert.equal(reference.disposition,'pending');
+  assert.deepEqual(reference.reference,{ownerDraftId:'draft-card',targetDraftId:'draft-shared',slotNodeId:'own'});
+  assert.equal(reference.reason,'卡片内嵌共享数值，复用显式结构');
+  const reuse=items.get('reuse|draft-shared');
+  assert.equal(reuse.disposition,'pending');
+  assert.deepEqual(reuse.reuse,{draftId:'draft-shared',source:{prototypeId:'manual-kit',pageId:'home',stateId:'default',nodeIds:['amount']}});
+  // 反馈文件与项目/建议文件格式分离：只有反馈区块。
+  assert.equal((html.match(/<script\b[^>]*id="workbench-project"[^>]*>/gi)||[]).length,0,'反馈文件不含项目区块');
+  assert.equal((html.match(/<script\b[^>]*id="workbench-proposal"[^>]*>/gi)||[]).length,0,'反馈文件不含建议区块');
+  // 导出不改变项目与建议层：项目逐字段一致，候选列表与处置状态不变。
+  const after=await record(await save(page,'feedback-after.html'));
+  assert.deepEqual(after,before,'导出反馈不写入 v1 项目结构');
+  assert.equal(await rightPanel(page).locator('li').count(),5);
+  assert.equal(await rightPanel(page).locator('li[data-disposition="excluded"]').count(),2);
+  assert.equal(await rightPanel(page).locator('li[data-disposition="pending"]').count(),3);
+  // 再次导出内容一致（只读快照，无时间戳等漂移字段）。
+  const again=await feedbackRecord(await saveFeedback(page,'feedback-mixed-again.html'));
+  assert.deepEqual(again.data,data,'再次导出内容一致');
+  await prototype.getByRole('button',{name:'业务已运行'}).waitFor();
+});
+
+test('反馈导出：惰性转义 <、格式与项目/建议严格分离，互不污染',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  await importProposal(page,'valid-mixed.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByText(/共 4 条/).waitFor();
+  const {html,block,data}=await feedbackRecord(await saveFeedback(page,'feedback-escaped.html'));
+  // 惰性转义：反馈 JSON 区块内不出现裸 <，解析后还原为原文。
+  assert.equal(block.includes('<'),false,'反馈 JSON 区块内的 < 全部转义为 \\u003c');
+  assert.ok(block.includes('\\u003c'),'反馈 JSON 区块存在惰性转义序列');
+  assert.equal(data.items[0].reason,'营地操作入口，适合独立换皮。含 </script> 的转义说明','惰性转义解析后还原原文');
+  assert.equal(data.items.length,4,'未排除时全部候选以未接受导出');
+  assert.equal(data.items.every(item=>item.disposition==='pending'),true);
+  // 格式分离：反馈文件不含项目/建议区块。
+  assert.equal((html.match(/<script\b[^>]*id="workbench-project"[^>]*>/gi)||[]).length,0);
+  assert.equal((html.match(/<script\b[^>]*id="workbench-proposal"[^>]*>/gi)||[]).length,0);
+  // 把反馈文件当作建议导入被明确拒绝，已载入候选列表保留（导入与导出互不污染）。
+  await importProposal(page,'feedback-escaped.html',Buffer.from(html));
+  await status(page,'建议文件必须包含唯一 workbench-proposal 资料区块');
+  await rightPanel(page).getByText(/共 4 条/).waitFor();
+  // 保存的项目仍是合法 v1：不夹带建议/反馈区块，重新载入通过既有完整校验。
+  const savedFile=await save(page,'feedback-project-clean.html');
+  const savedHtml=await fs.readFile(savedFile,'utf8');
+  assert.equal((savedHtml.match(/<script\b[^>]*id="workbench-proposal"[^>]*>/gi)||[]).length,0,'保存的项目不夹带建议区块');
+  assert.equal((savedHtml.match(/<script\b[^>]*id="workbench-proposal-feedback"[^>]*>/gi)||[]).length,0,'保存的项目不夹带反馈区块');
+  assert.equal((savedHtml.match(/<script\b[^>]*id="workbench-project"[^>]*>/gi)||[]).length,1,'保存的项目只有一个项目区块');
+  await page.getByLabel('载入项目 HTML').setInputFiles(savedFile);await status(page,'已载入项目');
+});
+
+test('反馈导出按钮状态：未载入建议无导出入口，全部接受后禁用，清除建议后入口消失',async t=>{
+  const {page}=await openWorkbench(t);
+  assert.equal(await page.getByRole('button',{name:'导出反馈'}).count(),0,'未载入建议时不显示导出反馈入口');
+  await page.getByLabel('载入项目 HTML').setInputFiles(path.join(fixtures,'accept-fresh-project.html'));await status(page,'已载入项目');
+  await importProposal(page,'accept-fresh.html');await status(page,/已载入建议/);
+  assert.equal(await rightPanel(page).getByRole('button',{name:'导出反馈'}).isEnabled(),true,'有未接受建议时可导出反馈');
+  await rightPanel(page).getByRole('button',{name:'整批接受',exact:true}).click();
+  await status(page,/已接受 4 条建议/);
+  assert.equal(await rightPanel(page).getByRole('button',{name:'导出反馈'}).isDisabled(),true,'全部接受后没有可导出的排除/未接受条目');
+  assert.equal(await rightPanel(page).locator('li[data-disposition="pending"]').count(),0);
+  await page.getByRole('button',{name:'清除建议'}).click();
+  assert.equal(await page.getByRole('button',{name:'导出反馈'}).count(),0,'清除建议后导出入口消失');
 });

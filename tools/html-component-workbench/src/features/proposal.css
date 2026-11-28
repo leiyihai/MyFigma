@@ -14,6 +14,7 @@
 .proposal-status[data-status="excluded"]{background:#eef0f2;border:1px solid #c9ced4;color:#5a6472}
 .proposal-batch-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0}
 .proposal-batch-actions button{padding:6px 10px;font-size:12px}
+.proposal-batch-actions .proposal-export{margin-left:auto;border-style:dashed}
 .proposal-list li[data-disposition="accepted"]{border-color:#b7ddc1;background:#f4fbf6}
 .proposal-list li[data-disposition="excluded"]{border-color:#c9ced4;background:#f6f7f9;opacity:.85}
 .proposal-list li>input[type=checkbox]{margin:0 8px 4px 0;accent-color:var(--accent)}

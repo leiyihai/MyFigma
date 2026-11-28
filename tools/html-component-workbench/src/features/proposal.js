@@ -25,6 +25,13 @@
  * 再一次性提交非引用变更并逐条经 guard 提交引用；任一项失败（含 guard 拒绝/用户取消
  * 影响确认）整批不落地并恢复批次前快照，先前批次成果不变。已有 confirmed 且无未解决
  * 复核的有效映射不被建议覆盖，冲突时明确拒绝。
+ * #39 反馈导出：被排除或未接受的建议可定位并导出为反馈文件，供 AI 重拆。反馈文件沿用
+ * 建议文件同类约定但格式严格分离：自包含 HTML + 唯一 script#workbench-proposal-feedback
+ * 区块，惰性转义 < 为 \u003c，大小上限同建议文件（4 MB）；内容含组件/来源与理由、处置
+ * 状态（excluded/pending）与供 AI 重拆的定位信息（项目/原型身份与内容版本、页面/状态/
+ * 稳定节点或组件稿引用），不含原型或项目资料。导出是纯只读快照：不调用 updateProject/
+ * replaceProject/runCommand/registerGuard，不改变项目、候选列表、高亮或预览状态；反馈
+ * 文件不作为建议文件重新导入，导入与导出互不污染。
  */
 (() => {
   'use strict';
@@ -358,6 +365,43 @@
     render();
     ctx.notify('已排除 '+chosen.length+' 条建议：'+chosen.map(item=>KIND_LABELS[item.kind]+'：'+summarize(item,drafts)).join('、')+'（仅标记建议层，不写入项目）');
   }
+  // ---------- #39 排除/未接受建议的反馈导出 ----------
+  // 反馈范围：有效且未被接受的条目（被排除或仍为候选）；已接受的不再反馈。
+  function feedbackEntries(){
+    if(!loaded)return[];
+    return loaded.proposals.map((item,index)=>({item,index})).filter(entry=>entry.item.status==='valid'&&entry.item.disposition!=='accepted');
+  }
+  function exportFeedback(){
+    const entries=feedbackEntries();
+    if(!loaded)throw Error('尚未载入建议');
+    if(!entries.length)throw Error('没有可导出的反馈条目：请先排除建议，或保留未接受的候选');
+    const project=ctx.getProject();
+    const data={
+      format:'workbench-proposal-feedback',
+      version:1,
+      project:{id:loaded.projectId,name:project.name},
+      prototype:project.prototype?{id:project.prototype.manifest.id,contentVersion:project.prototype.manifest.contentVersion}:null,
+      sourceFileName:loaded.fileName,
+      items:entries.map(entry=>({...structuredClone(entry.item.data),disposition:entry.item.disposition||'pending'}))
+    };
+    const payload=JSON.stringify(data).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+    if(new Blob([payload]).size>MAX_FILE_BYTES)throw Error('反馈文件过大（上限 4 MB）');
+    // 用 DOM 序列化组装反馈文件：源码中不出现带双引号 id 的 <script> 字面量，避免保存的
+    // 工作台壳层被误判为夹带反馈区块（与项目保存的 record 构造同法）。
+    const doc=document.implementation.createHTMLDocument('');
+    doc.title='AI 拆分建议反馈';
+    const record=doc.createElement('script');
+    record.id='workbench-proposal-feedback';record.type='application/json';record.textContent=payload;
+    const note=doc.createElement('p');
+    note.textContent='本反馈文件由工作台导出，供 AI 重拆参考；不含原型或项目资料。请只解析上述 JSON 区块，不要执行任何脚本。';
+    doc.body.append(record,note);
+    const html='<!doctype html>\n'+doc.documentElement.outerHTML;
+    const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+    const anchor=document.createElement('a');anchor.href=url;anchor.download='workbench-proposal-feedback.html';anchor.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    const excluded=entries.filter(entry=>entry.item.disposition==='excluded').length;
+    ctx.notify('已导出反馈：排除 '+excluded+' 条 · 未接受 '+(entries.length-excluded)+' 条（只读导出，不改变项目与建议层）');
+  }
   // ---------- 候选列表（右侧） ----------
   function renderRight(){
     if(!ctx)return;const slot=ctx.slots.right;
@@ -374,6 +418,9 @@
     batch.append(button('整批接受',()=>acceptProposals(pendingIndices()),!pending.length,'整批接受'));
     batch.append(button('接受所选',()=>acceptProposals([...acceptSelection]),!acceptSelection.size,'接受所选'));
     batch.append(button('排除所选',()=>excludeProposals([...acceptSelection]),!acceptSelection.size,'排除所选'));
+    const feedback=button('导出反馈',()=>exportFeedback(),!feedbackEntries().length,'导出反馈');
+    feedback.className='proposal-export';
+    batch.append(feedback);
     panel.append(batch);
     const list=el('ul',undefined,'proposal-list');list.setAttribute('aria-label','建议候选列表');
     for(let index=0;index<loaded.proposals.length;index++){
