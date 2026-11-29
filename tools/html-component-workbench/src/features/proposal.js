@@ -21,15 +21,21 @@
  * 生成并一次性 updateProject 写入；嵌套引用必须走 runCommand('reference:create')，其
  * guard 负责影响预览/循环/重叠/覆盖保护；组件组、来源映射按 v1 语义写入；接受的复用
  * 映射由工作台写 confirmed（人已接受），排除项只标记建议层 excluded，未处理保持候选。
- * 整批原子：先逐条预检（含组件稿提取与公开冲突/循环/重叠判定，不写任何项目字段），
- * 再一次性提交非引用变更并逐条经 guard 提交引用；任一项失败（含 guard 拒绝/用户取消
- * 影响确认）整批不落地并恢复批次前快照，先前批次成果不变。已有 confirmed 且无未解决
- * 复核的有效映射不被建议覆盖，冲突时明确拒绝。
- * #39 反馈导出：被排除或未接受的建议可定位并导出为反馈文件，供 AI 重拆。反馈文件沿用
- * 建议文件同类约定但格式严格分离：自包含 HTML + 唯一 script#workbench-proposal-feedback
- * 区块，惰性转义 < 为 \u003c，大小上限同建议文件（4 MB）；内容含组件/来源与理由、处置
- * 状态（excluded/pending）与供 AI 重拆的定位信息（项目/原型身份与内容版本、页面/状态/
- * 稳定节点或组件稿引用），不含原型或项目资料。导出是纯只读快照：不调用 updateProject/
+ * 接受只对有效且未处理的条目开放，不可用/非法条目不可接受。
+ * 整批原子：批次开始前深拷贝整份项目快照；先逐条预检（含组件稿提取与公开冲突/循环/重叠
+ * 判定，不写任何项目字段），确认预检期间项目未变化后一次性提交非引用变更并逐条经 guard
+ * 提交引用；任一项失败（含 guard 拒绝/用户取消影响确认/提取失败/冲突）整批不落地并整份
+ * 恢复批次开始前的项目快照（含项目身份/名称/原型/workspace 等全部字段，不再假设 guard
+ * 只改五数组），先前批次成果不变。影响确认对话框期间并发改动项目时，依赖 runCommand 的
+ * 「项目已变化」拒绝让本批失败，随后整份回滚。已有 confirmed 且无未解决复核的有效映射
+ * 不被建议覆盖，冲突时明确拒绝。
+ * #39 反馈导出：未接受的建议（排除/未处理）与不可用/非法条目均可导出为反馈文件，供 AI
+ * 重拆。反馈文件沿用建议文件同类约定但格式严格分离：自包含 HTML + 唯一
+ * script#workbench-proposal-feedback 区块，惰性转义 < 为 \u003c，大小上限同建议文件
+ * （4 MB）；每条尽量保留原始建议字段 kind/name/source/group/reference/reuse/reason，
+ * 并附工作台判定 status（valid/unavailable/invalid）、disposition（有效条目
+ * excluded/pending，不可用/非法条目为其 status）与 issue 原因，外加项目/原型身份与内容
+ * 版本等定位信息，不含原型或项目资料。导出是纯只读快照：不调用 updateProject/
  * replaceProject/runCommand/registerGuard，不改变项目、候选列表、高亮或预览状态；反馈
  * 文件不作为建议文件重新导入，导入与导出互不污染。
  */
@@ -116,22 +122,23 @@
       for(const id of reuse.source.nodeIds)requireText(id,'复用来源节点 ID');
     }
   }
+  // 建议 source 与当前原型的核对（导入失配标注与接受前再核对共用）；失配返回原因，匹配返回 null。
+  function sourceIssue(project,source,prototypeNodes){
+    if(!project.prototype)return '尚未载入原型，无法核对建议来源';
+    if(project.prototype.manifest.id!==source.prototypeId)return '来源原型 ID 不匹配：当前原型为 '+project.prototype.manifest.id;
+    const page=project.prototype.manifest.pages.find(entry=>entry.id===source.pageId);
+    if(!page?.states.some(state=>state.id===source.stateId))return '来源页面或状态不存在：'+source.pageId+' / '+source.stateId;
+    const missing=source.nodeIds.filter(id=>!prototypeNodes.has(id));
+    if(missing.length)return '来源稳定节点缺失：'+missing.join('、');
+    return null;
+  }
   // 结构合法后核对与当前原型/项目的适用性；失配返回原因（不可用），否则返回 null。
   function applicability(item,env){
     const {drafts,prototypeNodes,draftNodes}=env;
-    const checkSource=source=>{
-      if(!env.prototype)return '尚未载入原型，无法核对建议来源';
-      if(env.prototype.manifest.id!==source.prototypeId)return '来源原型 ID 不匹配：当前原型为 '+env.prototype.manifest.id;
-      const page=env.prototype.manifest.pages.find(item=>item.id===source.pageId);
-      if(!page?.states.some(state=>state.id===source.stateId))return '来源页面或状态不存在：'+source.pageId+' / '+source.stateId;
-      const missing=source.nodeIds.filter(id=>!prototypeNodes.has(id));
-      if(missing.length)return '来源稳定节点缺失：'+missing.join('、');
-      return null;
-    };
-    if(item.kind==='component')return checkSource(item.source);
+    if(item.kind==='component')return sourceIssue(env,item.source,prototypeNodes);
     if(item.kind==='reuse'){
       if(!drafts.has(item.reuse.draftId))return '复用组件稿不存在：'+item.reuse.draftId;
-      return checkSource(item.reuse.source);
+      return sourceIssue(env,item.reuse.source,prototypeNodes);
     }
     if(item.kind==='group'){
       const missing=item.group.memberIds.filter(id=>!drafts.has(id));
@@ -145,13 +152,22 @@
     if(!draftNodes.get(reference.ownerDraftId).has(reference.slotNodeId))return '引用位置不存在：组件稿「'+owner.name+'」中没有稳定节点 '+reference.slotNodeId;
     return null;
   }
+  // 既有组件稿显示名：缺失退回 ID，ID 为空退回「未知」。
+  function draftName(drafts,id){
+    if(!id)return '未知';
+    const draft=Array.isArray(drafts)?drafts.find(entry=>entry.id===id):drafts.get(id);
+    return draft?.name||id;
+  }
+  // kind → 汇总文案（组件稿名/归组名/引用方向/复用组件稿名）；未知类型退回「未知条目」。
+  const KIND_SUMMARIES={
+    component:(item,drafts)=>item.name,
+    group:(item,drafts)=>item.group?.name||item.group?.memberIds?.map(id=>draftName(drafts,id)).join('、')||'归组',
+    reference:(item,drafts)=>draftName(drafts,item.reference?.ownerDraftId)+' → '+draftName(drafts,item.reference?.targetDraftId),
+    reuse:(item,drafts)=>draftName(drafts,item.reuse?.draftId)
+  };
   function summarize(item,drafts){
-    const name=id=>id?drafts.get(id)?.name||id:'未知';
-    if(item.kind==='component')return item.name;
-    if(item.kind==='group')return item.group?.name||item.group?.memberIds?.map(name).join('、')||'归组';
-    if(item.kind==='reference')return name(item.reference?.ownerDraftId)+' → '+name(item.reference?.targetDraftId);
-    if(item.kind==='reuse')return name(item.reuse?.draftId);
-    return '未知条目';
+    const build=KIND_SUMMARIES[item?.kind];
+    return build?build(item,drafts):'未知条目';
   }
   // 建议条目统一的来源（component.source / reuse.source）。
   const sourceOf=item=>item.kind==='component'?item.data?.source:item.kind==='reuse'?item.data?.reuse?.source:null;
@@ -162,10 +178,12 @@
     const env={drafts,prototypeNodes:project.prototype?nodeIds(project.prototype.html):null,prototype:project.prototype,draftNodes};
     const proposals=items.map(item=>{
       try{structural(item);}catch(error){
-        return {kind:KINDS.includes(item?.kind)?item.kind:'unknown',summary:summarize(item||{},drafts),reason:typeof item?.reason==='string'?item.reason:null,status:'invalid',issue:error.message,data:null};
+        // 非法条目保留原始资料仅用于只读反馈导出（供 AI 重拆，含各自原因与尽力保留的字段），
+        // 不参与预览/概览渲染，也不可接受。
+        return {kind:KINDS.includes(item?.kind)?item.kind:'unknown',summary:summarize(item||{},drafts),reason:typeof item?.reason==='string'?item.reason:null,status:'invalid',issue:error.message,data:item&&typeof item==='object'&&!Array.isArray(item)?item:null};
       }
       const issue=applicability(item,env);
-      // 结构合法（含失配项）保留原始资料供预览与概览读取；非法条目不保留不可信结构。
+      // 结构合法（含失配项）保留原始资料供预览与概览读取；非法条目仅保留原始资料供只读反馈导出。
       return {kind:item.kind,name:item.name??null,summary:summarize(item,drafts),reason:item.reason,status:issue?'unavailable':'valid',issue,data:item};
     });
     return {fileName,projectId:project.id,proposals};
@@ -181,24 +199,29 @@
     if(!source)return null;
     return '来源：'+source.pageId+' / '+source.stateId+' · '+source.nodeIds.join('、');
   }
+  // 候选层瞬时状态清空（预览/高亮/勾选）；loaded 的新值由调用方决定。
+  function resetTransientState(){
+    preview=null;highlightBoxes=[];incompleteHighlights=new Set();highlightSignature='';highlightFailures=0;acceptSelection=new Set();
+  }
+  // 高亮状态清空；原本就为空时返回 false，调用方据此决定是否重渲染。
+  function clearHighlightState(){
+    if(!highlightBoxes.length&&!incompleteHighlights.size&&highlightSignature==='')return false;
+    highlightBoxes=[];incompleteHighlights=new Set();highlightSignature='';highlightFailures=0;
+    return true;
+  }
+  // 三态计数（valid/unavailable/invalid），候选面板与载入提示共用。
+  function statusCounts(items){
+    const counts={valid:0,unavailable:0,invalid:0};
+    for(const item of items)counts[item.status]++;
+    return counts;
+  }
   // ---------- #38 接受与排除 ----------
   function pendingIndices(){
     if(!loaded)return[];
     return loaded.proposals.map((item,index)=>item.status==='valid'&&item.disposition===undefined?index:-1).filter(index=>index>=0);
   }
-  // 建议 source 与当前原型的再核对（导入后项目/原型可能已变化）。
-  function recheckSource(project,source,prototypeNodes){
-    if(!project.prototype)throw Error('尚未载入原型，无法接受建议');
-    if(project.prototype.manifest.id!==source.prototypeId)throw Error('来源原型已变化，无法接受');
-    const page=project.prototype.manifest.pages.find(entry=>entry.id===source.pageId);
-    if(!page?.states.some(state=>state.id===source.stateId))throw Error('来源页面或状态不存在：'+source.pageId+' / '+source.stateId);
-    const missing=source.nodeIds.filter(id=>!prototypeNodes.has(id));
-    if(missing.length)throw Error('来源稳定节点缺失：'+missing.join('、'));
-  }
-  // 组件稿建议：复用现有保真提取 seam 生成 content，工作台生成 draftId；只读预检。
-  async function precheckComponent(item,project,prototypeNodes){
-    const source=item.data.source;
-    recheckSource(project,source,prototypeNodes);
+  // 定位到来源画面、必要时进入编辑模式，经提取 seam 提取后恢复原模式；提取失败不降级、不留预览帧。
+  async function extractFromSource(source,failPrefix){
     const previousMode=ctx.getUI().mode;
     let snapshot=null,error=null;
     try{
@@ -208,7 +231,15 @@
       snapshot=await ctx.host.request('extract',{nodeIds:source.nodeIds,excludedNodeIds:[]});
     }catch(caught){error=caught;}
     if(previousMode!=='edit'){try{await ctx.setMode(previousMode);}catch(caught){if(!error)error=caught;}}
-    if(error)throw Error('组件稿提取失败：'+error.message);
+    if(error)throw Error(failPrefix+error.message);
+    return snapshot;
+  }
+  // 组件稿建议：复用现有保真提取 seam 生成 content，工作台生成 draftId；只读预检。
+  async function precheckComponent(item,project,prototypeNodes){
+    const source=item.data.source;
+    const issue=sourceIssue(project,source,prototypeNodes);
+    if(issue)throw Error('组件稿来源无法接受：'+issue);
+    const snapshot=await extractFromSource(source,'组件稿提取失败：');
     return {id:'draft-'+crypto.randomUUID(),name:item.data.name,...snapshot,revision:1};
   }
   // 归组建议：按 defineGroup 的现有语义——与既有组相交则更新该组，否则新建并让成员离开其他组。
@@ -218,9 +249,8 @@
     const missing=members.filter(id=>!project.drafts.some(draft=>draft.id===id));
     if(missing.length)throw Error('归组成员组件稿不存在：'+missing.join('、'));
     const primaryId=data.primaryId||members[0];
-    const nameOf=id=>project.drafts.find(draft=>draft.id===id)?.name||id;
     const intersecting=project.groups.filter(group=>group.memberIds.some(id=>members.includes(id)));
-    const name=(typeof data.name==='string'&&data.name.trim())?data.name.trim():(intersecting.length===1?intersecting[0].name:nameOf(primaryId)+' 组');
+    const name=(typeof data.name==='string'&&data.name.trim())?data.name.trim():(intersecting.length===1?intersecting[0].name:draftName(project.drafts,primaryId)+' 组');
     const createId='group-'+crypto.randomUUID();
     return {members,primaryId,name,createId,apply(next){
       if(members.some(id=>!next.drafts.some(draft=>draft.id===id)))throw Error('归组成员组件稿已变化');
@@ -246,7 +276,8 @@
     const reuse=item.data.reuse;
     const draft=project.drafts.find(entry=>entry.id===reuse.draftId);
     if(!draft)throw Error('复用组件稿不存在：'+reuse.draftId);
-    recheckSource(project,reuse.source,prototypeNodes);
+    const issue=sourceIssue(project,reuse.source,prototypeNodes);
+    if(issue)throw Error('复用来源无法接受：'+issue);
     const source={prototypeId:reuse.source.prototypeId,pageId:reuse.source.pageId,stateId:reuse.source.stateId,nodeIds:[...reuse.source.nodeIds]};
     const sameSource=project.mappings.find(mapping=>mapping.draftId===reuse.draftId&&mapping.source.prototypeId===source.prototypeId&&mapping.source.pageId===source.pageId&&mapping.source.stateId===source.stateId&&JSON.stringify(mapping.source.nodeIds)===JSON.stringify(source.nodeIds));
     if(sameSource){
@@ -319,8 +350,7 @@
       }
       // 预检期间项目不得变化（含提取导航期间）。
       if(JSON.stringify(ctx.getProject())!==JSON.stringify(project))throw Error('整批接受失败：预检期间项目已变化；本批未落地，已落地内容不变');
-      const snapshot=ctx.getProject();
-      let nonRefCommitted=false;
+      let committed=false;
       try{
         // 非引用变更一次性原子写入；嵌套引用必须逐条走 reference:create guard。
         ctx.updateProject(next=>{
@@ -331,21 +361,18 @@
           for(const group of plan.groups)group.apply(next);
           for(const mapping of plan.mappings)mapping.apply(next);
         });
-        nonRefCommitted=true;
+        committed=true;
         for(const ref of plan.references){
-          const committed=await ctx.runCommand('reference:create',{ref:structuredClone(ref)},()=>{});
-          if(!committed)throw Error('建立引用被取消或拒绝');
+          const done=await ctx.runCommand('reference:create',{ref:structuredClone(ref)},()=>{});
+          if(!done)throw Error('建立引用被取消或拒绝');
         }
       }catch(error){
-        if(nonRefCommitted){
-          // guard 拒绝、用户取消影响确认或任何失败：整批不落地，恢复批次前快照。
-          ctx.updateProject(next=>{
-            next.drafts=structuredClone(snapshot.drafts);
-            next.groups=structuredClone(snapshot.groups);
-            next.references=structuredClone(snapshot.references);
-            next.mappings=structuredClone(snapshot.mappings);
-            next.reviews=structuredClone(snapshot.reviews);
-          });
+        if(committed){
+          // guard 拒绝、用户取消影响确认或任何失败：整批不落地，整份恢复批次开始前的项目快照
+          // （含项目身份/名称/原型/workspace 等全部字段，不再假设 guard 只改五数组）。
+          // 影响确认对话框期间并发改动项目时，依赖 runCommand 的「项目已变化」拒绝让本批失败，
+          // 随后此处整份回滚。
+          ctx.replaceProject(project);
         }
         throw Error('整批接受失败：'+error.message+'；本批未落地，已落地内容不变');
       }
@@ -366,15 +393,16 @@
     ctx.notify('已排除 '+chosen.length+' 条建议：'+chosen.map(item=>KIND_LABELS[item.kind]+'：'+summarize(item,drafts)).join('、')+'（仅标记建议层，不写入项目）');
   }
   // ---------- #39 排除/未接受建议的反馈导出 ----------
-  // 反馈范围：有效且未被接受的条目（被排除或仍为候选）；已接受的不再反馈。
+  // 反馈范围：所有未被接受的条目——有效但排除/未处理的，以及不可用/非法条目（附各自原因）；
+  // 已接受的不再反馈。不可用/非法条目不可接受，但可导出供 AI 重拆。
   function feedbackEntries(){
     if(!loaded)return[];
-    return loaded.proposals.map((item,index)=>({item,index})).filter(entry=>entry.item.status==='valid'&&entry.item.disposition!=='accepted');
+    return loaded.proposals.map((item,index)=>({item,index})).filter(entry=>entry.item.disposition!=='accepted');
   }
   function exportFeedback(){
-    const entries=feedbackEntries();
     if(!loaded)throw Error('尚未载入建议');
-    if(!entries.length)throw Error('没有可导出的反馈条目：请先排除建议，或保留未接受的候选');
+    const entries=feedbackEntries();
+    if(!entries.length)throw Error('没有可导出的反馈条目：建议已全部接受');
     const project=ctx.getProject();
     const data={
       format:'workbench-proposal-feedback',
@@ -382,7 +410,13 @@
       project:{id:loaded.projectId,name:project.name},
       prototype:project.prototype?{id:project.prototype.manifest.id,contentVersion:project.prototype.manifest.contentVersion}:null,
       sourceFileName:loaded.fileName,
-      items:entries.map(entry=>({...structuredClone(entry.item.data),disposition:entry.item.disposition||'pending'}))
+      // 尽量保留原始建议字段（非法条目字段可能缺失或不完整）；status/disposition/issue 是
+      // 工作台判定，必须压过原始资料中的同名字段。
+      items:entries.map(entry=>{
+        const item=entry.item;
+        const base=item.data&&typeof item.data==='object'?structuredClone(item.data):{};
+        return {...base,status:item.status,disposition:item.disposition||(item.status==='valid'?'pending':item.status),issue:item.issue||null};
+      })
     };
     const payload=JSON.stringify(data).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
     if(new Blob([payload]).size>MAX_FILE_BYTES)throw Error('反馈文件过大（上限 4 MB）');
@@ -399,8 +433,16 @@
     const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
     const anchor=document.createElement('a');anchor.href=url;anchor.download='workbench-proposal-feedback.html';anchor.click();
     setTimeout(()=>URL.revokeObjectURL(url),30000);
-    const excluded=entries.filter(entry=>entry.item.disposition==='excluded').length;
-    ctx.notify('已导出反馈：排除 '+excluded+' 条 · 未接受 '+(entries.length-excluded)+' 条（只读导出，不改变项目与建议层）');
+    const counts={excluded:0,pending:0,unavailable:0,invalid:0};
+    for(const entry of entries){
+      const item=entry.item;
+      if(item.status!=='valid')counts[item.status]++;
+      else counts[item.disposition==='excluded'?'excluded':'pending']++;
+    }
+    let summary='已导出反馈：排除 '+counts.excluded+' 条 · 未接受 '+counts.pending+' 条';
+    if(counts.unavailable)summary+=' · 不可用 '+counts.unavailable+' 条';
+    if(counts.invalid)summary+=' · 非法 '+counts.invalid+' 条';
+    ctx.notify(summary+'（只读导出，不改变项目与建议层）');
   }
   // ---------- 候选列表（右侧） ----------
   function renderRight(){
@@ -408,7 +450,7 @@
     if(!loaded){slot.replaceChildren();slot.hidden=true;return;}
     slot.hidden=false;slot.replaceChildren();
     const ui=ctx.getUI();
-    const counts={valid:0,unavailable:0,invalid:0};for(const item of loaded.proposals)counts[item.status]++;
+    const counts=statusCounts(loaded.proposals);
     const panel=el('section',undefined,'proposal-panel');panel.setAttribute('aria-label','AI 拆分建议');
     panel.append(el('h2','AI 拆分建议'));
     panel.append(el('p',loaded.fileName+' · 共 '+loaded.proposals.length+' 条：有效 '+counts.valid+' · 不可用 '+counts.unavailable+' · 非法 '+counts.invalid,'proposal-help'));
@@ -512,12 +554,12 @@
     const ui=ctx.getUI(),project=ctx.getProject();
     const active=Boolean(loaded&&ui.view==='prototype'&&project.prototype&&!ui.blockedReason);
     if(!active){
-      if(highlightBoxes.length||incompleteHighlights.size||highlightSignature!==''){highlightBoxes=[];incompleteHighlights=new Set();highlightSignature='';highlightFailures=0;render();}
+      if(clearHighlightState())render();
       return;
     }
     const targets=loaded.proposals.map((item,index)=>({item,index})).filter(entry=>entry.item.status==='valid'&&entry.item.disposition!=='excluded'&&(entry.item.kind==='component'||entry.item.kind==='reuse')&&sourceOf(entry.item)&&sourceOf(entry.item).pageId===ui.pageId&&sourceOf(entry.item).stateId===ui.stateId);
     if(!targets.length){
-      if(highlightBoxes.length||incompleteHighlights.size||highlightSignature!==''){highlightBoxes=[];incompleteHighlights=new Set();highlightSignature='';highlightFailures=0;render();}
+      if(clearHighlightState())render();
       return;
     }
     const signature=JSON.stringify([loaded.fileName,ui.pageId,ui.stateId,targets.map(entry=>[entry.item.kind,sourceOf(entry.item).nodeIds])]);
@@ -557,22 +599,16 @@
     if(!item||item.status!=='valid')throw Error('该建议不可预览');
     if(item.kind!=='component'||!item.data)throw Error('仅组件稿建议支持独立预览');
     const project=ctx.getProject();
-    if(!project.prototype)throw Error('尚未载入原型，无法生成建议预览');
-    if(project.prototype.manifest.id!==item.data.source.prototypeId)throw Error('来源原型已变化，无法生成建议预览');
-    const previousMode=ctx.getUI().mode;
-    let snapshot=null,error=null;
+    const issue=sourceIssue(project,item.data.source,project.prototype?nodeIds(project.prototype.html):null);
+    if(issue)throw Error(issue+'；无法生成建议预览');
+    let snapshot;
     try{
-      const ui=ctx.getUI();
-      if(ui.pageId!==item.data.source.pageId||ui.stateId!==item.data.source.stateId)await ctx.navigate(item.data.source.pageId,item.data.source.stateId);
-      if(ctx.getUI().mode!=='edit')await ctx.setMode('edit');
       // 复用现有保真提取 seam：不支持的内容在此明确报错，绝不降级成截图。
-      snapshot=await ctx.host.request('extract',{nodeIds:item.data.source.nodeIds,excludedNodeIds:[]});
-    }catch(caught){error=caught;}
-    if(previousMode!=='edit'){try{await ctx.setMode(previousMode);}catch(caught){if(!error)error=caught;}}
-    if(error){
+      snapshot=await extractFromSource(item.data.source,'无法保真预览「'+item.name+'」：');
+    }catch(error){
       preview=null;
       render();
-      throw Error('无法保真预览「'+item.name+'」：'+error.message+'（未写入项目）');
+      throw Error(error.message+'（未写入项目）');
     }
     preview={index,name:item.name,scale:1,snapshot,sourceLabel:item.data.source.pageId+' / '+item.data.source.stateId+' · '+item.data.source.nodeIds.join('、')};
     render();
@@ -603,7 +639,7 @@
   function renderOverviewPanel(){
     const project=ctx.getProject();
     const drafts=new Map(project.drafts.map(draft=>[draft.id,draft]));
-    const name=id=>id?drafts.get(id)?.name||id:'未知';
+    const name=id=>draftName(drafts,id);
     const valid=loaded.proposals.filter(item=>item.status==='valid');
     const dispositionBadge=item=>{
       const disposition=item.disposition||'pending';
@@ -707,7 +743,7 @@
     const project=ctx.getProject();
     if(loaded&&project.id!==loaded.projectId){
       // 项目已更换：旧建议按新项目失配，整批清除，避免高亮/预览残留到无关项目。
-      loaded=null;preview=null;highlightBoxes=[];incompleteHighlights=new Set();highlightSignature='';acceptSelection=new Set();
+      loaded=null;resetTransientState();
       ctx.notify('项目已更换，旧建议已清除');
     }
     renderRight();
@@ -725,12 +761,12 @@
     const run=async task=>{if(busy)return;busy=true;input.disabled=clear.disabled=true;try{await task();}catch(error){ctx.notify(error.message,true);}finally{busy=false;input.disabled=false;clear.disabled=!loaded;input.value='';}};
     input.onchange=()=>{const file=input.files[0];if(!file)return;run(async()=>{
       const proposals=readProposal(await file.text());
-      loaded=importProposals(proposals,file.name);preview=null;highlightBoxes=[];incompleteHighlights=new Set();highlightSignature='';acceptSelection=new Set();
+      loaded=importProposals(proposals,file.name);resetTransientState();
       render();
-      const counts={valid:0,unavailable:0,invalid:0};for(const item of loaded.proposals)counts[item.status]++;
+      const counts=statusCounts(loaded.proposals);
       ctx.notify('已载入建议：'+loaded.fileName+' · 共 '+loaded.proposals.length+' 条（有效 '+counts.valid+' · 不可用 '+counts.unavailable+' · 非法 '+counts.invalid+'）');
     });};
-    clear.onclick=()=>{loaded=null;preview=null;highlightBoxes=[];incompleteHighlights=new Set();highlightSignature='';acceptSelection=new Set();render();ctx.notify('已清除建议');};
+    clear.onclick=()=>{loaded=null;resetTransientState();render();ctx.notify('已清除建议');};
     window.addEventListener('resize',()=>positionOverlay(overlayElement()));
     window.addEventListener('scroll',()=>positionOverlay(overlayElement()),{capture:true,passive:true});
   },render});
