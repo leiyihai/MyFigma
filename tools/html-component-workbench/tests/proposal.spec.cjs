@@ -601,3 +601,61 @@ test('反馈导出按钮状态：未载入建议无导出入口，全部接受�
   await page.getByRole('button',{name:'清除建议'}).click();
   assert.equal(await page.getByRole('button',{name:'导出反馈'}).count(),0,'清除建议后导出入口消失');
 });
+
+test('反馈导出包含不可用与非法条目及各自原因与定位信息，但这些条目仍不能接受',async t=>{
+  const {page,prototype}=await openWorkbench(t);
+  await loadManualProject(page,prototype);
+  // 失配建议：1 条有效 + 9 条不可用。
+  await importProposal(page,'mismatch.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByText(/共 10 条/).waitFor();
+  // 接受只对有效条目开放：不可用条目没有接受入口。
+  assert.equal(await rightPanel(page).getByRole('button',{name:/^接受建议：/}).count(),1,'只有有效条目可接受');
+  const mismatch=await feedbackRecord(await saveFeedback(page,'feedback-mismatch.html'));
+  await status(page,/已导出反馈：排除 0 条 · 未接受 1 条 · 不可用 9 条/);
+  assert.equal(mismatch.data.items.length,10,'不可用条目与有效条目一并导出');
+  const unavailable=mismatch.data.items.filter(item=>item.status==='unavailable');
+  assert.equal(unavailable.length,9);
+  assert.equal(unavailable.every(item=>item.disposition==='unavailable'),true,'不可用条目 disposition 标注为 unavailable');
+  for(const reason of ['来源原型 ID 不匹配：当前原型为 manual-kit','来源页面或状态不存在：missing-page / default','来源页面或状态不存在：home / missing-state','来源稳定节点缺失：ghost-node','复用组件稿不存在：draft-ghost','引用使用方组件稿不存在：draft-ghost','引用位置不存在：组件稿「卡片」中没有稳定节点 ghost-slot','归组成员组件稿不存在：draft-ghost'])
+    assert.ok(unavailable.some(item=>item.issue===reason),'不可用原因进入反馈：'+reason);
+  // 定位信息：失配条目原始 source 原样带出，供 AI 重拆。
+  const wrongProto=unavailable.find(item=>item.name==='错误原型');
+  assert.deepEqual(wrongProto.source,{prototypeId:'other-kit',pageId:'home',stateId:'default',nodeIds:['card']},'不可用条目含来源定位信息');
+  const pending=mismatch.data.items.filter(item=>item.status==='valid');
+  assert.equal(pending.length,1,'有效未接受条目以 pending 导出');
+  assert.equal(pending[0].disposition,'pending');
+  // 非法建议：1 条有效 + 13 条非法。
+  await importProposal(page,'invalid-mixed.html');await status(page,/已载入建议/);
+  await rightPanel(page).getByText(/共 14 条/).waitFor();
+  assert.equal(await rightPanel(page).getByRole('button',{name:/^接受建议：/}).count(),1,'非法条目同样不可接受');
+  const invalid=await feedbackRecord(await saveFeedback(page,'feedback-invalid.html'));
+  await status(page,/已导出反馈：排除 0 条 · 未接受 1 条 · 非法 13 条/);
+  assert.equal(invalid.data.items.length,14,'非法条目与有效条目一并导出');
+  const invalidItems=invalid.data.items.filter(item=>item.status==='invalid');
+  assert.equal(invalidItems.length,13);
+  assert.equal(invalidItems.every(item=>item.disposition==='invalid'),true,'非法条目 disposition 标注为 invalid');
+  for(const reason of ['未知建议类型：section','组件稿名称无效','理由（reason）缺失或无效','引用信息（reference）无效','引用不能指向自身','归组信息（group）无效','建议包含不安全的资料键','建议条目必须是对象'])
+    assert.ok(invalidItems.some(item=>item.issue===reason),'非法原因进入反馈：'+reason);
+  // 导出只读：不改变项目与画布，业务仍可交互。
+  await prototype.getByRole('button',{name:'业务已运行'}).waitFor();
+});
+
+test('整项目快照回滚：影响确认期间并发载入项目后取消，恢复批次前整份项目快照',async t=>{
+  const {page}=await openWorkbench(t);
+  await loadProject(page,'accept-chain-project.html');
+  await importProposal(page,'accept-chain-proposals.html');await status(page,/已载入建议/);
+  const before=await record(await save(page,'accept-rollback-before.html'));
+  // 整批接受：引用落地需先确认影响；对话框打开期间并发载入另一项目。
+  await rightPanel(page).getByRole('button',{name:'整批接受',exact:true}).click();
+  await page.getByRole('heading',{name:'建立引用影响'}).waitFor();
+  await page.getByLabel('载入项目 HTML').setInputFiles(path.join(fixtures,'accept-fresh-project.html'));
+  await status(page,/已载入项目：接受落地空项目/);
+  // 取消影响确认：本批失败并整份恢复批次前快照，不残留并发载入的项目身份/名称/原型/workspace。
+  await page.getByRole('button',{name:'取消建立',exact:true}).click();
+  await status(page,/整批接受失败/);
+  const after=await record(await save(page,'accept-rollback-after.html'));
+  assert.deepEqual(after,before,'失败批次恢复批次前整份项目快照（含五数组之外的字段）');
+  assert.equal(after.id,'accept-chain-project','回滚不残留并发载入的项目身份');
+  assert.equal(after.name,'接受引用链项目','回滚不残留并发载入的项目名称');
+  assert.equal(after.drafts.length,before.drafts.length,'非引用变更（新组件稿）同样被回滚');
+});
