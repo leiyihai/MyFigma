@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>AI 拆分建议 · 失败整批回退样例</title></head><body>
+<script id="workbench-proposal" type="application/json">
+{
+  "proposals":[
+    {"kind":"component","name":"第二卡片","source":{"prototypeId":"manual-kit","pageId":"home","stateId":"default","nodeIds":["action"]},"reason":"另一入口组件，随失败批次一起不落地"},
+    {"kind":"reference","reference":{"ownerDraftId":"draft-shared","targetDraftId":"draft-card","slotNodeId":"amount"},"reason":"共享数值反向引用卡片，会与既有引用形成循环"},
+    {"kind":"reuse","reuse":{"draftId":"draft-variant","source":{"prototypeId":"manual-kit","pageId":"home","stateId":"default","nodeIds":["action"]}},"reason":"变体补充来源，随失败批次一起不落地"}
+  ]
+}
+</script>
+<p>本文件仅供失败整批回退验收，不包含原型或项目资料。</p></body></html>
