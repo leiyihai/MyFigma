@@ -1,6 +1,6 @@
 # Game UI Design
 
-用可交互灰阶 HTML 与策划、程序沟通；确认后通过 **Figwright 桥接 Figma**，先搭一个代表性主界面和够用的可复用组件。设计者完成本批换皮后，AI 再复用成果扩展指定界面与状态。
+用可交互灰阶 HTML 原型和组件画布沟通界面与拆分；确认后通过 **Figwright 桥接 Figma**，先搭一个代表性主界面和够用的可复用组件。设计者完成本批换皮后，AI 再复用成果扩展指定界面与状态。
 
 ## 从这里开始
 
@@ -10,9 +10,9 @@
 
 | 技能 | 做什么 | 交付与停止点 |
 | --- | --- | --- |
-| [ui-design](.agents/skills/ui-design/SKILL.md) | 用户主动选择的全流程入口 | 串联任务，保留方案与设计版本两道确认 |
+| [ui-design](.agents/skills/ui-design/SKILL.md) | 用户主动选择的全流程入口 | 串联 HTML 沟通与 Figma 搭建，写入前集中核对 |
 | [ui-design-align](.agents/skills/ui-design-align/SKILL.md) | 对齐需求、布局、控件与交互 | 方案摘要及确认状态，不制作界面 |
-| [ui-design-prototype](.agents/skills/ui-design-prototype/SKILL.md) | 制作／修改可交互灰阶 HTML，并自查 | 当前原型与必要验证缺口，等待体验 |
+| [ui-design-prototype](.agents/skills/ui-design-prototype/SKILL.md) | 制作／修改灰阶交互原型或组件画布，并自查 | 当前 HTML 与必要验证缺口，等待反馈 |
 | [ui-design-review](.agents/skills/ui-design-review/SKILL.md) | 只读检查 HTML、Figma 或组件拆分结果 | 按影响排序的问题、位置和证据，不修稿 |
 | [ui-design-figma](.agents/skills/ui-design-figma/SKILL.md) | 首批搭建或基于换皮成果增量补齐 | 按本批交付；有换皮工作时暂停，不重建整套稿 |
 
@@ -32,12 +32,10 @@ Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能
 
 ## 工具包与任务链路
 
-- **DSH 专用设计台**：使用宿主提供的预览、真实渲染和尺寸检查工具，明确传入设计尺寸。调用与能力缺口见[设计台能力适配](.agents/skills/ui-design/references/studio-tools.md)。
-- **通用设计台**：已提供独立[浏览器预览与命令行工具](tools/design-studio/README.md)，无需安装 npm 包或修改普通自包含 HTML，即可预览、截图和按尺寸检查。需本机 Node 与 Chrome/Edge；外链／网络依赖和部分同源能力受限制，覆盖范围与未覆盖项随报告明确列出，不等同于 DSH 的完整体检。
-- **组件工作台**：保留为[拆分检查、验收与纠偏工具](tools/html-component-workbench/README.md)。目标是 AI 按[拆分规范](.agents/skills/ui-design/references/component-decomposition.md)先准备，人检查、反馈重拆或手动纠偏；不是要求人从零逐个圈选。现有文件与操作能力仍可用，但 AI 批量预拆／反馈增量接入闭环尚待实现和验证，不把新定位写成已有自动功能。纯预览不强制适配其协议。
+- **HTML 沟通**：在浏览器直接打开原型，体验布局与交互；打开组件画布，平移、缩放或适应全览，查看组件小样、变体、来源和复用关系。反馈给 AI 修改 HTML，无需专用工作台或文件协议。
 - **占位资源工具**：现有脚本生成、合成和内联 PNG；使用方法见[占位资源脚本](.agents/skills/ui-design/references/layout-preview.md#占位资源脚本)。
 
-全流程是：对齐并确认方案 → 制作原型、自查并等待体验 → 用户请求进入 Figma，确认具体版本及本批范围 → 分批搭建、检查并暂停等换皮。独立任务不强制重跑之前阶段；已有认可的静态稿也能直接交给 Figma 技能。只读检查不写入任何产物。
+全流程是：用 HTML 原型和组件画布边看边改 → 用户请求进入 Figma，集中核对原型版本、拆分方案、目标和本批范围 → 分批搭建、检查并暂停等换皮。只有会让原型做错方向的歧义才先问，不要求先签字确认文字方案。独立任务不强制重跑之前阶段；已有认可的静态稿也能直接交给 Figma 技能。只读检查不写入任何产物。
 
 渲染、尺寸测量、实际操作分别记验证状态。静态代码、截图或无报错不能证明点击路径通过；工具缺失时仍可交付 HTML，但不将未做的检查说成通过。
 
@@ -56,13 +54,12 @@ AI / MCP 客户端 → Figwright MCP → 本地桥接 → Figma 插件 → Figma
 ## 文档以哪个为准？
 
 - [共同约定](.agents/skills/ui-design/references/common.md)：基准尺寸、接手现有成果、版本确认与交付边界。
-- [界面对齐](.agents/skills/ui-design/references/ui-alignment.md)：需求分层、追问、方案确认。
+- [界面对齐](.agents/skills/ui-design/references/ui-alignment.md)：需求分层、何时先问、何时用原型讨论。
 - [HTML 制作](.agents/skills/ui-design/references/layout-preview.md)与[原型工艺](.agents/skills/ui-design/references/prototype-craft.md)：制作、状态模拟和自查。
 - [Figma 换皮维护](.agents/skills/ui-design/references/figma-ui.md)：必要复用、替换和成果保护约束，不另起视觉布局教程；[首批](.agents/skills/ui-design/references/figma-initial.md)与[增量](.agents/skills/ui-design/references/figma-expand.md)按任务二选一。
-- [组件拆分与验收](.agents/skills/ui-design/references/component-decomposition.md)：AI 主拆、人验收／纠偏的判断标准及工具缺口。
+- [组件拆分与验收](.agents/skills/ui-design/references/component-decomposition.md)：拆分判断、组件画布和反馈方式。
 - [公开技能研究](docs/research/figma-building-skills.md)：一手来源、借鉴点与不适用范围，按需查阅。
 - [讨论记录与 Skill 选择](docs/ui-design-discussion-summary.md)：最终决定、已完成／未验证项及后续技能路线；是状态快照，不替代执行规范。
-- [设计台能力适配](.agents/skills/ui-design/references/studio-tools.md)：工具选择、尺寸传递和能力缺口。
 - [术语表](.agents/skills/ui-design/references/GLOSSARY.md)：产物与设计概念。
 
 四个单项入口按分支读取参考，参考暂集中存放在总入口目录，便于共享并保留现有脚本路径；这不意味着每个任务要读完整套规范。策划需求仍放在具体功能文档中。
@@ -79,8 +76,6 @@ AI / MCP 客户端 → Figwright MCP → 本地桥接 → Figma 插件 → Figma
 /ui-design-figma 先做首批代表界面和换皮源，别铺开其他页面
 /ui-design-figma 本批已换好，复用现有成果补齐我指定的其他状态
 ```
-
-组件拆分验收需要时再用工作台；它提供可视证据而不是额外设计流程，文件能打开不代表拆分或 Figma 同步正确。
 
 ## 在其他项目使用
 
