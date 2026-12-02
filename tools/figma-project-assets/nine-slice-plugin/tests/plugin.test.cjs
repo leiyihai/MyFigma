@@ -1195,6 +1195,48 @@ test('compact component action keeps the source and records the compact canvas a
   assert.ok(env.notices.some(text => text.includes('已生成九宫格组件')));
 });
 
+test('a horizontal splice PNG creates a matching layer and three constrained slices, then opens for in-place editing', async () => {
+  const env = setup([[10, 8]]);
+  const source = env.sources[0];
+  const original = structuredClone({ x: source.x, y: source.y, width: source.width, height: source.height, fills: source.fills });
+  const margins = { left: 2, top: 0, right: 2, bottom: 0 };
+  // The browser seam checks real PNG contents; here the Figma API substitute
+  // receives the existing request shape and treats image bytes as opaque.
+  const request = compactRequest(env, { width: 5, height: 8, margins });
+  await env.figma.ui.onmessage(request);
+  const layer = env.figma.currentPage.selection[0];
+  env.figma.currentPage.selection = [source];
+  await env.figma.ui.onmessage({ ...request, type: 'generate-compact-component' });
+  const component = env.figma.currentPage.selection[0];
+  assert.deepEqual([layer.type, component.type], ['RECTANGLE', 'COMPONENT']);
+  for (const output of [layer, component]) {
+    assert.deepEqual([output.name, output.width, output.height, output.x, output.y], ['Test', 5, 8, 80, 30]);
+    assert.equal(output.parent, source.parent);
+  }
+  assert.deepEqual(env.images, [request.bytes, request.bytes]);
+  assert.deepEqual({ x: source.x, y: source.y, width: source.width, height: source.height, fills: source.fills }, original);
+  assert.equal(source.removed, undefined);
+  assert.deepEqual(component.children.map(child => [child.x, child.width, child.height, child.constraints.horizontal, child.constraints.vertical]), [
+    [0, 2, 8, 'MIN', 'STRETCH'], [2, 1, 8, 'STRETCH', 'STRETCH'], [3, 2, 8, 'MAX', 'STRETCH']
+  ]);
+  const record = () => JSON.parse(component.shared['myfigma/nineSlice.v1']);
+  assert.deepEqual(record().current, margins);
+  assert.deepEqual(record().imageSize, { width: 5, height: 8 });
+  assert.equal(record().overlap, false);
+
+  await env.figma.ui.onmessage({ type: 'ui-ready' });
+  await new Promise(setImmediate);
+  const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
+  assert.equal(preview.edit.target, 'component');
+  assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.margins)), margins);
+  assert.deepEqual([preview.width, preview.height], [5, 8]);
+  await env.figma.ui.onmessage({ ...env.settings, ...margins, left: 1 });
+  assert.equal(env.created.length, 1);
+  assert.equal(env.figma.currentPage.selection[0], component);
+  assert.deepEqual(record().current, { ...margins, left: 1 });
+  assert.deepEqual(record().imageSize, { width: 5, height: 8 });
+});
+
 test('compact actions reject invalid margins, stale ids and missing bytes without creating anything', async () => {
   for (const request of [
     { margins: { left: 20, top: 10, right: 20, bottom: 10 } },
