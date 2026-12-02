@@ -70,7 +70,12 @@
     return labels.some((label) => {
       const target = normalizeLabel(label);
       if (!target) return false;
-      return normalized === target || normalized.startsWith(`${target} `);
+      if (normalized === target) return true;
+      if (!normalized.startsWith(target)) return false;
+      // Allow a trailing shortcut badge ("plugins p", "已保存的插件 12")
+      // but not another word ("插件开发").
+      const rest = normalized.slice(target.length).trim();
+      return rest.length > 0 && rest.length <= 6 && /^[a-z0-9+]+$/i.test(rest);
     });
   }
 
@@ -175,9 +180,10 @@
     return { id, name, iconUrl, el: node };
   }
 
-  function collectPluginItems(root) {
+  function collectPluginItems(root, options) {
     const scope = root || menuElements().slice(-1)[0];
     if (!scope) return [];
+    const requireEvidence = Boolean(options && options.requireEvidence);
     const plugins = [];
     const seen = new Set();
     for (const node of itemCandidates(scope)) {
@@ -186,11 +192,36 @@
       if (NON_PLUGIN_LABELS.has(normalizeLabel(name))) continue;
       if (/[.…]$/.test(name)) continue;
       const plugin = normalizeCandidate(node, name);
+      if (requireEvidence) {
+        const hasIcon = Boolean(node.querySelector("img"));
+        const hasId = !plugin.id.startsWith("name:");
+        const isCheckable = node.getAttribute("role") === "menuitemcheckbox";
+        if (!hasIcon && !hasId && !isCheckable) continue;
+      }
       if (seen.has(plugin.id)) continue;
       seen.add(plugin.id);
       plugins.push(plugin);
     }
     return plugins;
+  }
+
+  function mergeCandidates(groups) {
+    const merged = [];
+    const byName = new Map();
+    for (const group of groups) {
+      for (const item of group) {
+        const key = item.name.toLowerCase();
+        const existing = byName.get(key);
+        if (!existing) {
+          byName.set(key, item);
+          merged.push(item);
+          continue;
+        }
+        if (existing.id.startsWith("name:") && !item.id.startsWith("name:")) existing.id = item.id;
+        if (!existing.iconUrl && item.iconUrl) existing.iconUrl = item.iconUrl;
+      }
+    }
+    return merged;
   }
 
   async function closeMenus() {
@@ -247,6 +278,7 @@
     }
 
     FPD.util.hoverAndOpen(savedItem);
+    const pluginsMenu = menuElements().find((menu) => menu.contains(savedItem)) || null;
     let items = await waitFor(
       () => {
         const menu = menuElements().slice(-1)[0];
@@ -276,8 +308,17 @@
       throw FPD.error("SAVED_MENU_NOT_FOUND", "已保存插件列表为空，或 Figma 插件菜单结构已变化");
     }
 
+    // The Plugins menu may also list recently used plugins next to the Saved
+    // plugins submenu. Keep only rows with an icon / plugin id so management
+    // actions do not become pinnable entries.
+    const recentItems = pluginsMenu
+      ? collectPluginItems(pluginsMenu, { requireEvidence: true }).filter(
+          (item) => !items.some((saved) => saved.name.toLowerCase() === item.name.toLowerCase())
+        )
+      : [];
+
     return {
-      items,
+      items: mergeCandidates([recentItems, items]),
       close: closeMenus,
       find(entry) {
         if (!entry) return null;

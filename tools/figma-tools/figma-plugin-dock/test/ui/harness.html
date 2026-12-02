@@ -229,6 +229,9 @@
           catalog: {
             list: async function () {
               window.__TEST__.catalogCalls += 1;
+              // 模拟菜单自动化产生的合成事件，面板不应因此关闭
+              document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+              document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
               await new Promise(function (resolve) {
                 setTimeout(resolve, 80);
               });

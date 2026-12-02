@@ -90,6 +90,11 @@
         var menu = createMenu(280);
         menu.dataset.fakeLevel = "plugins";
         addItem(menu, "已保存的插件").addEventListener("pointerdown", openSavedSubmenu);
+        var recent = addItem(menu, "最近插件");
+        var recentIcon = document.createElement("img");
+        recentIcon.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+        recent.appendChild(recentIcon);
+        addItem(menu, "浏览全部插件");
         addItem(menu, "开发插件");
         addItem(menu, "管理插件…");
       }

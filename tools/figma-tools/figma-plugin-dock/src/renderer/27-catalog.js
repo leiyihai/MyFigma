@@ -10,6 +10,7 @@
       try {
         opened = await menu.openPluginsList();
       } catch (error) {
+        console.error("[figma-plugin-dock] 读取插件目录失败", error);
         if (error && error.code) throw error;
         throw FPD.error("CATALOG_FAILED", `读取 Figma 插件列表失败：${error && error.message ? error.message : error}`);
       }
@@ -26,6 +27,7 @@
         if (!plugins.length) {
           throw FPD.error("SAVED_MENU_NOT_FOUND", "Figma 已保存插件列表为空");
         }
+        console.log("[figma-plugin-dock] 已读取插件目录", plugins.length);
         return plugins;
       } finally {
         try {

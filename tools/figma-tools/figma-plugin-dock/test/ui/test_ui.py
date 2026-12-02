@@ -49,6 +49,13 @@ def test_dock(browser, errors):
     assert page.locator('.fpd-candidate[data-plugin-id="p3"] .fpd-candidate-state').inner_text() == "+ 固定"
     page.screenshot(path=str(SHOTS / "dock-panel.png"))
 
+    # 刷新目录时的合成 Escape / pointerdown 不得关闭面板
+    page.locator('.fpd-icon-button[title="刷新插件列表"]').click()
+    page.wait_for_timeout(250)
+    assert page.locator(".fpd-panel").is_visible()
+    assert page.locator(".fpd-candidate").count() == 4
+    assert page.evaluate("() => window.__TEST__.catalogCalls") >= 1
+
     # 固定一个新插件
     page.locator('.fpd-candidate[data-plugin-id="p3"]').click()
     page.wait_for_timeout(150)
@@ -129,8 +136,8 @@ def test_menu(browser, errors):
             return result;
         }"""
     )
-    assert collected["names"] == ["菜单插件甲", "菜单插件乙", "菜单插件丙"]
-    assert collected["ids"] == ["900001", "900002", "name:菜单插件丙"]
+    assert collected["names"] == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙"]
+    assert collected["ids"] == ["name:最近插件", "900001", "900002", "name:菜单插件丙"]
     assert collected["icon"].startswith("data:image/gif;base64")
 
     launched = page.evaluate(
@@ -171,7 +178,7 @@ def test_menu(browser, errors):
             return plugins.map(plugin => plugin.name);
         }"""
     )
-    assert catalog == ["菜单插件甲", "菜单插件乙", "菜单插件丙"]
+    assert catalog == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙"]
     page.close()
 
 
@@ -189,5 +196,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
 
 

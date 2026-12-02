@@ -16,8 +16,6 @@
           for (const [event, handler] of Object.entries(value)) node.addEventListener(event, handler);
         } else if (key === "attrs" && typeof value === "object") {
           for (const [name, v] of Object.entries(value)) node.setAttribute(name, v);
-        } else if (key === "html") {
-          node.innerHTML = value;
         } else {
           node.setAttribute(key, value === true ? "" : String(value));
         }
