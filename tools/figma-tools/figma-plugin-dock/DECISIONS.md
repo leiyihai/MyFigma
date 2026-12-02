@@ -40,7 +40,7 @@
 以下为实现方式，不改变上面的已确认决策：
 
 - **Q27 钩子落地方式**：在 `app.asar` 的 `main.js` 中 `require("fg01");` 后插入 `require("figma-plugin-dock");`，并从文件末尾许可注释截去等长字节；`main.js` 与 asar 总长度、头部 JSON、其他文件偏移保持不变，因此无需重打包。钩子包只转发到 `%LOCALAPPDATA%\figma-plugin-dock\boot.js`，不引用 EX 文件。asar 内的 `integrity` 元数据不参与 Electron 运行时校验（见 [research/RESEARCH_FINDINGS.md](research/RESEARCH_FINDINGS.md)）。
-- **Q24 存储桥接**：Figma 渲染层启用 sandbox（无 Node/IPC）。主进程每 400ms 取一次渲染层暂存 JSON 并原子写入 `store.json`；仍是主进程写盘，清站点数据不会清除清单。
+- **Q24 存储桥接**：Figma 渲染层启用 sandbox（无 Node/IPC）。主进程每 400ms 取一次渲染层暂存 JSON 并原子写入 `store.json`；仍是主进程写盘，清站点数据不会清除清单。保存后主进程把规范化清单广播给其他 Figma 窗口，多窗口保持同步。
 - **Q18 插件 ID**：从菜单项的 React props / DOM 属性读取 Figma 插件 ID；读不到时以名称标识兜底（此时改名会使入口失效），刷新目录时会按名称回填真实 ID。
 - **Q9 多命令**：点击固定图标后由 Figma 原生菜单展示命令列表，固定条目仍是插件；未在启动栏内复制命令列表。
 - **Q7 互斥**：默认隐藏 ExBar 根节点 `.figma-ex-root`；收起启动栏或关闭互斥开关即恢复。该实现只依赖一个 EX 的 DOM 类名，EX 更新导致类名变化时最多失去互斥，不影响启动栏本身。

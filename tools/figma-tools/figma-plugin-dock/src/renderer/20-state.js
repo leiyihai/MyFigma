@@ -237,6 +237,16 @@
       return changed;
     }
 
+    function applyStore(nextStore) {
+      const next = normalize(nextStore);
+      state.pinned = next.pinned;
+      state.catalog = next.catalog;
+      state.hidden = next.hidden;
+      state.exclusive = next.exclusive;
+      state.updatedAt = next.updatedAt;
+      emit();
+    }
+
     function fallbackId(name) {
       return `name:${name}:${hashName(name)}`;
     }
@@ -257,6 +267,7 @@
       findCatalogMatch,
       touch,
       reconcile,
+      applyStore,
       fallbackId,
       serialize,
     };

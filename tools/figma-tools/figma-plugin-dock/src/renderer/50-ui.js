@@ -631,6 +631,16 @@
       window.addEventListener("hashchange", tick);
     }
 
+    function applyStore(nextStore) {
+      state.applyStore(nextStore);
+      if (refs.exclusive) refs.exclusive.checked = state.get().exclusive;
+      if (mounted) {
+        renderDock();
+        renderCatalog();
+        applyVisibility();
+      }
+    }
+
     function stop() {
       unmount();
       if (routeTimer) {
@@ -650,6 +660,7 @@
       openPanel,
       closePanel,
       loadCatalog,
+      applyStore,
       get mounted() {
         return mounted;
       },

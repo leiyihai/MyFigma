@@ -23,6 +23,7 @@
       save,
     });
     window.__FPD_APP__ = app;
+    window.__FPD_APPLY_STORE__ = (nextStore) => app.applyStore(nextStore);
     app.start();
     console.log("[figma-plugin-dock] 渲染层已启动", { version: config.version || FPD.VERSION });
   }

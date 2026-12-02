@@ -24,7 +24,7 @@ v0.1 功能开发完成，自动化测试通过（14 项 Node 测试 + Playwrigh
 
 ## 数据与边界
 
-- 固定清单：`%LOCALAPPDATA%\figma-plugin-dock\store.json`；切换 Figma 账号仍显示同一份，不随账号同步。
+- 固定清单：`%LOCALAPPDATA%\figma-plugin-dock\store.json`；切换 Figma 账号仍显示同一份，不随账号同步。同一客户端的多个 Figma 窗口通过主进程广播同步清单。
 - 只在设计编辑器（`/design/`、`/file/`）显示；首页、FigJam、原型预览不显示。
 - 插件身份优先取 Figma 插件 ID；菜单 DOM 中取不到时退回名称标识，此时插件改名会使入口失效，需要重新固定。
 - 插件目录通过短暂打开 Figma 原生「插件」菜单读取「已保存的插件」，并收集上一层带图标的最近条目；只保留插件行，读取完自动关闭。

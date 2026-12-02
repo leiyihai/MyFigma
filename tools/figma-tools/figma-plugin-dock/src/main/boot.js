@@ -47,6 +47,7 @@ function start() {
   const version = readVersion();
   const renderer = readRenderer();
   const bridgeTimers = new Map();
+  const trackedWebContents = new Map();
 
   if (!renderer) {
     console.error("[figma-plugin-dock] 运行时代码不完整，启动栏不会显示");
@@ -68,10 +69,20 @@ function start() {
       clearInterval(timer);
       bridgeTimers.delete(webContents.id);
     }
+    trackedWebContents.delete(webContents.id);
+  }
+
+  function broadcastStore(saved, exceptId) {
+    const code = `window.__FPD_APPLY_STORE__ && window.__FPD_APPLY_STORE__(${escapeForInlineJson(saved)});`;
+    for (const [id, webContents] of trackedWebContents) {
+      if (id === exceptId || webContents.isDestroyed()) continue;
+      webContents.executeJavaScript(code, false).catch(() => {});
+    }
   }
 
   function watchBridge(webContents) {
     if (bridgeTimers.has(webContents.id)) return;
+    trackedWebContents.set(webContents.id, webContents);
     const timer = setInterval(async () => {
       if (webContents.isDestroyed()) {
         stopBridge(webContents);
@@ -82,7 +93,8 @@ function start() {
         if (typeof payload !== "string" || !payload) return;
         const parsed = JSON.parse(payload);
         try {
-          store.save(parsed);
+          const saved = store.save(parsed);
+          broadcastStore(saved, webContents.id);
         } catch (error) {
           console.error("[figma-plugin-dock] 写入清单失败", error);
         }
@@ -114,6 +126,7 @@ function start() {
   app.on("will-quit", () => {
     for (const timer of bridgeTimers.values()) clearInterval(timer);
     bridgeTimers.clear();
+    trackedWebContents.clear();
   });
 
   console.log("[figma-plugin-dock] 已加载", { version, runtime: RUNTIME_DIR });

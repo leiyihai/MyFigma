@@ -119,6 +119,19 @@ def test_dock(browser, errors):
     page.locator(".fpd-add").click()
     page.wait_for_timeout(200)
     page.screenshot(path=str(SHOTS / "dock-dark.png"))
+
+    # 主进程广播的新清单应即时应用到当前窗口
+    page.evaluate(
+        """() => window.__FPD_APPLY_STORE__({
+            version: 1,
+            pinned: [{ id: "sync-1", name: "外部同步", addedAt: 1 }],
+            catalog: { updatedAt: Date.now(), plugins: [] },
+            hidden: false,
+            exclusive: true
+        })"""
+    )
+    page.wait_for_timeout(150)
+    assert labels(page) == ["外部同步"]
     page.close()
 
 
