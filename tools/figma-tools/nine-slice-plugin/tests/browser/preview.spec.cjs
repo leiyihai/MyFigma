@@ -61,6 +61,7 @@ test('user can zoom, pan, reset and set margins while batch and source deletion 
   await page.locator('#all').fill('12.5');
   for (const side of ['top', 'bottom', 'left', 'right']) await expect(page.locator(`#${side}`)).toHaveValue('12.5');
   await page.locator('#right').fill('7');
+  await expect(page.locator('#all')).toHaveValue('');
   // In single mode the two compact actions always keep the source.
   await expect(page.locator('#compact-btn')).toBeVisible();
   await expect(page.locator('#compact-btn')).toHaveText('生成九宫格图片');
@@ -155,6 +156,7 @@ test('unreadable images and non-image selections disable both compact actions', 
     await expect(page.locator('#edit-status')).toContainText(text);
     await expect(page.locator('#compact-btn')).toBeHidden();
     await expect(page.locator('#main-btn')).toBeDisabled();
+    await expect(page.locator('#main-btn')).toBeHidden();
   }
 });
 
@@ -305,6 +307,7 @@ test('selecting an existing component enters update mode with its margins', asyn
   await expect(page.locator('#edit-status')).toContainText('已有底板');
   await expect(page.locator('#left')).toHaveValue('20');
   await expect(page.locator('#top')).toHaveValue('10');
+  await expect(page.locator('#all')).toHaveValue('');
   await expect(page.locator('#batchMode')).toBeDisabled();
   await expect(page.locator('#keepOriginal')).toBeDisabled();
 
@@ -379,6 +382,43 @@ test('help tooltip stays inside the narrow plugin viewport', async ({ page }) =>
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: innerWidth, height: innerHeight };
   });
   expect(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= bounds.width && bounds.bottom <= bounds.height).toBe(true);
+});
+
+test('arrow keys move fractional margins and their guides by one pixel, stopping at zero', async ({ page }) => {
+  await openPreview(page);
+  const left = page.locator('#left');
+  const leftGuide = () => page.locator('#g-left .guide-visual').evaluate(line => {
+    const image = document.getElementById('preview-img').getBoundingClientRect();
+    const guide = line.getBoundingClientRect();
+    return (guide.x + guide.width / 2 - image.x) / (image.width / 100);
+  });
+  await left.fill('2.5');
+  await expect.poll(leftGuide).toBeCloseTo(2.5, 1);
+  await left.press('ArrowUp');
+  await expect(left).toHaveValue('3.5');
+  await expect.poll(leftGuide).toBeCloseTo(3.5, 1);
+  await left.press('ArrowDown');
+  await expect(left).toHaveValue('2.5');
+  await expect.poll(leftGuide).toBeCloseTo(2.5, 1);
+
+  const all = page.locator('#all');
+  await all.fill('0.5');
+  await all.press('ArrowDown');
+  await expect(all).toHaveValue('0');
+  await all.press('ArrowDown');
+  await expect(all).toHaveValue('0');
+  await expect.poll(leftGuide).toBeCloseTo(0, 1);
+  await all.press('ArrowUp');
+  for (const side of ['top', 'bottom', 'left', 'right']) {
+    await expect(page.locator(`#${side}`)).toHaveValue('1');
+  }
+  await expect.poll(leftGuide).toBeCloseTo(1, 1);
+
+  // Direct input may temporarily be invalid; a keyboard step still floors at zero.
+  await left.fill('-2');
+  await left.press('ArrowDown');
+  await expect(left).toHaveValue('0');
+  await expect.poll(leftGuide).toBeCloseTo(0, 1);
 });
 
 test('fractional margins put every visible guide at the submitted slice boundary', async ({ page }) => {
@@ -629,7 +669,8 @@ test('an instance exposes a locate action that never submits an upgrade', async 
   });
   await expect(page.locator('#edit-status')).toContainText('定位主组件');
   await expect(page.locator('#main-btn')).toBeDisabled();
-  const locate = page.locator('#locate-btn');
+  await expect(page.locator('#main-btn')).toBeHidden();
+  const locate = page.getByRole('button', { name: '定位主组件', exact: true });
   await expect(locate).toBeVisible();
   await expect(page.getByRole('radiogroup', { name: '处理方式' })).toBeHidden();
   await expect(locate).toHaveAttribute('title', /不会修改/);

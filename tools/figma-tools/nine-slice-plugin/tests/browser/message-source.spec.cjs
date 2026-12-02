@@ -4,7 +4,7 @@ const { builtPath } = require('../built-plugin.cjs');
 
 for (const origin of ['https://www.figma.com', 'https://untrusted.example']) {
   const trusted = origin === 'https://www.figma.com';
-  test(trusted ? 'nested Figma panel sends a nine-slice component generation request on click'
+  test(trusted ? 'nested Figma panel sends both image and component requests with keyboard-adjusted margins'
     : 'nested panel ignores selection and settings from an untrusted ancestor', async ({ page }) => {
     await page.route(origin + '/acceptance-ui.html', async route => route.fulfill({
       contentType: 'text/html; charset=utf-8', body: await readFile(builtPath('ui'), 'utf8') }));
@@ -21,8 +21,8 @@ for (const origin of ['https://www.figma.com', 'https://untrusted.example']) {
         window.generationRequests = [];
         addEventListener('message', e => {
           const m = e.data?.pluginMessage;
-          if (e.source === frames[0] && m?.type === 'generate-compact-component') {
-            window.generationRequests.push({ sourceId: m.sourceId, margins: m.margins });
+          if (e.source === frames[0] && ['generate-compact-component', 'generate-compact-image'].includes(m?.type)) {
+            window.generationRequests.push({ type: m.type, sourceId: m.sourceId, margins: m.margins });
           }
         });
       </script>` }));
@@ -55,12 +55,17 @@ for (const origin of ['https://www.figma.com', 'https://untrusted.example']) {
 
     await expect(ui.locator('#preview-img')).toBeVisible();
     await expect(ui.locator('#empty-hint')).toBeHidden();
-    await ui.locator('#top').fill('8');
-    await ui.locator('#left').fill('3');
+    const top = ui.getByRole('spinbutton', { name: '上', exact: true });
+    await top.fill('7.5');
+    await top.press('ArrowUp');
+    await expect(top).toHaveValue('8.5');
+    await ui.getByRole('spinbutton', { name: '左', exact: true }).fill('3');
     // Click in the script-only sandbox: an HTML form submit would be blocked here.
     await ui.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
+    await ui.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.generationRequests)).toEqual([
-      { sourceId: 'panel-art', margins: { top: 8, bottom: 0, left: 3, right: 0 } }
+      { type: 'generate-compact-component', sourceId: 'panel-art', margins: { top: 9, bottom: 0, left: 3, right: 0 } },
+      { type: 'generate-compact-image', sourceId: 'panel-art', margins: { top: 9, bottom: 0, left: 3, right: 0 } }
     ]);
   });
 }
