@@ -31,6 +31,11 @@
     button#main-btn { width: 100%; height: 46px; background: linear-gradient(135deg, #18a0fb 0%, #007aff 100%); color: #fff; border: none; border-radius: 10px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 12px rgba(24,160,251,0.3); }
     button#restore-btn { display: none; width: 100%; height: 34px; margin-bottom: 8px; background: #fff; color: #084b8a; border: 1px solid #b8d8ff; border-radius: 8px; font-weight: 600; cursor: pointer; }
     button#restore-btn:disabled { color: #8a949c; border-color: var(--border); background: #fafafa; cursor: not-allowed; }
+    #processing-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
+    #processing-mode[hidden] { display: none; }
+    #processing-mode label { gap: 4px; cursor: pointer; }
+    #processing-mode input { margin: 0; accent-color: #084b8a; }
+    #processing-mode input:focus-visible { outline: 2px solid #084b8a; outline-offset: 2px; }
     button#compact-btn { display: none; width: 100%; height: 38px; margin-bottom: 8px; background: #fff; color: #084b8a; border: 1px solid #b8d8ff; border-radius: 8px; font-weight: 600; cursor: pointer; }
     button#compact-btn:disabled { color: #8a949c; border-color: var(--border); background: #fafafa; cursor: not-allowed; }
     .edit-status.error { border-color: #ffc7c7; background: #fff2f2; color: #a61b1b; }
@@ -99,6 +104,19 @@
   <p id="edit-status" class="edit-status"></p>
   <button id="restore-btn" onclick="restoreProject()" data-t="restoreBtn">恢复项目参数</button>
   <button id="locate-btn" onclick="locateMainComponent()" data-t="locateBtn">定位主组件</button>
+  <div id="processing-mode" role="radiogroup" aria-labelledby="processing-label" hidden>
+    <span id="processing-label">处理方式</span>
+    <label class="help-wrap">
+      <input type="radio" name="processing" value="compress" aria-labelledby="compress-label" aria-describedby="compress-tip" checked>
+      <span id="compress-label">压缩（默认）</span>
+      <span id="compress-tip" class="tooltip" role="tooltip"></span>
+    </label>
+    <label class="help-wrap">
+      <input type="radio" name="processing" value="splice" aria-labelledby="splice-label" aria-describedby="splice-tip">
+      <span id="splice-label">删段拼接</span>
+      <span id="splice-tip" class="tooltip" role="tooltip"></span>
+    </label>
+  </div>
   <button id="compact-btn" onclick="submitCompact('generate-compact-image')" data-t="compactImageBtn">生成九宫格图片</button>
   <button id="main-btn" onclick="submit()" data-t="generateBtn">生成九宫格组件</button>
 
@@ -129,6 +147,23 @@
       de: { code: "DE", batchOverlay: "📦 Batch-Modus", emptyHint: "Bildebene auswählen", controlHint: "Mittelklick: Schwenken / Scrollen: Zoom", allLabel: "Alle Ränder", topLabel: "Oben", bottomLabel: "Unten", leftLabel: "Links", rightLabel: "Rechts", keepOriginal: "Original behalten", batchMode: "Batch-Modus", batchTip: "Alle ausgewählten Ebenen synchronisieren.", overlap: "Lücken fixen", overlapTip: "Erzeugt 1px Überlappung.", generateBtn: "Komponente erstellen" },
       fr: { code: "FR", batchOverlay: "📦 Mode par lot", emptyHint: "Sélectionnez un calque image", controlHint: "Clic milieu: panoramique / Scroll: zoom", allLabel: "Toutes marges", topLabel: "Haut", bottomLabel: "Bas", leftLabel: "Gauche", rightLabel: "Droite", keepOriginal: "Garder l'original", batchMode: "Mode lot", batchTip: "Synchroniser tous les calques.", overlap: "Réparer vides", overlapTip: "Crée un chevauchement de 1px.", generateBtn: "Générer composant" }
     };
+
+    Object.assign(i18n.zh, {
+      processingLabel: '处理方式', compressLabel: '压缩（默认）', spliceLabel: '删段拼接',
+      compressTip: '缩小可拉伸区域，尽量保留渐变或纹理。',
+      spliceTip: '删除两条绿线之间的像素，拼合两侧，并留出 1px 供拉伸；原图不变。',
+      spliceHorizontalPair: '请补齐左、右边距，或将两者都设为 0。',
+      spliceVerticalPair: '请补齐上、下边距，或将两者都设为 0。',
+      spliceMissingGuides: '请先设置绿线：至少为一个方向设置两侧边距。'
+    });
+    Object.assign(i18n.en, {
+      processingLabel: 'Processing', compressLabel: 'Compress (default)', spliceLabel: 'Delete & join',
+      compressTip: 'Shrink the stretchable area while retaining gradients or textures as much as possible.',
+      spliceTip: 'Delete the pixels between the green guides, join the fixed sides, and leave 1px to stretch. The original stays unchanged.',
+      spliceHorizontalPair: 'Set both left and right margins, or set both to zero.',
+      spliceVerticalPair: 'Set both top and bottom margins, or set both to zero.',
+      spliceMissingGuides: 'Set the green guides first: add both margins in at least one direction.'
+    });
 
     let currentLang = 'zh';
     function toggleLangList() { document.getElementById('lang-list').classList.toggle('show'); }
@@ -226,7 +261,22 @@
       if (tip) tip.textContent = text;
     }
 
+    function renderProcessingMode() {
+      var group = el('processing-mode');
+      group.hidden = !plainImageState || !sourceBytes || !!editState || !!unsupportedState || el('batchMode').checked;
+      if (group.hidden) return;
+      el('processing-label').textContent = editText('processingLabel');
+      var mode = processingModes.get(plainImageState.id) || 'compress';
+      group.querySelectorAll('input').forEach(input => {
+        input.checked = input.value === mode;
+        input.disabled = compactBusy;
+        el(input.value + '-label').textContent = editText(input.value + 'Label');
+        el(input.value + '-tip').textContent = editText(input.value + 'Tip');
+      });
+    }
+
     function renderEditState() {
+      renderProcessingMode();
       var status = el('edit-status'), button = el('main-btn'), restore = el('restore-btn'), locate = el('locate-btn');
       var compact = el('compact-btn');
       status.classList.remove('error');
@@ -262,10 +312,10 @@
           status.style.display = 'block';
           status.textContent = editText('plainImageStatus') + '：' + plainImageState.name +
             (batch ? ' · ' + editText('batchLegacyNotice') : '');
-          button.disabled = false;
+          button.disabled = compactBusy;
           button.innerText = editText('generateBtn');
           compact.style.display = 'block';
-          compact.disabled = false;
+          compact.disabled = compactBusy;
           compact.innerText = editText('compactImageBtn');
           compact.title = editText('compactImageHint');
           el('batchMode').disabled = false;
@@ -347,8 +397,13 @@
     var plainImageState = null;
     var sourceBytes = null;
     var plainMargins = {};
+    var processingModes = new Map();
     var compactBusy = false;
     var el = function(id) { return document.getElementById(id); };
+    el('processing-mode').addEventListener('change', e => {
+      if (plainImageState) processingModes.set(plainImageState.id, e.target.value);
+      renderEditState();
+    });
     function placeHelpTooltip(wrap) {
       var tip = wrap.querySelector('.tooltip'); if (!tip) return;
       tip.style.visibility = 'visible'; tip.style.opacity = '1';
@@ -565,22 +620,42 @@
       }
     }
 
+    class SpliceSamplingError extends Error {}
+
     async function buildCompactRequest(type) {
       var source = plainImageState, bytes = sourceBytes;
       if (!source || !bytes) throw new Error('没有可读取的图片像素');
       var size = samplingSize(source);
-      var margins = {
-        left: Number(el('left').value) || 0, top: Number(el('top').value) || 0,
-        right: Number(el('right').value) || 0, bottom: Number(el('bottom').value) || 0
-      };
-      var pixelMargins = NineSliceCompact.compactPixelMargins(size, margins);
-      var visible = await visiblePixelImage(source, bytes, size);
-      var compact = NineSliceCompact.compactImage(visible, pixelMargins);
+      var splice = !el('batchMode').checked && processingModes.get(source.id) === 'splice';
+      var margins = {};
+      for (var side of ['left', 'top', 'right', 'bottom']) {
+        var input = el(side);
+        if (splice && input.validity.badInput) throw new RangeError('边距不是有效的数字。');
+        margins[side] = Number(input.value) || 0;
+      }
+      var pixelMargins = splice ? NineSliceCompact.splicePixelMargins(size, margins)
+        : NineSliceCompact.compactPixelMargins(size, margins);
+      var visible = await visiblePixelImage(source, bytes, size).catch(error => {
+        if (splice) throw new SpliceSamplingError('无法读取删段拼接的图片像素。', { cause: error });
+        throw error;
+      });
+      var compact = splice ? NineSliceCompact.spliceImage(visible, pixelMargins)
+        : NineSliceCompact.compactImage(visible, pixelMargins);
       var output = document.createElement('canvas');
       output.width = compact.plan.width; output.height = compact.plan.height;
-      var outputContext = output.getContext('2d');
-      if (!outputContext) throw new Error('无法创建九宫格图片画布');
-      outputContext.putImageData(new ImageData(compact.data, compact.plan.width, compact.plan.height), 0, 0);
+      var pixels = new ImageData(compact.data, output.width, output.height);
+      if (splice) {
+        // A 2D canvas can round RGB when it premultiplies partial alpha.
+        // Encode the sampled RGBA directly, without another colour conversion.
+        var bitmapContext = output.getContext('bitmaprenderer');
+        if (!bitmapContext) throw new Error('无法创建九宫格图片画布');
+        var bitmap = await createImageBitmap(pixels, { premultiplyAlpha: 'none' });
+        bitmapContext.transferFromImageBitmap(bitmap);
+      } else {
+        var outputContext = output.getContext('2d');
+        if (!outputContext) throw new Error('无法创建九宫格图片画布');
+        outputContext.putImageData(pixels, 0, 0);
+      }
       var blob = await new Promise(function(resolve) { output.toBlob(resolve, 'image/png'); });
       if (!blob) throw new Error('九宫格图片编码失败');
       return {
@@ -594,22 +669,27 @@
     async function submitCompact(type) {
       if (compactBusy || !plainImageState || !sourceBytes) return;
       compactBusy = true;
-      var compact = el('compact-btn'), button = el('main-btn');
-      compact.disabled = true; button.disabled = true;
+      var sourceId = plainImageState.id;
+      var failureKey;
+      renderEditState();
       try {
         var request = await buildCompactRequest(type);
+        if (plainImageState?.id !== sourceId) return;
         applyPixelMargins(request.margins);
         parent.postMessage({ pluginMessage: request }, '*');
       } catch (error) {
         console.error('生成九宫格图片失败', error);
-        var status = el('edit-status');
-        status.style.display = 'block';
-        status.classList.add('error');
-        status.textContent = error instanceof RangeError
-          ? editText('compactInvalidMargins') : editText('compactComputeFailed');
+        failureKey = error instanceof NineSliceCompact.SpliceMarginsError ? error.reason
+          : error instanceof SpliceSamplingError ? 'unsupportedImageUnreadable'
+          : error instanceof RangeError ? 'compactInvalidMargins' : 'compactComputeFailed';
       } finally {
         compactBusy = false;
-        compact.disabled = false; button.disabled = false;
+        renderEditState();
+        if (failureKey && plainImageState?.id === sourceId) {
+          var status = el('edit-status');
+          status.classList.add('error');
+          status.textContent = editText(failureKey);
+        }
       }
     }
     function restoreProject() {

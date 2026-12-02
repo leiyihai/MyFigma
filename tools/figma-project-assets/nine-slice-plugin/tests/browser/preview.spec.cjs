@@ -297,6 +297,7 @@ test('selecting an existing component enters update mode with its margins', asyn
   } }, '*'));
   await expect(page.locator('#main-btn')).toHaveText('更新九宫格组件');
   await expect(page.locator('#compact-btn')).toBeHidden();
+  await expect(page.getByRole('radiogroup', { name: '处理方式' })).toBeHidden();
   await expect(page.locator('#edit-status')).toContainText('已有底板');
   await expect(page.locator('#left')).toHaveValue('20');
   await expect(page.locator('#top')).toHaveValue('10');
@@ -493,6 +494,7 @@ test('a plain image main component offers a manual 9-slice upgrade and explains 
   } }, '*'));
   await expect(page.locator('#main-btn')).toHaveText('升级为九宫格组件');
   await expect(page.locator('#compact-btn')).toBeHidden();
+  await expect(page.getByRole('radiogroup', { name: '处理方式' })).toBeHidden();
   await expect(page.locator('#edit-status')).toContainText('原图 64×40');
   // No importer marker is required, so the source hint stays absent.
   await expect(page.locator('#edit-status')).not.toContainText('导入器来源');
@@ -603,6 +605,7 @@ test('an instance exposes a locate action that never submits an upgrade', async 
   await expect(page.locator('#main-btn')).toBeDisabled();
   const locate = page.locator('#locate-btn');
   await expect(locate).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: '处理方式' })).toBeHidden();
   await expect(locate).toHaveAttribute('title', /不会修改/);
   await locate.click();
   await expect.poll(() => page.evaluate(() => window.locateMessages)).toEqual([{ type: 'locate-main-component' }]);

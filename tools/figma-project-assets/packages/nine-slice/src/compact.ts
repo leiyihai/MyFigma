@@ -82,6 +82,20 @@ export function compactPixelMargins(size: Size, margins: Margins): Margins {
   return pixelMargins(size, margins).pixelMargins;
 }
 
+export class SpliceMarginsError extends RangeError {
+  constructor(readonly reason: 'spliceHorizontalPair' | 'spliceVerticalPair' | 'spliceMissingGuides') {
+    super(reason);
+  }
+}
+
+export function splicePixelMargins(size: Size, margins: Margins): Margins {
+  const px = compactPixelMargins(size, margins);
+  if ((px.left === 0) !== (px.right === 0)) throw new SpliceMarginsError('spliceHorizontalPair');
+  if ((px.top === 0) !== (px.bottom === 0)) throw new SpliceMarginsError('spliceVerticalPair');
+  if (px.left === 0 && px.top === 0) throw new SpliceMarginsError('spliceMissingGuides');
+  return px;
+}
+
 /**
  * Build the compact geometry without looking at pixels. `uniform` lets callers
  * test the 1px / 25% rule directly; `compactImage` derives it from the pixels.
@@ -302,6 +316,29 @@ function copyBlock(source: RgbaImage, target: Uint8ClampedArray, targetWidth: nu
     const targetRow = ((targetY + y) * targetWidth + targetX) * 4;
     target.set(source.data.subarray(sourceRow, sourceRow + width * 4), targetRow);
   }
+}
+
+/** Delete each defined middle span, extending the left/top fixed edge by one pixel. */
+export function spliceImage(image: RgbaImage, margins: Margins) {
+  validateImage(image);
+  const px = splicePixelMargins(image, margins);
+  const width = px.left ? px.left + 1 + px.right : image.width;
+  const height = px.top ? px.top + 1 + px.bottom : image.height;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    // When both axes splice, the seam row is copied from above and its
+    // seam column from the left, so their intersection comes from top-left.
+    const sourceY = !px.top || y < px.top ? y
+      : y === px.top ? px.top - 1 : image.height - height + y;
+    if (px.left) {
+      copyBlock(image, data, width, 0, sourceY, 0, y, px.left, 1);
+      copyBlock(image, data, width, px.left - 1, sourceY, px.left, y, 1, 1);
+      copyBlock(image, data, width, image.width - px.right, sourceY, px.left + 1, y, px.right, 1);
+    } else {
+      copyBlock(image, data, width, 0, sourceY, 0, y, width, 1);
+    }
+  }
+  return { plan: { width, height, pixelMargins: px }, data };
 }
 
 /**
