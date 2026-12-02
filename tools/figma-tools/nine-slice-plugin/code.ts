@@ -1,11 +1,9 @@
 import { createNineSlicePlan } from '../packages/nine-slice/src/index';
 import type { Margins, Size } from '../packages/nine-slice/src/index';
 import { applyNineSliceComponent, createNineSliceComponent } from '../packages/nine-slice/src/figma';
-import {
-  NINE_SLICE_RECORD_KEY, createNineSliceRecord, nineSliceImageSize, parseNineSliceRecord,
-  readImportMarker, readNineSliceRecord, scaleMargins, writeNineSliceRecord, serializeNineSliceRecord,
-  validMargins, type NineSliceRecord
-} from '../packages/nine-slice/src/record';
+import { nineSliceImageSize, parseSliceGeometry, scaleMargins, validMargins, type SliceGeometry } from '../packages/nine-slice/src/record';
+
+const NINE_SLICE_RECORD_KEY = 'myfigma.nineSlice.v1';
 
 type Language = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr';
 type Settings = {
@@ -33,13 +31,13 @@ type BatchPixels = Omit<CompactRequest, 'type'> & {
 type SingleWrite = Settings & { type: 'generate' | 'update-component' | 'upgrade-component'; targetId: string };
 type PluginMessage = BatchStart | BatchPixels | { type: 'batch-mode'; enabled: boolean } |
   (Settings & { type: 'save-only' }) | SingleWrite | CompactRequest |
-  { type: 'ui-ready' } | { type: 'restore-project'; targetId: string } | { type: 'locate-main-component' };
+  { type: 'ui-ready' } | { type: 'locate-main-component' };
 type ImageNode = SceneNode & GeometryMixin;
 
 type EditableSlice = {
   component: ComponentNode; margins: Margins; overlap: boolean; fill: ImagePaint;
   width: number; height: number; target: 'component' | 'instance';
-  imageSize: Size; record?: NineSliceRecord; legacy: boolean;
+  imageSize: Size; record?: SliceGeometry; legacy: boolean;
 };
 
 const UPGRADE_REJECTIONS = ['auto-layout', 'image-child-not-filled', 'image-child-decorated',
@@ -57,7 +55,7 @@ const COVERAGE_TOLERANCE = 0.01;
 /** A plain single-image main component that can be upgraded manually. */
 type Upgradeable = {
   component: ComponentNode; fill: ImagePaint; imageSize: Size;
-  margins: Margins; overlap: boolean; record?: NineSliceRecord; imported: boolean;
+  margins: Margins; overlap: boolean;
 };
 
 figma.showUI(__html__, { width: 360, height: 740, themeColors: true });
@@ -80,10 +78,6 @@ function notify(key: 'no_img' | 'success') {
 }
 function notifyLocalized(zh: string, en: string, options?: NotificationOptions) {
   figma.notify(currentLang === 'zh' ? zh : en, options);
-}
-function sameMargins(left: Margins | undefined, right: Margins | undefined): boolean {
-  if (!left || !right) return left === right;
-  return left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom;
 }
 function isLanguage(value: string): value is Language {
   return Object.prototype.hasOwnProperty.call(notifications, value);
@@ -164,8 +158,10 @@ function deriveSlice(component: ComponentNode): { margins: Margins; overlap: boo
     }
   };
 }
-function savedMargins(component: ComponentNode): NineSliceRecord | undefined {
-  return parseNineSliceRecord(readNineSliceRecord(component));
+function savedMargins(component: ComponentNode): SliceGeometry | undefined {
+  const raw = component.getPluginData(NINE_SLICE_RECORD_KEY);
+  if (!raw) return undefined;
+  try { return parseSliceGeometry(JSON.parse(raw)); } catch { return undefined; }
 }
 // The record may keep the designer's current canvas while its margins stay in
 // original image pixels; convert before comparing against component geometry.
@@ -186,14 +182,11 @@ function findEditable(node: SceneNode | undefined): EditableSlice | null {
   const derived = deriveSlice(component);
   const canvas: Size = { width: component.width, height: component.height };
   const imageSize: Size = saved ? nineSliceImageSize(saved) : canvas;
-  let margins = saved?.current ?? derived.margins;
+  let margins = saved?.margins ?? derived.margins;
   let overlap = saved?.overlap ?? derived.overlap;
   if (!planFits(canvas, canvasMargins(imageSize, canvas, margins), overlap)) {
-    // A saved manual value can become invalid after the source shrinks. The
-    // component is still structurally editable, so fall back to geometry and
-    // let the UI offer "restore project parameter" instead of treating it as
-    // an unrelated image layer. Geometry is already canvas space; only the
-    // value returned to the UI is converted back into original image pixels.
+    // A structurally editable component can fall back to geometry if its
+    // private record no longer fits. Convert geometry back to image pixels.
     if (!saved) return null;
     margins = scaleMargins(derived.margins, canvas, imageSize);
     overlap = derived.overlap;
@@ -202,8 +195,6 @@ function findEditable(node: SceneNode | undefined): EditableSlice | null {
   return { component, margins, overlap, fill: fills[0], width: component.width, height: component.height,
     target: 'component', imageSize, record: saved, legacy: !saved };
 }
-// The source marker is only a provenance hint. Structure decides whether a
-// component is a plain single image, so hand-made components upgrade too.
 function inspectPlainImageComponent(node: SceneNode | undefined): PlainImageInspection | null {
   if (!node || node.type !== 'COMPONENT') return null;
   const component = node;
@@ -259,25 +250,19 @@ async function findUpgradeable(node: SceneNode | undefined): Promise<Upgradeable
   const imageSize = await imagePixelSize(inspection.fill);
   if (!imageSize) return null;
   const record = savedMargins(node);
-  const usable = !!record && planFits(imageSize, record.current, record.overlap);
+  const usable = !!record && planFits(imageSize, record.margins, record.overlap);
   return {
     component: node, fill: inspection.fill, imageSize,
-    margins: usable ? record!.current : { left: 0, top: 0, right: 0, bottom: 0 },
-    overlap: usable ? record!.overlap : false,
-    record,
-    // The importer marker only labels the source; it never gates the upgrade.
-    imported: !!readImportMarker(node)
+    margins: usable ? record.margins : { left: 0, top: 0, right: 0, bottom: 0 },
+    overlap: usable ? record.overlap : false
   };
 }
-function rememberSlice(component: ComponentNode, margins: Margins, overlap: boolean, override: boolean,
-  imageSize?: Size): boolean {
+function rememberSlice(component: ComponentNode, margins: Margins, overlap: boolean, imageSize?: Size): boolean {
   try {
-    const existing = savedMargins(component);
-    // Keep the project parameter that the atlas importer recorded so both
-    // plugins read the same state; anything the designer changed is an override.
-    const record = createNineSliceRecord(margins, { width: component.width, height: component.height },
-      { project: existing?.project, overlap, override, imageSize: imageSize ?? existing?.imageSize });
-    writeNineSliceRecord(component, serializeNineSliceRecord(record));
+    const record: SliceGeometry = {
+      schemaVersion: 1, margins, overlap, width: component.width, height: component.height, imageSize
+    };
+    component.setPluginData(NINE_SLICE_RECORD_KEY, JSON.stringify(record));
     return true;
   } catch (error) {
     console.error('保存九宫格信息失败', error);
@@ -287,13 +272,12 @@ function rememberSlice(component: ComponentNode, margins: Margins, overlap: bool
 function editPayload(edit: EditableSlice, editable: boolean) {
   return { margins: edit.margins, overlap: edit.overlap, target: edit.target, targetId: edit.component.id,
     name: edit.component.name, editable,
-    legacy: edit.legacy, project: edit.record?.project, override: edit.record?.override ?? true,
+    legacy: edit.legacy,
     imageSize: { width: edit.imageSize.width, height: edit.imageSize.height } };
 }
 function upgradePayload(upgrade: Upgradeable, editable: boolean) {
   return { margins: upgrade.margins, overlap: upgrade.overlap, target: 'upgrade', targetId: upgrade.component.id, name: upgrade.component.name,
-    editable, legacy: false, project: upgrade.record?.project, override: upgrade.record?.override ?? true,
-    imported: upgrade.imported,
+    editable,
     imageSize: { width: upgrade.imageSize.width, height: upgrade.imageSize.height } };
 }
 
@@ -828,8 +812,8 @@ function generate(source: ImageNode, msg: Settings): ComponentNode {
     component.name = source.name;
     component.x = msg.keepOriginal ? source.x + source.width + 50 : source.x;
     component.y = source.y;
-    if (!rememberSlice(component, { left: msg.left, top: msg.top, right: msg.right, bottom: msg.bottom }, msg.overlap, true))
-      throw new Error('九宫格共享记录写入失败');
+    if (!rememberSlice(component, { left: msg.left, top: msg.top, right: msg.right, bottom: msg.bottom }, msg.overlap))
+      throw new Error('九宫格记录写入失败');
     return component;
   } catch (error) {
     component.remove();
@@ -842,7 +826,7 @@ function validRequestSize(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 1_000_000;
 }
 // The compact raster slices at whole pixels, so the request, the slices and the
-// shared record must all use the same integer margins.
+// private record must all use the same integer margins.
 function validPixelMargins(value: unknown): value is Margins {
   return validMargins(value) &&
     [value.left, value.top, value.right, value.bottom].every(item => Number.isInteger(item));
@@ -875,8 +859,8 @@ function createOutput({ output, name, size, fill, margins, overlap, parent, posi
       created.fills = [fill];
     } else {
       created = createNineSliceComponent(figma, { ...size, fill }, margins, { overlap });
-      if (!rememberSlice(created, margins, overlap, true, recordSize ? size : undefined))
-        throw new Error('九宫格共享记录写入失败');
+      if (!rememberSlice(created, margins, overlap, recordSize ? size : undefined))
+        throw new Error('九宫格记录写入失败');
     }
     created.name = name;
     if (parent) parent.appendChild(created);
@@ -958,22 +942,14 @@ async function upgradePlainComponent(upgrade: Upgradeable, msg: Settings): Promi
   if (!planFits(upgrade.imageSize, margins, msg.overlap)) { notifyInvalidMargins('image'); return; }
   const scaled = canvasMargins(upgrade.imageSize, canvas, margins);
   if (!planFits(canvas, scaled, msg.overlap)) { notifyInvalidMargins('canvas'); return; }
-  const existing = upgrade.record;
-  const recordUsable = !!existing && planFits(upgrade.imageSize, existing.current, existing.overlap);
-  // Re-submitting the recorded values must not turn a project-driven component
-  // into a manual override.
-  const unchanged = recordUsable && sameMargins(existing!.current, margins) && existing!.overlap === msg.overlap;
-  const override = unchanged ? existing!.override : true;
   generating = true;
-  const previousRecord = readNineSliceRecord(upgrade.component);
-  // Write the shared record before changing structure: if it fails, nothing was
-  // upgraded and the success message cannot claim the source/project parameters
-  // were preserved. A later structural failure attempts to restore the previous
-  // record; this is a best-effort rollback, not a fabricated transaction.
-  if (!rememberSlice(upgrade.component, margins, msg.overlap, override, upgrade.imageSize)) {
+  const previousRecord = upgrade.component.getPluginData(NINE_SLICE_RECORD_KEY);
+  // Write before changing structure. On structural failure, restore the record
+  // as far as possible.
+  if (!rememberSlice(upgrade.component, margins, msg.overlap, upgrade.imageSize)) {
     generating = false;
-    notifyLocalized('共享九宫格记录写入失败，未升级；组件保持普通图片。请重试或检查插件权限。',
-      'The shared nine-slice record could not be written, so the component was not upgraded. Retry or check plugin permissions.', { error: true });
+    notifyLocalized('九宫格记录写入失败，未升级；组件保持普通图片。请重试或检查插件权限。',
+      'The nine-slice record could not be written, so the component was not upgraded. Retry or check plugin permissions.', { error: true });
     return;
   }
   try {
@@ -988,7 +964,7 @@ async function upgradePlainComponent(upgrade: Upgradeable, msg: Settings): Promi
       'Manual 9-slice upgrade finished on the same main component; its ID, current size and instances stay intact.');
   } catch (error) {
     console.error('升级普通单图组件失败', error);
-    try { writeNineSliceRecord(upgrade.component, previousRecord); }
+    try { upgrade.component.setPluginData(NINE_SLICE_RECORD_KEY, previousRecord); }
     catch (recordError) { console.error('回滚九宫格记录失败', recordError); }
     notifyLocalized('升级失败；已尽力保留原组件，若内容不完整请查看插件控制台。',
       'Upgrade failed; the original component was kept as far as possible. Check the plugin console if its content looks incomplete.', { error: true });
@@ -998,44 +974,6 @@ async function upgradePlainComponent(upgrade: Upgradeable, msg: Settings): Promi
 }
 
 let generating = false;
-async function restoreProject(selection: SceneNode): Promise<void> {
-  const edit = findEditable(selection);
-  if (!edit) {
-    notifyUnsupported();
-    return;
-  }
-  const project = edit.record?.project;
-  if (!project) {
-    notifyLocalized('该组件没有记录项目参数，无法恢复；未做修改。',
-      'This component has no recorded project parameter, so it cannot be restored. Nothing changed.', { error: true });
-    return;
-  }
-  try {
-    createNineSlicePlan(edit.imageSize, project, edit.record?.overlap);
-    createNineSlicePlan({ width: edit.width, height: edit.height },
-      canvasMargins(edit.imageSize, { width: edit.width, height: edit.height }, project), edit.record?.overlap);
-  } catch {
-    notifyLocalized('项目参数无法应用到当前组件尺寸，未做修改。',
-      'The project parameter does not fit the current component size. Nothing changed.', { error: true });
-    return;
-  }
-  generating = true;
-  try {
-    applyNineSliceComponent(figma, edit.component, { width: edit.width, height: edit.height, fill: edit.fill },
-      canvasMargins(edit.imageSize, { width: edit.width, height: edit.height }, project), { overlap: edit.record?.overlap });
-    const recorded = rememberSlice(edit.component, project, edit.record?.overlap === true, false, edit.record?.imageSize);
-    void sendSelectionToUI();
-    if (recorded) notifyLocalized('已恢复项目参数，并清除手动边距。', 'Project parameters restored; manual margins cleared.');
-    else notifyLocalized('切片已按项目参数重建，但共享九宫格记录写入失败；来源与人工覆盖状态未能确认保存。',
-      'Slices were rebuilt from the project parameter, but the shared nine-slice record could not be written; source and override state are not confirmed saved.',
-      { error: true });
-  } catch (error) {
-    console.error('恢复项目参数失败', error);
-    notifyLocalized('恢复失败，请查看插件控制台。', 'Restore failed. Check the plugin console.', { error: true });
-  } finally {
-    generating = false;
-  }
-}
 const upgradeRejectionText: Record<UpgradeRejection, { zh: string; en: string }> = {
   'not-image': {
     zh: '生成九宫格图片或组件只处理普通图片图层；已有组件或非图片图层不会走该入口，未做修改。',
@@ -1131,8 +1069,7 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
     catch (error) { console.error('保存设置失败', error); }
     return;
   }
-  if (msg.type !== 'generate' && msg.type !== 'update-component' && msg.type !== 'upgrade-component' &&
-      msg.type !== 'restore-project') return;
+  if (msg.type !== 'generate' && msg.type !== 'update-component' && msg.type !== 'upgrade-component') return;
   if ('lang' in msg && isLanguage(msg.lang)) currentLang = msg.lang;
   if (generating || batchMode || ('batchMode' in msg && msg.batchMode)) return;
   const page = figma.currentPage;
@@ -1143,7 +1080,6 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
       'The canvas selection changed. Nothing changed; select the layer again.', { error: true });
     return;
   }
-  if (msg.type === 'restore-project') { await restoreProject(selection); return; }
   if (msg.type === 'update-component') {
     const edit = findEditable(selection);
     if (!edit) { notifyUnsupported(); return; }
@@ -1154,10 +1090,6 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
     generating = true;
     try {
       const margins: Margins = { left: msg.left, top: msg.top, right: msg.right, bottom: msg.bottom };
-      // Pressing update without changing the effective values must not turn a
-      // project-driven component into a manual override.
-      const unchanged = sameMargins(edit.record?.current ?? edit.margins, margins) && (edit.record?.overlap ?? edit.overlap) === msg.overlap;
-      const override = edit.record && unchanged ? edit.record.override : true;
       // Rebuild at the image's own pixel size, then restore the designer's
       // current canvas. Building directly at the enlarged canvas would scale
       // the fixed edge margins (for example 42 -> 85) and make an edited
@@ -1170,15 +1102,13 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
         edit.component.resize(canvas.width, canvas.height);
       // Keep the record's effective image size when it already exists or when a
       // resized canvas needs it to preserve the original coordinate system.
-      // Unscaled generated/legacy records keep their old shape so the importer's
-      // "manual upgrade keeps canvas" decision does not change.
       const imageSize = edit.record?.imageSize ??
         (canvas.width === edit.imageSize.width && canvas.height === edit.imageSize.height ? undefined : edit.imageSize);
-      const recorded = rememberSlice(edit.component, margins, msg.overlap, override, imageSize);
+      const recorded = rememberSlice(edit.component, margins, msg.overlap, imageSize);
       figma.viewport.scrollAndZoomIntoView([edit.component]);
       if (recorded) notify('success');
-      else notifyLocalized('九宫格切片已按边距更新，但共享记录写入失败；来源、项目参数与人工覆盖状态未能确认保存。',
-        'The slices were updated, but the shared nine-slice record could not be written; source, project parameter and override state are not confirmed saved.',
+      else notifyLocalized('九宫格切片已按边距更新，但九宫格记录写入失败，未保存边距。',
+        'The slices were updated, but the nine-slice record could not be written. Margins were not saved.',
         { error: true });
     } catch (error) {
       console.error('更新九宫格失败', error);
