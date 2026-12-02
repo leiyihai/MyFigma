@@ -400,7 +400,6 @@
       if (unsupportedState) {
         status.style.display = 'block';
         status.textContent = unsupportedText(unsupportedState);
-        button.innerText = editText('locateMain');
         button.disabled = true;
         el('batchMode').disabled = !batchAvailable;
         button.title = status.textContent;
@@ -526,6 +525,8 @@
         batchOverlap = !!s.overlap;
         deleteBatchOriginals = false;
         if (!editState) marginFields.forEach(k => { el(k).value = s[k] ?? 0; });
+        // The saved aggregate may be stale; always derive it from the four sides.
+        syncAllFromSides();
         if (s.batchMode) {
           el('batchMode').checked = true;
           switchBatchMode();
@@ -699,6 +700,8 @@
       input.addEventListener('keydown', event => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
         event.preventDefault();
+        // A mixed unified field has no single value to step; leave the sides alone.
+        if (input.value.trim() === '' || !Number.isFinite(input.valueAsNumber)) return;
         const [decimal, exponent = '0'] = input.value.toLowerCase().split('e');
         const precision = Math.max(0, (decimal.split('.')[1]?.length || 0) - Number(exponent));
         const next = Math.max(0, (Number(input.value) || 0) + (event.key === 'ArrowUp' ? 1 : -1));

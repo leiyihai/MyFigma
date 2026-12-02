@@ -223,7 +223,3 @@ test('skips a nine-slice component whose inner structure was changed by hand', a
     assert.equal(panel.children[0].fills[0].imageHash, hash);
   } finally { await f.cleanup(); }
 });
-
-
-// Drive the real nine-slice plugin entry so the manual upgrade is produced by
-// the plugin itself, not a hand-written record fixture.

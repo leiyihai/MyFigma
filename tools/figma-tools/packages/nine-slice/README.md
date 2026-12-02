@@ -19,7 +19,7 @@ npm run typecheck
   返回无 Auto Layout 的主组件；失败移除本次半成品，并尽力恢复已移除的旧子层与原填充、尺寸、布局。Figma 不提供事务原语，恢复本身仍可能失败。调用方负责父级、名称、坐标、选择、来源状态和原图删除。
   `fill` 为 Figma `ImagePaint`；消费适配入口的工程需要 `@figma/plugin-typings`。
 - `@myfigma/nine-slice/record`：纯几何校验与换算，不读写 Figma 数据。
-  `parseSliceGeometry(value)` 校验原图像素边距、消缝、画布宽高及可选原图尺寸；`nineSliceImageSize(record)` 返回边距所用的像素尺寸（未单独记录时用画布尺寸），`scaleMargins(margins, from, to)` 在原图与画布之间换算。两个插件各自管理私有记录。
+  `parseSliceGeometry(value)` 校验原图像素边距、消缝、画布宽高；可选原图尺寸逐字段校验，不合法时只忽略该字段而保留其余记录；`nineSliceImageSize(record)` 返回边距所用的像素尺寸（未单独记录时用画布尺寸），`scaleMargins(margins, from, to)` 在原图与画布之间换算。两个插件各自管理私有记录。
 
 
 另一个插件可用本地文件依赖安装本包，先在本目录构建，再将入口 bundle 到自己的产物：

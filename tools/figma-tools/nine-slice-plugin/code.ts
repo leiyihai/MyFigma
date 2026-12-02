@@ -654,7 +654,8 @@ async function generateBatch(msg: BatchStart) {
   const epoch = pageVersion;
   const stillOnPage = () => epoch === pageVersion && batchMatches(snapshot);
   const original = msg.mode === 'original';
-  const deleteOriginal = original && msg.deleteOriginal === true;
+  // Only a full batch of original-image components may ever delete sources.
+  const deleteOriginal = original && msg.output === 'component' && msg.deleteOriginal === true;
   const overlap = original && msg.overlap === true;
   const groups = new Map<SceneNode | Container, BatchSource[]>();
   const groupKey = (source: BatchSource) => source.destination === source.parent ? source.parent : source.anchor;

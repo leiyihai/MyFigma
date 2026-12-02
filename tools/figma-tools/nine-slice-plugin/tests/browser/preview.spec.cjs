@@ -420,6 +420,60 @@ test('arrow keys move fractional margins and their guides by one pixel, stopping
   await expect.poll(leftGuide).toBeCloseTo(0, 1);
 });
 
+test('mixed side margins keep the unified field empty and safe to step', async ({ page }) => {
+  await openPreview(page);
+  // A reload may carry a stale aggregate; the panel must derive it from the four sides.
+  await page.evaluate(() => window.postMessage({ pluginMessage: { type: 'init-settings', settings: {
+    top: 10, bottom: 10, left: 10, right: 10, all: 0, overlap: false, batchMode: false, lang: 'zh'
+  } } }, '*'));
+  const all = page.locator('#all');
+  await expect(all).toHaveValue('10');
+  await page.locator('#left').fill('3');
+  await expect(all).toHaveValue('');
+  await all.focus();
+  await all.press('ArrowDown');
+  await all.press('ArrowUp');
+  await expect(all).toHaveValue('');
+  for (const [side, value] of [['top', '10'], ['bottom', '10'], ['left', '3'], ['right', '10']]) {
+    await expect(page.locator('#' + side)).toHaveValue(value);
+  }
+});
+
+test('light and dark themes stay legible and leave room for margin fields', async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 740 });
+  await openPreview(page);
+  const measure = () => page.evaluate(() => {
+    const parse = color => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const luminance = rgb => rgb.map(value => {
+      const channel = value / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+    const contrast = (a, b) => {
+      const [light, dark] = [luminance(parse(a)), luminance(parse(b))].sort((x, y) => y - x);
+      return (light + 0.05) / (dark + 0.05);
+    };
+    const label = document.querySelector('label[for="left"], .margin-panel label');
+    const styles = getComputedStyle(label);
+    const background = getComputedStyle(document.body).backgroundColor;
+    const field = document.getElementById('left').getBoundingClientRect();
+    return {
+      labelContrast: contrast(styles.color, background),
+      textContrast: contrast(getComputedStyle(document.querySelector('#all')).color, background),
+      field: { width: field.width, height: field.height },
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth
+    };
+  });
+  for (const dark of [false, true]) {
+    await page.evaluate(dark => document.documentElement.classList.toggle('figma-dark', dark), dark);
+    const result = await measure();
+    expect(result.labelContrast).toBeGreaterThanOrEqual(4.5);
+    expect(result.textContrast).toBeGreaterThanOrEqual(4.5);
+    expect(result.field.width).toBeGreaterThanOrEqual(76);
+    expect(result.field.height).toBeGreaterThanOrEqual(32);
+    expect(result.overflow).toBe(false);
+  }
+});
+
 test('fractional margins put every visible guide at the submitted slice boundary', async ({ page }) => {
   await openPreview(page);
   await page.locator('#all').fill('12.5');

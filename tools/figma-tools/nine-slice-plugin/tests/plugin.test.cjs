@@ -117,6 +117,15 @@ test('original batch ignores saved deletion values and requires explicit consent
   }
 });
 
+test('deleting originals is limited to original components, never an image output', async () => {
+  const env = setup([[100, 80], [60, 60]]);
+  const preview = await batchPreview(env);
+  await runBatch(env, preview, { output: 'image', deleteOriginal: true });
+  assert.ok(env.messages.some(msg => msg.type === 'batch-rejected' && msg.token === preview.batch.token));
+  assert.ok(!env.messages.some(msg => msg.type === 'batch-result'));
+  assert.deepEqual(env.sources.map(source => !!source.removed), [false, false]);
+});
+
 test('original batch cannot replay explicit consent from an already submitted preview', async () => {
   const env = setup([[100, 80], [60, 60]]);
   env.figma.currentPage.selection = [env.sources[0]];
