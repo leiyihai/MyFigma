@@ -75,7 +75,6 @@ test('user can zoom, pan, reset and set margins while batch and source deletion 
   await expect(page.locator('#overlap')).toBeDisabled();
   await expect(page.locator('#overlap')).not.toBeChecked();
   await expect(page.locator('.help-wrap').nth(1).locator('.tooltip')).toContainText(/0.5px 重叠|关闭消除缝隙/);
-  await expect(page.locator('#restore-btn')).toBeHidden();
   await expect(page.locator('#locate-btn')).toBeHidden();
 });
 
@@ -331,7 +330,7 @@ test('a resized component previews and drags margins in original image pixels', 
       bytes: new Uint8Array(await blob.arrayBuffer()), width: 256, height: 256,
       edit: {
         margins: { left: 60, right: 40, top: 50, bottom: 80 }, overlap: false,
-        target: 'component', name: '放大底板', editable: true, legacy: false, override: true,
+        target: 'component', name: '放大底板', editable: true,
         imageSize: { width: 256, height: 256 }
       }
     } }, '*');
@@ -439,85 +438,49 @@ for (const batchMode of [false, true]) {
   });
 }
 
-test('manual project margins expose a restore action that explains manual priority', async ({ page }) => {
+test('editing a component exposes no project or restore controls', async ({ page }) => {
   await openPreview(page);
-  await page.evaluate(() => {
-    window.restoreMessages = [];
-    window.addEventListener('message', e => {
-      if (e.data?.pluginMessage?.type === 'restore-project') window.restoreMessages.push(e.data.pluginMessage);
-    });
-    window.postMessage({ pluginMessage: {
-      type: 'update-preview', bytes: null,
-      edit: {
-        margins: { left: 20, right: 8, top: 10, bottom: 12 }, overlap: false,
-        target: 'component', targetId: 'existing', name: '已有底板', editable: true, legacy: false, override: true,
-        project: { left: 6, right: 6, top: 6, bottom: 6 }
-      }
-    } }, '*');
-  });
-  await expect(page.locator('#main-btn')).toHaveText('更新九宫格组件');
-  await expect(page.locator('#main-btn')).toHaveAttribute('title', /人工.*优先|恢复项目参数/);
-  const restore = page.locator('#restore-btn');
-  await expect(restore).toBeVisible();
-  await expect(restore).toHaveAttribute('title', /恢复项目参数|清除手动/);
-  await restore.click();
-  await expect.poll(() => page.evaluate(() => window.restoreMessages)).toEqual([{ type: 'restore-project', targetId: 'existing' }]);
-
-  // Project-driven margins have no manual state to clear.
   await page.evaluate(() => window.postMessage({ pluginMessage: {
     type: 'update-preview', bytes: null,
     edit: {
-      margins: { left: 6, right: 6, top: 6, bottom: 6 }, overlap: false,
-      target: 'component', name: '项目底板', editable: true, legacy: false, override: false,
-      project: { left: 6, right: 6, top: 6, bottom: 6 }
+      margins: { left: 10, right: 10, top: 10, bottom: 10 }, overlap: false,
+      target: 'component', targetId: 'existing', name: '已有底板', editable: true,
+      override: true, project: { left: 6, right: 6, top: 6, bottom: 6 }
     }
   } }, '*'));
-  await expect(page.locator('#restore-btn')).toBeHidden();
-  await expect(page.locator('#edit-status')).toContainText('项目参数');
+  await expect(page.locator('#main-btn')).toHaveText('更新九宫格组件');
+  await expect(page.locator('#restore-btn')).toHaveCount(0);
+  await expect(page.locator('#edit-status')).not.toContainText(/人工边距|项目参数/);
+  await expect(page.locator('#main-btn')).not.toHaveAttribute('title', /人工边距|项目参数/);
 });
 
-test('an unrecognized component is explained and never offered an update action', async ({ page }) => {
-  await openPreview(page);
-  await page.evaluate(() => window.postMessage({ pluginMessage: {
-    type: 'update-preview', bytes: null, edit: null, unsupported: 'component'
-  } }, '*'));
-  await expect(page.locator('#edit-status')).toBeVisible();
-  await expect(page.locator('#edit-status')).toContainText('无法识别');
-  await expect(page.locator('#main-btn')).toBeDisabled();
-  await expect(page.locator('#restore-btn')).toBeHidden();
-});
-
-test('a plain image main component offers a manual 9-slice upgrade and explains the disabled restore entry', async ({ page }) => {
+test('a plain image main component offers a manual 9-slice upgrade without project or source affordances', async ({ page }) => {
   await openPreview(page);
   await page.evaluate(() => window.postMessage({ pluginMessage: {
     type: 'update-preview', bytes: null,
     edit: {
       margins: { left: 0, right: 0, top: 0, bottom: 0 }, overlap: false, target: 'upgrade',
-      name: '底板/普通底板', editable: true, legacy: false, override: true, imageSize: { width: 64, height: 40 }
+      name: '底板/普通底板', editable: true, imageSize: { width: 64, height: 40 }
     }
   } }, '*'));
   await expect(page.locator('#main-btn')).toHaveText('升级为九宫格组件');
   await expect(page.locator('#compact-btn')).toBeHidden();
   await expect(page.getByRole('radiogroup', { name: '处理方式' })).toBeHidden();
   await expect(page.locator('#edit-status')).toContainText('原图 64×40');
-  // No importer marker is required, so the source hint stays absent.
   await expect(page.locator('#edit-status')).not.toContainText('导入器来源');
-  const restore = page.locator('#restore-btn');
-  await expect(restore).toBeVisible();
-  await expect(restore).toBeDisabled();
-  await expect(restore).toHaveAttribute('title', /没有记录项目参数/);
+  await expect(page.locator('#restore-btn')).toHaveCount(0);
   await expect(page.locator('#locate-btn')).toBeHidden();
 
-  // The optional marker only adds a source hint; the upgrade entry is unchanged.
+  // A historical origin field cannot add a source hint to the upgrade view.
   await page.evaluate(() => window.postMessage({ pluginMessage: {
     type: 'update-preview', bytes: null,
     edit: {
       margins: { left: 0, right: 0, top: 0, bottom: 0 }, overlap: false, target: 'upgrade',
-      name: '底板/普通底板', editable: true, legacy: false, override: true, imported: true,
+      name: '底板/普通底板', editable: true, imported: true,
       imageSize: { width: 64, height: 40 }
     }
   } }, '*'));
-  await expect(page.locator('#edit-status')).toContainText('导入器来源');
+  await expect(page.locator('#edit-status')).not.toContainText('导入器来源');
   await expect(page.locator('#main-btn')).toHaveText('升级为九宫格组件');
 });
 
@@ -527,12 +490,11 @@ test('a finished upgrade switches the panel from the upgrade entry to the edit e
     type: 'update-preview', bytes: null,
     edit: {
       margins: { left: 16, right: 8, top: 4, bottom: 2 }, overlap: false, target: 'upgrade',
-      name: '底板/普通底板', editable: true, legacy: false, override: true, imageSize: { width: 64, height: 40 }
+      name: '底板/普通底板', editable: true, imageSize: { width: 64, height: 40 }
     }
   } }, '*'));
   await expect(page.locator('#main-btn')).toHaveText('升级为九宫格组件');
   await expect(page.locator('#edit-status')).toContainText('原图 64×40');
-  await expect(page.locator('#restore-btn')).toBeDisabled();
 
   // After the upgrade the main thread refreshes the same selection; the panel
   // must leave the upgrade entry and offer the normal in-place update.
@@ -540,34 +502,17 @@ test('a finished upgrade switches the panel from the upgrade entry to the edit e
     type: 'update-preview', bytes: null,
     edit: {
       margins: { left: 16, right: 8, top: 4, bottom: 2 }, overlap: false, target: 'component',
-      name: '底板/普通底板', editable: true, legacy: false, override: true, imageSize: { width: 64, height: 40 }
+      name: '底板/普通底板', editable: true, imageSize: { width: 64, height: 40 }
     }
   } }, '*'));
   await expect(page.locator('#main-btn')).toHaveText('更新九宫格组件');
   await expect(page.locator('#main-btn')).toBeEnabled();
   await expect(page.locator('#edit-status')).toContainText('正在编辑现有组件');
-  await expect(page.locator('#edit-status')).toContainText('人工边距优先');
   await expect(page.locator('#edit-status')).not.toContainText('普通单图组件');
   await expect(page.locator('#left')).toHaveValue('16');
   await expect(page.locator('#top')).toHaveValue('4');
   await expect(page.locator('#batchMode')).toBeDisabled();
   await expect(page.locator('#keepOriginal')).toBeDisabled();
-  // No project parameter was recorded during a standalone upgrade.
-  await expect(page.locator('#restore-btn')).toBeVisible();
-  await expect(page.locator('#restore-btn')).toBeDisabled();
-  await expect(page.locator('#restore-btn')).toHaveAttribute('title', /没有记录项目参数/);
-
-  // A project-driven record keeps the restore entry usable in the same view.
-  await page.evaluate(() => window.postMessage({ pluginMessage: {
-    type: 'update-preview', bytes: null,
-    edit: {
-      margins: { left: 16, right: 8, top: 4, bottom: 2 }, overlap: false, target: 'component',
-      name: '底板/普通底板', editable: true, legacy: false, override: true,
-      project: { left: 6, right: 6, top: 6, bottom: 6 }, imageSize: { width: 64, height: 40 }
-    }
-  } }, '*'));
-  await expect(page.locator('#restore-btn')).toBeEnabled();
-  await expect(page.locator('#restore-btn')).toHaveAttribute('title', /清除手动|项目统计/);
 });
 
 test('a rejected plain image structure explains why the upgrade is unavailable', async ({ page }) => {
@@ -623,7 +568,7 @@ test('an instance exposes a locate action that never submits an upgrade', async 
       type: 'update-preview', bytes: null,
       edit: {
         margins: { left: 4, right: 4, top: 4, bottom: 4 }, overlap: false, target: 'upgrade',
-        name: '底板/普通底板', editable: false, legacy: false, override: true, imageSize: { width: 20, height: 20 }
+        name: '底板/普通底板', editable: false, imageSize: { width: 20, height: 20 }
       }
     } }, '*');
   });

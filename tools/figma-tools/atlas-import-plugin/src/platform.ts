@@ -6,11 +6,8 @@ import { categoryConfigKey, categoryIndex, categoryOr, classify, componentName, 
   type CategoryConfig, type CategoryName, type CategoryRule, type CategoryRuleIndex, type CategorySample } from './category';
 import { createNineSlicePlan, type Margins } from '../../packages/nine-slice/src/index';
 import { applyNineSliceComponent, createNineSliceComponent } from '../../packages/nine-slice/src/figma';
-import {
-  NINE_SLICE_RECORD_KEY, createNineSliceRecord, nineSliceImageSize, parseNineSliceRecord,
-  readImportMarker, readNineSliceRecord, scaleMargins, writeImportMarker, writeNineSliceRecord,
-  serializeNineSliceRecord, type NineSliceRecord
-} from '../../packages/nine-slice/src/record';
+import { nineSliceImageSize, scaleMargins } from '../../packages/nine-slice/src/record';
+import { NINE_SLICE_RECORD_KEY, createNineSliceRecord, parseNineSliceRecord, type NineSliceRecord } from './nine-slice-record';
 
 const bindingKey = 'atlas.binding';
 const sourceKey = 'atlas.source';
@@ -187,13 +184,9 @@ function verifyNineSlice(component: ComponentNode, record: NineSliceRecord): boo
   return seen.size === expected.size;
 }
 function storedRecord(component: ComponentNode): {record?: NineSliceRecord; corrupt: boolean} {
-  const raw = readNineSliceRecord(component);
+  const raw = component.getPluginData(NINE_SLICE_RECORD_KEY);
   if(!raw) return {corrupt:false};
   const record = parseNineSliceRecord(raw);
-  // Migrate records written before the shared-data change. Private plugin data
-  // is scoped to this importer's plugin ID, so the nine-slice plugin cannot read
-  // it until the same raw value is copied into shared plugin data.
-  if(record) writeNineSliceRecord(component, raw);
   return {record, corrupt:!record};
 }
 // Category frames are tool-managed page children whose `atlas.category` value
@@ -322,7 +315,7 @@ function managedCategory(node: ComponentNode): boolean {
 // a source record to preserve or migrate; plain user objects are left alone.
 function carriesToolRecord(node: SceneNode): boolean {
   return Boolean(node.getPluginData(sourceKey) || node.getPluginData(syncKey) ||
-    readNineSliceRecord(node));
+    node.getPluginData(NINE_SLICE_RECORD_KEY));
 }
 function legacyManagedParent(node: ComponentNode): boolean {
   const parent = node.parent;
@@ -465,12 +458,6 @@ function existingComponents(page: PageNode, project: PublicProject): { items: Ex
          (legacyManagedParent(node) || looksManagedName(node, categoriesFor(node))))) corrupt.push(node.name);
       continue;
     }
-    // Backfill the cross-plugin origin marker for components imported before it
-    // existed. A scan stays usable if an old file cannot write shared data yet.
-    const marker = readImportMarker(node);
-    if(!marker || marker.identity !== source.identity) {
-      try { writeImportMarker(node, source.identity); } catch { /* retry on the next scan */ }
-    }
     const sync = parseSync(node,source.identity);
     const stored = storedRecord(node);
     const fills = Array.isArray(node.fills) ? node.fills : [];
@@ -500,8 +487,7 @@ function planState(existing: Existing | undefined, item: Candidate): Planned {
   const project = item.layout?.nineSlice?.margins;
   const record = existing?.record;
   const width = item.resource.width, height = item.resource.height;
-  // A record with an explicit image size was written by a manual nine-slice
-  // upgrade: the canvas is the designer's decision, while margins stay in image pixels.
+  // Preserve the canvas for private records with a distinct pixel coordinate system.
   const keepCanvas = !!record?.imageSize;
   const canvas = keepCanvas && existing
     ? {width:existing.component.width,height:existing.component.height} : {width,height};
@@ -510,11 +496,10 @@ function planState(existing: Existing | undefined, item: Candidate): Planned {
       {project:options.project,overlap:options.overlap,override:options.override,imageSize:keepCanvas?{width,height}:undefined});
   if(record?.override) {
     if(!validFor(record.current,width,height)) {
-      // Never clamp a designer's margins; explain how to recover and retry instead.
-      const hint = project || record.project ? '；可在九宫格插件恢复项目参数后重试' : '';
+      // Never clamp a designer's margins.
       return {
         shape:'slices', override:true, overlap:record.overlap,
-        blocked:`人工九宫格边距无法应用到新尺寸 ${width}×${height}，已跳过${hint}`
+        blocked:`人工九宫格边距无法应用到新尺寸 ${width}×${height}，已跳过`
       };
     }
     const effectiveProject = project || record.project;
@@ -724,13 +709,10 @@ function writeSync(component: ComponentNode, item: Candidate, imageHash: string)
     sourceSize:{w:item.resource.width,h:item.resource.height},status:'current'};
   // One private record per new component. Legacy `atlas.sync.v1` remains a read fallback.
   component.setPluginData(sourceKey,JSON.stringify({...item.source, sync}));
-  // Shared, cross-plugin proof that this master came from the importer. The
-  // identity is project-relative and never contains a local machine path.
-  writeImportMarker(component, item.source.identity);
 }
 function writeRecord(component: ComponentNode, planned: Planned): void {
-  if(planned.record) writeNineSliceRecord(component, serializeNineSliceRecord(planned.record));
-  else if(readNineSliceRecord(component)) writeNineSliceRecord(component, '');
+  if(planned.record) component.setPluginData(NINE_SLICE_RECORD_KEY, JSON.stringify(planned.record));
+  else if(component.getPluginData(NINE_SLICE_RECORD_KEY)) component.setPluginData(NINE_SLICE_RECORD_KEY, '');
 }
 function markMissing(existing: Existing): void {
   const sync: SyncState = existing.sync || {schemaVersion:1,identity:existing.source.identity,contentHash:'',
@@ -766,7 +748,7 @@ function snapshot(component: ComponentNode, existing: Existing): UpdateSnapshot 
     fills:Array.isArray(component.fills) ? [...component.fills] : [],
     imageFill:imageFillOf(component, existing.shape),
     source:component.getPluginData(sourceKey), sync:component.getPluginData(syncKey),
-    record:readNineSliceRecord(component),
+    record:component.getPluginData(NINE_SLICE_RECORD_KEY),
     shape:existing.shape, parsedRecord:existing.record
   };
 }
@@ -777,7 +759,7 @@ function restoreSnapshot(api: Pick<PluginAPI,'createRectangle'>, snap: UpdateSna
     snap.component.fills = snap.fills;
     snap.component.setPluginData(sourceKey,snap.source);
     snap.component.setPluginData(syncKey,snap.sync);
-    writeNineSliceRecord(snap.component,snap.record);
+    snap.component.setPluginData(NINE_SLICE_RECORD_KEY,snap.record);
     if(snap.shape === 'slices' && snap.parsedRecord && snap.imageFill) {
       applyNineSliceComponent(api,snap.component,
         {width:snap.width,height:snap.height,fill:snap.imageFill},snap.parsedRecord.current,

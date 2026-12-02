@@ -474,7 +474,7 @@ test('new and legacy sessions default the three switches off, then persist delib
 });
 
 test('a stale component edit or upgrade cannot generate from or delete the newly selected image', async () => {
-  for (const action of ['generate', 'update-component', 'upgrade-component', 'restore-project']) {
+  for (const action of ['generate', 'update-component', 'upgrade-component']) {
     const env = setup([[100, 80], [100, 80]]);
     const [, image] = env.sources;
     await env.figma.ui.onmessage(env.settings);
@@ -564,7 +564,7 @@ test('applying margins to a resized 9-slice component keeps its image-pixel reco
   assert.deepEqual([instance.width, instance.height], [300, 200]);
 
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.current, { left: 70, right: 30, top: 45, bottom: 85 });
+  assert.deepEqual(saved.margins, { left: 70, right: 30, top: 45, bottom: 85 });
   assert.deepEqual(saved.imageSize, { width: 256, height: 256 });
   assert.deepEqual([saved.width, saved.height], [858, 769]);
   const child = name => component.children.find(node => node.name === name);
@@ -686,126 +686,60 @@ test('no selection reports a notification', async () => {
   assert.ok(env.notices.some(text => text.includes('图片')));
 });
 
-test('reads and writes the shared project/current/override record used by the atlas importer', async () => {
+test('previews and updates a generated component using only its private record', async () => {
   const env = setup();
   await env.figma.ui.onmessage(env.settings);
   const component = env.created[0];
-  const generated = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.equal(generated.project, undefined);
-  assert.deepEqual(generated.current, { left: 10, top: 10, right: 10, bottom: 10 });
-  assert.equal(generated.override, true);
-
-  // Simulate an atlas-imported record: project statistics 8, current 10, no manual override yet.
-  setRecord(component, {
-    schemaVersion: 1, margins: { left: 10, top: 10, right: 10, bottom: 10 }, overlap: false,
-    width: 100, height: 80, project: { left: 8, top: 8, right: 8, bottom: 8 },
-    current: { left: 10, top: 10, right: 10, bottom: 10 }, override: false
-  });
+  assert.equal(component.getSharedPluginData('myfigma', 'nineSlice.v1'), '');
+  const legacy = JSON.stringify(historicSharedRecord());
+  component.setSharedPluginData('myfigma', 'nineSlice.v1', legacy);
+  const readShared = component.getSharedPluginData.bind(component);
+  const reads = [];
+  component.getSharedPluginData = (...args) => { reads.push(args); return readShared(...args); };
+  component.resize(200, 160);
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 12, right: 7, top: 9, bottom: 11 });
-  const edited = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(edited.project, { left: 8, top: 8, right: 8, bottom: 8 });
-  assert.deepEqual(edited.current, { left: 12, top: 9, right: 7, bottom: 11 });
-  assert.deepEqual(edited.margins, { left: 12, top: 9, right: 7, bottom: 11 });
-  assert.equal(edited.override, true);
+  await env.figma.ui.onmessage({ type: 'ui-ready' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
+  assert.deepEqual([preview.width, preview.height, preview.edit.margins.left], [100, 80, 10]);
+  assert.equal('project' in preview.edit || 'override' in preview.edit, false);
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 12 });
+  assert.equal(env.created.length, 1);
+  assert.deepEqual([component.width, component.height], [200, 160]);
+  const saved = JSON.parse(component.getPluginData('myfigma.nineSlice.v1'));
+  assert.deepEqual(saved.margins, { left: 12, top: 10, right: 10, bottom: 10 });
+  assert.deepEqual(saved.imageSize, { width: 100, height: 80 });
+  assert.equal('project' in saved || 'override' in saved, false);
+  assert.deepEqual(reads, []);
+  assert.equal(readShared('myfigma', 'nineSlice.v1'), legacy);
 });
 
 function setRecord(component, record) {
   component.setPluginData('myfigma.nineSlice.v1', JSON.stringify(record));
-  component.setSharedPluginData('myfigma', 'nineSlice.v1', JSON.stringify(record));
 }
-function atlasRecord(override = false) {
+
+function historicSharedRecord() {
+  const margins = { left: 8, top: 8, right: 8, bottom: 8 };
   return {
-    schemaVersion: 1, margins: { left: 10, top: 10, right: 10, bottom: 10 }, overlap: false,
-    width: 100, height: 80, project: { left: 8, top: 8, right: 8, bottom: 8 },
-    current: { left: 10, top: 10, right: 10, bottom: 10 }, override
+    schemaVersion: 1, margins, current: margins, overlap: false, width: 50, height: 40,
+    project: { left: 6, top: 6, right: 6, bottom: 6 }, override: true
   };
 }
 
-test('an invalid saved manual margin still falls back to slice geometry instead of generating a new component', async () => {
+test('ignores the old restore request even when historic shared project parameters exist', async () => {
   const env = setup();
   await env.figma.ui.onmessage(env.settings);
   const component = env.created[0];
-  setRecord(component, { ...atlasRecord(true), project: { left: 8, top: 8, right: 8, bottom: 8 },
-    current: { left: 60, top: 60, right: 60, bottom: 60 },
-    margins: { left: 60, top: 60, right: 60, bottom: 60 } });
-  env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 20, right: 5, top: 8, bottom: 9 });
-  assert.equal(env.created.length, 1);
-  assert.equal(component.children.length, 9);
-  const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.project, { left: 8, top: 8, right: 8, bottom: 8 });
-  assert.deepEqual(saved.current, { left: 20, right: 5, top: 8, bottom: 9 });
-  assert.equal(saved.override, true);
-});
-
-test('submitting unchanged margins keeps the importer project state without a new manual override', async () => {
-  const env = setup();
-  await env.figma.ui.onmessage(env.settings);
-  const component = env.created[0];
-  setRecord(component, atlasRecord(false));
-  env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id });
-  let saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.current, { left: 10, right: 10, top: 10, bottom: 10 });
-  assert.deepEqual(saved.project, { left: 8, right: 8, top: 8, bottom: 8 });
-  assert.equal(saved.override, false);
-
-  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 12 });
-  saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.current, { left: 12, right: 10, top: 10, bottom: 10 });
-  assert.deepEqual(saved.project, { left: 8, right: 8, top: 8, bottom: 8 });
-  assert.equal(saved.override, true);
-});
-
-test('restoring project parameters clears the manual override in place and keeps instances linked', async () => {
-  const env = setup();
-  await env.figma.ui.onmessage(env.settings);
-  const component = env.created[0];
-  setRecord(component, { ...atlasRecord(true), current: { left: 12, top: 9, right: 7, bottom: 11 },
-    margins: { left: 12, top: 9, right: 7, bottom: 11 } });
-  const instance = {
-    type: 'INSTANCE', name: '底板实例', width: 120, height: 90, fills: [], children: [],
-    async getMainComponentAsync() { return component; },
-    resize(width, height) { this.width = width; this.height = height; }
-  };
+  const legacy = JSON.stringify(historicSharedRecord());
+  component.setSharedPluginData('myfigma', 'nineSlice.v1', legacy);
+  const privateBefore = component.getPluginData('myfigma.nineSlice.v1');
+  const slicesBefore = [...component.children];
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ type: 'restore-project', targetId: component.id });
-
-  assert.equal(env.created.length, 1);
-  assert.equal(env.created[0], component);
-  assert.equal(await instance.getMainComponentAsync(), component);
-  assert.deepEqual([instance.width, instance.height], [120, 90]);
-  const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.current, { left: 8, top: 8, right: 8, bottom: 8 });
-  assert.deepEqual(saved.project, { left: 8, top: 8, right: 8, bottom: 8 });
-  assert.equal(saved.override, false);
-  assert.equal(component.children.length, 9);
-  assert.equal(component.children.find(child => child.name === '切片 2-1').width, 8);
-  assert.ok(env.notices.some(text => text.includes('恢复')));
-});
-
-test('restore refuses missing or unappliable project margins and keeps existing slices', async () => {
-  const missing = setup();
-  await missing.figma.ui.onmessage(missing.settings);
-  const generated = missing.created[0];
-  const before = generated.data['myfigma.nineSlice.v1'];
-  missing.figma.currentPage.selection = [generated];
-  await missing.figma.ui.onmessage({ type: 'restore-project', targetId: generated.id });
-  assert.equal(generated.children.length, 9);
-  assert.equal(generated.data['myfigma.nineSlice.v1'], before);
-  assert.ok(missing.notices.some(text => text.includes('项目参数')));
-
-  const invalid = setup();
-  await invalid.figma.ui.onmessage(invalid.settings);
-  const component = invalid.created[0];
-  setRecord(component, { ...atlasRecord(true), project: { left: 60, top: 60, right: 60, bottom: 60 } });
-  const hash = JSON.stringify(component.data['myfigma.nineSlice.v1']);
-  invalid.figma.currentPage.selection = [component];
-  await invalid.figma.ui.onmessage({ type: 'restore-project', targetId: component.id });
-  assert.equal(component.children.length, 9);
-  assert.equal(JSON.stringify(component.data['myfigma.nineSlice.v1']), hash);
-  assert.ok(invalid.notices.some(text => text.includes('无法') || text.includes('边距')));
+  assert.equal(component.children.length, slicesBefore.length);
+  assert.ok(component.children.every((slice, index) => slice === slicesBefore[index]));
+  assert.equal(component.getPluginData('myfigma.nineSlice.v1'), privateBefore);
+  assert.equal(component.getSharedPluginData('myfigma', 'nineSlice.v1'), legacy);
 });
 
 test('selecting an instance with an image fill never converts or deletes it', async () => {
@@ -841,29 +775,6 @@ test('an unrecognized component gets a clear prompt instead of being rebuilt', a
   assert.ok(env.notices.some(text => text.includes('无法识别') || text.includes('不是本工具')));
 });
 
-test('selection payloads tell the UI whether margins are manual, project-driven or legacy', async () => {
-  const env = setup();
-  await env.figma.ui.onmessage(env.settings);
-  const component = env.created[0];
-  component.data = {};
-  component.shared = {};
-  env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ type: 'ui-ready' });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  let preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
-  assert.equal(preview.edit.legacy, true);
-  assert.equal(preview.edit.project, undefined);
-  assert.equal(preview.edit.override, true);
-
-  setRecord(component, atlasRecord(false));
-  await env.figma.ui.onmessage({ type: 'ui-ready' });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
-  assert.equal(preview.edit.legacy, false);
-  assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.project)), { left: 8, right: 8, top: 8, bottom: 8 });
-  assert.equal(preview.edit.override, false);
-});
-
 function plainComponent(options = {}) {
   const component = {
     type: 'COMPONENT', id: options.id || 'component-id', name: options.name || '底板/普通底板',
@@ -879,13 +790,6 @@ function plainComponent(options = {}) {
     appendChild(child) { child.parent = this; this.children.push(child); },
     remove() { this.removed = true; }
   };
-  // The importer may write this cross-plugin marker, but it is only an optional
-  // source hint; a hand-made single-image component must upgrade too.
-  if (options.marked !== false) {
-    component.setSharedPluginData('myfigma', 'atlas.origin', JSON.stringify({
-      schemaVersion: 1, identity: JSON.stringify(['g1', 'atlas', 'res/buttons.png', 'plain'])
-    }));
-  }
   return component;
 }
 
@@ -915,7 +819,7 @@ function childImageComponent(options = {}) {
   return { component, child };
 }
 
-test('upgrades an importer plain image main component in place, previewing original pixels and keeping its current size', async () => {
+test('upgrades a root-filled plain image main component in place, previewing original pixels and keeping its current size', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
   const component = plainComponent();
   env.figma.currentPage.selection = [component];
@@ -943,13 +847,10 @@ test('upgrades an importer plain image main component in place, previewing origi
   assert.equal(child('切片 3-2').height, 6);
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.deepEqual(saved.margins, { left: 16, right: 8, top: 4, bottom: 2 });
-  assert.deepEqual(saved.current, { left: 16, right: 8, top: 4, bottom: 2 });
   assert.deepEqual(saved.imageSize, { width: 64, height: 40 });
   assert.deepEqual([saved.width, saved.height], [160, 120]);
-  assert.equal(saved.override, true);
-  assert.equal(saved.project, undefined);
   // The atlas importer reads shared plugin data, not this plugin's private store.
-  assert.equal(component.shared['myfigma/nineSlice.v1'], component.data['myfigma.nineSlice.v1']);
+  assert.equal(component.getSharedPluginData('myfigma', 'nineSlice.v1'), '');
 });
 
 test('rejects margins that only fit the current canvas but overflow the original image pixels', async () => {
@@ -1031,48 +932,26 @@ test('a failed upgrade leaves the plain component with its image fill and no par
 });
 
 
-test('an unmarked hand-made root-fill component upgrades without an importer marker', async () => {
-  const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const component = plainComponent({ marked: false });
-  env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ type: 'ui-ready' });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
-  assert.equal(preview.edit.target, 'upgrade');
-  assert.equal(preview.edit.editable, true);
-  assert.equal(preview.edit.imported, false);
-  assert.deepEqual([preview.width, preview.height], [64, 40]);
-
-  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8, right: 8, top: 4, bottom: 4 });
-  assert.equal(env.created.length, 0);
-  assert.equal(component.removed, false);
-  assert.equal(component.fills.length, 0);
-  assert.equal(component.children.length, 9);
-  assert.deepEqual([component.width, component.height], [160, 120]);
-  assert.deepEqual(JSON.parse(component.data['myfigma.nineSlice.v1']).current,
-    { left: 8, right: 8, top: 4, bottom: 4 });
-});
-
-test('an importer marker only labels the upgrade source instead of gating it', async () => {
+test('a historical source marker does not change the plain component upgrade', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
   const component = plainComponent();
+  const marker = JSON.stringify({ schemaVersion: 1, identity: 'historic identity' });
+  component.setSharedPluginData('myfigma', 'atlas.origin', marker);
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ type: 'ui-ready' });
   await new Promise(resolve => setTimeout(resolve, 0));
   const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
   assert.equal(preview.edit.target, 'upgrade');
-  assert.equal(preview.edit.editable, true);
-  assert.equal(preview.edit.imported, true);
-
-  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8, right: 8, top: 4, bottom: 4 });
+  assert.equal('imported' in preview.edit, false);
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16 });
   assert.equal(component.children.length, 9);
-  assert.equal(component.fills.length, 0);
-  assert.ok(component.data['myfigma.nineSlice.v1']);
+  assert.equal(component.getSharedPluginData('myfigma', 'atlas.origin'), marker);
+  assert.equal(component.getSharedPluginData('myfigma', 'nineSlice.v1'), '');
 });
 
 test('upgrades a component whose only direct image child fully covers it and replaces that child in place', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const { component, child } = childImageComponent({ marked: false, id: 'component-7' });
+  const { component, child } = childImageComponent({ id: 'component-7' });
   const instance = {
     type: 'INSTANCE', name: '普通底板实例', width: 300, height: 200, fills: [], children: [],
     async getMainComponentAsync() { return component; }
@@ -1083,7 +962,6 @@ test('upgrades a component whose only direct image child fully covers it and rep
   const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
   assert.equal(preview.edit.target, 'upgrade');
   assert.equal(preview.edit.editable, true);
-  assert.equal(preview.edit.imported, false);
   assert.deepEqual([preview.width, preview.height], [64, 40]);
 
   await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
@@ -1102,7 +980,7 @@ test('upgrades a component whose only direct image child fully covers it and rep
   assert.equal(slice('切片 2-3').width, 20);
   assert.equal(slice('切片 3-2').height, 6);
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.current, { left: 16, right: 8, top: 4, bottom: 2 });
+  assert.deepEqual(saved.margins, { left: 16, right: 8, top: 4, bottom: 2 });
   assert.deepEqual(saved.imageSize, { width: 64, height: 40 });
   assert.deepEqual([saved.width, saved.height], [160, 120]);
   assert.equal(await instance.getMainComponentAsync(), component);
@@ -1111,7 +989,7 @@ test('upgrades a component whose only direct image child fully covers it and rep
 
 test('rejects a single image child that does not fully cover the component', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const { component, child } = childImageComponent({ marked: false, child: { width: 120, x: 4 } });
+  const { component, child } = childImageComponent({ child: { width: 120, x: 4 } });
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ type: 'ui-ready' });
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -1127,7 +1005,7 @@ test('rejects a single image child that does not fully cover the component', asy
 
 test('rejects multiple child layers and extra visible content in a plain image component', async () => {
   const multiple = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const doubled = childImageComponent({ marked: false });
+  const doubled = childImageComponent();
   imageChild(doubled.component, { name: '第二张图片' });
   multiple.figma.currentPage.selection = [doubled.component];
   await multiple.figma.ui.onmessage({ ...multiple.settings, type: 'upgrade-component', targetId: doubled.component.id });
@@ -1137,7 +1015,7 @@ test('rejects multiple child layers and extra visible content in a plain image c
 
   const extra = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
   const mixed = childImageComponent({
-    marked: false, rootFills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, visible: true }]
+    rootFills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, visible: true }]
   });
   extra.figma.currentPage.selection = [mixed.component];
   await extra.figma.ui.onmessage({ ...extra.settings, type: 'upgrade-component', targetId: mixed.component.id });
@@ -1152,7 +1030,7 @@ test('rejects multiple child layers and extra visible content in a plain image c
       { type: 'SOLID', color: { r: 0, g: 0, b: 0 }, visible: true }]; }
   ]) {
     const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-    const nested = childImageComponent({ marked: false });
+    const nested = childImageComponent();
     decorate(nested.child);
     env.figma.currentPage.selection = [nested.component];
     await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: nested.component.id });
@@ -1166,7 +1044,7 @@ test('rejects image children with rounded corners, strokes or effects instead of
   for (const decoration of [{ cornerRadius: 4 }, { strokes: [{ type: 'SOLID', visible: true }] },
     { effects: [{ type: 'DROP_SHADOW', visible: true }] }]) {
     const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-    const { component } = childImageComponent({ marked: false, child: decoration });
+    const { component } = childImageComponent({ child: decoration });
     env.figma.currentPage.selection = [component];
     await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8 });
     assert.equal(component.children.length, 1);
@@ -1177,7 +1055,7 @@ test('rejects image children with rounded corners, strokes or effects instead of
 
 test('rejects Auto Layout plain image components and keeps them untouched', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const component = plainComponent({ marked: false, layoutMode: 'VERTICAL' });
+  const component = plainComponent({ layoutMode: 'VERTICAL' });
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ type: 'ui-ready' });
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -1199,7 +1077,6 @@ test('an invalid record falls back to slice geometry in image pixels without sca
   setRecord(component, {
     schemaVersion: 1, margins: { left: 120, top: 50, right: 120, bottom: 50 }, overlap: false,
     width: 200, height: 100, imageSize: { width: 50, height: 25 },
-    current: { left: 120, top: 50, right: 120, bottom: 50 }, override: true
   });
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ type: 'ui-ready' });
@@ -1211,7 +1088,7 @@ test('an invalid record falls back to slice geometry in image pixels without sca
 
   await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 5, right: 5, top: 2.5, bottom: 2.5 });
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.current, { left: 5, top: 2.5, right: 5, bottom: 2.5 });
+  assert.deepEqual(saved.margins, { left: 5, top: 2.5, right: 5, bottom: 2.5 });
   assert.deepEqual(saved.imageSize, { width: 50, height: 25 });
   assert.deepEqual([saved.width, saved.height], [200, 100]);
   // The edit rebuilds at the 50x25 image size, then restores the 200x100
@@ -1220,10 +1097,10 @@ test('an invalid record falls back to slice geometry in image pixels without sca
   assert.equal(component.children.find(child => child.name === '切片 1-2').height, 2.5);
 });
 
-test('a failed shared record write aborts the manual upgrade instead of claiming success', async () => {
+test('a failed private record write aborts the manual upgrade instead of claiming success', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
   const component = plainComponent();
-  component.setSharedPluginData = () => { throw new Error('Simulated shared record failure'); };
+  component.setPluginData = () => { throw new Error('Simulated private record failure'); };
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   assert.equal(component.children.length, 0);
@@ -1231,24 +1108,6 @@ test('a failed shared record write aborts the manual upgrade instead of claiming
   assert.equal(component.data['myfigma.nineSlice.v1'], undefined);
   assert.ok(env.notices.some(text => /记录/.test(text)));
   assert.equal(env.notices.some(text => /保留/.test(text)), false);
-});
-
-test('an unchanged upgrade keeps the existing project override state', async () => {
-  const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const component = plainComponent();
-  setRecord(component, {
-    schemaVersion: 1, margins: { left: 8, top: 8, right: 8, bottom: 8 }, overlap: false,
-    width: 160, height: 120, imageSize: { width: 64, height: 40 },
-    project: { left: 8, top: 8, right: 8, bottom: 8 },
-    current: { left: 8, top: 8, right: 8, bottom: 8 }, override: false
-  });
-  env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8, right: 8, top: 8, bottom: 8 });
-  const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.equal(saved.override, false);
-  assert.deepEqual(saved.project, { left: 8, top: 8, right: 8, bottom: 8 });
-  assert.deepEqual(saved.current, { left: 8, top: 8, right: 8, bottom: 8 });
-  assert.deepEqual(saved.imageSize, { width: 64, height: 40 });
 });
 
 test('rejects visible strokes, effects or rounded corners on the root of both plain image structures', async () => {
@@ -1259,8 +1118,8 @@ test('rejects visible strokes, effects or rounded corners on the root of both pl
     { name: 'per-corner radius', apply: node => { node.topLeftRadius = 4; } }
   ];
   const structures = [
-    { name: 'root fill', make: () => plainComponent({ marked: false }) },
-    { name: 'image child', make: () => childImageComponent({ marked: false }).component }
+    { name: 'root fill', make: () => plainComponent() },
+    { name: 'image child', make: () => childImageComponent().component }
   ];
   for (const structure of structures) {
     for (const decoration of decorations) {
@@ -1285,7 +1144,7 @@ test('rejects visible strokes, effects or rounded corners on the root of both pl
 
 test('a hidden image child is not treated as the covering image', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const { component, child } = childImageComponent({ marked: false });
+  const { component, child } = childImageComponent();
   child.visible = false;
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ type: 'ui-ready' });
@@ -1305,7 +1164,6 @@ test('a hidden image child is not treated as the covering image', async () => {
 test('hidden fills, strokes and effects do not count as visible content', async () => {
   const childEnv = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
   const withChild = childImageComponent({
-    marked: false,
     rootFills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, visible: false }],
     child: { strokes: [{ type: 'SOLID', visible: false }], effects: [{ type: 'DROP_SHADOW', visible: false }] }
   });
@@ -1315,7 +1173,7 @@ test('hidden fills, strokes and effects do not count as visible content', async 
   assert.equal(withChild.child.removed, true);
 
   const rootEnv = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const root = plainComponent({ marked: false });
+  const root = plainComponent();
   root.fills = [
     { type: 'IMAGE', imageHash: 'plain-image', scaleMode: 'FILL' },
     { type: 'SOLID', color: { r: 0, g: 0, b: 0 }, visible: false }
@@ -1331,7 +1189,6 @@ test('hidden fills, strokes and effects do not count as visible content', async 
 test('accepts sub-pixel coverage differences on a direct image child and still rejects real gaps', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
   const { component, child } = childImageComponent({
-    marked: false,
     child: { x: 0.005, y: -0.005, width: 159.995, height: 120.005 }
   });
   env.figma.currentPage.selection = [component];
@@ -1345,7 +1202,7 @@ test('accepts sub-pixel coverage differences on a direct image child and still r
   assert.equal(child.removed, true);
 
   const gapEnv = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const gap = childImageComponent({ marked: false, child: { width: 159.98 } });
+  const gap = childImageComponent({ child: { width: 159.98 } });
   gapEnv.figma.currentPage.selection = [gap.component];
   await gapEnv.figma.ui.onmessage({ type: 'ui-ready' });
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -1355,7 +1212,7 @@ test('accepts sub-pixel coverage differences on a direct image child and still r
 
 test('a failed child-based upgrade keeps the old image child and writes no partial slices', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const { component, child } = childImageComponent({ marked: false });
+  const { component, child } = childImageComponent();
   component.appendChild = function () { throw new Error('Simulated append failure'); };
   env.figma.currentPage.selection = [component];
   await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
@@ -1371,8 +1228,8 @@ test('a failed child-based upgrade keeps the old image child and writes no parti
 
 test('a successful upgrade refreshes the selection preview into the editable 9-slice state', async () => {
   const structures = [
-    { name: 'root fill', make: () => plainComponent({ marked: false }) },
-    { name: 'image child', make: () => childImageComponent({ marked: false }).component }
+    { name: 'root fill', make: () => plainComponent() },
+    { name: 'image child', make: () => childImageComponent().component }
   ];
   for (const structure of structures) {
     const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
@@ -1394,8 +1251,6 @@ test('a successful upgrade refreshes the selection preview into the editable 9-s
     assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.margins)),
       { left: 16, right: 8, top: 4, bottom: 2 });
     assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.imageSize)), { width: 64, height: 40 });
-    assert.equal(preview.edit.override, true);
-    assert.equal(preview.edit.project, undefined);
     assert.equal(preview.unsupported, null);
     // Editing coordinates stay in original image pixels even though the upgraded
     // component keeps its larger canvas.
@@ -1406,8 +1261,8 @@ test('a successful upgrade refreshes the selection preview into the editable 9-s
 
 test('a failed upgrade never refreshes the UI into the upgraded edit state', async () => {
   const failures = [
-    { name: 'shared record write', break: component => {
-      component.setSharedPluginData = () => { throw new Error('Simulated shared record failure'); };
+    { name: 'private record write', break: component => {
+      component.setPluginData = () => { throw new Error('Simulated private record failure'); };
     } },
     { name: 'structural append', break: component => {
       component.appendChild = function () { throw new Error('Simulated append failure'); };
@@ -1415,7 +1270,7 @@ test('a failed upgrade never refreshes the UI into the upgraded edit state', asy
   ];
   for (const failure of failures) {
     const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-    const component = plainComponent({ marked: false });
+    const component = plainComponent();
     failure.break(component);
     env.figma.currentPage.selection = [component];
     env.messages.length = 0;
@@ -1430,7 +1285,7 @@ test('a failed upgrade never refreshes the UI into the upgraded edit state', asy
 
 test('a failed child removal restores the old image child before reporting the upgrade failure', async () => {
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
-  const { component, child } = childImageComponent({ marked: false });
+  const { component, child } = childImageComponent();
   const remove = child.remove;
   child.remove = function () {
     remove.call(this);
@@ -1511,7 +1366,7 @@ test('compact components ignore the seam overlap and keep whole-pixel slice geom
   ]);
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.equal(saved.overlap, false);
-  assert.deepEqual(saved.current, { left: 10, top: 10, right: 10, bottom: 10 });
+  assert.deepEqual(saved.margins, { left: 10, top: 10, right: 10, bottom: 10 });
   assert.deepEqual(saved.margins, { left: 10, top: 10, right: 10, bottom: 10 });
 });
 
@@ -1557,12 +1412,11 @@ test('compact component action keeps the source and records the compact canvas a
   assert.equal(component.children.find(child => child.name === '切片 2-1').constraints.vertical, 'STRETCH');
 
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
-  assert.deepEqual(saved.current, { left: 10, top: 10, right: 10, bottom: 10 });
+  assert.deepEqual(saved.margins, { left: 10, top: 10, right: 10, bottom: 10 });
   assert.deepEqual(saved.margins, { left: 10, top: 10, right: 10, bottom: 10 });
   assert.deepEqual(saved.imageSize, { width: 21, height: 21 });
   assert.deepEqual([saved.width, saved.height], [21, 21]);
-  assert.equal(saved.override, true);
-  assert.equal(component.shared['myfigma/nineSlice.v1'], component.data['myfigma.nineSlice.v1']);
+  assert.equal(component.getSharedPluginData('myfigma', 'nineSlice.v1'), '');
   assert.equal(source.removed, undefined, 'generating the component must keep the source layer');
   assert.equal(env.figma.currentPage.selection.length, 1);
   assert.equal(env.figma.currentPage.selection[0], component);
@@ -1593,8 +1447,8 @@ test('a horizontal splice PNG creates a matching layer and three constrained sli
   assert.deepEqual(component.children.map(child => [child.x, child.width, child.height, child.constraints.horizontal, child.constraints.vertical]), [
     [0, 2, 8, 'MIN', 'STRETCH'], [2, 1, 8, 'STRETCH', 'STRETCH'], [3, 2, 8, 'MAX', 'STRETCH']
   ]);
-  const record = () => JSON.parse(component.shared['myfigma/nineSlice.v1']);
-  assert.deepEqual(record().current, margins);
+  const record = () => JSON.parse(component.getPluginData('myfigma.nineSlice.v1'));
+  assert.deepEqual(record().margins, margins);
   assert.deepEqual(record().imageSize, { width: 5, height: 8 });
   assert.equal(record().overlap, false);
 
@@ -1607,7 +1461,7 @@ test('a horizontal splice PNG creates a matching layer and three constrained sli
   await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: preview.edit.targetId, ...margins, left: 1 });
   assert.equal(env.created.length, 1);
   assert.equal(env.figma.currentPage.selection[0], component);
-  assert.deepEqual(record().current, { ...margins, left: 1 });
+  assert.deepEqual(record().margins, { ...margins, left: 1 });
   assert.deepEqual(record().imageSize, { width: 5, height: 8 });
 });
 
@@ -1648,7 +1502,7 @@ test('compact actions reject non-image layers, existing 9-slice components and p
   assert.ok(slice.notices.some(text => /普通图片图层|未做修改/.test(text)));
 
   const plain = setup();
-  const plainImageComponent = plainComponent({ marked: false });
+  const plainImageComponent = plainComponent();
   plain.figma.currentPage.selection = [plainImageComponent];
   await plain.figma.ui.onmessage(compactRequest(plain, { sourceId: plainImageComponent.id }));
   assert.equal(plain.created.length, 0);
@@ -1675,7 +1529,7 @@ test('a failed compact component record write removes the partial component and 
   const createComponent = env.figma.createComponent;
   env.figma.createComponent = () => {
     const component = createComponent();
-    component.setSharedPluginData = () => { throw new Error('Simulated record failure'); };
+    component.setPluginData = () => { throw new Error('Simulated record failure'); };
     return component;
   };
   await env.figma.ui.onmessage(compactRequest(env, { type: 'generate-compact-component' }));
