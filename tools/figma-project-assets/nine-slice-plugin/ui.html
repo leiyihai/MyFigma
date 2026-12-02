@@ -24,7 +24,7 @@
     .help-wrap { position: relative; display: inline-flex; align-items: center; }
     .help-icon { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; background: #eee; border-radius: 50%; font-size: 9px; color: #aaa; margin-left: 5px; cursor: help; font-weight: bold; }
     .tooltip { visibility: hidden; width: 190px; background: rgba(30,30,30,0.98); color: #fff; text-align: left; border-radius: 8px; padding: 12px; position: fixed; z-index: 2000; left: 0; top: 0; opacity: 0; transition: 0.2s; font-size: 11px; line-height: 1.5; pointer-events: none; }
-    .help-wrap:hover .tooltip { visibility: visible; opacity: 1; transform: translateY(-5px); }
+    .help-wrap:is(:hover, :focus-within) .tooltip { visibility: visible; opacity: 1; transform: translateY(-5px); }
     .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
     input[type="number"] { width: 60px; padding: 7px; border: 1px solid var(--border); border-radius: 7px; text-align: center; font-family: "JetBrains Mono", monospace; outline: none; font-size: 11px; }
     .edit-status { display: none; margin: 0 0 8px; padding: 7px 9px; border: 1px solid #b8d8ff; background: #eef7ff; color: #084b8a; border-radius: 7px; font-size: 11px; line-height: 1.4; }
@@ -406,7 +406,6 @@
     });
     function placeHelpTooltip(wrap) {
       var tip = wrap.querySelector('.tooltip'); if (!tip) return;
-      tip.style.visibility = 'visible'; tip.style.opacity = '1';
       var anchor = wrap.getBoundingClientRect(), width = tip.offsetWidth, height = tip.offsetHeight, margin = 8;
       var left = Math.max(margin, Math.min(window.innerWidth - width - margin, anchor.left));
       var top = anchor.top - height - 8;
@@ -414,13 +413,8 @@
       tip.style.left = left + 'px'; tip.style.top = top + 'px';
     }
     document.querySelectorAll('.help-wrap').forEach(function(wrap) {
-      var tip = wrap.querySelector('.tooltip');
       wrap.addEventListener('mouseenter', function() { placeHelpTooltip(wrap); });
       wrap.addEventListener('focusin', function() { placeHelpTooltip(wrap); });
-      if (tip) {
-        wrap.addEventListener('mouseleave', function() { tip.style.visibility = 'hidden'; tip.style.opacity = '0'; });
-        wrap.addEventListener('focusout', function() { tip.style.visibility = 'hidden'; tip.style.opacity = '0'; });
-      }
     });
     var container = el('canvas-container');
     var viewport = el('viewport');
@@ -592,13 +586,43 @@
       };
     }
 
-    // Pixels the layer actually shows. FILL is a centred cover crop of the
-    // natural image; any other scale mode keeps the previous stretch so this
-    // change cannot silently re-interpret modes it does not model.
-    async function visiblePixelImage(source, bytes, size) {
-      var bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    function readStraightPixels(bitmap) {
+      var canvas = document.createElement('canvas');
+      var gl = canvas.getContext('webgl', { antialias: false });
+      if (!gl) throw new Error('无法创建无预乘像素采样画布');
+      var texture = gl.createTexture(), framebuffer = gl.createFramebuffer();
       try {
-        if ((source.scaleMode || 'FILL') !== 'FILL') {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        // Use the decoded image as the framebuffer itself: no draw, blending,
+        // resampling or round trip through a premultiplied 2D canvas.
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        if (!texture || !framebuffer || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error('无法读取无预乘图片像素');
+        }
+        // ImageBitmap uploads top row first; reading the attached texture back
+        // in the same order needs no vertical flip.
+        var pixels = new Uint8Array(bitmap.width * bitmap.height * 4);
+        gl.readPixels(0, 0, bitmap.width, bitmap.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) throw new Error('无预乘图片采样失败');
+        return pixels;
+      } finally {
+        gl.deleteFramebuffer(framebuffer);
+        gl.deleteTexture(texture);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      }
+    }
+
+    // Approximate the layer's visible pixels. FILL is a centred cover crop;
+    // other scale modes keep the legacy stretch rather than reinterpreting them.
+    async function visiblePixelImage({ source, bytes, size, splice }) {
+      var fill = (source.scaleMode || 'FILL') === 'FILL';
+      var blob = new Blob([bytes], { type: 'image/png' });
+      var bitmap = splice && fill ? await createImageBitmap(blob, { premultiplyAlpha: 'none' })
+        : await createImageBitmap(blob);
+      try {
+        if (!fill) {
           var stretched = document.createElement('canvas');
           stretched.width = size.width; stretched.height = size.height;
           var stretchedContext = stretched.getContext('2d', { willReadFrequently: true });
@@ -608,39 +632,43 @@
           return { width: size.width, height: size.height,
             data: stretchedContext.getImageData(0, 0, size.width, size.height).data };
         }
-        var natural = document.createElement('canvas');
-        natural.width = bitmap.width; natural.height = bitmap.height;
-        var naturalContext = natural.getContext('2d', { willReadFrequently: true });
-        if (!naturalContext) throw new Error('无法创建图片画布');
-        naturalContext.drawImage(bitmap, 0, 0);
-        var pixels = naturalContext.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        var pixels = splice ? readStraightPixels(bitmap) : readCanvasPixels(bitmap);
         return NineSliceCompact.coverImage({ width: bitmap.width, height: bitmap.height, data: pixels }, size);
       } finally {
         if (typeof bitmap.close === 'function') bitmap.close();
       }
     }
 
+    function readCanvasPixels(bitmap) {
+      var natural = document.createElement('canvas');
+      natural.width = bitmap.width; natural.height = bitmap.height;
+      var context = natural.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('无法创建图片画布');
+      context.drawImage(bitmap, 0, 0);
+      return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    }
+
     class SpliceSamplingError extends Error {}
 
-    async function buildCompactRequest(type) {
-      var source = plainImageState, bytes = sourceBytes;
-      if (!source || !bytes) throw new Error('没有可读取的图片像素');
+    async function buildCompactRequest({ type, source, bytes, splice }) {
       var size = samplingSize(source);
-      var splice = !el('batchMode').checked && processingModes.get(source.id) === 'splice';
       var margins = {};
       for (var side of ['left', 'top', 'right', 'bottom']) {
         var input = el(side);
         if (splice && input.validity.badInput) throw new RangeError('边距不是有效的数字。');
         margins[side] = Number(input.value) || 0;
       }
-      var pixelMargins = splice ? NineSliceCompact.splicePixelMargins(size, margins)
-        : NineSliceCompact.compactPixelMargins(size, margins);
-      var visible = await visiblePixelImage(source, bytes, size).catch(error => {
+      var [normalizeMargins, processPixels] = splice
+        ? [NineSliceCompact.splicePixelMargins, NineSliceCompact.spliceImage]
+        : [NineSliceCompact.compactPixelMargins, NineSliceCompact.compactImage];
+      // Validate the guides before decoding. The public raster functions also
+      // validate callers that don't go through this UI.
+      var pixelMargins = normalizeMargins(size, margins);
+      var visible = await visiblePixelImage({ source, bytes, size, splice }).catch(error => {
         if (splice) throw new SpliceSamplingError('无法读取删段拼接的图片像素。', { cause: error });
         throw error;
       });
-      var compact = splice ? NineSliceCompact.spliceImage(visible, pixelMargins)
-        : NineSliceCompact.compactImage(visible, pixelMargins);
+      var compact = processPixels(visible, pixelMargins);
       var output = document.createElement('canvas');
       output.width = compact.plan.width; output.height = compact.plan.height;
       var pixels = new ImageData(compact.data, output.width, output.height);
@@ -667,14 +695,17 @@
     }
 
     async function submitCompact(type) {
-      if (compactBusy || !plainImageState || !sourceBytes) return;
+      var source = plainImageState, bytes = sourceBytes;
+      if (compactBusy || !source || !bytes) return;
+      var splice = !el('batchMode').checked && processingModes.get(source.id) === 'splice';
+      var isStale = () => splice && plainImageState !== source;
       compactBusy = true;
-      var sourceId = plainImageState.id;
       var failureKey;
       renderEditState();
       try {
-        var request = await buildCompactRequest(type);
-        if (plainImageState?.id !== sourceId) return;
+        var request = await buildCompactRequest({ type, source, bytes, splice });
+        // Keep the legacy compression RPC; its sourceId is checked by Figma's main thread.
+        if (isStale()) return;
         applyPixelMargins(request.margins);
         parent.postMessage({ pluginMessage: request }, '*');
       } catch (error) {
@@ -685,8 +716,9 @@
       } finally {
         compactBusy = false;
         renderEditState();
-        if (failureKey && plainImageState?.id === sourceId) {
+        if (failureKey && !isStale()) {
           var status = el('edit-status');
+          status.style.display = 'block';
           status.classList.add('error');
           status.textContent = editText(failureKey);
         }

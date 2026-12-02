@@ -1,9 +1,8 @@
 const { test, expect } = require('@playwright/test');
-const { pathToFileURL } = require('node:url');
-const path = require('node:path');
+const { openBuiltPreview } = require('../built-plugin.cjs');
 
 async function openPreview(page, batchMode = false) {
-  await page.goto(pathToFileURL(path.resolve('dist/ui.html')).href);
+  await openBuiltPreview(page);
   await page.evaluate(async batchMode => {
     window.postMessage({ pluginMessage: { type: 'init-settings', settings: {
       top: 10, bottom: 10, left: 10, right: 10, all: 10,
@@ -192,7 +191,7 @@ test('fractional margins are rounded once, then reused by the request and the pa
 });
 
 test('a plain image layer is FILL-cropped to its visible pixels before compacting', async ({ page }) => {
-  await page.goto(pathToFileURL(path.resolve('dist/ui.html')).href);
+  await openBuiltPreview(page);
   await page.evaluate(async () => {
     window.postMessage({ pluginMessage: { type: 'init-settings', settings: {
       top: 0, bottom: 0, left: 0, right: 0, all: 0,

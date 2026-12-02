@@ -308,13 +308,14 @@ function resampleVertical(premultiplied: Float32Array, width: number, weights: W
   return out;
 }
 
-function copyBlock(source: RgbaImage, target: Uint8ClampedArray, targetWidth: number,
-  sourceX: number, sourceY: number, targetX: number, targetY: number, width: number, height: number): void {
+function copyBlock(source: RgbaImage, target: RgbaImage,
+  { fromX, fromY, toX, toY, width, height }:
+  { fromX: number; fromY: number; toX: number; toY: number; width: number; height: number }): void {
   if (width <= 0 || height <= 0) return;
   for (let y = 0; y < height; y++) {
-    const sourceRow = ((sourceY + y) * source.width + sourceX) * 4;
-    const targetRow = ((targetY + y) * targetWidth + targetX) * 4;
-    target.set(source.data.subarray(sourceRow, sourceRow + width * 4), targetRow);
+    const sourceRow = ((fromY + y) * source.width + fromX) * 4;
+    const targetRow = ((toY + y) * target.width + toX) * 4;
+    target.data.set(source.data.subarray(sourceRow, sourceRow + width * 4), targetRow);
   }
 }
 
@@ -325,17 +326,17 @@ export function spliceImage(image: RgbaImage, margins: Margins) {
   const width = px.left ? px.left + 1 + px.right : image.width;
   const height = px.top ? px.top + 1 + px.bottom : image.height;
   const data = new Uint8ClampedArray(width * height * 4);
+  const target = { width, height, data };
   for (let y = 0; y < height; y++) {
     // When both axes splice, the seam row is copied from above and its
     // seam column from the left, so their intersection comes from top-left.
     const sourceY = !px.top || y < px.top ? y
       : y === px.top ? px.top - 1 : image.height - height + y;
+    const row = { fromY: sourceY, toY: y, height: 1 };
+    copyBlock(image, target, { ...row, fromX: 0, toX: 0, width: px.left || width });
     if (px.left) {
-      copyBlock(image, data, width, 0, sourceY, 0, y, px.left, 1);
-      copyBlock(image, data, width, px.left - 1, sourceY, px.left, y, 1, 1);
-      copyBlock(image, data, width, image.width - px.right, sourceY, px.left + 1, y, px.right, 1);
-    } else {
-      copyBlock(image, data, width, 0, sourceY, 0, y, width, 1);
+      copyBlock(image, target, { ...row, fromX: px.left - 1, toX: px.left, width: 1 });
+      copyBlock(image, target, { ...row, fromX: image.width - px.right, toX: px.left + 1, width: px.right });
     }
   }
   return { plan: { width, height, pixelMargins: px }, data };
@@ -393,10 +394,13 @@ export function compactImage(image: RgbaImage, margins: Margins): { plan: Compac
 
   const rightTarget = px.left + plan.targets.width;
   const bottomTarget = px.top + plan.targets.height;
-  copyBlock(image, data, plan.width, 0, 0, 0, 0, px.left, px.top);
-  copyBlock(image, data, plan.width, image.width - px.right, 0, rightTarget, 0, px.right, px.top);
-  copyBlock(image, data, plan.width, 0, image.height - px.bottom, 0, bottomTarget, px.left, px.bottom);
-  copyBlock(image, data, plan.width, image.width - px.right, image.height - px.bottom,
-    rightTarget, bottomTarget, px.right, px.bottom);
+  const target = { width: plan.width, height: plan.height, data };
+  copyBlock(image, target, { fromX: 0, fromY: 0, toX: 0, toY: 0, width: px.left, height: px.top });
+  copyBlock(image, target, { fromX: image.width - px.right, fromY: 0,
+    toX: rightTarget, toY: 0, width: px.right, height: px.top });
+  copyBlock(image, target, { fromX: 0, fromY: image.height - px.bottom,
+    toX: 0, toY: bottomTarget, width: px.left, height: px.bottom });
+  copyBlock(image, target, { fromX: image.width - px.right, fromY: image.height - px.bottom,
+    toX: rightTarget, toY: bottomTarget, width: px.right, height: px.bottom });
   return { plan, data };
 }

@@ -1,10 +1,9 @@
 const { test, expect } = require('@playwright/test');
-const { pathToFileURL } = require('node:url');
-const path = require('node:path');
+const { openBuiltPreview } = require('../built-plugin.cjs');
 const { inflateSync } = require('node:zlib');
 
 async function openPanel(page) {
-  await page.goto(pathToFileURL(path.resolve('dist/ui.html')).href);
+  await openBuiltPreview(page);
   await page.evaluate(async () => {
     window.requests = [];
     window.addEventListener('message', ({ data }) => {
@@ -48,12 +47,12 @@ async function readOutputs(page, count) {
     const ctx = canvas.getContext('2d');
     ctx.drawImage(bitmap, 0, 0);
     const { data } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-    return { ...message, pngSize: [bitmap.width, bitmap.height], pixels: [...data] };
+    return { ...message, pngSize: [bitmap.width, bitmap.height], pixels: [...data], pngBytes: [...bytes] };
   })));
 }
 
-const splice = page => page.getByRole('radio', { name: '删段拼接' });
-const compress = page => page.getByRole('radio', { name: '压缩（默认）' });
+const spliceRadio = page => page.getByRole('radio', { name: '删段拼接' });
+const compressRadio = page => page.getByRole('radio', { name: '压缩（默认）' });
 const decoration = [255, 0, 255, 255];
 const translucent = [255, 0, 0, 128];
 const transparent = [0, 0, 0, 0];
@@ -67,18 +66,23 @@ function assertOutput(output, width, rows, [left, top, right, bottom]) {
   expect(output.sourceId).toBe('fixture');
 }
 
-test('horizontal splice discards the decorated columns of the FILL crop and shares its PNG with the component', async ({ page }) => {
-  await openPanel(page);
-  await selectImage(page);
-  await expect(compress(page)).toBeChecked();
-  await page.locator('#left').fill('1.6');
-  await page.locator('#right').fill('2');
-  await splice(page).check();
-  await page.getByText('生成九宫格图片', { exact: true }).click();
-  await page.getByText('生成九宫格组件', { exact: true }).click();
+async function generateBothOutputs(page) {
+  await page.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
+  await page.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
   const [image, component] = await readOutputs(page, 2);
   expect(image.type).toBe('generate-compact-image');
   expect(component).toEqual({ ...image, type: 'generate-compact-component' });
+  return image;
+}
+
+test('horizontal splice discards the decorated columns of the FILL crop and shares its PNG with the component', async ({ page }) => {
+  await openPanel(page);
+  await selectImage(page);
+  await expect(compressRadio(page)).toBeChecked();
+  await page.locator('#left').fill('1.6');
+  await page.locator('#right').fill('2');
+  await spliceRadio(page).check();
+  const image = await generateBothOutputs(page);
   assertOutput(image, 5, [
     [[20, 0, 0, 255], [40, 0, 0, 255], [40, 0, 0, 255], [180, 0, 0, 255], [200, 0, 0, 255]],
     [[20, 20, 0, 255], translucent, translucent, [180, 20, 0, 255], [200, 20, 0, 255]],
@@ -103,8 +107,29 @@ test('PNG encoding preserves the exact straight RGBA of a scaled FILL sample', a
   });
   await page.locator('#left').fill('1');
   await page.locator('#right').fill('1');
-  await splice(page).check();
-  await page.getByText('生成九宫格图片', { exact: true }).click();
+  await spliceRadio(page).check();
+  await page.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
+  // The visible 2x2 area averages one opaque and three clear pixels.
+  expect(await firstPngPixel(page)).toEqual([127, 81, 41, 64]);
+});
+
+test('unscaled FILL splice keeps low straight RGB values at partial alpha', async ({ page }) => {
+  await openPanel(page);
+  // Raw 4x1 RGBA PNG: [1,2,3,128], two opaque magenta pixels, [5,7,9,17].
+  // Building it through a 2D canvas would already round the input fixture.
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAYAAAD5PA/NAAAAF0lEQVR4nGNgZGJu+M/w/z8Is7JzCgIAOQMGp0XSA94AAAAASUVORK5CYII=';
+  await page.evaluate(png => window.postMessage({ pluginMessage: {
+    type: 'update-preview', bytes: Uint8Array.from(atob(png), char => char.charCodeAt(0)), width: 4, height: 1,
+    plainImage: { id: 'unscaled', name: 'unscaled', width: 4, height: 1, scaleMode: 'FILL' }
+  } }, '*'), png);
+  await page.locator('#left').fill('1');
+  await page.locator('#right').fill('1');
+  await spliceRadio(page).check();
+  await page.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
+  expect(await firstPngPixel(page)).toEqual([1, 2, 3, 128]);
+});
+
+async function firstPngPixel(page) {
   await expect.poll(() => page.evaluate(() => window.requests.length)).toBe(1);
   const png = Buffer.from(await page.evaluate(() => [...window.requests[0].bytes]));
   expect(png[25]).toBe(6); // PNG stores straight RGBA (colour type 6).
@@ -117,9 +142,9 @@ test('PNG encoding preserves the exact straight RGBA of a scaled FILL sample', a
     offset += 12 + length;
   }
   // The top-left pixel has no neighbours, so all PNG filters leave its RGBA
-  // bytes unchanged. The visible 2x2 area averages one opaque and three clear pixels.
-  expect([...inflateSync(Buffer.concat(chunks)).subarray(1, 5)]).toEqual([127, 81, 41, 64]);
-});
+  // bytes unchanged, so we can assert on straight RGBA without browser round trips.
+  return [...inflateSync(Buffer.concat(chunks)).subarray(1, 5)];
+}
 
 for (const horizontal of [false, true]) {
   test(`${horizontal ? 'two-axis' : 'vertical'} splice copies the upper fixed edge and retains the bottom`, async ({ page }) => {
@@ -131,9 +156,8 @@ for (const horizontal of [false, true]) {
       await page.locator('#left').fill('2');
       await page.locator('#right').fill('1');
     }
-    await splice(page).check();
-    await page.getByText('生成九宫格组件', { exact: true }).click();
-    const [output] = await readOutputs(page, 1);
+    await spliceRadio(page).check();
+    const output = await generateBothOutputs(page);
     if (horizontal) {
       assertOutput(output, 4, [
         [[20, 0, 0, 255], [40, 0, 0, 255], [40, 0, 0, 255], [200, 0, 0, 255]],
@@ -153,15 +177,34 @@ for (const horizontal of [false, true]) {
   });
 }
 
+test('processing explanation remains visible while hovered or focused independently', async ({ page }) => {
+  await openPanel(page);
+  await selectImage(page);
+  const spliceOption = spliceRadio(page);
+  const spliceTooltip = page.getByRole('tooltip', { includeHidden: true }).filter({ hasText: '1px 供拉伸' });
+  // Check the settled tooltip state, not the visibility during its fade-out.
+  await page.addStyleTag({ content: '[role="tooltip"] { transition: none !important; }' });
+  await spliceOption.focus();
+  await spliceOption.hover();
+  await page.mouse.move(0, 0);
+  await expect(spliceOption).toBeFocused();
+  await expect(spliceTooltip).toBeVisible({ timeout: 1000 });
+  await spliceOption.hover();
+  await page.locator('#left').focus();
+  await expect(spliceTooltip).toBeVisible({ timeout: 1000 });
+  await page.mouse.move(0, 0);
+  await expect(spliceTooltip).toBeHidden();
+});
+
 test('processing choice explains each mode, keeps the guides and remembers the choice only for that image and session', async ({ page }) => {
   await openPanel(page);
   await selectImage(page);
   const group = page.getByRole('radiogroup', { name: '处理方式' });
   const compressTip = group.getByRole('tooltip').filter({ hasText: '渐变或纹理' });
   const spliceTip = group.getByRole('tooltip').filter({ hasText: '1px 供拉伸' });
-  await compress(page).hover();
+  await compressRadio(page).hover();
   await expect(compressTip).toBeVisible();
-  await splice(page).hover();
+  await spliceRadio(page).hover();
   await expect(spliceTip).toBeVisible();
   await page.mouse.move(0, 0);
   await expect(spliceTip).toBeHidden();
@@ -177,36 +220,36 @@ test('processing choice explains each mode, keeps the guides and remembers the c
     });
   });
   await page.locator('#right').press('Tab');
-  await expect(compress(page)).toBeFocused();
+  await expect(compressRadio(page)).toBeFocused();
   await expect(compressTip).toBeVisible();
   await page.keyboard.press('ArrowRight');
-  await expect(splice(page)).toBeFocused();
+  await expect(spliceRadio(page)).toBeFocused();
   await expect(spliceTip).toBeVisible();
-  await expect(splice(page)).toBeChecked();
+  await expect(spliceRadio(page)).toBeChecked();
   await expect(page.locator('#left')).toHaveValue('2');
   await expect(page.locator('#right')).toHaveValue('1');
   expect(await guides.evaluateAll(lines => lines.map(line => line.getBoundingClientRect().x))).toEqual(before);
   expect(await page.evaluate(() => window.saves)).toEqual([]);
 
   await selectImage(page, 'another');
-  await expect(compress(page)).toBeChecked();
+  await expect(compressRadio(page)).toBeChecked();
   await selectImage(page);
-  await expect(splice(page)).toBeChecked();
+  await expect(spliceRadio(page)).toBeChecked();
   await page.locator('#lang-menu').click();
   await page.getByText('English', { exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Delete & join' })).toBeChecked();
   await openPanel(page);
   await selectImage(page);
-  await expect(compress(page)).toBeChecked();
+  await expect(compressRadio(page)).toBeChecked();
 });
 
 test('splice rejects missing, incomplete or invalid guides and failed sampling without sending a write', async ({ page }) => {
   await openPanel(page);
   await selectImage(page);
-  await splice(page).check();
+  await spliceRadio(page).check();
   const status = page.locator('#edit-status');
-  const image = page.getByText('生成九宫格图片', { exact: true });
-  const component = page.getByText('生成九宫格组件', { exact: true });
+  const image = page.getByRole('button', { name: '生成九宫格图片', exact: true });
+  const component = page.getByRole('button', { name: '生成九宫格组件', exact: true });
   await image.click();
   await expect(status).toContainText('请先设置绿线');
   await page.locator('#left').fill('1');
@@ -229,7 +272,7 @@ test('splice rejects missing, incomplete or invalid guides and failed sampling w
   await expect(status).toContainText('需为非负数');
 
   await selectImage(page, 'unreadable', true);
-  await splice(page).check();
+  await spliceRadio(page).check();
   await page.locator('#left').fill('1');
   await page.locator('#right').fill('1');
   await component.click();
@@ -237,18 +280,49 @@ test('splice rejects missing, incomplete or invalid guides and failed sampling w
   expect(await page.evaluate(() => window.requests)).toEqual([]);
 });
 
+for (const useSplice of [false, true]) {
+  test(`${useSplice ? 'splice discards' : 'default compression sends'} a pending request after selection changes`, async ({ page }) => {
+    await openPanel(page);
+    await selectImage(page);
+    await page.locator('#left').fill('1');
+    await page.locator('#right').fill('1');
+    if (useSplice) await spliceRadio(page).check();
+    await page.evaluate(() => {
+      const decode = window.createImageBitmap;
+      const paused = new Promise(resolve => { window.resumeDecode = resolve; });
+      window.createImageBitmap = async (...args) => {
+        await paused;
+        return decode(...args);
+      };
+    });
+    const imageButton = page.getByRole('button', { name: '生成九宫格图片' });
+    await imageButton.click();
+    await expect(imageButton).toBeDisabled();
+    await selectImage(page, 'replacement');
+    await page.evaluate(() => window.resumeDecode());
+    await expect(imageButton).toBeEnabled();
+    if (useSplice) {
+      await expect(page.locator('#left')).toHaveValue('0');
+      expect(await page.evaluate(() => window.requests)).toEqual([]);
+    } else {
+      const [request] = await readOutputs(page, 1);
+      expect(request.sourceId).toBe('fixture');
+    }
+  });
+}
+
 test('batch ignores a remembered splice and keeps legacy generation and compressed image output', async ({ page }) => {
   await openPanel(page);
   await selectImage(page);
   await page.locator('#left').fill('1'); // Valid for compression only.
-  await page.getByText('生成九宫格图片', { exact: true }).click();
+  await page.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
   const [compressed] = await readOutputs(page, 1);
-  await splice(page).check();
+  await spliceRadio(page).check();
   const batch = page.locator('.row:has(#batchMode) label.switch');
   await batch.click();
-  await expect(splice(page)).toBeHidden();
-  await page.getByText('生成九宫格组件', { exact: true }).click();
-  await page.getByText('生成九宫格图片', { exact: true }).click();
+  await expect(spliceRadio(page)).toBeHidden();
+  await page.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
+  await page.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.requests.map(msg => msg.type))).toEqual([
     'generate-compact-image', 'generate', 'generate-compact-image'
   ]);
@@ -256,5 +330,5 @@ test('batch ignores a remembered splice and keeps legacy generation and compress
   expect(await page.evaluate(() => [...window.requests[2].bytes])).toEqual(await page.evaluate(() => [...window.requests[0].bytes]));
   expect(compressed.margins).toEqual({ left: 1, top: 0, right: 0, bottom: 0 });
   await batch.click();
-  await expect(splice(page)).toBeChecked();
+  await expect(spliceRadio(page)).toBeChecked();
 });

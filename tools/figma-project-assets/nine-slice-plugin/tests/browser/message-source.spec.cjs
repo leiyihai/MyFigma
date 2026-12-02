@@ -1,11 +1,11 @@
 const { test, expect } = require('@playwright/test');
 const { readFile } = require('node:fs/promises');
-const path = require('node:path');
+const { builtPath } = require('../built-plugin.cjs');
 
 for (const origin of ['https://www.figma.com', 'https://untrusted.example']) {
   test(`nested preview accepts ancestor selection and settings only from Figma (${origin})`, async ({ page }) => {
     await page.route(origin + '/acceptance-ui.html', async route => route.fulfill({
-      contentType: 'text/html; charset=utf-8', body: await readFile(path.resolve('dist/ui.html'), 'utf8') }));
+      contentType: 'text/html; charset=utf-8', body: await readFile(builtPath('ui'), 'utf8') }));
     await page.route(origin + '/acceptance-bridge.html', route => route.fulfill({
       contentType: 'text/html; charset=utf-8', body:
         `<iframe title="preview" sandbox="allow-scripts" src="${origin}/acceptance-ui.html" style="width:360px;height:740px"></iframe>` }));

@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
+const { builtPath } = require('./built-plugin.cjs');
 
 function setup(sizes = [[100, 80]], options = {}) {
   const created = [], notices = [], messages = [], saved = [], events = {};
@@ -45,7 +46,7 @@ function setup(sizes = [[100, 80]], options = {}) {
         getBytesAsync: async () => bytes, getSizeAsync: async () => ({ width: 1, height: 1 }) };
     }
   };
-  vm.runInNewContext(fs.readFileSync('dist/code.js', 'utf8'), { figma, __html__: '', console });
+  vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), { figma, __html__: '', console });
   const settings = {
     type: 'generate', left: 10, right: 10, top: 10, bottom: 10, all: 10,
     overlap: false, keepOriginal: true, batchMode: false, lang: 'zh'
