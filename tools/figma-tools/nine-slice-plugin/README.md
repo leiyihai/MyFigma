@@ -14,7 +14,7 @@ npx playwright install chromium
 npm test
 ```
 
-Figma 桌面端通过开发插件菜单导入本目录的 **`manifest.json`**；其中 `main`／`ui` 指向构建后的 `dist/code-v4.js` 与 `dist/ui-v4.html`，因此先执行构建。无需本地助手、图集导入插件、旧插件、ui-studio 或运行时网络服务。构建只读取仓库的 `tools/figma-project-assets/packages/nine-slice/src/` 并 bundle 到产物。
+Figma 桌面端通过开发插件菜单导入本目录的 **`manifest.json`**；其中 `main`／`ui` 指向构建后的 `dist/code-v4.js` 与 `dist/ui-v4.html`，因此先执行构建。无需本地助手、图集导入插件、旧插件、ui-studio 或运行时网络服务。构建只读取仓库的 `tools/figma-tools/packages/nine-slice/src/` 并 bundle 到产物。
 
 没有复用旧发布插件的 ID。manifest 必须保留 `"id": "figma-project-assets-nine-slice"`；开发插件缺少 ID 时 Figma 会禁止读写 plugin data，表现为选中九宫格组件仍显示「生成九宫格组件」。复制本插件目录时也要保留同一个 ID，或按 Figma 分配的新 ID 同步修改记录读写。
 

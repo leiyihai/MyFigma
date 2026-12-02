@@ -66,7 +66,7 @@ npm run test:browser -- --grep 'small selected'
 
 ### 共享核心小切片
 
-`cd tools/figma-project-assets/packages/nine-slice && npm test`：
+`cd tools/figma-tools/packages/nine-slice && npm test`（路径已更新）：
 
 1. 先用公共入口与空规划实现得到红灯：实际 `[]`，期望已知 100×80、四边 10/12/20/8 的九片几何及约束；实现后通过。
 2. 非法边距测试先失败 `Missing expected exception (RangeError)`；加入校验后通过。
@@ -252,7 +252,7 @@ Figma 126.10.7；测试文件“导入测试”；测试页和节点均为临时
 
 ### 真实 Figma UI 验收（父代理）
 
-Figma 126.10.7，使用当前开发插件（manifest `tools/figma-project-assets/nine-slice-plugin/manifest.json`）的实际面板；因测试文件 `Tc6L9E4cwVuJ1DmbkIJg13` 当时只显示工具栏、无法读取 `figma` API，改在已打开的“空岛生存”文件中创建临时页验收，完成后删除临时页并恢复原页面。两种组件均**没有** `atlas.origin` 来源标记。
+Figma 126.10.7，使用本插件当时的开发版（现用[同一插件清单](manifest.json)）的实际面板；因测试文件 `Tc6L9E4cwVuJ1DmbkIJg13` 当时只显示工具栏、无法读取 `figma` API，改在已打开的“空岛生存”文件中创建临时页验收，完成后删除临时页并恢复原页面。两种组件均**没有** `atlas.origin` 来源标记。
 
 - 根填充组件 `132:771`：升级前面板显示「普通单图组件…升级」，主按钮「升级为九宫格组件」；提交 20/10/8/12 后生成 9 切片，组件 ID 和 200×150 画布保留，面板立即切到「正在编辑现有组件」「更新九宫格组件」，记录含 `imageSize:100×80`、`override:true`；实例 `132:772` 保持 240×180，主组件仍为 `132:771`。
 - 图片子层组件 `132:773`：唯一图片子层完整铺满 160×120；升级后旧图片子层被移除，生成 9 切片，组件 ID 和 160×120 画布保留；实例 `132:775` 保持 240×180，主组件仍为 `132:773`；面板同样立即切换到编辑状态。

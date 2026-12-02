@@ -1,0 +1,5 @@
+# 保留上游发布文件的原始字节。
+/manifest.json -text
+/dist/code.js -text linguist-generated=true
+/dist/index.html -text linguist-generated=true
+/LICENSE -text

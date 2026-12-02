@@ -33,6 +33,7 @@ Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能
 ## 工具包与任务链路
 
 - **HTML 沟通**：在浏览器直接打开原型，体验布局与交互；打开组件画布，平移、缩放或适应全览，查看组件小样、变体、来源和复用关系。反馈给 AI 修改 HTML，无需专用工作台或文件协议。
+- **Figma 工具箱**：集中存放 Figwright、资源导入器和独立九宫格插件及配套工具；没有统一启动器，在 Figma 内使用。见[Figma 工具箱说明](tools/figma-tools/README.md)。
 - **占位资源工具**：现有脚本生成、合成和内联 PNG；使用方法见[占位资源脚本](.agents/skills/ui-design/references/layout-preview.md#占位资源脚本)。
 
 全流程是：用 HTML 原型和组件画布边看边改 → 用户请求进入 Figma，集中核对原型版本、拆分方案、目标和本批范围 → 分批搭建、检查并暂停等换皮。只有会让原型做错方向的歧义才先问，不要求先签字确认文字方案。独立任务不强制重跑之前阶段；已有认可的静态稿也能直接交给 Figma 技能。只读检查不写入任何产物。
@@ -45,7 +46,7 @@ Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能
 AI / MCP 客户端 → Figwright MCP → 本地桥接 → Figma 插件 → Figma 设计稿
 ```
 
-1. 按 [Figwright 官方说明](https://github.com/awdr74100/figwright#setup) 配置 MCP 服务，并在 Figma 桌面端导入插件。
+1. 按 [Figwright 官方说明](https://github.com/awdr74100/figwright#setup) 配置兼容的 MCP 服务，在 Figma 桌面端从[本仓库的 v0.8.1 清单](tools/figma-tools/figwright-plugin-v0.8.1/manifest.json)导入插件。
 2. 保持服务与插件版本兼容，在目标文件运行插件，确认 Connected。
 3. 在可写的 Figma Design 中打开目标文件，提供文件、页面和修改范围；多文件连接时确认绑定正确目标。
 

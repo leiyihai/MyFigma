@@ -1,4 +1,17 @@
-# 资源导入器
+# Figma 工具箱
+
+插件在 Figma 桌面端的开发插件菜单中导入并使用；工具箱不提供统一启动器。
+
+| 插件或配套工具 | 用途与入口 |
+| --- | --- |
+| Figwright v0.8.1 | [导入清单](figwright-plugin-v0.8.1/manifest.json)，用于 AI 搭建 Figma 界面；见[原始仓库](https://github.com/awdr74100/figwright)和[发布校验与许可](figwright-plugin-v0.8.1/UPSTREAM.md)。MCP 服务需按[搭建准备](../../README.md#figma-搭建前的环境准备)单独配置。 |
+| 资源导入器 | [导入清单](atlas-import-plugin/manifest.json)，将项目素材整理为 Figma 主组件。 |
+| 独立九宫格插件 | [导入清单](nine-slice-plugin/manifest.json)，转换或编辑九宫格，不依赖资源助手。 |
+| 本地资源助手 | [启动和配对](local-helper/README.md)，负责资源扫描，不是 Figwright 的 MCP 服务。 |
+
+目录改名后，已导入的开发插件如果仍指向旧路径，请在 Figma 从新位置重新导入相应清单；资源导入器设置中保存的助手文件夹也需重选。插件 ID 和已有设计数据不变。
+
+## 资源导入器
 
 把游戏项目的私有图集和独立图片整理成 Figma 唯一主组件库，支持九宫格、原位增量更新、页面级用途分类和人工标签整理。Windows Rust 助手与两个 Figma 插件分别构建，均不依赖 ui-studio；两个插件运行时互不依赖，资源导入器的扫描和样本提交依赖本地助手。
 
@@ -20,7 +33,7 @@
 
 本轮文档按代码基线 `e9c654c` 和 GitHub #1–#21 最新评论核对；后续需求变更以关联 Issue 的最新确认为准。规格说明应有行为，README 说明如何使用，验收记录只证明当时实际执行的范围。
 
-## 启动与最小使用
+## 资源导入器：启动与最小使用
 
 1. 在 `local-helper` 执行 `cargo build --release --locked`，双击 `target\release\resource-helper.exe`，或用 `cargo run --release --locked` 启动。助手驻留托盘；正常退出会关闭端口，不安装服务或自启动项。
 2. 两个插件各自执行 `npm ci`、`npm run build`，分别在 Figma 导入其根目录 `manifest.json`。这些是本地构建步骤，代理安装或更新依赖仍需事先获准。

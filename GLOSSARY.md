@@ -1,6 +1,6 @@
 # 资源导入器
 
-将游戏项目已有的图集和独立图片整理为可复用 Figma 主组件的工作流。本文只定义领域术语；行为约束见[整合规格 #22](https://github.com/leiyihai/MyFigma/issues/22)，数据键与接口见[插件说明](tools/figma-project-assets/atlas-import-plugin/README.md)。
+将游戏项目已有的图集和独立图片整理为可复用 Figma 主组件的工作流。本文只定义领域术语；行为约束见[整合规格 #22](https://github.com/leiyihai/MyFigma/issues/22)，数据键与接口见[插件说明](tools/figma-tools/atlas-import-plugin/README.md)。
 
 ## 项目与来源
 
@@ -113,6 +113,8 @@ _Avoid_: 画布边距（用于编辑值时）
 
 **恢复项目参数**：清除人工九宫格覆盖并按组件已记录的项目参数原位更新的操作，不等同于重新扫描项目磁盘。
 
-# 界面设计
+# 界面设计工具
+
+**Figma 工具箱**：服务于 Figma 界面搭建、项目素材导入和九宫格处理的工具集合；不是一个统一的插件。
 
 原型、组件画布和拆分术语见[界面设计术语表](.agents/skills/ui-design/references/GLOSSARY.md)。
