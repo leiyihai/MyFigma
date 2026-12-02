@@ -1,70 +1,105 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
-    :root { --primary: #18a0fb; --bg: #f5f5f5; --card-bg: #ffffff; --text-main: #333333; --text-mute: #888888; --border: #e6e6e6; --success: #34c759; }
-    body { font-family: "Inter", -apple-system, sans-serif; background: var(--bg); padding: 14px; margin: 0; user-select: none; font-size: 12px; height: 712px; display: flex; flex-direction: column; color: var(--text-main); }
-    .card { background: var(--card-bg); border-radius: 12px; padding: 14px; margin-bottom: 12px; border: 1px solid rgba(0,0,0,0.03); box-shadow: 0 2px 5px rgba(0,0,0,0.05); position: relative; }
-    #canvas-container { width: 100%; height: 260px; background: #111; border-radius: 10px; overflow: hidden; position: relative; margin-bottom: 10px; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 20px rgba(0,0,0,0.5); }
+    :root {
+      color-scheme: light;
+      --panel: var(--figma-color-bg, #fff);
+      --surface: var(--figma-color-bg-secondary, #f5f5f5);
+      --text: var(--figma-color-text, #222);
+      --muted: var(--figma-color-text-secondary, #595959);
+      --border: var(--figma-color-border, #d4d4d4);
+      --field-border: var(--figma-color-border-strong, #8d8d8d);
+      --brand: var(--figma-color-bg-brand, #0866cb);
+      --on-brand: var(--figma-color-text-onbrand, #fff);
+      --focus: var(--figma-color-border-brand-strong, #0866cb);
+      --danger: var(--figma-color-text-danger, #a61b1b);
+    }
+    :root.figma-dark {
+      color-scheme: dark;
+      --panel: var(--figma-color-bg, #2c2c2c);
+      --surface: var(--figma-color-bg-secondary, #383838);
+      --text: var(--figma-color-text, #fff);
+      --muted: var(--figma-color-text-secondary, #c6c6c6);
+      --border: var(--figma-color-border, #505050);
+      --field-border: var(--figma-color-border-strong, #858585);
+      --focus: var(--figma-color-border-brand-strong, #8ac5ff);
+      --danger: var(--figma-color-text-danger, #ffaaa6);
+    }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); color: var(--text); font: 12px/1.4 Inter, "Segoe UI", system-ui, sans-serif; user-select: none; }
+    button { font: inherit; color: inherit; }
+    button:focus-visible, input[type="number"]:focus, #processing-mode input:focus-visible, .switch input:focus-visible + .slider { outline: 2px solid var(--focus); outline-offset: 2px; }
+    #canvas-container { flex: 0 0 clamp(300px, 45vh, 420px); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; position: relative; display: grid; place-items: center; background: repeating-conic-gradient(var(--surface) 0% 25%, var(--panel) 0% 50%) 0 0 / 16px 16px; }
     #viewport { position: absolute; transform-origin: 0 0; transition: transform 0.1s ease-out; }
     #preview-img { display: block; image-rendering: pixelated; pointer-events: none; }
-    #empty-hint { color: #666; text-align: center; line-height: 1.6; z-index: 5; font-weight: 500; }
-    .row[hidden], #original-option[hidden] { display: none; }
-    #batch-warning, #batch-result { font-size: 11px; line-height: 1.5; margin: 0 0 10px; overflow-wrap: anywhere; }
-    #batch-result { margin-top: 8px; }
+    #empty-hint { color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 8px 12px; margin: 12px; text-align: center; font-weight: 600; }
+    [hidden] { display: none !important; }
+    #batch-warning, #batch-result { font-size: 11px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
     #batch-result ul { max-height: 90px; overflow-y: auto; margin: 4px 0 0; padding-left: 18px; }
-    #batch-overlay { display: none; position: absolute; bottom: 6px; left: 6px; padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.85); pointer-events: none; z-index: 100; color: var(--text-main); font-weight: 600; font-size: 11px; }
+    #batch-overlay { display: none; position: absolute; bottom: 8px; left: 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); pointer-events: none; z-index: 100; font-weight: 600; font-size: 11px; }
     .guide-wrapper { position: absolute; background: transparent; pointer-events: all; z-index: 10; display: flex; align-items: center; justify-content: center; }
     .guide-wrapper-h { height: 20px; width: 40000px; left: -20000px; cursor: ns-resize; }
     .guide-wrapper-v { width: 20px; height: 40000px; top: -20000px; cursor: ew-resize; }
     .guide-visual { background: #00ff00; pointer-events: none; position: absolute; }
     .guide-visual-h { height: 1px; width: 100%; top: 50%; transform: translateY(-50%); }
     .guide-visual-v { width: 1px; height: 100%; left: 50%; transform: translateX(-50%); }
-    .interact-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-    .tool-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; color: #444; }
-    .tool-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-    .zoom-txt { font-family: "JetBrains Mono", monospace; font-size: 11px; color: var(--text-mute); margin-left: auto; }
+    .interact-bar { display: flex; align-items: center; gap: 4px; margin-top: -4px; }
+    .tool-btn { width: 30px; height: 28px; border-radius: 4px; border: 1px solid transparent; background: transparent; cursor: pointer; display: grid; place-items: center; }
+    .tool-btn:hover { background: var(--surface); border-color: var(--border); }
+    .tool-btn.active { background: var(--brand); color: var(--on-brand); }
+    .zoom-txt { font-variant-numeric: tabular-nums; color: var(--muted); margin-left: auto; padding-right: 4px; }
     .help-wrap { position: relative; display: inline-flex; align-items: center; }
-    .help-icon { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; background: #eee; border-radius: 50%; font-size: 9px; color: #aaa; margin-left: 5px; cursor: help; font-weight: bold; }
-    .tooltip { visibility: hidden; width: 190px; background: rgba(30,30,30,0.98); color: #fff; text-align: left; border-radius: 8px; padding: 12px; position: fixed; z-index: 2000; left: 0; top: 0; opacity: 0; transition: 0.2s; font-size: 11px; line-height: 1.5; pointer-events: none; }
-    .help-wrap:is(:hover, :focus-within) .tooltip { visibility: visible; opacity: 1; transform: translateY(-5px); }
-    .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-    input[type="number"] { width: 60px; padding: 7px; border: 1px solid var(--border); border-radius: 7px; text-align: center; font-family: "JetBrains Mono", monospace; outline: none; font-size: 11px; }
-    .edit-status { display: none; margin: 0 0 8px; padding: 7px 9px; border: 1px solid #b8d8ff; background: #eef7ff; color: #084b8a; border-radius: 7px; font-size: 11px; line-height: 1.4; }
-    button#main-btn { width: 100%; height: 46px; background: linear-gradient(135deg, #18a0fb 0%, #007aff 100%); color: #fff; border: none; border-radius: 10px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 12px rgba(24,160,251,0.3); }
-    #processing-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
-    #processing-mode[hidden] { display: none; }
+    .help-icon { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--field-border); border-radius: 50%; font-size: 9px; color: var(--muted); margin-left: 4px; cursor: help; font-weight: 700; }
+    .tooltip { visibility: hidden; width: min(214px, calc(100vw - 16px)); background: var(--panel); color: var(--text); border: 1px solid var(--field-border); text-align: left; border-radius: 5px; padding: 10px; position: fixed; z-index: 2000; left: 0; top: 0; opacity: 0; font-size: 11px; line-height: 1.5; pointer-events: none; }
+    .help-wrap:is(:hover, :focus-within) .tooltip { visibility: visible; opacity: 1; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .margin-panel { padding-block: 8px; border-block: 1px solid var(--border); }
+    .margin-all { font-weight: 600; }
+    .margin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 8px; }
+    .margin-grid label { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+    input[type="number"] { appearance: textfield; width: 100%; min-width: 0; height: 34px; padding: 0 8px; border: 1px solid var(--field-border); border-radius: 5px; background: var(--panel); color: var(--text); text-align: right; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; user-select: text; }
+    input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+    #all { width: clamp(72px, 32vw, 114px); }
+    .options { display: grid; gap: 4px; }
+    .options .row { min-height: 20px; }
+    .edit-status { display: none; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .actions button { flex: 1 1 110px; min-height: 38px; padding: 6px 8px; border-radius: 5px; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+    .actions button.primary { background: color-mix(in srgb, var(--brand) 82%, black); color: var(--on-brand); border: 1px solid transparent; }
+    .actions button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 74%, black); }
+    .actions button:disabled { opacity: .65; cursor: not-allowed; }
+    #processing-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 4px; }
+    #processing-label { color: var(--muted); }
     #processing-mode label { gap: 4px; cursor: pointer; }
-    #processing-mode input { margin: 0; accent-color: #084b8a; }
-    #processing-mode input:focus-visible { outline: 2px solid #084b8a; outline-offset: 2px; }
-    button#compact-btn { display: none; width: 100%; height: 38px; margin-bottom: 8px; background: #fff; color: #084b8a; border: 1px solid #b8d8ff; border-radius: 8px; font-weight: 600; cursor: pointer; }
-    button#compact-btn:disabled { color: #8a949c; border-color: var(--border); background: #fafafa; cursor: not-allowed; }
-    .edit-status.error { border-color: #ffc7c7; background: #fff2f2; color: #a61b1b; }
-    button#locate-btn { display: none; width: 100%; height: 34px; margin-bottom: 8px; background: #fff; color: #084b8a; border: 1px solid #b8d8ff; border-radius: 8px; font-weight: 600; cursor: pointer; }
-    .switch { position: relative; width: 34px; height: 18px; }
+    #processing-mode input { margin: 0; accent-color: var(--brand); }
+    #compact-btn { display: none; background: var(--panel); border: 1px solid var(--field-border); }
+    #compact-btn:hover:not(:disabled) { background: var(--surface); }
+    .edit-status.error { color: var(--danger); }
+    #locate-btn { display: none; }
+    .switch { position: relative; flex: 0 0 32px; height: 18px; }
     .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; }
-    .switch input:focus-visible + .slider { outline: 2px solid #084b8a; outline-offset: 2px; }
     .switch input:disabled + .slider { opacity: .55; cursor: default; }
-    .slider { position: absolute; cursor: pointer; background: #ddd; border-radius: 20px; top:0; left:0; right:0; bottom:0; transition: .3s; }
-    .slider:before { position: absolute; content: ""; height: 14px; width: 14px; left: 2px; top: 2px; background: #fff; border-radius: 50%; transition: .3s; }
-    input:checked + .slider { background: var(--success); }
-    input:checked + .slider:before { transform: translateX(16px); }
-    .footer { margin-top: auto; display: flex; justify-content: space-between; align-items: center; padding-top: 14px; border-top: 1px solid var(--border); position: relative; }
-    .lang-trigger { display: flex; align-items: center; gap: 6px; background: #eee; padding: 5px 12px; border-radius: 20px; cursor: pointer; font-weight: 700; font-size: 10px; color: #666; }
-    .lang-list { display: none; position: absolute; bottom: 50px; left: 0; background: rgba(255,255,255,0.9); backdrop-filter: blur(15px); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.15); padding: 6px; z-index: 2000; min-width: 120px; }
-    .lang-list.show { display: block; }
-    .lang-item { padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 11px; color: #555; }
-    .lang-item:hover { background: var(--primary); color: #fff; }
+    .slider { position: absolute; inset: 0; cursor: pointer; border: 1px solid var(--field-border); background: var(--surface); border-radius: 20px; }
+    .slider:before { position: absolute; content: ""; height: 12px; width: 12px; left: 2px; top: 2px; background: var(--muted); border-radius: 50%; }
+    input:checked + .slider { background: var(--brand); border-color: var(--brand); }
+    input:checked + .slider:before { transform: translateX(14px); background: var(--on-brand); }
+    .footer { margin-top: auto; display: flex; align-items: center; padding-top: 4px; border-top: 1px solid var(--border); position: relative; }
+    .lang-trigger { display: flex; align-items: center; gap: 6px; background: transparent; border: 0; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 11px; color: var(--muted); }
+    .lang-list { display: none; position: absolute; bottom: 100%; left: 0; background: var(--panel); border: 1px solid var(--field-border); border-radius: 5px; padding: 4px; z-index: 2000; min-width: 120px; }
+    .lang-list.show { display: grid; }
+    .lang-item { padding: 6px 8px; border: 0; background: transparent; border-radius: 3px; cursor: pointer; text-align: left; }
+    .lang-trigger:hover, .lang-item:hover { background: var(--surface); color: var(--text); }
+    @media (max-width: 300px) { #canvas-container { flex-basis: clamp(280px, 42vh, 420px); } }
+    @media (prefers-reduced-motion: reduce) { #viewport { transition: none; } }
   </style>
 </head>
 <body>
   <div id="canvas-container">
     <div id="batch-overlay" data-t="batchOverlay">📦 批量模式已开启</div>
-    <div id="empty-hint">
-        <span data-t="emptyHint">请在画布选中图片图层</span><br>
-        <span style="font-size: 10px; color: #999; margin-top: 6px; display: block;" data-t="controlHint">中键拖拽平移 / 滚轮缩放</span>
-    </div>
+    <div id="empty-hint" data-t="emptyHint">请在画布选中图片图层</div>
     <div id="viewport" style="display:none;">
       <img id="preview-img" draggable="false" src="">
       <div id="g-top" class="guide-wrapper guide-wrapper-h"><div class="guide-visual guide-visual-h"></div></div>
@@ -74,39 +109,37 @@
     </div>
   </div>
 
-  <div class="interact-bar">
-    <button id="btn-pan" class="tool-btn" onclick="togglePanMode()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg></button>
+  <div id="preview-tools" class="interact-bar" hidden>
+    <button id="btn-pan" class="tool-btn" aria-pressed="false" onclick="togglePanMode()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg></button>
     <button class="tool-btn" onclick="changeZoom(0.1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
     <button class="tool-btn" onclick="changeZoom(-0.1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
     <button class="tool-btn" onclick="resetView()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h6v6M9 21H3v-6M21 15v6h-6M3 9V3h6"/></svg></button>
     <span id="zoom-txt" class="zoom-txt">100%</span>
   </div>
 
-  <div class="card">
-    <div class="row"><span style="font-weight: 600;" data-t="allLabel">统一边距 (All)</span><input id="all" type="number" value="0" onfocus="this.select()"></div>
-    <div style="height: 1px; background: var(--border); margin: 12px 0;"></div>
-    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-      <div class="row"><span data-t="topLabel">上</span> <input id="top" type="number" value="0" onfocus="this.select()"></div>
-      <div class="row"><span data-t="bottomLabel">下</span> <input id="bottom" type="number" value="0" onfocus="this.select()"></div>
-      <div class="row"><span data-t="leftLabel">左</span> <input id="left" type="number" value="0" onfocus="this.select()"></div>
-      <div class="row"><span data-t="rightLabel">右</span> <input id="right" type="number" value="0" onfocus="this.select()"></div>
+  <p id="edit-status" class="edit-status" aria-live="polite"></p>
+  <div id="margin-panel" class="margin-panel" hidden>
+    <label class="row margin-all"><span data-t="allLabel">统一边距 (All)</span><input id="all" type="number" value="0" onfocus="this.select()"></label>
+    <div class="margin-grid">
+      <label class="row"><span data-t="topLabel">上</span><input id="top" type="number" value="0" onfocus="this.select()"></label>
+      <label class="row"><span data-t="bottomLabel">下</span><input id="bottom" type="number" value="0" onfocus="this.select()"></label>
+      <label class="row"><span data-t="leftLabel">左</span><input id="left" type="number" value="0" onfocus="this.select()"></label>
+      <label class="row"><span data-t="rightLabel">右</span><input id="right" type="number" value="0" onfocus="this.select()"></label>
     </div>
   </div>
 
-  <div class="card">
+  <div id="options" class="options" hidden>
     <div class="row" id="keep-original-row"><span data-t="keepOriginal" id="keep-original-label">保留原图</span><label class="switch"><input id="keepOriginal" type="checkbox" aria-labelledby="keep-original-label"><span class="slider"></span></label></div>
-    <div class="row" style="margin-top:10px">
+    <div class="row">
         <span><span data-t="batchMode" id="batch-mode-label">批量模式</span> <span class="help-wrap"><span class="help-icon">?</span><span class="tooltip" data-t="batchTip"></span></span></span>
         <label class="switch"><input id="batchMode" type="checkbox" aria-labelledby="batch-mode-label"><span class="slider"></span></label>
     </div>
-    <div class="row" id="overlap-row" style="margin-top:10px">
+    <div class="row" id="overlap-row">
         <span><span data-t="overlap" id="overlap-label">消除缝隙</span> <span class="help-wrap"><span class="help-icon">?</span><span class="tooltip" data-t="overlapTip"></span></span></span>
         <label class="switch"><input id="overlap" type="checkbox" aria-labelledby="overlap-label"><span class="slider"></span></label>
     </div>
   </div>
 
-  <p id="edit-status" class="edit-status"></p>
-  <button id="locate-btn" onclick="locateMainComponent()" data-t="locateBtn">定位主组件</button>
   <div id="processing-mode" role="radiogroup" aria-labelledby="processing-label" hidden>
     <span id="processing-label">处理方式</span>
     <label class="help-wrap">
@@ -126,23 +159,26 @@
     </label>
   </div>
   <p id="batch-warning" hidden></p>
-  <button id="compact-btn" onclick="submitCompact('generate-compact-image')" data-t="compactImageBtn">生成九宫格图片</button>
-  <button id="main-btn" onclick="submit()" data-t="generateBtn">生成九宫格组件</button>
+  <div class="actions">
+    <button id="main-btn" class="primary" onclick="submit()" data-t="generateBtn" hidden>生成九宫格组件</button>
+    <button id="compact-btn" onclick="submitCompact('generate-compact-image')" data-t="compactImageBtn">生成九宫格图片</button>
+    <button id="locate-btn" class="primary" onclick="locateMainComponent()" data-t="locateBtn">定位主组件</button>
+  </div>
   <div id="batch-result" role="status" hidden></div>
 
   <div class="footer">
-    <div id="lang-menu" class="lang-trigger" onclick="toggleLangList()">
+    <button id="lang-menu" class="lang-trigger" title="语言 / Language" aria-label="语言 / Language" aria-expanded="false" aria-controls="lang-list" onclick="toggleLangList()">
         <span id="current-lang-code">ZH</span>
         <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="6 9 12 15 18 9"/></svg>
-    </div>
+    </button>
     <div id="lang-list" class="lang-list">
-        <div class="lang-item" onclick="setLang('en')">English</div>
-        <div class="lang-item" onclick="setLang('zh')">简体中文</div>
-        <div class="lang-item" onclick="setLang('ja')">日本語</div>
-        <div class="lang-item" onclick="setLang('ko')">한국어</div>
-        <div class="lang-item" onclick="setLang('ru')">Русский</div>
-        <div class="lang-item" onclick="setLang('de')">Deutsch</div>
-        <div class="lang-item" onclick="setLang('fr')">Français</div>
+        <button class="lang-item" title="English" onclick="setLang('en')">English</button>
+        <button class="lang-item" title="简体中文" onclick="setLang('zh')">简体中文</button>
+        <button class="lang-item" title="日本語" onclick="setLang('ja')">日本語</button>
+        <button class="lang-item" title="한국어" onclick="setLang('ko')">한국어</button>
+        <button class="lang-item" title="Русский" onclick="setLang('ru')">Русский</button>
+        <button class="lang-item" title="Deutsch" onclick="setLang('de')">Deutsch</button>
+        <button class="lang-item" title="Français" onclick="setLang('fr')">Français</button>
     </div>
   </div>
 
@@ -201,7 +237,10 @@
     });
 
     let currentLang = 'zh';
-    function toggleLangList() { document.getElementById('lang-list').classList.toggle('show'); }
+    function toggleLangList(open = !el('lang-list').classList.contains('show')) {
+      el('lang-list').classList.toggle('show', open);
+      el('lang-menu').setAttribute('aria-expanded', String(open));
+    }
 
     function setLang(lang) {
       if (lang === 'auto') {
@@ -237,14 +276,16 @@
         const hint = hints[button.id] || hints[button.getAttribute('onclick')];
         if (!hint) return;
         button.title = hint;
-        if (button.id !== 'main-btn' && button.id !== 'compact-btn') button.setAttribute('aria-label', hint);
+        if (button.classList.contains('tool-btn')) button.setAttribute('aria-label', hint);
       });
       document.getElementById('current-lang-code').innerText = i18n[lang].code;
       document.querySelectorAll('[data-t]').forEach(el => {
         const key = el.getAttribute('data-t');
         if (i18n[lang][key]) el.innerText = i18n[lang][key];
       });
-      document.getElementById('lang-list').classList.remove('show');
+      document.documentElement.lang = lang;
+      if (el('lang-list').contains(document.activeElement)) el('lang-menu').focus();
+      toggleLangList(false);
       renderEditState();
       saveSettings();
     }
@@ -312,6 +353,9 @@
       var batch = el('batchMode').checked;
       var original = batch && batchProcessing === 'original';
       var plain = !batch && !editState && !unsupportedState && plainImageState && sourceBytes;
+      button.hidden = batch ? !batchJob && !batchPreview?.count
+        : !!unsupportedState || editState?.editable === false || (!editState && !plain);
+      compact.hidden = button.hidden;
       el('keepOriginal').checked = !editState && (!original || originalOptions.keepOriginal);
       el('keepOriginal').disabled = !original || !!batchJob;
       el('overlap').checked = original ? originalOptions.overlap : !batch && !!editState?.overlap;
@@ -351,7 +395,7 @@
       if (!editState) {
         if (plainImageState && sourceBytes) {
           status.style.display = 'block';
-          status.textContent = editText('plainImageStatus') + '：' + plainImageState.name;
+          status.textContent = plainImageState.name;
           button.disabled = compactBusy;
           button.innerText = editText('generateBtn');
           compact.style.display = 'block';
@@ -401,10 +445,14 @@
       button.title = editText('updateHint');
     }
 
-    window.addEventListener('click', (e) => {
-        if (!document.getElementById('lang-menu').contains(e.target)) {
-            document.getElementById('lang-list').classList.remove('show');
-        }
+    window.addEventListener('click', event => {
+      if (!event.target.closest('#lang-menu, #lang-list')) toggleLangList(false);
+    });
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && el('lang-list').classList.contains('show')) {
+        toggleLangList(false);
+        el('lang-menu').focus();
+      }
     });
 
     var state = { zoom: 1, x: 0, y: 0, imgW: 0, imgH: 0, isPanMode: false };
@@ -419,7 +467,8 @@
     var compactBusy = false;
     var batchAvailable = false, batchPreview = null, currentPreview = null;
     var batchProcessing = 'compress', batchJob = null, batchResult = null;
-    var marginFields = ['top', 'bottom', 'left', 'right', 'all'];
+    const sideFields = ['top', 'bottom', 'left', 'right'];
+    const marginFields = [...sideFields, 'all'];
     var batchMargins = {}, singleInputs = {};
     var originalOptions = { keepOriginal: false, overlap: false };
     var el = function(id) { return document.getElementById(id); };
@@ -482,21 +531,19 @@
         plainImageState = msg.plainImage || null;
         sourceBytes = plainImageState && msg.bytes ? msg.bytes : null;
         if (editState) {
-          ['top','bottom','left','right'].forEach(k => { el(k).value = editState.margins[k]; });
+          sideFields.forEach(k => { el(k).value = editState.margins[k]; });
+          syncAllFromSides();
           syncGuidesFromInputs();
         } else if (!inBatch && plainImageState && plainImageState.id !== previousPlainId) {
           // A newly selected plain image starts at its edges. Re-selecting an
           // image that the designer already adjusted restores that image's own
           // margins instead of carrying the previous layer's values across.
           var remembered = plainMargins[plainImageState.id];
-          ['top','bottom','left','right'].forEach(k => {
-            el(k).value = remembered && remembered[k] !== undefined ? remembered[k] : '0';
-          });
-          el('all').value = remembered?.all ?? '0';
+          sideFields.forEach(k => { el(k).value = remembered?.[k] ?? '0'; });
+          syncAllFromSides();
           syncGuidesFromInputs();
         }
         renderEditState();
-        updateUIState();
         displayPreview(msg);
       }
     };
@@ -505,6 +552,7 @@
       if (previewURL) URL.revokeObjectURL(previewURL);
       previewURL = msg?.bytes ? URL.createObjectURL(new Blob([msg.bytes], { type: 'image/png' })) : null;
       if (previewURL) {
+        container.hidden = false;
         el('preview-img').src = previewURL;
         viewport.style.display = 'block';
         updatePreviewSize(msg);
@@ -537,17 +585,23 @@
     window.onmouseup = () => { isDragging = false; activeGuide = null; container.style.cursor = state.isPanMode ? 'grab' : 'default'; };
     container.onwheel = (e) => { if (state.imgW === 0) return; e.preventDefault(); var delta = e.deltaY > 0 ? -0.05 : 0.05; var oldZoom = state.zoom; state.zoom = Math.max(0.01, state.zoom + delta); state.x -= (state.imgW * (state.zoom - oldZoom)) / 2; state.y -= (state.imgH * (state.zoom - oldZoom)) / 2; updateViewport(); };
 
-    function togglePanMode() { state.isPanMode = !state.isPanMode; el('btn-pan').classList.toggle('active', state.isPanMode); container.style.cursor = state.isPanMode ? 'grab' : 'default'; }
+    function togglePanMode() {
+      state.isPanMode = !state.isPanMode;
+      el('btn-pan').classList.toggle('active', state.isPanMode);
+      el('btn-pan').setAttribute('aria-pressed', String(state.isPanMode));
+      container.style.cursor = state.isPanMode ? 'grab' : 'default';
+    }
     function changeZoom(delta) { var oldZoom = state.zoom; state.zoom = Math.max(0.01, state.zoom + delta); state.x -= (state.imgW * (state.zoom - oldZoom)) / 2; state.y -= (state.imgH * (state.zoom - oldZoom)) / 2; updateViewport(); }
 
     var activeGuide = null;
-    ['top','bottom','left','right'].forEach(dir => { el('g-'+dir).onmousedown = (e) => { if(e.button === 0 && !state.isPanMode) { activeGuide = dir; e.stopPropagation(); } }; });
+    ['top','bottom','left','right'].forEach(dir => { el('g-'+dir).onmousedown = (e) => { if(e.button === 0 && !state.isPanMode && !el('margin-panel').hidden) { activeGuide = dir; e.stopPropagation(); } }; });
     function dragGuide(e) {
         var rect = el('preview-img').getBoundingClientRect();
         if (activeGuide === 'top') el('top').value = Math.max(0, Math.round((e.clientY - rect.top) / state.zoom));
         if (activeGuide === 'bottom') el('bottom').value = Math.max(0, Math.round((rect.bottom - e.clientY) / state.zoom));
         if (activeGuide === 'left') el('left').value = Math.max(0, Math.round((e.clientX - rect.left) / state.zoom));
         if (activeGuide === 'right') el('right').value = Math.max(0, Math.round((rect.right - e.clientX) / state.zoom));
+        syncAllFromSides();
         syncGuidesFromInputs();
         saveSettings();
     }
@@ -576,7 +630,18 @@
       saveSettings();
     };
 
-    function updateUIState() { var isBatch = el('batchMode').checked && !editState; el('batch-overlay').style.display = isBatch ? 'block' : 'none'; el('empty-hint').style.display = state.imgW === 0 ? 'block' : 'none'; }
+    function updateUIState() {
+      const isBatch = el('batchMode').checked && !editState;
+      const hasPreview = state.imgW > 0;
+      const canEditMargins = !unsupportedState && editState?.editable !== false
+        && (hasPreview || !!editState || !!batchPreview?.count);
+      el('batch-overlay').style.display = isBatch ? 'block' : 'none';
+      el('empty-hint').hidden = hasPreview;
+      container.hidden = !hasPreview && !isBatch && !!(unsupportedState || editState);
+      el('preview-tools').hidden = !hasPreview;
+      el('margin-panel').hidden = !canEditMargins;
+      el('options').hidden = !canEditMargins && !isBatch && !batchAvailable;
+    }
 
     function currentSettings() {
       return {
@@ -595,10 +660,32 @@
       parent.postMessage({ pluginMessage: { type: 'save-only', ...settings, ...originalOptions }}, '*');
     }
 
-    ['top','bottom','left','right','all'].forEach(id => {
-      el(id).min = '0';
-      el(id).step = 'any';
-      el(id).oninput = () => { if(id === 'all') ['top','bottom','left','right'].forEach(k => { el(k).value = el('all').value; }); syncGuidesFromInputs(); saveSettings(); };
+    function syncAllFromSides() {
+      const first = el(sideFields[0]).valueAsNumber;
+      el('all').value = sideFields.every(side => el(side).valueAsNumber === first) ? String(first) : '';
+    }
+
+    marginFields.forEach(id => {
+      const input = el(id);
+      input.min = '0';
+      input.step = 'any';
+      const applyMarginInput = () => {
+        if (id === 'all') sideFields.forEach(key => { el(key).value = input.value; });
+        else syncAllFromSides();
+        syncGuidesFromInputs();
+        saveSettings();
+      };
+      input.addEventListener('input', applyMarginInput);
+      input.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        const [decimal, exponent = '0'] = input.value.toLowerCase().split('e');
+        const precision = Math.max(0, (decimal.split('.')[1]?.length || 0) - Number(exponent));
+        const next = Math.max(0, (Number(input.value) || 0) + (event.key === 'ArrowUp' ? 1 : -1));
+        // Keep the entered decimal precision instead of exposing binary rounding noise.
+        input.value = String(Number(next.toFixed(Math.min(precision, 100))));
+        applyMarginInput();
+      });
     });
 
     function submit() {
