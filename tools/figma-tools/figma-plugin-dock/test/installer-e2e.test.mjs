@@ -16,7 +16,7 @@ const available = fs.existsSync(figmaAsar) && fs.existsSync(installer);
 
 function runPowerShell(script, args, localAppData) {
   return spawnSync(
-    "pwsh",
+    "powershell.exe",
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...args],
     {
       encoding: "utf8",
@@ -87,3 +87,4 @@ test("安装器与卸载器端到端：假客户端目录、幂等、保留清�
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+

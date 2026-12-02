@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$FigmaRoot = "",
     [switch]$Force
 )
@@ -177,7 +177,12 @@ try {
         backup        = $backupPath
         asarSize      = $summaryAfter.FileSize
     }
-    $installInfo | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $runtimeDirectory "install.json") -Encoding UTF8
+    $installJson = $installInfo | ConvertTo-Json -Depth 3
+    [System.IO.File]::WriteAllText(
+        (Join-Path $runtimeDirectory "install.json"),
+        $installJson,
+        (New-Object System.Text.UTF8Encoding($false))
+    )
 
     Write-Result "安装完成（版本 $version）。"
     if ($hookChanged -or -not $summaryBefore.Patched) {

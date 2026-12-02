@@ -1,4 +1,4 @@
-# app.asar byte-level hook installer.
+﻿# app.asar byte-level hook installer.
 # Reads and rewrites only the main.js entry, keeping its byte length unchanged
 # so every other file offset in the archive stays valid.
 

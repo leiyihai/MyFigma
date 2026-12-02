@@ -4,7 +4,7 @@
 
 ## 状态
 
-v0.1 功能开发完成，自动化测试通过（13 项 Node 测试 + Playwright UI/菜单测试）。
+v0.1 功能开发完成，自动化测试通过（14 项 Node 测试 + Playwright UI/菜单测试）。
 **真实 Figma 客户端尚未重启验收**：安装器与补丁已验证，但当前客户端正在使用，未强制退出；实际显示与菜单选择器需按下方步骤做一次真实验收。
 
 ## 使用
@@ -55,7 +55,7 @@ v0.1 功能开发完成，自动化测试通过（13 项 Node 测试 + Playwrigh
 
 ```powershell
 npm run build      # 生成 installer/payload
-npm test           # 13 项：store / 构建 / asar / 安装器 e2e / 主进程桥接
+npm test           # 14 项：store / 构建 / asar / 安装器 e2e / 主进程桥接
 npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、主题、菜单自动化
 ```
 
@@ -63,7 +63,7 @@ npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、�
 
 已实际执行：
 
-- `npm test`：13/13 通过。asar 用例在真实 `app.asar` 的临时副本上验证补丁等长、幂等、卸载复原；安装器用例在假客户端目录验证安装、重复安装、卸载与清单保留。
+- `npm test`：14/14 通过。asar 用例在真实 `app.asar` 的临时副本上验证补丁等长、幂等、卸载复原；安装器用例在假客户端目录验证安装、重复安装、卸载与清单保留。
 - `npm run test:ui`：通过。覆盖固定/取消、搜索回车固定、右键排序、失效置灰与重新安装、折叠/ExBar 互斥、明暗主题、原生菜单读取与启动器。
 
 尚未验证：
@@ -79,3 +79,4 @@ npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、�
 4. 右键取消固定/排序；制造一个失效条目检查置灰与提示；折叠再展开，确认 ExBar 恢复。
 5. 退出重启 Figma，确认清单保留；运行 `卸载.bat` 后确认钩子移除、清单保留。
 6. 若菜单读取失败，在 Figma 开发者工具或 `%LOCALAPPDATA%\figma-plugin-dock\install.json` 附近记录现象；选择器集中在 [src/renderer/25-menu.js](src/renderer/25-menu.js) 顶部，便于按真实 DOM 调整。
+

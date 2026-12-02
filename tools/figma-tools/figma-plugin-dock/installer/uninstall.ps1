@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$FigmaRoot = "",
     [switch]$Force
 )
@@ -126,7 +126,13 @@ try {
                 # Keep the minimal uninstall record if the old file is unreadable.
             }
         }
-        $info | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $infoFile -Encoding UTF8
+        $info | ConvertTo-Json -Depth 3 | ForEach-Object {
+            [System.IO.File]::WriteAllText(
+                $infoFile,
+                $_,
+                (New-Object System.Text.UTF8Encoding($false))
+            )
+        }
     }
 
     Write-Result "卸载完成。已固定的插件清单保留，重新安装后可原样恢复。"

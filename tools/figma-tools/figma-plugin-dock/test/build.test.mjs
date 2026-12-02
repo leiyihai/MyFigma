@@ -46,6 +46,25 @@ test("版本号与 package.json 保持一致", () => {
   assert.equal(hook.version, packageJson.version);
 });
 
+test("Windows PowerShell 脚本带 UTF-8 BOM，批处理不带 BOM", () => {
+  for (const relative of [
+    "installer/install.ps1",
+    "installer/uninstall.ps1",
+    "installer/lib/asar-core.ps1",
+    "installer/lib/asar-cli.ps1",
+  ]) {
+    const buffer = fs.readFileSync(path.join(root, relative));
+    assert.deepEqual([...buffer.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${relative} 必须以 UTF-8 BOM 保存，Windows PowerShell 5.1 才能正确读取中文`);
+  }
+  for (const relative of ["installer/安装.bat", "installer/卸载.bat"]) {
+    const buffer = fs.readFileSync(path.join(root, relative));
+    assert.notDeepEqual([...buffer.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${relative} 不能带 BOM，否则 cmd 首行解析失败`);
+    const text = buffer.toString("utf8");
+    assert.ok(text.startsWith("@echo off\r\n"), `${relative} 必须使用 CRLF 行尾，否则 cmd 会拆错命令`);
+    assert.equal(text.replace(/\r\n/g, "").includes("\n"), false, `${relative} 不得混用 LF 行尾`);
+  }
+});
+
 test("钩子包入口只引用 LOCALAPPDATA 运行时", () => {
   const source = read(path.join(payload, "hook", "index.js"));
   assert.match(source, /LOCALAPPDATA/);

@@ -35,7 +35,7 @@ function readEntry(layout, buffer, entryPath) {
 
 function runCli(action, asarPath) {
   const output = execFileSync(
-    "pwsh",
+    "powershell.exe",
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cli, "-Action", action, "-AsarPath", asarPath],
     { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
   );
@@ -132,3 +132,4 @@ test("app.asar 补丁拒绝缺少锚点的文件", { skip: !available ? "未找�
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
