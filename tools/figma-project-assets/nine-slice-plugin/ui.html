@@ -10,6 +10,10 @@
     #viewport { position: absolute; transform-origin: 0 0; transition: transform 0.1s ease-out; }
     #preview-img { display: block; image-rendering: pixelated; pointer-events: none; }
     #empty-hint { color: #666; text-align: center; line-height: 1.6; z-index: 5; font-weight: 500; }
+    .row[hidden], #original-option[hidden] { display: none; }
+    #batch-warning, #batch-result { font-size: 11px; line-height: 1.5; margin: 0 0 10px; overflow-wrap: anywhere; }
+    #batch-result { margin-top: 8px; }
+    #batch-result ul { max-height: 90px; overflow-y: auto; margin: 4px 0 0; padding-left: 18px; }
     #batch-overlay { display: none; position: absolute; bottom: 6px; left: 6px; padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.85); pointer-events: none; z-index: 100; color: var(--text-main); font-weight: 600; font-size: 11px; }
     .guide-wrapper { position: absolute; background: transparent; pointer-events: all; z-index: 10; display: flex; align-items: center; justify-content: center; }
     .guide-wrapper-h { height: 20px; width: 40000px; left: -20000px; cursor: ns-resize; }
@@ -41,7 +45,9 @@
     .edit-status.error { border-color: #ffc7c7; background: #fff2f2; color: #a61b1b; }
     button#locate-btn { display: none; width: 100%; height: 34px; margin-bottom: 8px; background: #fff; color: #084b8a; border: 1px solid #b8d8ff; border-radius: 8px; font-weight: 600; cursor: pointer; }
     .switch { position: relative; width: 34px; height: 18px; }
-    .switch input { display: none; }
+    .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; }
+    .switch input:focus-visible + .slider { outline: 2px solid #084b8a; outline-offset: 2px; }
+    .switch input:disabled + .slider { opacity: .55; cursor: default; }
     .slider { position: absolute; cursor: pointer; background: #ddd; border-radius: 20px; top:0; left:0; right:0; bottom:0; transition: .3s; }
     .slider:before { position: absolute; content: ""; height: 14px; width: 14px; left: 2px; top: 2px; background: #fff; border-radius: 50%; transition: .3s; }
     input:checked + .slider { background: var(--success); }
@@ -90,14 +96,14 @@
   </div>
 
   <div class="card">
-    <div class="row"><span data-t="keepOriginal">保留原图</span><label class="switch"><input id="keepOriginal" type="checkbox"><span class="slider"></span></label></div>
+    <div class="row" id="keep-original-row"><span data-t="keepOriginal" id="keep-original-label">保留原图</span><label class="switch"><input id="keepOriginal" type="checkbox" aria-labelledby="keep-original-label"><span class="slider"></span></label></div>
     <div class="row" style="margin-top:10px">
-        <span><span data-t="batchMode">批量模式</span> <span class="help-wrap"><span class="help-icon">?</span><span class="tooltip" data-t="batchTip"></span></span></span>
-        <label class="switch"><input id="batchMode" type="checkbox"><span class="slider"></span></label>
+        <span><span data-t="batchMode" id="batch-mode-label">批量模式</span> <span class="help-wrap"><span class="help-icon">?</span><span class="tooltip" data-t="batchTip"></span></span></span>
+        <label class="switch"><input id="batchMode" type="checkbox" aria-labelledby="batch-mode-label"><span class="slider"></span></label>
     </div>
-    <div class="row" style="margin-top:10px">
-        <span><span data-t="overlap">消除缝隙</span> <span class="help-wrap"><span class="help-icon">?</span><span class="tooltip" data-t="overlapTip"></span></span></span>
-        <label class="switch"><input id="overlap" type="checkbox"><span class="slider"></span></label>
+    <div class="row" id="overlap-row" style="margin-top:10px">
+        <span><span data-t="overlap" id="overlap-label">消除缝隙</span> <span class="help-wrap"><span class="help-icon">?</span><span class="tooltip" data-t="overlapTip"></span></span></span>
+        <label class="switch"><input id="overlap" type="checkbox" aria-labelledby="overlap-label"><span class="slider"></span></label>
     </div>
   </div>
 
@@ -116,9 +122,16 @@
       <span id="splice-label">删段拼接</span>
       <span id="splice-tip" class="tooltip" role="tooltip"></span>
     </label>
+    <label class="help-wrap" id="original-option" hidden>
+      <input type="radio" name="processing" value="original" aria-labelledby="original-label" aria-describedby="original-tip">
+      <span id="original-label">原图直出</span>
+      <span id="original-tip" class="tooltip" role="tooltip"></span>
+    </label>
   </div>
+  <p id="batch-warning" hidden></p>
   <button id="compact-btn" onclick="submitCompact('generate-compact-image')" data-t="compactImageBtn">生成九宫格图片</button>
   <button id="main-btn" onclick="submit()" data-t="generateBtn">生成九宫格组件</button>
+  <div id="batch-result" role="status" hidden></div>
 
   <div class="footer">
     <div id="lang-menu" class="lang-trigger" onclick="toggleLangList()">
@@ -139,8 +152,8 @@
   <!--__COMPACT_CORE__-->
   <script>
     const i18n = {
-      zh: { code: "ZH", updateBtn: "更新九宫格组件", editStatus: "正在编辑现有组件", editInstance: "选中实例；请定位主组件后编辑", locateMain: "请选中主组件后编辑", updateHint: "按当前边距更新已有九宫格组件；人工边距优先于项目参数；保留原图与批量模式不适用于编辑", restoreBtn: "恢复项目参数", editManual: "人工边距优先", editProject: "使用项目参数", editLegacy: "旧版组件：按切片结构推导边距", unsupportedComponent: "无法识别该组件：请选择本工具生成的九宫格主组件、普通单图组件或普通图片图层。未做修改。", unsupportedInstance: "选中的是实例；请定位主组件后编辑，不会自动改造实例。", unsupportedAutoLayout: "该组件使用了 Auto Layout，普通单图组件升级不支持自动布局；未做修改。", unsupportedNotFilled: "图片子层未完整铺满组件（需位于 0,0 且尺寸与组件画布一致，允许极小浮点误差）；未做修改。", unsupportedDecorated: "图片子层带圆角、描边或效果；升级会丢失这些视觉属性，因此未做修改。", unsupportedMultipleChildren: "普通单图组件只能包含一张可见图片；该组件有多个子层，未做修改。", unsupportedExtraContent: "普通单图组件只能有一张可见图片，不能混入其他可见内容（根节点或图片子层的额外填充、描边、效果、圆角或子层）；未做修改。", restoreHint: "清除手动边距，改用导入插件记录的项目统计参数；原位重建切片，主组件与实例关联保留。", locateBtn: "定位主组件", locateHint: "在画布中选中该实例的主组件；不会修改实例或主组件。", upgradeBtn: "升级为九宫格组件", upgradeStatus: "普通单图组件：按原图像素预览，升级保留组件与实例", upgradeImported: "导入器来源", upgradeHint: "按原图像素设置边距，在同一个主组件上完成手动九宫格升级；组件 ID、当前宽高与实例关联均保留，来源标记只作提示", restoreMissing: "该组件没有记录项目参数，无法恢复；请先导入包含项目参数的资源", batchOverlay: "📦 批量模式已开启", emptyHint: "请在画布选中图片图层", controlHint: "鼠标中键拖拽平移 / 滚轮缩放", allLabel: "统一边距 (All)", topLabel: "上", bottomLabel: "下", leftLabel: "左", rightLabel: "右", keepOriginal: "保留原图", batchMode: "批量模式", batchTip: "同步处理多张图片。开启后，选中的所有图层将统一应用当前切片数值。", overlap: "消除缝隙", overlapTip: "修正渲染缝隙。开启后切片间将产生 1px 重叠以消除拼接黑线（透明图片慎用）。", compactImageBtn: "生成九宫格图片", plainImageStatus: "普通图片图层：精简后生成九宫格图片或九宫格组件", compactImageHint: "按当前边距精简后生成九宫格图片；边距按整数像素取整，新图片放在原图右侧并保留原图", generateCompactHint: "按当前边距精简后生成九宫格图片，再用它生成九宫格组件；边距按整数像素取整，原图保留", batchLegacyNotice: "批量模式使用原始图片、不精简；保留原图开关决定是否删除源图层", batchLegacyHint: "按当前边距用原始图片批量生成九宫格组件，不精简；保留原图与消除缝隙按当前设置生效", overlapCompactTip: "九宫格图片的四边带为 1px 或 25%，不使用 0.5px 重叠；普通图片图层上的精简动作固定关闭消除缝隙。", unsupportedNotImage: "当前选区不是普通图片图层；请选择图片图层，已有组件请使用对应入口。未做修改。", unsupportedImageUnreadable: "无法读取该图片的像素数据，不能生成九宫格图片或组件；原图未修改。", compactInvalidMargins: "边距无法用于九宫格图片：需为非负数，且左右之和小于宽度、上下之和小于高度。", compactComputeFailed: "九宫格图片处理失败，未生成；请重试或更换图片。", generateBtn: "生成九宫格组件" },
-      en: { code: "EN", updateBtn: "Update 9-Slice", editStatus: "Editing existing component", editInstance: "Instance selected; locate the main component to edit", locateMain: "Select the main component to edit", updateHint: "Update the existing 9-slice with these margins; manual margins take priority over the project parameter; Keep Original and Batch do not apply", restoreBtn: "Restore project parameter", editManual: "manual margins take priority", editProject: "using project parameter", editLegacy: "legacy component: margins derived from slices", unsupportedComponent: "Unrecognized component. Select a 9-slice main component created by this tool, a plain single-image component, or an image layer. Nothing changed.", unsupportedInstance: "An instance is selected. Locate its main component to edit; instances are never converted automatically.", unsupportedAutoLayout: "This component uses Auto Layout, which the plain single-image upgrade does not support. Nothing changed.", unsupportedNotFilled: "The image child does not fully cover the component (it must sit at 0,0 with the component canvas size, allowing for tiny floating-point differences). Nothing changed.", unsupportedDecorated: "The image child uses corner radius, strokes or effects that the upgrade would drop. Nothing changed.", unsupportedMultipleChildren: "A plain single-image component may contain only one visible image; this component has multiple child layers. Nothing changed.", unsupportedExtraContent: "A plain single-image component may contain only one visible image and no other visible content (extra fills, strokes, effects, corner radius or child layers on the root or image child). Nothing changed.", restoreHint: "Clear the manual margins and use the project statistic recorded by the importer; slices are rebuilt in place and main component/instance links stay intact.", locateBtn: "Locate main component", locateHint: "Select the main component of this instance on the canvas; the instance and its master are not modified.", upgradeBtn: "Upgrade to 9-slice", upgradeStatus: "Plain single-image component: previewed in original image pixels; the component and its instances stay linked", upgradeImported: "Importer source", upgradeHint: "Set margins in original image pixels and complete the manual 9-slice upgrade on this same main component; its ID, current size and instances are kept, while the source marker is only a hint", restoreMissing: "This component has no recorded project parameter, so it cannot be restored. Import a resource with a project parameter first.", batchOverlay: "📦 Batch Mode Active", emptyHint: "Please select an image layer", controlHint: "Middle click to pan / Scroll to zoom", allLabel: "All Margins", topLabel: "Top", bottomLabel: "Bottom", leftLabel: "Left", rightLabel: "Right", keepOriginal: "Keep Original", batchMode: "Batch Mode", batchTip: "Sync multiple images. All selected layers will use the same slice values.", overlap: "Fix Gaps", overlapTip: "Fix rendering gaps. Creates a 1px overlap to eliminate lines.", compactImageBtn: "Generate Compact Image", plainImageStatus: "Plain image layer: generate a nine-slice image or a nine-slice component after compacting", compactImageHint: "Compact the image from these margins, then create a nine-slice image to the right of the source; margins are rounded to whole pixels and the source is kept", generateCompactHint: "Compact the image from these margins, then build a nine-slice component from it; margins are rounded to whole pixels and the source is kept", batchLegacyNotice: "Batch mode uses the original images without compacting; Keep Original decides whether the source layers are deleted", batchLegacyHint: "Generate nine-slice components from the original images in batch without compacting; Keep Original and Fix Gaps follow the current settings", overlapCompactTip: "A nine-slice image keeps 1px or 25% side bands, so the 0.5px gap overlap does not apply; the compact actions always disable Fix Gaps.", unsupportedNotImage: "The selection is not a plain image layer. Select an image layer, or use the matching entry for an existing component. Nothing changed.", unsupportedImageUnreadable: "The pixels of this image cannot be read, so no nine-slice image or component can be generated. The source is unchanged.", compactInvalidMargins: "These margins cannot be used for a nine-slice image: they must be non-negative and each pair must be smaller than the image width and height.", compactComputeFailed: "Processing the nine-slice image failed, so nothing was generated. Retry or choose another image.", generateBtn: "Generate 9-Slice" },
+      zh: { code: "ZH", updateBtn: "更新九宫格组件", editStatus: "正在编辑现有组件", editInstance: "选中实例；请定位主组件后编辑", locateMain: "请选中主组件后编辑", updateHint: "按当前边距更新已有九宫格组件；人工边距优先于项目参数；保留原图与批量模式不适用于编辑", restoreBtn: "恢复项目参数", editManual: "人工边距优先", editProject: "使用项目参数", editLegacy: "旧版组件：按切片结构推导边距", unsupportedComponent: "无法识别该组件：请选择本工具生成的九宫格主组件、普通单图组件或普通图片图层。未做修改。", unsupportedInstance: "选中的是实例；请定位主组件后编辑，不会自动改造实例。", unsupportedAutoLayout: "该组件使用了 Auto Layout，普通单图组件升级不支持自动布局；未做修改。", unsupportedNotFilled: "图片子层未完整铺满组件（需位于 0,0 且尺寸与组件画布一致，允许极小浮点误差）；未做修改。", unsupportedDecorated: "图片子层带圆角、描边或效果；升级会丢失这些视觉属性，因此未做修改。", unsupportedMultipleChildren: "普通单图组件只能包含一张可见图片；该组件有多个子层，未做修改。", unsupportedExtraContent: "普通单图组件只能有一张可见图片，不能混入其他可见内容（根节点或图片子层的额外填充、描边、效果、圆角或子层）；未做修改。", restoreHint: "清除手动边距，改用导入插件记录的项目统计参数；原位重建切片，主组件与实例关联保留。", locateBtn: "定位主组件", locateHint: "在画布中选中该实例的主组件；不会修改实例或主组件。", upgradeBtn: "升级为九宫格组件", upgradeStatus: "普通单图组件：按原图像素预览，升级保留组件与实例", upgradeImported: "导入器来源", upgradeHint: "按原图像素设置边距，在同一个主组件上完成手动九宫格升级；组件 ID、当前宽高与实例关联均保留，来源标记只作提示", restoreMissing: "该组件没有记录项目参数，无法恢复；请先导入包含项目参数的资源", batchOverlay: "📦 批量模式已开启", emptyHint: "请在画布选中图片图层", controlHint: "鼠标中键拖拽平移 / 滚轮缩放", allLabel: "统一边距 (All)", topLabel: "上", bottomLabel: "下", leftLabel: "左", rightLabel: "右", keepOriginal: "保留原图", batchMode: "批量模式", batchTip: "同步处理多张图片。开启后，选中的所有图层将统一应用当前切片数值。", overlap: "消除缝隙", overlapTip: "修正渲染缝隙。开启后切片间将产生 1px 重叠以消除拼接黑线（透明图片慎用）。", compactImageBtn: "生成九宫格图片", plainImageStatus: "普通图片图层：精简后生成九宫格图片或九宫格组件", compactImageHint: "按当前边距精简后生成九宫格图片；边距按整数像素取整，新图片放在原图右侧并保留原图", generateCompactHint: "按当前边距精简后生成九宫格图片，再用它生成九宫格组件；边距按整数像素取整，原图保留", overlapCompactTip: "九宫格图片的四边带为 1px 或 25%，不使用 0.5px 重叠；普通图片图层上的精简动作固定关闭消除缝隙。", unsupportedNotImage: "当前选区不是普通图片图层；请选择图片图层，已有组件请使用对应入口。未做修改。", unsupportedImageUnreadable: "无法读取该图片的像素数据，不能生成九宫格图片或组件；原图未修改。", compactInvalidMargins: "边距无法用于九宫格图片：需为非负数，且左右之和小于宽度、上下之和小于高度。", compactComputeFailed: "九宫格图片处理失败，未生成；请重试或更换图片。", generateBtn: "生成九宫格组件" },
+      en: { code: "EN", updateBtn: "Update 9-Slice", editStatus: "Editing existing component", editInstance: "Instance selected; locate the main component to edit", locateMain: "Select the main component to edit", updateHint: "Update the existing 9-slice with these margins; manual margins take priority over the project parameter; Keep Original and Batch do not apply", restoreBtn: "Restore project parameter", editManual: "manual margins take priority", editProject: "using project parameter", editLegacy: "legacy component: margins derived from slices", unsupportedComponent: "Unrecognized component. Select a 9-slice main component created by this tool, a plain single-image component, or an image layer. Nothing changed.", unsupportedInstance: "An instance is selected. Locate its main component to edit; instances are never converted automatically.", unsupportedAutoLayout: "This component uses Auto Layout, which the plain single-image upgrade does not support. Nothing changed.", unsupportedNotFilled: "The image child does not fully cover the component (it must sit at 0,0 with the component canvas size, allowing for tiny floating-point differences). Nothing changed.", unsupportedDecorated: "The image child uses corner radius, strokes or effects that the upgrade would drop. Nothing changed.", unsupportedMultipleChildren: "A plain single-image component may contain only one visible image; this component has multiple child layers. Nothing changed.", unsupportedExtraContent: "A plain single-image component may contain only one visible image and no other visible content (extra fills, strokes, effects, corner radius or child layers on the root or image child). Nothing changed.", restoreHint: "Clear the manual margins and use the project statistic recorded by the importer; slices are rebuilt in place and main component/instance links stay intact.", locateBtn: "Locate main component", locateHint: "Select the main component of this instance on the canvas; the instance and its master are not modified.", upgradeBtn: "Upgrade to 9-slice", upgradeStatus: "Plain single-image component: previewed in original image pixels; the component and its instances stay linked", upgradeImported: "Importer source", upgradeHint: "Set margins in original image pixels and complete the manual 9-slice upgrade on this same main component; its ID, current size and instances are kept, while the source marker is only a hint", restoreMissing: "This component has no recorded project parameter, so it cannot be restored. Import a resource with a project parameter first.", batchOverlay: "📦 Batch Mode Active", emptyHint: "Please select an image layer", controlHint: "Middle click to pan / Scroll to zoom", allLabel: "All Margins", topLabel: "Top", bottomLabel: "Bottom", leftLabel: "Left", rightLabel: "Right", keepOriginal: "Keep Original", batchMode: "Batch Mode", batchTip: "Sync multiple images. All selected layers will use the same slice values.", overlap: "Fix Gaps", overlapTip: "Fix rendering gaps. Creates a 1px overlap to eliminate lines.", compactImageBtn: "Generate Compact Image", plainImageStatus: "Plain image layer: generate a nine-slice image or a nine-slice component after compacting", compactImageHint: "Compact the image from these margins, then create a nine-slice image to the right of the source; margins are rounded to whole pixels and the source is kept", generateCompactHint: "Compact the image from these margins, then build a nine-slice component from it; margins are rounded to whole pixels and the source is kept", overlapCompactTip: "A nine-slice image keeps 1px or 25% side bands, so the 0.5px gap overlap does not apply; the compact actions always disable Fix Gaps.", unsupportedNotImage: "The selection is not a plain image layer. Select an image layer, or use the matching entry for an existing component. Nothing changed.", unsupportedImageUnreadable: "The pixels of this image cannot be read, so no nine-slice image or component can be generated. The source is unchanged.", compactInvalidMargins: "These margins cannot be used for a nine-slice image: they must be non-negative and each pair must be smaller than the image width and height.", compactComputeFailed: "Processing the nine-slice image failed, so nothing was generated. Retry or choose another image.", generateBtn: "Generate 9-Slice" },
       ja: { code: "JP", batchOverlay: "📦 一括モード有効", emptyHint: "画像レイヤーを選択してください", controlHint: "中ボタンでパン / スクロールでズーム", allLabel: "一括余白", topLabel: "上", bottomLabel: "下", leftLabel: "左", rightLabel: "右", keepOriginal: "元画像を保持", batchMode: "一括モード", batchTip: "複数の画像を同期します。", overlap: "隙間を補正", overlapTip: "1pxの重なりを作り、境界線を消去します。", generateBtn: "コンポーネント作成" },
       ko: { code: "KO", batchOverlay: "📦 일괄 모드 활성화", emptyHint: "이미지 레이어를 선택하세요", controlHint: "중앙 클릭으로 이동 / 스크롤로 확대", allLabel: "전체 여백", topLabel: "상", bottomLabel: "하", leftLabel: "좌", rightLabel: "우", keepOriginal: "원본 유지", batchMode: "일괄 모드", batchTip: "모든 레이어에 동일한 수치가 적용됩니다.", overlap: "간격 수정", overlapTip: "1px 중첩을 생성하여 선을 제거합니다.", generateBtn: "구성 요소 생성" },
       ru: { code: "RU", batchOverlay: "📦 Пакетный режим", emptyHint: "Выберите слой с изображением", controlHint: "Колесо: масштаб / Кнопка: панорама", allLabel: "Все отступы", topLabel: "Верх", bottomLabel: "Низ", leftLabel: "Лев", rightLabel: "Прав", keepOriginal: "Оригинал", batchMode: "Пакетный", batchTip: "Применить ко всем слоям.", overlap: "Без швов", overlapTip: "Устраняет линии на стыках.", generateBtn: "Создать компонент" },
@@ -163,6 +176,31 @@
       spliceHorizontalPair: 'Set both left and right margins, or set both to zero.',
       spliceVerticalPair: 'Set both top and bottom margins, or set both to zero.',
       spliceMissingGuides: 'Set the green guides first: add both margins in at least one direction.'
+    });
+
+    Object.assign(i18n.zh, {
+      originalLabel: '原图直出', originalTip: '跳过精简，使用整张原图生成九宫格组件。',
+      batchTip: '按同一组像素边距处理所选图片图层。',
+      batchCount: '已选 {count} 项 · 全部选中图片共用同一组像素边距',
+      batchReference: '绿线参考：', batchWaiting: '正在读取选区…',
+      batchWorking: '正在生成，画布选区变化不会改变本批目标。',
+      batchStale: '选区已变化，请确认当前选区后重试。',
+      batchInterrupted: '批量生成中断，请检查画布中已生成的结果。',
+      batchDelete: '仅整批成功才删除所有原图；Auto Layout 中剩余图层可能重排。',
+      batchSummary: '成功 {success} · 跳过 {skipped} · 失败 {failed}',
+      batchDeleteFailed: '未能完成原图删除，请检查画布。'
+    });
+    Object.assign(i18n.en, {
+      originalLabel: 'Use original image', originalTip: 'Build components from the whole original image without compacting.',
+      batchTip: 'Apply one set of pixel margins to all selected image layers.',
+      batchCount: '{count} selected · All selected images share these pixel margins',
+      batchReference: 'Guide reference: ', batchWaiting: 'Reading selection…',
+      batchWorking: 'Generating. Canvas selection changes will not change this batch.',
+      batchStale: 'Selection changed. Check the current selection and retry.',
+      batchInterrupted: 'Batch generation was interrupted. Check the outputs already on the canvas.',
+      batchDelete: 'Originals are deleted only if the entire batch succeeds. Remaining Auto Layout layers may reflow.',
+      batchSummary: '{success} succeeded · {skipped} skipped · {failed} failed',
+      batchDeleteFailed: 'Could not finish deleting originals. Check the canvas.'
     });
 
     let currentLang = 'zh';
@@ -190,7 +228,7 @@
         'restore-btn': restoreHint,
         'locate-btn': '在画布中选中该实例的主组件；不会修改实例或主组件',
         'compact-btn': '按当前边距精简后生成九宫格图片；边距按整数像素取整，新图片放在右侧，原图保留',
-        'main-btn': '按当前边距精简后生成九宫格组件；边距按整数像素取整，原图保留；开启批量时改用原始图片批量生成、不精简'
+        'main-btn': '按当前边距精简后生成九宫格组件；边距按整数像素取整，原图保留'
       } : {
         'btn-pan': 'Toggle pan mode; drag the selected image preview (or use the middle mouse button)',
         'changeZoom(0.1)': 'Zoom in the preview without resizing the source or component',
@@ -199,13 +237,13 @@
         'restore-btn': restoreHint,
         'locate-btn': 'Select the main component of this instance on the canvas; the instance and its master are not modified',
         'compact-btn': 'Compact the image from these margins and create a nine-slice image; margins round to whole pixels and the source is kept',
-        'main-btn': 'Compact the image from these margins and build a nine-slice component; margins round to whole pixels and the source is kept. With batch on, it falls back to the original images in batch without compacting'
+        'main-btn': 'Compact the image from these margins and build a nine-slice component; margins round to whole pixels and the source is kept'
       };
       document.querySelectorAll('button').forEach(button => {
         const hint = hints[button.id] || hints[button.getAttribute('onclick')];
         if (!hint) return;
         button.title = hint;
-        button.setAttribute('aria-label', hint);
+        if (button.id !== 'main-btn' && button.id !== 'compact-btn') button.setAttribute('aria-label', hint);
       });
       document.getElementById('current-lang-code').innerText = i18n[lang].code;
       document.querySelectorAll('[data-t]').forEach(el => {
@@ -262,14 +300,15 @@
     }
 
     function renderProcessingMode() {
-      var group = el('processing-mode');
-      group.hidden = !plainImageState || !sourceBytes || !!editState || !!unsupportedState || el('batchMode').checked;
+      var group = el('processing-mode'), batch = el('batchMode').checked;
+      group.hidden = !batch && (!plainImageState || !sourceBytes || !!editState || !!unsupportedState);
+      el('original-option').hidden = !batch;
       if (group.hidden) return;
       el('processing-label').textContent = editText('processingLabel');
-      var mode = processingModes.get(plainImageState.id) || 'compress';
+      var mode = batch ? batchProcessing : processingModes.get(plainImageState.id) || 'compress';
       group.querySelectorAll('input').forEach(input => {
         input.checked = input.value === mode;
-        input.disabled = compactBusy;
+        input.disabled = compactBusy || !!batchJob;
         el(input.value + '-label').textContent = editText(input.value + 'Label');
         el(input.value + '-tip').textContent = editText(input.value + 'Tip');
       });
@@ -292,12 +331,40 @@
       // unsupported states keep their existing single main action.
       compact.style.display = 'none';
       compact.disabled = true;
+      var batch = el('batchMode').checked;
+      var original = batch && batchProcessing === 'original';
+      el('keep-original-row').hidden = batch && !original;
+      el('overlap-row').hidden = batch && !original;
+      el('batch-warning').hidden = !original || el('keepOriginal').checked;
+      el('batch-warning').textContent = editText('batchDelete');
+      for (var key of marginFields) el(key).disabled = !!batchJob;
+      el('batch-result').hidden = !batch || !batchResult;
+      if (batch) {
+        status.style.display = 'block';
+        status.textContent = batchJob ? editText('batchWorking') : !batchPreview ? editText('batchWaiting')
+          : editText('batchCount').replace('{count}', batchPreview.count) +
+            (plainImageState ? ' · ' + editText('batchReference') + plainImageState.name : '');
+        button.disabled = compactBusy || !!batchJob || !batchPreview?.count;
+        button.innerText = editText('generateBtn');
+        button.title = original ? editText('originalTip') : editText('generateCompactHint');
+        compact.style.display = original ? 'none' : 'block';
+        compact.disabled = button.disabled;
+        compact.innerText = editText('compactImageBtn');
+        compact.title = editText('compactImageHint');
+        el('batchMode').disabled = !!batchJob;
+        el('keepOriginal').disabled = !original || !!batchJob;
+        el('overlap').disabled = !original || !!batchJob;
+        el('keepOriginal').checked = !original || originalOptions.keepOriginal;
+        el('overlap').checked = original && originalOptions.overlap;
+        renderBatchResult();
+        return;
+      }
       if (unsupportedState) {
         status.style.display = 'block';
         status.textContent = unsupportedText(unsupportedState);
         button.innerText = editText('locateMain');
         button.disabled = true;
-        el('batchMode').disabled = true;
+        el('batchMode').disabled = !batchAvailable;
         el('keepOriginal').disabled = true;
         button.title = status.textContent;
         if (unsupportedState === 'instance') showLocateAction();
@@ -305,41 +372,28 @@
       }
       if (!editState) {
         if (plainImageState && sourceBytes) {
-          // Batch keeps its existing entry: it falls back to the legacy
-          // original-image path instead of silently disappearing. A stays a
-          // single-image compact action and never deletes the source.
-          var batch = el('batchMode').checked;
           status.style.display = 'block';
-          status.textContent = editText('plainImageStatus') + '：' + plainImageState.name +
-            (batch ? ' · ' + editText('batchLegacyNotice') : '');
+          status.textContent = editText('plainImageStatus') + '：' + plainImageState.name;
           button.disabled = compactBusy;
           button.innerText = editText('generateBtn');
           compact.style.display = 'block';
           compact.disabled = compactBusy;
           compact.innerText = editText('compactImageBtn');
           compact.title = editText('compactImageHint');
-          el('batchMode').disabled = false;
-          // Keep Original only governs the legacy batch path; the compact actions
-          // always keep the source, so the locked switch shows that promise.
-          el('keepOriginal').disabled = !batch;
-          if (!batch) el('keepOriginal').checked = true;
-          // The 1px/25% side bands must never use the 0.5px seam overlap, so the
-          // compact actions force it off instead of pretending to honour it.
-          el('overlap').disabled = !batch;
-          if (batch) {
-            setOverlapHint(editText('overlapTip'));
-          } else {
-            el('overlap').checked = false;
-            setOverlapHint(editText('overlapCompactTip'));
-          }
-          button.title = batch ? editText('batchLegacyHint') : editText('generateCompactHint');
+          el('batchMode').disabled = compactBusy;
+          el('keepOriginal').disabled = true;
+          el('keepOriginal').checked = true;
+          el('overlap').disabled = true;
+          el('overlap').checked = false;
+          setOverlapHint(editText('overlapCompactTip'));
+          button.title = editText('generateCompactHint');
           return;
         }
         status.style.display = 'none';
         status.textContent = '';
         button.disabled = true;
         button.innerText = editText('generateBtn');
-        el('batchMode').disabled = true;
+        el('batchMode').disabled = !batchAvailable;
         el('keepOriginal').disabled = true;
         button.title = currentLang === 'zh'
           ? '请在画布选中普通图片图层；已有组件请使用对应入口'
@@ -351,7 +405,7 @@
         status.textContent = editText('editInstance') + '：' + editState.name;
         button.innerText = editText('locateMain');
         button.disabled = true;
-        el('batchMode').disabled = true;
+        el('batchMode').disabled = !batchAvailable;
         el('keepOriginal').disabled = true;
         button.title = editText('editInstance');
         showLocateAction();
@@ -365,7 +419,7 @@
           (size ? ' · ' + size : '') + (imported ? ' · ' + imported : '') + (manual ? ' · ' + manual : '');
         button.innerText = editText('upgradeBtn');
         button.disabled = false;
-        el('batchMode').disabled = true;
+        el('batchMode').disabled = !batchAvailable;
         el('keepOriginal').disabled = true;
         button.title = editText('upgradeHint');
         renderRestoreAction();
@@ -377,7 +431,7 @@
       status.textContent = editText('editStatus') + '：' + editState.name + (state ? ' · ' + state : '');
       button.innerText = editText('updateBtn');
       button.disabled = false;
-      el('batchMode').disabled = true;
+      el('batchMode').disabled = !batchAvailable;
       el('keepOriginal').disabled = true;
       button.title = editText('updateHint');
       if (editState.override) renderRestoreAction();
@@ -399,9 +453,17 @@
     var plainMargins = {};
     var processingModes = new Map();
     var compactBusy = false;
+    var batchAvailable = false, batchPreview = null, currentPreview = null;
+    var batchProcessing = 'compress', batchJob = null, batchResult = null;
+    var marginFields = ['top', 'bottom', 'left', 'right', 'all'];
+    var batchMargins = {}, singleInputs = {};
+    var originalOptions = { keepOriginal: false, overlap: false };
     var el = function(id) { return document.getElementById(id); };
     el('processing-mode').addEventListener('change', e => {
-      if (plainImageState) processingModes.set(plainImageState.id, e.target.value);
+      if (el('batchMode').checked) {
+        batchProcessing = e.target.value;
+        if (currentPreview?.originalSize) updatePreviewSize(currentPreview);
+      } else if (plainImageState) processingModes.set(plainImageState.id, e.target.value);
       renderEditState();
     });
     function placeHelpTooltip(wrap) {
@@ -428,17 +490,28 @@
       if (msg.type === 'init-settings') {
         var s = msg.settings;
         // 首次或重载时，边距数值初始化（如果之前保存过则读，否则默认0）
-        if (!editState) {
-          ['top','bottom','left','right','all'].forEach(k => { el(k).value = s[k] !== undefined ? s[k] : 0; });
-          el('overlap').checked = s.overlap;
-          el('batchMode').checked = s.batchMode;
-          el('keepOriginal').checked = (s.keepOriginal !== undefined) ? s.keepOriginal : false;
+        originalOptions = { keepOriginal: !!s.keepOriginal, overlap: !!s.overlap };
+        if (!editState) marginFields.forEach(k => { el(k).value = s[k] ?? 0; });
+        if (s.batchMode) {
+          el('batchMode').checked = true;
+          switchBatchMode();
         }
         setLang(s.lang || 'auto');
         updateUIState();
         syncGuidesFromInputs();
       }
+      if (msg.type === 'batch-source' && msg.token === batchJob?.token) void processBatchSource(msg);
+      if (['batch-result', 'batch-rejected', 'batch-interrupted'].includes(msg.type) && msg.token === batchJob?.token) {
+        batchJob = null;
+        batchResult = msg;
+        renderEditState();
+      }
       if (msg.type === 'update-preview') {
+        var inBatch = el('batchMode').checked;
+        if (inBatch !== !!msg.batch) return;
+        batchPreview = msg.batch || null;
+        batchAvailable = !!msg.batchAvailable;
+        currentPreview = msg;
         var previousPlainId = plainImageState && plainImageState.id;
         editState = msg.edit || null;
         unsupportedState = msg.unsupported || null;
@@ -450,7 +523,7 @@
           el('batchMode').checked = false;
           el('keepOriginal').checked = false;
           syncGuidesFromInputs();
-        } else if (plainImageState && plainImageState.id !== previousPlainId) {
+        } else if (!inBatch && plainImageState && plainImageState.id !== previousPlainId) {
           // A newly selected plain image starts at its edges. Re-selecting an
           // image that the designer already adjusted restores that image's own
           // margins instead of carrying the previous layer's values across.
@@ -458,38 +531,41 @@
           ['top','bottom','left','right'].forEach(k => {
             el(k).value = remembered && remembered[k] !== undefined ? remembered[k] : '0';
           });
-          el('all').value = '0';
+          el('all').value = remembered?.all ?? '0';
           syncGuidesFromInputs();
         }
         renderEditState();
         updateUIState();
-        if (msg.bytes) {
-          el('empty-hint').style.display = 'none';
-          viewport.style.display = 'block';
-          var blob = new Blob([msg.bytes], { type: 'image/png' });
-          if (previewURL) URL.revokeObjectURL(previewURL);
-          previewURL = URL.createObjectURL(blob);
-          el('preview-img').src = previewURL;
-          el('preview-img').style.width = msg.width + 'px';
-          el('preview-img').style.height = msg.height + 'px';
-          // A plain image layer is painted by Figma with its fill scale mode.
-          // FILL covers the layer and crops the overflow, so the preview must
-          // crop too instead of showing a stretched image.
-          el('preview-img').style.objectFit = plainImageState && (plainImageState.scaleMode || 'FILL') === 'FILL'
-            ? 'cover' : 'fill';
-          state.imgW = msg.width; state.imgH = msg.height;
-          resetView();
-          syncGuidesFromInputs();
-        } else {
-          if (previewURL) URL.revokeObjectURL(previewURL);
-          previewURL = null;
-          el('preview-img').removeAttribute('src');
-          state.imgW = 0; state.imgH = 0;
-          el('empty-hint').style.display = 'block';
-          viewport.style.display = 'none';
-        }
+        displayPreview(msg);
       }
     };
+
+    function displayPreview(msg) {
+      if (previewURL) URL.revokeObjectURL(previewURL);
+      previewURL = msg?.bytes ? URL.createObjectURL(new Blob([msg.bytes], { type: 'image/png' })) : null;
+      if (previewURL) {
+        el('preview-img').src = previewURL;
+        viewport.style.display = 'block';
+        updatePreviewSize(msg);
+      } else {
+        el('preview-img').removeAttribute('src');
+        state.imgW = state.imgH = 0;
+        viewport.style.display = 'none';
+      }
+      updateUIState();
+    }
+
+    function updatePreviewSize(msg) {
+      var originalSize = el('batchMode').checked && batchProcessing === 'original' && msg.originalSize;
+      var { width, height } = originalSize || msg;
+      var img = el('preview-img');
+      img.style.width = width + 'px';
+      img.style.height = height + 'px';
+      img.style.objectFit = !originalSize && plainImageState && (plainImageState.scaleMode || 'FILL') === 'FILL'
+        ? 'cover' : 'fill';
+      state.imgW = width; state.imgH = height;
+      resetView();
+    }
 
     function resetView() { if(state.imgW === 0) return; var pad = 40; var ratio = Math.min((container.clientWidth-pad)/state.imgW, (container.clientHeight-pad)/state.imgH); state.zoom = ratio; state.x = (container.clientWidth/2)-(state.imgW*state.zoom/2); state.y = (container.clientHeight/2)-(state.imgH*state.zoom/2); updateViewport(); }
     function updateViewport() { viewport.style.left = state.x + 'px'; viewport.style.top = state.y + 'px'; viewport.style.transform = 'scale(' + state.zoom + ')'; el('zoom-txt').innerText = Math.round(state.zoom * 100) + '%'; var thick = 1 / state.zoom; document.querySelectorAll('.guide-visual-h').forEach(g => g.style.height = thick + 'px'); document.querySelectorAll('.guide-visual-v').forEach(g => g.style.width = thick + 'px'); document.querySelectorAll('.guide-wrapper-h').forEach(g => g.style.height = (20 / state.zoom) + 'px'); document.querySelectorAll('.guide-wrapper-v').forEach(g => g.style.width = (20 / state.zoom) + 'px'); syncGuidesFromInputs(); }
@@ -516,9 +592,27 @@
     }
     function syncGuidesFromInputs() { if(state.imgW === 0) return; var t = Number(el('top').value) || 0, b = Number(el('bottom').value) || 0, l = Number(el('left').value) || 0, r = Number(el('right').value) || 0; var halfHit = 10 / state.zoom; el('g-top').style.top = (t - halfHit) + 'px'; el('g-bottom').style.top = (state.imgH - b - halfHit) + 'px'; el('g-left').style.left = (l - halfHit) + 'px'; el('g-right').style.left = (state.imgW - r - halfHit) + 'px'; }
 
-    el('batchMode').onchange = () => { renderEditState(); updateUIState(); saveSettings(); };
-    el('overlap').onchange = saveSettings;
-    el('keepOriginal').onchange = saveSettings;
+    function switchBatchMode() {
+      var enabled = el('batchMode').checked;
+      var readFields = () => Object.fromEntries(marginFields.map(k => [k, el(k).value]));
+      if (enabled) singleInputs = readFields();
+      else batchMargins = readFields();
+      for (var key of marginFields) el(key).value = (enabled ? batchMargins : singleInputs)[key] ?? 0;
+      batchPreview = currentPreview = plainImageState = editState = unsupportedState = sourceBytes = null;
+      displayPreview(null);
+      parent.postMessage({ pluginMessage: { type: 'batch-mode', enabled } }, '*');
+      renderEditState();
+    }
+    el('batchMode').onchange = () => { switchBatchMode(); saveSettings(); };
+    el('overlap').onchange = () => {
+      if (el('batchMode').checked) originalOptions.overlap = el('overlap').checked;
+      saveSettings();
+    };
+    el('keepOriginal').onchange = () => {
+      if (el('batchMode').checked) originalOptions.keepOriginal = el('keepOriginal').checked;
+      renderEditState();
+      saveSettings();
+    };
 
     function updateUIState() { var isBatch = el('batchMode').checked && !editState; el('batch-overlay').style.display = isBatch ? 'block' : 'none'; el('empty-hint').style.display = state.imgW === 0 ? 'block' : 'none'; }
 
@@ -528,15 +622,15 @@
       };
     }
     function saveSettings() {
-      if (plainImageState) {
-        plainMargins[plainImageState.id] = {
-          top: Number(el('top').value) || 0,
-          bottom: Number(el('bottom').value) || 0,
-          left: Number(el('left').value) || 0,
-          right: Number(el('right').value) || 0
-        };
+      var settings = currentSettings();
+      if (settings.batchMode) {
+        for (var key of marginFields) settings[key] = Number(singleInputs[key]) || 0;
+      } else if (plainImageState) {
+        plainMargins[plainImageState.id] = Object.fromEntries(marginFields.map(k => [k, settings[k]]));
       }
-      parent.postMessage({ pluginMessage: { type: 'save-only', ...currentSettings() }}, '*');
+      // Persist the original-image options, not the forced values displayed
+      // by compact generation nor the overlap of the currently edited component.
+      parent.postMessage({ pluginMessage: { type: 'save-only', ...settings, ...originalOptions }}, '*');
     }
 
     ['top','bottom','left','right','all'].forEach(id => {
@@ -546,19 +640,59 @@
     });
 
     function submit() {
-      if (plainImageState) {
-        // Batch keeps its existing path: the legacy flow generates components
-        // from the original images (no compaction) and honours Keep Original /
-        // Fix Gaps. Without batch, the main action is button B: build the
-        // compact pixels in the UI, then let the main thread create the component.
-        if (el('batchMode').checked) {
-          parent.postMessage({ pluginMessage: { type: 'generate', ...currentSettings() }}, '*');
-          return;
-        }
+      if (el('batchMode').checked) {
+        startBatch('component');
+      } else if (plainImageState) {
         void submitCompact('generate-compact-component');
-        return;
+      } else {
+        parent.postMessage({ pluginMessage: { type: 'generate', ...currentSettings() }}, '*');
       }
-      parent.postMessage({ pluginMessage: { type: 'generate', ...currentSettings() }}, '*');
+    }
+
+    function startBatch(output) {
+      if (batchJob || compactBusy || !batchPreview?.count) return;
+      var margins = readInputMargins(false);
+      // A partially typed number must not become a zero margin.
+      for (var side of Object.keys(margins)) if (el(side).validity.badInput) margins[side] = -1;
+      batchJob = { token: batchPreview.token, mode: batchProcessing, margins };
+      batchResult = null;
+      var original = batchJob.mode === 'original';
+      parent.postMessage({ pluginMessage: { type: 'batch-start', ...batchJob, output,
+        keepOriginal: !original || originalOptions.keepOriginal, overlap: original && originalOptions.overlap } }, '*');
+      renderEditState();
+    }
+
+    async function processBatchSource(msg) {
+      var job = batchJob;
+      if (!job || job.mode === 'original') return;
+      var reply = { type: 'batch-pixels', token: msg.token, index: msg.index };
+      try {
+        var result = await buildCompactRequest({ source: msg.source, bytes: msg.bytes,
+          splice: job.mode === 'splice', margins: job.margins, batch: true });
+        Object.assign(reply, { bytes: result.bytes, width: result.width, height: result.height, margins: result.margins });
+      } catch (error) {
+        reply.issue = error instanceof BatchMarginsError ? 'margins'
+          : error instanceof SpliceSamplingError ? 'unreadable' : 'processing';
+      }
+      if (job === batchJob) parent.postMessage({ pluginMessage: reply }, '*');
+    }
+
+    function renderBatchResult() {
+      var result = el('batch-result');
+      if (!batchResult) { result.textContent = ''; return; }
+      if (batchResult.type === 'batch-rejected') { result.textContent = editText('batchStale'); return; }
+      if (batchResult.type === 'batch-interrupted') { result.textContent = editText('batchInterrupted'); return; }
+      result.textContent = editText('batchSummary').replace('{success}', batchResult.success)
+        .replace('{skipped}', batchResult.skipped).replace('{failed}', batchResult.failed);
+      if (batchResult.deletionFailed) result.append(' · ' + editText('batchDeleteFailed'));
+      if (!batchResult.issues?.length) return;
+      var list = document.createElement('ul');
+      for (var issue of batchResult.issues) {
+        var item = document.createElement('li');
+        item.textContent = issue.name + '：' + batchResult.reasons[issue.reason][currentLang === 'zh' ? 0 : 1];
+        list.append(item);
+      }
+      result.append(list);
     }
 
     // The compact raster slices at whole pixels. The panel reports the same
@@ -650,22 +784,30 @@
 
     class SpliceSamplingError extends Error {}
 
-    async function buildCompactRequest({ type, source, bytes, splice }) {
-      var size = samplingSize(source);
+    class BatchMarginsError extends Error {}
+
+    function readInputMargins(splice) {
       var margins = {};
       for (var side of ['left', 'top', 'right', 'bottom']) {
         var input = el(side);
         if (splice && input.validity.badInput) throw new RangeError('边距不是有效的数字。');
         margins[side] = Number(input.value) || 0;
       }
+      return margins;
+    }
+
+    async function buildCompactRequest({ type, source, bytes, splice, margins = readInputMargins(splice), batch = false }) {
+      var size = samplingSize(source);
       var [normalizeMargins, processPixels] = splice
         ? [NineSliceCompact.splicePixelMargins, NineSliceCompact.spliceImage]
         : [NineSliceCompact.compactPixelMargins, NineSliceCompact.compactImage];
       // Validate the guides before decoding. The public raster functions also
       // validate callers that don't go through this UI.
-      var pixelMargins = normalizeMargins(size, margins);
+      var pixelMargins;
+      try { pixelMargins = normalizeMargins(size, margins); }
+      catch (error) { if (batch) throw new BatchMarginsError(); throw error; }
       var visible = await visiblePixelImage({ source, bytes, size, splice }).catch(error => {
-        if (splice) throw new SpliceSamplingError('无法读取删段拼接的图片像素。', { cause: error });
+        if (splice || batch) throw new SpliceSamplingError('无法读取删段拼接的图片像素。', { cause: error });
         throw error;
       });
       var compact = processPixels(visible, pixelMargins);
@@ -695,9 +837,10 @@
     }
 
     async function submitCompact(type) {
+      if (el('batchMode').checked) { startBatch('image'); return; }
       var source = plainImageState, bytes = sourceBytes;
       if (compactBusy || !source || !bytes) return;
-      var splice = !el('batchMode').checked && processingModes.get(source.id) === 'splice';
+      var splice = processingModes.get(source.id) === 'splice';
       var isStale = () => splice && plainImageState !== source;
       compactBusy = true;
       var failureKey;

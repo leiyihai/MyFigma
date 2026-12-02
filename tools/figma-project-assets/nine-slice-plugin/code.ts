@@ -22,7 +22,15 @@ type CompactRequest = {
   sourceId?: string;
   lang?: Language;
 };
-type PluginMessage = (Settings & { type: 'save-only' | 'generate' }) | CompactRequest |
+type BatchStart = {
+  type: 'batch-start'; token: number; mode: 'compress' | 'splice' | 'original';
+  output: 'image' | 'component'; margins: Margins; keepOriginal: boolean; overlap: boolean;
+};
+type BatchPixels = Omit<CompactRequest, 'type'> & {
+  type: 'batch-pixels'; token: number; index: number;
+  issue?: 'margins' | 'processing' | 'unreadable';
+};
+type PluginMessage = BatchStart | BatchPixels | { type: 'batch-mode'; enabled: boolean } | (Settings & { type: 'save-only' | 'generate' }) | CompactRequest |
   { type: 'ui-ready' } | { type: 'restore-project' } | { type: 'locate-main-component' };
 type ImageNode = SceneNode & GeometryMixin;
 
@@ -287,14 +295,59 @@ function upgradePayload(upgrade: Upgradeable, editable: boolean) {
 }
 
 let previewVersion = 0;
+let batchMode = false;
+type BatchSnapshot = {
+  token: number; page: PageNode; root: DocumentNode;
+  items: readonly { node: SceneNode; name: string; source: BatchSource | null }[];
+};
+let batchSnapshot: BatchSnapshot | undefined;
+let pageVersion = 0;
+
+function batchImagePreview({ node, name, width, height, scaleMode }: BatchSource) {
+  return { id: node.id, name, width, height, scaleMode };
+}
+
+async function sendBatchPreview(snapshot: BatchSnapshot) {
+  const { token, items, page } = snapshot;
+  const batch = { token, count: items.length };
+  for (const { source } of items) {
+    if (token !== previewVersion || !batchMatches(snapshot)) return;
+    if (!source) continue;
+    try {
+      const image = figma.getImageByHash(source.hash);
+      if (!image) continue;
+      const bytes = await image.getBytesAsync();
+      const originalSize = await image.getSizeAsync().catch(() => undefined);
+      if (!sameBatchSource(source, page) || !bytes.length) continue;
+      if (token === previewVersion && batchMatches(snapshot))
+        figma.ui.postMessage({ type: 'update-preview', batch, bytes, originalSize,
+          width: source.width, height: source.height, plainImage: batchImagePreview(source) });
+      return;
+    } catch (error) {
+      console.error('读取批量参考图失败', error);
+    }
+  }
+  if (token === previewVersion && batchMatches(snapshot))
+    figma.ui.postMessage({ type: 'update-preview', batch, bytes: null });
+}
 async function sendSelectionToUI() {
   const version = ++previewVersion;
   // dynamic-page: a large page may not have its contents/selection available
   // until it is explicitly loaded. Without this, currentPage.selection is empty
   // and the plugin falls back to "generate" even when a component is selected.
-  try { await figma.currentPage.loadAsync(); } catch (error) { console.error('加载当前页失败', error); }
-  if (version !== previewVersion) return;
-  const node = figma.currentPage.selection[0];
+  const page = figma.currentPage;
+  try { await page.loadAsync(); } catch (error) { console.error('加载当前页失败', error); }
+  if (version !== previewVersion || page !== figma.currentPage) return;
+  const selection = [...page.selection];
+  if (batchMode) {
+    batchSnapshot = { token: version, page, root: figma.root,
+      items: selection.map(node => ({ node, name: node.name, source: batchSource(node, page) })) };
+    await sendBatchPreview(batchSnapshot);
+    return;
+  }
+  batchSnapshot = undefined;
+  const batchAvailable = selection.some(isConvertibleImageNode);
+  const node = selection[0];
   const edit = findEditable(node);
   let instanceComponent: ComponentNode | null = null;
   if (!edit && node?.type === 'INSTANCE') {
@@ -344,7 +397,7 @@ async function sendSelectionToUI() {
     if (image) {
       const bytes = await image.getBytesAsync();
       if (version === previewVersion) {
-        figma.ui.postMessage({ type: 'update-preview', bytes, width, height, edit: payload, unsupported, plainImage });
+        figma.ui.postMessage({ type: 'update-preview', bytes, width, height, edit: payload, unsupported, plainImage, batchAvailable });
       }
       return;
     }
@@ -354,7 +407,7 @@ async function sendSelectionToUI() {
   if (version === previewVersion) {
     // An image layer whose bytes cannot be read must not offer the compact
     // actions; they would have no pixels to analyse.
-    figma.ui.postMessage({ type: 'update-preview', bytes: null, edit: payload,
+    figma.ui.postMessage({ type: 'update-preview', bytes: null, edit: payload, batchAvailable,
       unsupported: unsupported ?? (plainSource ? 'image-unreadable' : null) });
   }
 }
@@ -376,8 +429,269 @@ async function initSettings() {
   figma.ui.postMessage({ type: 'init-settings', settings });
 }
 figma.on('selectionchange', () => { void sendSelectionToUI(); });
+figma.on('currentpagechange', () => {
+  ++pageVersion;
+  pendingBatchPixels?.finish(null);
+  void sendSelectionToUI();
+});
 void initSettings();
 void sendSelectionToUI();
+
+type Container = PageNode | FrameNode | GroupNode | SectionNode;
+type BatchSource = {
+  node: ImageNode; parent: Container; anchor: SceneNode; destination: Container; name: string;
+  hash: string; scaleMode: ImagePaint['scaleMode']; fillSignature: string; width: number; height: number;
+};
+
+// Never append inside instances, components or boolean operations, or remove a
+// container that just happens to have an image fill and its own content.
+function batchSource(node: SceneNode, page: PageNode): BatchSource | null {
+  if (node.removed || !isConvertibleImageNode(node) || 'children' in node || node.type === 'TEXT' ||
+      ('isMask' in node && node.isMask)) return null;
+  const fills = visibleFills(node);
+  const fill = fills.length === 1 && fills[0].type === 'IMAGE' ? fills[0] : null;
+  const parent = node.parent;
+  if (!fill?.imageHash || !parent) return null;
+  let layout: FrameNode | undefined;
+  let ancestor = parent;
+  while (ancestor.type !== 'PAGE') {
+    if (ancestor.type !== 'FRAME' && ancestor.type !== 'GROUP' && ancestor.type !== 'SECTION') return null;
+    if (usesAutoLayout(ancestor)) layout = ancestor as FrameNode;
+    if (!ancestor.parent || ancestor.removed) return null;
+    ancestor = ancestor.parent;
+  }
+  if (ancestor !== page) return null;
+  // Adding a child to a Group can grow it and reflow surrounding Auto Layout.
+  let layoutParent: BaseNode | null = parent;
+  while (layoutParent?.type === 'GROUP') layoutParent = layoutParent.parent;
+  const outerLayout = layoutParent?.type === 'FRAME' && usesAutoLayout(layoutParent) ? layout : undefined;
+  return { node, parent: parent as Container, anchor: outerLayout ?? node,
+    destination: outerLayout ? page : parent as Container, name: node.name,
+    hash: fill.imageHash, scaleMode: fill.scaleMode, fillSignature: JSON.stringify(fill),
+    width: node.width, height: node.height };
+}
+
+function sameBatchSource(source: BatchSource, page: PageNode): boolean {
+  const current = batchSource(source.node, page);
+  return !!current && current.parent === source.parent && current.anchor === source.anchor &&
+    current.destination === source.destination && current.width === source.width &&
+    current.height === source.height && current.fillSignature === source.fillSignature;
+}
+
+type Bounds = { x: number; y: number; width: number; height: number };
+function pagePoint(parent: Container, { x, y }: { x: number; y: number }) {
+  if (parent.type === 'PAGE') return { x, y };
+  const [[a, b, tx], [c, d, ty]] = parent.absoluteTransform;
+  return { x: a * x + b * y + tx, y: c * x + d * y + ty };
+}
+
+function localPoint(parent: Container, x: number, y: number) {
+  if (parent.type === 'PAGE') return { x, y };
+  const [[a, b, tx], [c, d, ty]] = parent.absoluteTransform;
+  const det = a * d - b * c;
+  return { x: (d * (x - tx) - b * (y - ty)) / det, y: (a * (y - ty) - c * (x - tx)) / det };
+}
+
+function boundsIn(node: SceneNode, parent: Container): Bounds {
+  // The page bounds include rotation. Projecting all four corners is
+  // conservative in a rotated destination: it may leave extra clearance.
+  const bounds = ('absoluteRenderBounds' in node ? node.absoluteRenderBounds : null) ?? node.absoluteBoundingBox;
+  if (!bounds) return { x: node.x, y: node.y, width: node.width, height: node.height };
+  const points = [bounds.x, bounds.x + bounds.width].flatMap(x =>
+    [bounds.y, bounds.y + bounds.height].map(y => localPoint(parent, x, y)));
+  const xs = points.map(p => p.x), ys = points.map(p => p.y);
+  return { x: Math.min(...xs), y: Math.min(...ys),
+    width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+}
+
+function batchPosition(source: BatchSource, group: readonly BatchSource[], size: Size) {
+  const parent = source.destination;
+  const anchors = group.filter(item => !item.node.removed && !item.anchor.removed && item.node.parent === item.parent)
+    .map(item => boundsIn(item.anchor, parent));
+  let startX = -Infinity, startY = Infinity;
+  for (const anchor of anchors) {
+    startX = Math.max(startX, anchor.x + anchor.width + COMPACT_GAP);
+    startY = Math.min(startY, anchor.y);
+  }
+  if (!Number.isFinite(startX) || !Number.isFinite(startY)) return null;
+  const obstacles: Bounds[] = [];
+  const clippingFrames: FrameNode[] = [];
+  let branch: BaseNode | null = null;
+  for (let container: BaseNode | null = parent; container && 'children' in container; container = container.parent) {
+    if (container.type === 'FRAME' && container.clipsContent) clippingFrames.push(container);
+    for (const item of container.children) {
+      if (item.type !== 'PAGE' && item !== branch && !item.removed && item.visible !== false)
+        obstacles.push(boundsIn(item, parent));
+    }
+    if (container.type === 'PAGE') break;
+    branch = container;
+  }
+  obstacles.sort((a, b) => a.x - b.x);
+  const rows = [startY];
+  if (clippingFrames.length) {
+    // A clipped container cannot grow to the right. Also try aligned rows
+    // above/below the obstacles, still strictly right of the source group.
+    const candidates = new Set(obstacles.flatMap(rect => [rect.y - size.height, rect.y + rect.height]));
+    if (parent.type === 'FRAME' && parent.clipsContent) {
+      candidates.add(0);
+      candidates.add(parent.height - size.height);
+    }
+    candidates.delete(startY);
+    for (const y of Array.from(candidates).sort((a, b) => Math.abs(a - startY) - Math.abs(b - startY))) rows.push(y);
+  }
+  for (const y of rows) {
+    let x = startX;
+    for (const rect of obstacles) {
+      if (y < rect.y + rect.height && y + size.height > rect.y &&
+          x < rect.x + rect.width + COMPACT_GAP && x + size.width + COMPACT_GAP > rect.x)
+        x = rect.x + rect.width + COMPACT_GAP;
+    }
+    const fits = clippingFrames.every(frame => [x, x + size.width].every(localX =>
+      [y, y + size.height].every(localY => {
+        const point = pagePoint(parent, { x: localX, y: localY });
+        const p = localPoint(frame, point.x, point.y);
+        return p.x >= -0.001 && p.y >= -0.001 && p.x <= frame.width + 0.001 && p.y <= frame.height + 0.001;
+      })));
+    if (fits) return { x, y };
+  }
+  return null;
+}
+
+const batchReasons = {
+  unsupported: ['不是受支持的普通图片图层或所在结构不支持', 'Not a supported image layer or container'],
+  margins: ['此图不适用当前边距', 'These margins do not fit this image'],
+  space: ['原容器右侧没有可见的放置空间', 'No visible space to the right in the source container'],
+  changed: ['来源或页面已变化', 'The source or page changed'],
+  unreadable: ['无法读取图片像素', 'Could not read the image pixels'],
+  processing: ['像素处理失败', 'Image processing failed'],
+  write: ['写入结果失败', 'Could not write the output']
+} as const;
+type BatchReason = keyof typeof batchReasons;
+let pendingBatchPixels: { token: number; index: number; finish: (value: BatchPixels | null) => void } | undefined;
+function requestBatchPixels(token: number, index: number, source: BatchSource, bytes: Uint8Array) {
+  return new Promise<BatchPixels | null>(resolve => {
+    const timer = setTimeout(() => finish(null), 60000);
+    function finish(value: BatchPixels | null) {
+      clearTimeout(timer);
+      pendingBatchPixels = undefined;
+      resolve(value);
+    }
+    pendingBatchPixels = { token, index, finish };
+    try {
+      figma.ui.postMessage({ type: 'batch-source', token, index, source: batchImagePreview(source), bytes });
+    } catch (error) {
+      console.error('发送批量图片失败', error);
+      finish(null);
+    }
+  });
+}
+
+function batchMatches(snapshot: BatchSnapshot) {
+  // The document root is scoped to the current file, including unsaved files.
+  return figma.currentPage === snapshot.page && figma.root === snapshot.root;
+}
+
+async function generateBatch(msg: BatchStart) {
+  const snapshot = batchSnapshot;
+  const selection = figma.currentPage.selection;
+  const sameSelection = snapshot && snapshot.items.length === selection.length &&
+    snapshot.items.every(({ node }, index) => node === selection[index]);
+  if (!batchMode || !snapshot || msg.token !== previewVersion || msg.token !== snapshot.token ||
+      !batchMatches(snapshot) || !sameSelection || !snapshot.items.length ||
+      !['compress', 'splice', 'original'].includes(msg.mode) ||
+      (msg.output !== 'component' && (msg.mode === 'original' || msg.output !== 'image'))) {
+    figma.ui.postMessage({ type: 'batch-rejected', token: msg.token });
+    return;
+  }
+  generating = true;
+  batchSnapshot = undefined; // A start authorizes exactly one run of this snapshot.
+  const { page, token } = snapshot;
+  const epoch = pageVersion;
+  const stillOnPage = () => epoch === pageVersion && batchMatches(snapshot);
+  const original = msg.mode === 'original';
+  const overlap = original && msg.overlap === true;
+  const groups = new Map<SceneNode | Container, BatchSource[]>();
+  const groupKey = (source: BatchSource) => source.destination === source.parent ? source.parent : source.anchor;
+  for (const { source } of snapshot.items) {
+    if (!source) continue;
+    const key = groupKey(source);
+    const group = groups.get(key) ?? [];
+    group.push(source);
+    groups.set(key, group);
+  }
+  const issues: { name: string; reason: BatchReason; status: 'skipped' | 'failed' }[] = [];
+  let success = 0, skipped = 0, failed = 0;
+  let deletionFailed = false;
+  for (const [index, { name, source }] of snapshot.items.entries()) {
+    const skip = (reason: BatchReason) => { skipped++; issues.push({ name, reason, status: 'skipped' }); };
+    const fail = (reason: BatchReason) => { failed++; issues.push({ name, reason, status: 'failed' }); };
+    if (!source) { skip('unsupported'); continue; }
+    if (!stillOnPage() || !sameBatchSource(source, page)) { skip('changed'); continue; }
+    if (!validMargins(msg.margins)) { skip('margins'); continue; }
+
+    let size: Size, margins = msg.margins, bytes: Uint8Array | undefined;
+    try {
+      const image = figma.getImageByHash(source.hash);
+      if (!image) { fail('unreadable'); continue; }
+      size = original ? await image.getSizeAsync() : { width: source.width, height: source.height };
+      if (original && !planFits(size, margins, overlap)) { skip('margins'); continue; }
+      bytes = await image.getBytesAsync();
+      if (!bytes.length) { fail('unreadable'); continue; }
+    } catch (error) {
+      console.error('读取批量源图片失败', error);
+      fail('unreadable');
+      continue;
+    }
+    if (!stillOnPage() || !sameBatchSource(source, page)) { skip('changed'); continue; }
+    if (!original) {
+      const pixels = await requestBatchPixels(token, index, source, bytes);
+      if (!stillOnPage() || !sameBatchSource(source, page)) { skip('changed'); continue; }
+      if (pixels?.issue === 'margins') { skip('margins'); continue; }
+      if (pixels?.issue === 'unreadable') { fail('unreadable'); continue; }
+      if (!pixels || !validRequestSize(pixels.width) || !validRequestSize(pixels.height) ||
+          !validPixelMargins(pixels.margins) || !pixels.bytes?.length) { fail('processing'); continue; }
+      size = { width: pixels.width, height: pixels.height };
+      margins = pixels.margins;
+      bytes = pixels.bytes;
+      if (!planFits(size, margins, false)) { fail('processing'); continue; }
+    }
+    try {
+      const position = batchPosition(source, groups.get(groupKey(source))!, size);
+      if (!position) { skip('space'); continue; }
+      const fill: ImagePaint = { type: 'IMAGE', scaleMode: 'FILL',
+        imageHash: original ? source.hash : figma.createImage(bytes).hash };
+      createOutput(msg.output, source.name, size, fill, margins, overlap, source.destination, position, !original);
+      success++;
+    } catch (error) {
+      console.error('写入批量九宫格结果失败', error);
+      fail('write');
+    }
+  }
+  if (original && msg.keepOriginal === false && success === snapshot.items.length) {
+    const canDelete = stillOnPage() && snapshot.items.every(({ source }) => source && sameBatchSource(source, page));
+    deletionFailed = !canDelete || !removeBatchOriginals(snapshot);
+  }
+  figma.ui.postMessage({ type: 'batch-result', token, success, skipped, failed, issues, deletionFailed, reasons: batchReasons });
+}
+
+function removeBatchOriginals(snapshot: BatchSnapshot): boolean {
+  let committed = false;
+  try {
+    // No async gap between the checkpoint and deletion. If removal fails, undo
+    // the deletion phase only, not the components already written above.
+    figma.commitUndo();
+    committed = true;
+    for (const { node } of snapshot.items) node.remove();
+    return true;
+  } catch (error) {
+    console.error('删除批量原图失败', error);
+    if (committed && snapshot.items.some(({ node }) => node.removed)) {
+      try { figma.triggerUndo(); }
+      catch (undoError) { console.error('恢复批量原图失败', undoError); }
+    }
+    return false;
+  }
+}
 
 function validateMargins(msg: Settings, targets: readonly ImageNode[]) {
   try {
@@ -433,6 +747,41 @@ function notifyCompactRejected(reason: 'selection' | 'stale' | 'size' | 'margins
   notifyLocalized(zh, en, { error: true });
 }
 
+function createOutput(output: 'image' | 'component', name: string, size: Size, fill: ImagePaint,
+  margins: Margins, overlap: boolean, parent: SceneNode['parent'], position: { x: number; y: number }, recordSize: boolean): SceneNode {
+  let created: RectangleNode | ComponentNode | undefined;
+  try {
+    if (output === 'image') {
+      created = figma.createRectangle();
+      created.resize(size.width, size.height);
+      created.fills = [fill];
+    } else {
+      created = createNineSliceComponent(figma, { ...size, fill }, margins, { overlap });
+      if (!rememberSlice(created, margins, overlap, true, recordSize ? size : undefined))
+        throw new Error('九宫格共享记录写入失败');
+    }
+    created.name = name;
+    if (parent?.type === 'GROUP') {
+      // Appending can change a group's local origin. Preserve the intended
+      // page position while Figma rebases the group bounds.
+      const point = pagePoint(parent, position);
+      created.x = point.x;
+      created.y = point.y;
+      parent.appendChild(created);
+      position = localPoint(parent, point.x, point.y);
+    } else if (parent) parent.appendChild(created);
+    created.x = position.x;
+    created.y = position.y;
+    return created;
+  } catch (error) {
+    if (created && !created.removed) {
+      try { created.remove(); }
+      catch (removeError) { console.error('清理九宫格半成品失败', removeError); }
+    }
+    throw error;
+  }
+}
+
 /**
  * Create a compact plain image layer or a compact nine-slice component from the
  * pixels the UI already analysed. The selected source layer is only read: it is
@@ -440,7 +789,7 @@ function notifyCompactRejected(reason: 'selection' | 'stale' | 'size' | 'margins
  */
 async function generateCompact(msg: CompactRequest): Promise<void> {
   if (msg.lang && isLanguage(msg.lang)) currentLang = msg.lang;
-  if (generating) return;
+  if (generating || batchMode) return;
   const source = figma.currentPage.selection[0];
   // Existing components and instances keep their own edit/upgrade/locate entries.
   if (!source || !isConvertibleImageNode(source)) { notifyCompactRejected('selection'); return; }
@@ -460,38 +809,14 @@ async function generateCompact(msg: CompactRequest): Promise<void> {
   const previousSelection = [...figma.currentPage.selection];
   let createdNode: SceneNode | null = null;
   try {
-    const image = figma.createImage(msg.bytes);
-    const fill: ImagePaint = { type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' };
-    const parent = source.parent;
-    if (msg.type === 'generate-compact-image') {
-      const layer = figma.createRectangle();
-      createdNode = layer;
-      layer.name = source.name;
-      layer.resize(width, height);
-      layer.fills = [fill];
-      if (parent && 'appendChild' in parent) parent.appendChild(layer);
-      layer.x = source.x + source.width + COMPACT_GAP;
-      layer.y = source.y;
-      figma.currentPage.selection = [layer];
-      figma.viewport.scrollAndZoomIntoView([layer]);
-      notifyLocalized('✅ 已生成九宫格图片，原图保留。',
-        '✅ Nine-slice image generated; the source layer was kept.');
-    } else {
-      const component = createNineSliceComponent(figma, { width, height, fill }, margins, { overlap });
-      createdNode = component;
-      if (parent && 'appendChild' in parent) parent.appendChild(component);
-      component.name = source.name;
-      component.x = source.x + source.width + COMPACT_GAP;
-      component.y = source.y;
-      // The canvas is already the compact size, and the margins are the integer
-      // pixel values the UI sliced, so the four corners keep their lengths.
-      if (!rememberSlice(component, margins, overlap, true, { width, height }))
-        throw new Error('九宫格共享记录写入失败');
-      figma.currentPage.selection = [component];
-      figma.viewport.scrollAndZoomIntoView([component]);
-      notifyLocalized('✅ 已生成九宫格组件，原图保留。',
-        '✅ Nine-slice component generated; the source layer was kept.');
-    }
+    const fill: ImagePaint = { type: 'IMAGE', imageHash: figma.createImage(msg.bytes).hash, scaleMode: 'FILL' };
+    const output = msg.type === 'generate-compact-image' ? 'image' : 'component';
+    createdNode = createOutput(output, source.name, { width, height }, fill, margins,
+      overlap, source.parent, { x: source.x + source.width + COMPACT_GAP, y: source.y }, true);
+    figma.currentPage.selection = [createdNode];
+    figma.viewport.scrollAndZoomIntoView([createdNode]);
+    if (output === 'image') notifyLocalized('✅ 已生成九宫格图片，原图保留。', '✅ Nine-slice image generated; the source layer was kept.');
+    else notifyLocalized('✅ 已生成九宫格组件，原图保留。', '✅ Nine-slice component generated; the source layer was kept.');
   } catch (error) {
     console.error('生成九宫格图片或组件失败', error);
     if (createdNode && !createdNode.removed) {
@@ -662,6 +987,25 @@ async function locateMainComponent(): Promise<void> {
   void sendSelectionToUI();
 }
 figma.ui.onmessage = async (msg: PluginMessage) => {
+  if (msg?.type === 'batch-mode') {
+    batchMode = msg.enabled === true;
+    await sendSelectionToUI();
+    return;
+  }
+  if (msg?.type === 'batch-pixels') {
+    if (pendingBatchPixels?.token === msg.token && pendingBatchPixels.index === msg.index)
+      pendingBatchPixels.finish(msg);
+    return;
+  }
+  if (msg?.type === 'batch-start') {
+    if (generating) return;
+    try { await generateBatch(msg); }
+    catch (error) {
+      console.error('批量九宫格生成中断', error);
+      figma.ui.postMessage({ type: 'batch-interrupted', token: msg.token });
+    } finally { generating = false; void sendSelectionToUI(); }
+    return;
+  }
   if (msg?.type === 'generate-compact-image' || msg?.type === 'generate-compact-component') {
     await generateCompact(msg);
     return;
@@ -671,13 +1015,14 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
   if (msg?.type === 'locate-main-component') { await locateMainComponent(); return; }
   if (!msg || (msg.type !== 'save-only' && msg.type !== 'generate')) return;
   if (isLanguage(msg.lang)) currentLang = msg.lang;
-  try {
-    await figma.clientStorage.setAsync('nineSliceSettings', { ...msg, settingsVersion: 2 });
-  } catch (error) {
-    console.error('保存设置失败', error);
+  if (msg.type === 'save-only') {
+    try { await figma.clientStorage.setAsync('nineSliceSettings', { ...msg, settingsVersion: 2 }); }
+    catch (error) { console.error('保存设置失败', error); }
+    return;
   }
-  if (msg.type !== 'generate' || generating) return;
-  const selection = figma.currentPage.selection[0];
+  if (generating || msg.batchMode || batchMode) return;
+  const page = figma.currentPage;
+  const selection = page.selection[0];
   const edit = findEditable(selection);
   if (edit) {
     const canvas: Size = { width: edit.width, height: edit.height };
@@ -722,6 +1067,7 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
     return;
   }
   const upgrade = await findUpgradeable(selection);
+  if (generating || batchMode || page !== figma.currentPage || selection !== page.selection[0]) return;
   if (upgrade) {
     await upgradePlainComponent(upgrade, msg);
     return;
@@ -738,11 +1084,11 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
     } else notify('no_img');
     return;
   }
-  const finalTargets = msg.batchMode ? targets : [targets[0]];
+  const finalTargets = [targets[0]];
   if (!validateMargins(msg, finalTargets)) {
     figma.notify(currentLang === 'zh'
-      ? '边距必须为非负数，且左右之和小于宽度、上下之和小于高度（批量时每张图均须满足）。'
-      : 'Margins must be non-negative; their sums must be smaller than every target’s width and height.', { error: true });
+      ? '边距必须为非负数，且左右之和小于宽度、上下之和小于高度。'
+      : 'Margins must be non-negative; their sums must be smaller than the image width and height.', { error: true });
     return;
   }
   generating = true;

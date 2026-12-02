@@ -7,9 +7,10 @@ const { builtPath } = require('./built-plugin.cjs');
 function setup(sizes = [[100, 80]], options = {}) {
   const created = [], notices = [], messages = [], saved = [], events = {};
   const rectangles = [], images = [];
-  const parent = { appendChild(node) { node.parent = this; } };
+  const parent = { type: 'FRAME', layoutMode: 'NONE', children: [], absoluteTransform: [[1, 0, 0], [0, 1, 0]],
+    appendChild(node) { node.parent = this; this.children.push(node); } };
   const sources = sizes.map(([width, height], index) => ({
-    id: `source-${index}`,
+    type: 'RECTANGLE', id: `source-${index}`,
     width, height, x: 20, y: 30, name: 'Test', parent,
     fills: [{ type: 'IMAGE', imageHash: 'image' }],
     remove() { this.removed = true; }
@@ -28,13 +29,15 @@ function setup(sizes = [[100, 80]], options = {}) {
     };
   }
   const figma = {
+    root: { type: 'DOCUMENT' },
+    commitUndo() {}, triggerUndo() {},
     showUI() {}, on(name, handler) { events[name] = handler; },
     ui: { postMessage(msg) { messages.push(msg); } },
     clientStorage: { async getAsync() { return options.saved; }, async setAsync(key, value) { saved.push({ key, value }); } },
-    currentPage: { selection: sources },
+    currentPage: { type: 'PAGE', async loadAsync() {}, selection: sources, children: [parent], appendChild: parent.appendChild },
     getImageByHash(hash) {
       const bytes = options.getBytes || (async () => new Uint8Array([1]));
-      const imageSize = options.imageSize || { width: 100, height: 80 };
+      const imageSize = options.imageSizes?.[hash] || options.imageSize || { width: 100, height: 80 };
       return { getBytesAsync: bytes, getSizeAsync: async () => ({ ...imageSize }) };
     },
     notify(text) { notices.push(text); }, viewport: { scrollAndZoomIntoView() {} },
@@ -46,7 +49,9 @@ function setup(sizes = [[100, 80]], options = {}) {
         getBytesAsync: async () => bytes, getSizeAsync: async () => ({ width: 1, height: 1 }) };
     }
   };
-  vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), { figma, __html__: '', console });
+  parent.parent = figma.currentPage;
+  parent.children = [...sources];
+  vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), { figma, __html__: '', console, setTimeout, clearTimeout });
   const settings = {
     type: 'generate', left: 10, right: 10, top: 10, bottom: 10, all: 10,
     overlap: false, keepOriginal: true, batchMode: false, lang: 'zh'
@@ -76,23 +81,232 @@ test('rejects invalid and non-finite margins without removing originals', async 
     assert.equal(env.sources[0].removed, undefined);
   }
 });
-test('batch validates even the smallest target before creating anything', async () => {
-  const env = setup([[100, 80], [15, 15]]);
-  await env.figma.ui.onmessage({ ...env.settings, batchMode: true });
+async function batchPreview(env) {
+  await env.figma.ui.onmessage({ type: 'batch-mode', enabled: true });
+  await new Promise(setImmediate);
+  return env.messages.filter(msg => msg.type === 'update-preview').at(-1);
+}
+
+function runBatch(env, preview, options = {}) {
+  return env.figma.ui.onmessage({
+    type: 'batch-start', token: preview?.batch?.token, mode: 'original', output: 'component',
+    keepOriginal: false, overlap: false, margins: { left: 10, right: 10, top: 10, bottom: 10 },
+    ...options
+  });
+}
+
+test('original batch skips a mixed selection, keeps every source, and generates valid outputs', async () => {
+  const env = setup([[100, 80]]);
+  const text = { type: 'TEXT', name: '说明', parent: env.sources[0].parent };
+  const source = env.sources[0];
+  env.figma.currentPage.selection = [text, source];
+  const preview = await batchPreview(env);
+  assert.equal(preview.batch.count, 2);
+  assert.equal(preview.plainImage.id, source.id);
+  await runBatch(env, preview);
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].name, source.name);
+  assert.ok(!source.removed);
+  const result = env.messages.find(msg => msg.type === 'batch-result');
+  assert.deepEqual([result.success, result.skipped, result.failed], [1, 1, 0]);
+  assert.equal(result.issues[0].name, '说明');
+});
+test('original batch places a group to the right of the sources and unrelated siblings, retains names and honors gap settings', async () => {
+  const env = setup([[100, 80], [60, 60]]);
+  const [first, second] = env.sources;
+  second.x = 180;
+  second.name = '第二张';
+  const parent = first.parent;
+  const obstacle = { type: 'RECTANGLE', x: 300, y: 30, width: 60, height: 80 };
+  parent.appendChild(obstacle);
+  await runBatch(env, await batchPreview(env), { keepOriginal: true, overlap: true });
+  assert.deepEqual(env.created.map(node => [node.name, node.x, node.y]), [['Test', 410, 30], ['第二张', 560, 30]]);
+  assert.ok(env.created.every(node => node.parent === parent));
+  assert.ok(env.sources.every(source => !source.removed));
+  assert.equal(obstacle.x, 300);
+  assert.equal(env.images.length, 0);
+  assert.equal(env.created[1].width, 100); // Uses native pixels, not the 60px canvas width.
+  assert.equal(JSON.parse(env.created[1].data['myfigma.nineSlice.v1']).overlap, true);
+});
+
+test('batch finds visible blank space to the right inside a clipped frame without moving its contents', async () => {
+  const env = setup();
+  const [source] = env.sources;
+  const parent = source.parent;
+  Object.assign(parent, { clipsContent: true, width: 285, height: 250 });
+  const obstacle = { type: 'RECTANGLE', x: 170, y: 30, width: 115, height: 80 };
+  parent.appendChild(obstacle);
+  await runBatch(env, await batchPreview(env), { keepOriginal: true });
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].parent, parent);
+  assert.deepEqual([env.created[0].x, env.created[0].y], [170, 110]);
+  assert.deepEqual([source.x, source.y, obstacle.x, obstacle.y], [20, 30, 170, 30]);
+});
+
+test('batch avoids adjacent page artwork when placing inside an offset non-clipping frame', async () => {
+  const env = setup();
+  const [source] = env.sources;
+  const frame = source.parent;
+  frame.absoluteTransform = [[1, 0, 300], [0, 1, 200]];
+  source.absoluteBoundingBox = { x: 320, y: 230, width: 100, height: 80 };
+  const artwork = { type: 'RECTANGLE', x: 470, y: 230, width: 80, height: 80,
+    absoluteBoundingBox: { x: 470, y: 230, width: 80, height: 80 } };
+  env.figma.currentPage.children.push(artwork);
+  await runBatch(env, await batchPreview(env), { keepOriginal: true });
+  assert.equal(env.created[0].parent, frame);
+  assert.deepEqual([env.created[0].x, env.created[0].y], [300, 30]);
+  assert.equal(artwork.x, 470);
+});
+
+test('original batch ignores UI node lists and deletes only its successful selected snapshot', async () => {
+  const env = setup([[100, 80], [60, 60]]);
+  const [selected, unrelated] = env.sources;
+  env.figma.currentPage.selection = [selected];
+  const preview = await batchPreview(env);
+  await runBatch(env, preview, { sourceIds: [unrelated.id], targets: [unrelated] });
+  assert.equal(env.created.length, 1);
+  assert.ok(selected.removed);
+  assert.ok(!unrelated.removed);
+  assert.equal(env.messages.findLast(msg => msg.type === 'batch-result').success, 1);
+});
+
+test('original batch preserves all originals if the deletion phase fails after writing outputs', async () => {
+  const env = setup([[100, 80], [60, 60]]);
+  const [first, second] = env.sources;
+  let removedBeforeDelete;
+  env.figma.commitUndo = () => { removedBeforeDelete = env.sources.map(source => source.removed); };
+  env.figma.triggerUndo = () => { env.sources.forEach((source, index) => { source.removed = removedBeforeDelete[index]; }); };
+  second.remove = () => { throw new Error('Simulated source removal failure'); };
+  await runBatch(env, await batchPreview(env));
+  assert.equal(env.created.length, 2);
+  assert.ok(env.sources.every(source => !source.removed));
+  assert.equal(env.messages.findLast(msg => msg.type === 'batch-result').deletionFailed, true);
+});
+
+test('original batch does not write from or remove an original whose image changes after the preview', async () => {
+  const env = setup([[100, 80], [60, 60]]);
+  const preview = await batchPreview(env);
+  env.sources[0].fills[0].scaleMode = 'TILE';
+  await runBatch(env, preview);
+  const result = env.messages.findLast(msg => msg.type === 'batch-result');
+  assert.deepEqual([result.success, result.skipped, result.failed], [1, 1, 0]);
+  assert.equal(result.issues[0].reason, 'changed');
+  assert.ok(env.sources.every(source => !source.removed));
+});
+
+test('original batch refuses stale preview tokens, including a selection change before a host event and a page switch', async () => {
+  for (const changed of ['selection', 'page', 'file']) {
+    const env = setup([[100, 80], [60, 60]]);
+    const preview = await batchPreview(env);
+    if (changed === 'selection') env.figma.currentPage.selection = [env.sources[1]];
+    if (changed === 'page') env.figma.currentPage = { ...env.figma.currentPage };
+    if (changed === 'file') env.figma.root = { type: 'DOCUMENT' };
+    await runBatch(env, preview);
+    assert.equal(env.created.length, 0);
+    assert.ok(env.sources.every(source => !source.removed));
+    assert.ok(env.messages.some(msg => msg.type === 'batch-rejected'));
+  }
+});
+
+test('original batch does not delete any originals when a small image cannot use the shared margins', async () => {
+  const env = setup([[100, 80], [15, 15]], { imageSizes: { small: { width: 15, height: 15 } } });
+  env.sources[1].fills[0].imageHash = 'small';
+  await runBatch(env, await batchPreview(env));
+  assert.equal(env.created.length, 1);
+  assert.ok(env.sources.every(source => !source.removed));
+  const result = env.messages.findLast(msg => msg.type === 'batch-result');
+  assert.deepEqual([result.success, result.skipped, result.failed], [1, 1, 0]);
+  assert.equal(result.issues[0].reason, 'margins');
+});
+
+test('original batch sends nested Auto Layout results to free page coordinates without reinserting them', async () => {
+  const env = setup();
+  const [source] = env.sources;
+  const page = env.figma.currentPage;
+  const layout = source.parent;
+  layout.layoutMode = 'HORIZONTAL';
+  layout.x = 12;
+  layout.absoluteBoundingBox = { x: 312, y: 220, width: 200, height: 100 };
+  const outer = { type: 'FRAME', layoutMode: 'NONE', parent: page,
+    children: [layout], absoluteBoundingBox: { x: 300, y: 200, width: 280, height: 180 } };
+  layout.parent = outer;
+  const unrelated = { type: 'RECTANGLE', x: 590, y: 220, width: 110, height: 100 };
+  page.children = [outer, unrelated];
+  await runBatch(env, await batchPreview(env));
+  assert.equal(env.created[0].parent, page);
+  assert.deepEqual([env.created[0].x, env.created[0].y], [750, 220]);
+  assert.ok(source.removed);
+  assert.equal(layout.children.length, 1); // The only append was to the page (mock retains the removed source).
+  assert.equal(unrelated.x, 590);
+});
+
+test('compact batch requests pixels for one locked source at a time and never removes originals', async () => {
+  const env = setup([[100, 80], [60, 60], [90, 90]]);
+  const [first, second, unrelated] = env.sources;
+  second.x = 180;
+  unrelated.name = 'Unrelated';
+  env.figma.currentPage.selection = [first, second];
+  const preview = await batchPreview(env);
+  const pending = [];
+  const post = env.figma.ui.postMessage;
+  env.figma.ui.postMessage = msg => {
+    post(msg);
+    if (msg.type === 'batch-source') pending.push(msg);
+  };
+  const run = runBatch(env, preview, { mode: 'compress', output: 'component', overlap: true });
+  await new Promise(setImmediate);
+  assert.deepEqual(pending.map(msg => msg.source.id), [first.id]);
+  env.figma.currentPage.selection = [unrelated];
+  env.events.selectionchange();
+  await respond(0);
+  assert.deepEqual(pending.map(msg => msg.source.id), [first.id, second.id]);
+  await respond(1);
+  await run;
+  assert.equal(env.created.length, 2);
+  assert.equal(env.images.length, 2);
+  assert.ok(env.created.every(node => !JSON.parse(node.data['myfigma.nineSlice.v1']).overlap));
+  assert.ok(env.sources.every(source => !source.removed));
+  assert.equal(env.figma.currentPage.selection[0], unrelated);
+
+  async function respond(index) {
+    const { token } = pending[index];
+    await env.figma.ui.onmessage({ type: 'batch-pixels', token, index, bytes: new Uint8Array([5]),
+      width: 25, height: 25, margins: { left: 10, right: 10, top: 10, bottom: 10 } });
+    await new Promise(setImmediate);
+  }
+});
+
+test('batch splice can write an independent image layer using returned PNG pixels', async () => {
+  const env = setup();
+  const preview = await batchPreview(env);
+  const run = runBatch(env, preview, { mode: 'splice', output: 'image' });
+  await new Promise(setImmediate);
+  const { token, index } = env.messages.find(msg => msg.type === 'batch-source');
+  const png = new Uint8Array(Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAYAAAD5PA/NAAAAF0lEQVR4nGNgZGJu+M/w/z8Is7JzCgIAOQMGp0XSA94AAAAASUVORK5CYII=', 'base64'));
+  await env.figma.ui.onmessage({ type: 'batch-pixels', token, index, bytes: png,
+    width: 4, height: 1, margins: { left: 1, right: 1, top: 0, bottom: 0 } });
+  await run;
+  const [image] = env.rectangles;
   assert.equal(env.created.length, 0);
+  assert.equal(image.name, env.sources[0].name);
+  assert.deepEqual([image.width, image.height, image.x], [4, 1, 170]);
+  assert.deepEqual(env.images[0], png);
+  assert.ok(!env.sources[0].removed);
 });
-test('batch keeps every original when retaining them is requested', async () => {
+
+test('changing the page while waiting for pixels cannot write in either page', async () => {
   const env = setup([[100, 80], [60, 60]]);
-  await env.figma.ui.onmessage({ ...env.settings, batchMode: true, keepOriginal: true });
-  assert.equal(env.created.length, 2);
-  assert.equal(env.created[0].parent, env.sources[0].parent);
-  assert.ok(env.sources.every(source => source.removed === undefined));
-});
-test('batch creates components and removes originals only when requested', async () => {
-  const env = setup([[100, 80], [60, 60]]);
-  await env.figma.ui.onmessage({ ...env.settings, batchMode: true, keepOriginal: false });
-  assert.equal(env.created.length, 2);
-  assert.ok(env.sources.every(source => source.removed));
+  const preview = await batchPreview(env);
+  const run = runBatch(env, preview, { mode: 'splice', output: 'image' });
+  await new Promise(setImmediate);
+  assert.ok(env.messages.some(msg => msg.type === 'batch-source'));
+  env.figma.currentPage = { ...env.figma.currentPage, selection: [], children: [] };
+  env.events.currentpagechange();
+  await run;
+  assert.deepEqual([env.created.length, env.rectangles.length], [0, 0]);
+  const result = env.messages.findLast(msg => msg.type === 'batch-result');
+  assert.deepEqual([result.success, result.skipped, result.failed], [0, 2, 0]);
 });
 test('zero margins never generate zero-sized crop transforms', async () => {
   const env = setup();
@@ -281,6 +495,7 @@ test('a late old image cannot overwrite a newer selection or cleared selection',
       if (first) { first = false; return new Promise(resolve => { release = resolve; }); }
       return Promise.resolve(new Uint8Array([2]));
     } });
+    await new Promise(setImmediate); // Initial page load reaches the stalled byte read.
     env.figma.currentPage.selection = clear ? [] : [env.sources[1]];
     env.events.selectionchange();
     await new Promise(setImmediate);
@@ -293,17 +508,26 @@ test('a late old image cannot overwrite a newer selection or cleared selection',
   }
 });
 
-test('a later batch failure removes every partial result, never originals', async () => {
-  const env = setup([[100, 80], [60, 60]]);
+test('batch continues after read and write failures, retaining outputs on both sides and keeping all sources', async () => {
+  const env = setup([[100, 80], [60, 60], [60, 60], [60, 60]]);
+  env.sources[2].fills[0].imageHash = 'unreadable';
+  const getImage = env.figma.getImageByHash;
+  env.figma.getImageByHash = hash => {
+    if (hash === 'unreadable') return { ...getImage(hash), async getBytesAsync() { throw new Error('Simulated read error'); } };
+    return getImage(hash);
+  };
   const createRectangle = env.figma.createRectangle;
   let rectangles = 0;
   env.figma.createRectangle = () => {
     if (++rectangles === 10) throw new Error('Simulated second source failure');
     return createRectangle();
   };
-  await env.figma.ui.onmessage({ ...env.settings, batchMode: true, keepOriginal: false });
-  assert.ok(env.created.every(component => component.removed));
+  await runBatch(env, await batchPreview(env));
+  assert.deepEqual(env.created.map(node => node.removed), [false, true, false]);
   assert.ok(env.sources.every(source => !source.removed));
+  const result = env.messages.findLast(msg => msg.type === 'batch-result');
+  assert.deepEqual([result.success, result.skipped, result.failed], [2, 0, 2]);
+  assert.equal(result.issues.map(issue => issue.reason).join(','), 'write,unreadable');
 });
 
 test('no selection reports a notification', async () => {

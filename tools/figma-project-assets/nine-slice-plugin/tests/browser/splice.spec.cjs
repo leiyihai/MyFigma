@@ -220,6 +220,8 @@ test('processing choice explains each mode, keeps the guides and remembers the c
     });
   });
   await page.locator('#right').press('Tab');
+  await expect(page.getByRole('checkbox', { name: '批量模式' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(compressRadio(page)).toBeFocused();
   await expect(compressTip).toBeVisible();
   await page.keyboard.press('ArrowRight');
@@ -311,24 +313,87 @@ for (const useSplice of [false, true]) {
   });
 }
 
-test('batch ignores a remembered splice and keeps legacy generation and compressed image output', async ({ page }) => {
+test('default batch compression produces the same PNG as single compression', async ({ page }) => {
   await openPanel(page);
   await selectImage(page);
-  await page.locator('#left').fill('1'); // Valid for compression only.
-  await page.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
-  const [compressed] = await readOutputs(page, 1);
+  await page.locator('#left').fill('2');
+  await page.locator('#right').fill('2');
+  const image = page.getByRole('button', { name: '生成九宫格图片', exact: true });
+  await image.click();
+  await readOutputs(page, 1);
+  await page.evaluate(() => {
+    const send = msg => window.postMessage({ pluginMessage: msg }, '*');
+    const source = { id: 'fixture', name: 'fixture', width: 10, height: 8, scaleMode: 'FILL' };
+    window.addEventListener('message', ({ data }) => {
+      const msg = data?.pluginMessage;
+      if (msg?.type === 'batch-mode' && msg.enabled)
+        send({ type: 'update-preview', batch: { token: 9, count: 1 }, plainImage: source,
+          width: 10, height: 8, bytes: window.fixture });
+      if (msg?.type === 'batch-start') {
+        window.start = msg;
+        send({ type: 'batch-source', token: 9, index: 0, source, bytes: window.fixture });
+      }
+      if (msg?.type === 'batch-pixels') window.requests.push(msg);
+    });
+  });
+  await page.locator('.row:has(#batchMode) label.switch').click();
+  await expect(compressRadio(page)).toBeChecked();
+  await page.locator('#left').fill('2');
+  await page.locator('#right').fill('2');
+  await image.click();
+  const [single, batch] = await readOutputs(page, 2);
+  expect(await page.evaluate(() => window.start)).toMatchObject({ mode: 'compress', output: 'image', keepOriginal: true, overlap: false });
+  expect(batch.pngSize).toEqual([5, 8]);
+  expect(batch.pixels.slice(8, 12)).toEqual(decoration);
+  expect(batch.pixels).toEqual(single.pixels);
+});
+
+test('batch shares independent margins and produces real PNGs for two locked sources', async ({ page }) => {
+  await openPanel(page);
+  await selectImage(page);
+  await page.locator('#left').fill('3');
   await spliceRadio(page).check();
+  await page.evaluate(() => {
+    const send = msg => window.postMessage({ pluginMessage: msg }, '*');
+    const source = (id, width) => ({ id, name: id, width, height: 8, scaleMode: 'FILL' });
+    const preview = (id, batch) => send({
+      type: 'update-preview', bytes: window.fixture, width: 10, height: 8,
+      plainImage: source(id, 10), batch
+    });
+    window.addEventListener('message', ({ data: { pluginMessage: msg } }) => {
+      if (msg?.type === 'batch-mode') preview('fixture', msg.enabled ? { token: 9, count: 2 } : undefined);
+      if (msg?.type === 'batch-start') {
+        window.start = msg;
+        send({ type: 'batch-source', token: 9, index: 0, source: source('fixture', 10), bytes: window.fixture });
+      }
+      if (msg?.type === 'batch-pixels') {
+        window.requests.push(msg);
+        if (msg.index === 0) {
+          preview('unrelated current selection', { token: 10, count: 1 });
+          send({ type: 'batch-source', token: 9, index: 1, source: source('second', 12), bytes: window.fixture });
+        } else {
+          send({ type: 'batch-result', token: 9, success: 2, skipped: 0, failed: 0, issues: [] });
+        }
+      }
+    });
+  });
   const batch = page.locator('.row:has(#batchMode) label.switch');
   await batch.click();
-  await expect(spliceRadio(page)).toBeHidden();
-  await page.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
+  await expect(page.locator('#edit-status')).toContainText('已选 2');
+  await expect(compressRadio(page)).toBeChecked();
+  await expect(page.locator('#left')).toHaveValue('0');
+  await expect(page.locator('#keepOriginal')).toBeHidden();
+  await page.locator('#left').fill('2');
+  await page.locator('#right').fill('2');
+  await spliceRadio(page).check();
   await page.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.requests.map(msg => msg.type))).toEqual([
-    'generate-compact-image', 'generate', 'generate-compact-image'
+  const outputs = await readOutputs(page, 2);
+  expect(await page.evaluate(() => window.start)).toMatchObject({ token: 9, mode: 'splice', output: 'image' });
+  expect(outputs.map(o => [o.index, o.pngSize, o.pixels.slice(0, 4)])).toEqual([
+    [0, [5, 8], [20, 0, 0, 255]], [1, [5, 8], [0, 0, 0, 255]]
   ]);
-  expect(await page.evaluate(() => window.requests[1])).toMatchObject({ batchMode: true, left: 1, right: 0 });
-  expect(await page.evaluate(() => [...window.requests[2].bytes])).toEqual(await page.evaluate(() => [...window.requests[0].bytes]));
-  expect(compressed.margins).toEqual({ left: 1, top: 0, right: 0, bottom: 0 });
+  await expect(page.getByRole('status')).toContainText('成功 2');
   await batch.click();
   await expect(spliceRadio(page)).toBeChecked();
+  await expect(page.locator('#left')).toHaveValue('3');
 });

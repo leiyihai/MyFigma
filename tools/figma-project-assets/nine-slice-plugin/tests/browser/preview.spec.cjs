@@ -4,18 +4,26 @@ const { openBuiltPreview } = require('../built-plugin.cjs');
 async function openPreview(page, batchMode = false) {
   await openBuiltPreview(page);
   await page.evaluate(async batchMode => {
-    window.postMessage({ pluginMessage: { type: 'init-settings', settings: {
-      top: 10, bottom: 10, left: 10, right: 10, all: 10,
-      overlap: false, keepOriginal: true, batchMode, lang: 'zh'
-    } } }, '*');
+    const send = msg => window.postMessage({ pluginMessage: msg }, '*');
     const canvas = document.createElement('canvas');
     canvas.width = 100; canvas.height = 80;
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#f80'; ctx.fillRect(0, 0, 100, 80);
     const blob = await new Promise(resolve => canvas.toBlob(resolve));
-    window.postMessage({ pluginMessage: { type: 'update-preview',
-      bytes: new Uint8Array(await blob.arrayBuffer()), width: 100, height: 80,
-      plainImage: { id: 'layer-1', name: '测试图片', width: 100, height: 80 } } }, '*');
+    const preview = {
+      type: 'update-preview', bytes: new Uint8Array(await blob.arrayBuffer()), width: 100, height: 80,
+      originalSize: { width: 200, height: 160 }, batchAvailable: true,
+      plainImage: { id: 'layer-1', name: '测试图片', width: 100, height: 80 }
+    };
+    window.addEventListener('message', ({ data }) => {
+      if (data?.pluginMessage?.type === 'batch-mode')
+        send({ ...preview, batch: data.pluginMessage.enabled ? { token: 1, count: 2 } : undefined });
+    });
+    send({ type: 'init-settings', settings: {
+      top: 10, bottom: 10, left: 10, right: 10, all: 10,
+      overlap: true, keepOriginal: true, batchMode, lang: 'zh'
+    } });
+    if (!batchMode) send(preview);
   }, batchMode);
   await expect(page.locator('#preview-img')).toBeVisible();
   await page.locator('#preview-img').evaluate(img => img.decode());
@@ -28,7 +36,9 @@ test('preview controls describe their action and batch state leaves empty-select
   for (const button of await page.locator('button').all()) {
     await expect(button).toHaveAttribute('title', /.+/);
   }
-  await page.evaluate(() => window.postMessage({ pluginMessage: { type: 'update-preview', bytes: null } }, '*'));
+  await page.evaluate(() => window.postMessage({ pluginMessage: {
+    type: 'update-preview', batch: { token: 2, count: 0 }, bytes: null
+  } }, '*'));
   await expect(page.locator('#empty-hint')).toBeVisible();
 });
 
@@ -51,15 +61,12 @@ test('user can zoom, pan, reset and set margins while batch and source deletion 
   await page.locator('#all').fill('12.5');
   for (const side of ['top', 'bottom', 'left', 'right']) await expect(page.locator(`#${side}`)).toHaveValue('12.5');
   await page.locator('#right').fill('7');
-  // A plain image layer gets exactly the two compact actions; the legacy batch
-  // path (which could delete the source) is not reachable from this panel.
+  // In single mode the two compact actions always keep the source.
   await expect(page.locator('#compact-btn')).toBeVisible();
   await expect(page.locator('#compact-btn')).toHaveText('生成九宫格图片');
   await expect(page.locator('#main-btn')).toHaveText('生成九宫格组件');
   await expect(page.locator('#main-btn')).toBeEnabled();
-  // Batch keeps its existing entry; it is the legacy original-image path, not
-  // a hidden no-op. Keep Original only applies to that path, and the compact
-  // actions always force the 0.5px seam overlap off.
+  // Do not enter batch mode automatically, and force compact overlap off.
   await expect(page.locator('#batchMode')).toBeEnabled();
   await expect(page.locator('#batchMode')).not.toBeChecked();
   await expect(page.locator('#keepOriginal')).toBeDisabled();
@@ -242,50 +249,48 @@ test('a plain image layer is FILL-cropped to its visible pixels before compactin
   expect(sampled.pixel).toEqual([0, 0, 255, 255]);
 });
 
-test('batch mode keeps the legacy original-image path and says it does not compact', async ({ page }) => {
+test('original batch restores legacy gap settings and explains deletion, while compact output hides those controls', async ({ page }) => {
   await openPreview(page, true);
-  await expect(page.locator('#batchMode')).toBeEnabled();
   await expect(page.locator('#batchMode')).toBeChecked();
-  await expect(page.locator('#keepOriginal')).toBeEnabled();
-  await expect(page.locator('#overlap')).toBeEnabled();
   await expect(page.locator('#batch-overlay')).toBeVisible();
-  await expect(page.locator('#edit-status')).toContainText('批量模式使用原始图片、不精简');
-  await expect(page.locator('#main-btn')).toHaveAttribute('title', /原始图片|不精简/);
-  // A still only handles the current image.
+  await expect(page.locator('#edit-status')).toContainText('已选 2');
+  await expect(page.locator('#edit-status')).toContainText('绿线参考：测试图片');
+  await expect(page.locator('#keep-original-row')).toBeHidden();
+  await expect(page.locator('#overlap-row')).toBeHidden();
   await expect(page.locator('#compact-btn')).toBeVisible();
+  await expect(page.locator('#batch-warning')).toBeHidden();
+  await page.getByRole('radio', { name: '原图直出' }).check();
+  await expect(page.locator('#preview-img')).toHaveCSS('width', '200px');
+  await expect(page.locator('#compact-btn')).toBeHidden();
+  await expect(page.locator('#keepOriginal')).toBeChecked();
+  await expect(page.locator('#overlap')).toBeChecked();
+  await page.locator('#keep-original-row label.switch').click();
+  await expect(page.locator('#batch-warning')).toContainText('仅整批成功才删除');
+  await expect(page.locator('#batch-warning')).toContainText('Auto Layout');
   await page.evaluate(() => {
-    window.legacyMessages = [];
-    window.compactMessages = [];
-    window.addEventListener('message', e => {
-      const message = e.data?.pluginMessage;
-      if (message?.type === 'generate') window.legacyMessages.push({
-        type: message.type, batchMode: message.batchMode, keepOriginal: message.keepOriginal, overlap: message.overlap });
-      if (message?.type === 'generate-compact-image' || message?.type === 'generate-compact-component') {
-        window.compactMessages.push(message.type);
-      }
+    window.batchStarts = [];
+    window.addEventListener('message', ({ data }) => {
+      const msg = data?.pluginMessage;
+      if (msg?.type !== 'batch-start') return;
+      window.batchStarts.push(msg);
+      window.postMessage({ pluginMessage: {
+        type: 'batch-result', token: msg.token, success: 1, skipped: 1, failed: 0,
+        issues: [{ name: '说明图层', reason: 'unsupported', status: 'skipped' }],
+        reasons: { unsupported: ['不是普通图片', 'Not an image'] }
+      } }, '*');
     });
   });
   await page.locator('#main-btn').click();
-  await expect.poll(() => page.evaluate(() => window.legacyMessages.length)).toBe(1);
-  expect(await page.evaluate(() => window.legacyMessages[0])).toEqual({
-    type: 'generate', batchMode: true, keepOriginal: true, overlap: false });
-  // The batch entry never posts compacted pixels, so it cannot claim the compact promise.
-  expect(await page.evaluate(() => window.compactMessages)).toEqual([]);
-  await page.locator('#compact-btn').click();
-  await expect.poll(() => page.evaluate(() => window.compactMessages.length)).toBe(1);
-  expect(await page.evaluate(() => window.compactMessages[0])).toBe('generate-compact-image');
-  // Turning batch off returns the main button to the compact component path and
-  // restores the locked Keep Original / Fix Gaps state without a new selection.
+  await expect(page.getByRole('status')).toContainText('成功 1 · 跳过 1 · 失败 0');
+  await expect(page.getByRole('status')).toContainText('说明图层：不是普通图片');
+  expect(await page.evaluate(() => window.batchStarts)).toEqual([{
+    type: 'batch-start', token: 1, mode: 'original', output: 'component',
+    margins: { left: 0, right: 0, top: 0, bottom: 0 }, keepOriginal: false, overlap: true
+  }]);
   await page.locator('.row:has(#batchMode) label.switch').click();
   await expect(page.locator('#batch-overlay')).toBeHidden();
-  await expect(page.locator('#keepOriginal')).toBeDisabled();
   await expect(page.locator('#keepOriginal')).toBeChecked();
-  await expect(page.locator('#overlap')).toBeDisabled();
-  await expect(page.locator('#edit-status')).not.toContainText('批量模式使用原始图片');
-  await page.locator('#main-btn').click();
-  await expect.poll(() => page.evaluate(() => window.compactMessages.length)).toBe(2);
-  expect(await page.evaluate(() => window.compactMessages[1])).toBe('generate-compact-component');
-  expect(await page.evaluate(() => window.legacyMessages.length)).toBe(1);
+  await expect(page.locator('#overlap')).not.toBeChecked();
 });
 
 test('selecting an existing component enters update mode with its margins', async ({ page }) => {
