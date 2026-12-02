@@ -313,31 +313,73 @@ for (const useSplice of [false, true]) {
   });
 }
 
-test('switching to original shows the deletion warning before submitting with default options', async ({ page }) => {
+test('original batch keeps sources by default and requires fresh deletion consent for each batch', async ({ page }) => {
   await openPanel(page);
   await page.evaluate(() => {
+    const send = pluginMessage => window.postMessage({ pluginMessage }, '*');
+    window.previewBatch = (token, hasImage = true) => send({
+      type: 'update-preview', batch: { token, count: 2 }, bytes: hasImage ? window.fixture : null,
+      width: 10, height: 8, plainImage: hasImage ? { id: 'fixture', name: 'fixture', width: 10, height: 8 } : null
+    });
     window.addEventListener('message', ({ data }) => {
       const msg = data?.pluginMessage;
-      if (msg?.type === 'batch-mode' && msg.enabled) window.postMessage({ pluginMessage: {
-        type: 'update-preview', batch: { token: 9, count: 1 }, bytes: window.fixture,
-        width: 10, height: 8, plainImage: { id: 'fixture', name: 'fixture', width: 10, height: 8 }
-      } }, '*');
-      if (msg?.type === 'batch-start') window.requests.push(msg);
+      if (msg?.type === 'batch-mode' && msg.enabled) window.previewBatch(9);
+      if (msg?.type === 'batch-start') {
+        window.requests.push(msg);
+        send({ type: 'batch-result', token: msg.token, success: 2, skipped: 0, failed: 0, issues: [] });
+        window.previewBatch(msg.token + 1);
+      }
     });
+    send({ type: 'init-settings', settings: { keepOriginal: false, deleteOriginal: true, overlap: true, lang: 'zh' } });
   });
+  const deletion = page.getByRole('checkbox', { name: '删除原图' });
+  const overlap = page.getByRole('checkbox', { name: '消除缝隙' });
+  const original = page.getByRole('radio', { name: '原图直出' });
+  const component = page.getByRole('button', { name: '生成九宫格组件', exact: true });
+  const image = page.getByRole('button', { name: '生成九宫格图片', exact: true });
+  const assertRequest = (index, token, deleteOriginal) => expect.poll(() => page.evaluate(i => window.requests[i], index))
+    .toMatchObject({ token, mode: 'original', output: 'component', deleteOriginal, overlap: true });
+
   await selectImage(page);
+  await expect(deletion).toBeHidden();
   await page.locator('.row:has(#batchMode) label.switch').click();
-  await expect(page.locator('#batch-warning')).toBeHidden();
-  await page.getByRole('radio', { name: '原图直出' }).check();
-  await expect(page.getByRole('checkbox', { name: '保留原图' })).not.toBeChecked();
-  await expect(page.locator('#batch-warning')).toContainText('仅整批成功才删除所有原图');
-  await expect(page.locator('#batch-warning')).toBeVisible();
-  await page.locator('#keep-original-row label.switch').click();
-  await expect(page.locator('#batch-warning')).toBeHidden();
-  await page.locator('#keep-original-row label.switch').click();
-  await expect(page.locator('#batch-warning')).toBeVisible();
-  await page.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.requests[0])).toMatchObject({ mode: 'original', keepOriginal: false });
+  await expect(page.locator('#edit-status')).toContainText('已选 2');
+  await expect(page.locator('#edit-status')).toContainText('fixture');
+  await expect(compressRadio(page)).toBeChecked();
+  await expect(deletion).toBeHidden();
+  await expect(overlap).toBeHidden();
+  await expect(image).toBeVisible();
+  await original.check();
+  await expect(deletion).not.toBeChecked();
+  await expect(deletion).toHaveAccessibleDescription(/仅整批成功才删除所有原图.*Auto Layout.*重排/);
+  await expect(page.getByText(/仅整批成功才删除所有原图/)).toBeVisible();
+  await expect(image).toBeHidden();
+  await expect(overlap).toBeChecked();
+  await component.click();
+  await assertRequest(0, 9, false);
+  await expect(page.getByRole('status')).toContainText('成功 2');
+  const toggleDeletion = () => page.locator('label.switch').filter({ has: deletion }).click();
+  await toggleDeletion();
+  await expect(deletion).toBeChecked();
+  await component.click();
+  await assertRequest(1, 10, true);
+  await expect(deletion).not.toBeChecked();
+  await component.click();
+  await assertRequest(2, 11, false);
+
+  await toggleDeletion();
+  await spliceRadio(page).check();
+  await expect(deletion).toBeHidden();
+  await expect(overlap).toBeHidden();
+  await expect(image).toBeVisible();
+  await original.check();
+  await expect(deletion).not.toBeChecked();
+  await toggleDeletion();
+  await page.evaluate(() => window.previewBatch(13));
+  await expect(deletion).not.toBeChecked();
+  await page.evaluate(() => window.previewBatch(14, false));
+  await expect(deletion).toBeHidden();
+  await expect(page.getByText(/仅整批成功才删除所有原图/)).toBeHidden();
 });
 
 test('an interrupted batch report keeps counts and names the failing layer', async ({ page }) => {
@@ -392,7 +434,7 @@ test('default batch compression produces the same PNG as single compression', as
   await page.locator('#right').fill('2');
   await image.click();
   const [single, batch] = await readOutputs(page, 2);
-  expect(await page.evaluate(() => window.start)).toMatchObject({ mode: 'compress', output: 'image', keepOriginal: true, overlap: false });
+  expect(await page.evaluate(() => window.start)).toMatchObject({ mode: 'compress', output: 'image', deleteOriginal: false, overlap: false });
   expect(batch.pngSize).toEqual([5, 8]);
   expect(batch.pixels.slice(8, 12)).toEqual(decoration);
   expect(batch.pixels).toEqual(single.pixels);
@@ -432,7 +474,7 @@ test('batch shares independent margins and produces real PNGs for two locked sou
   await expect(page.locator('#edit-status')).toContainText('已选 2');
   await expect(compressRadio(page)).toBeChecked();
   await expect(page.locator('#left')).toHaveValue('0');
-  await expect(page.locator('#keepOriginal')).toBeHidden();
+  await expect(page.locator('#deleteOriginal')).toBeHidden();
   await page.locator('#left').fill('2');
   await page.locator('#right').fill('2');
   await spliceRadio(page).check();

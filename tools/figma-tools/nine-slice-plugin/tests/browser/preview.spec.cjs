@@ -70,9 +70,9 @@ test('user can zoom, pan, reset and set margins while batch and source deletion 
   // Do not enter batch mode automatically, and force compact overlap off.
   await expect(page.locator('#batchMode')).toBeEnabled();
   await expect(page.locator('#batchMode')).not.toBeChecked();
-  await expect(page.locator('#keepOriginal')).toBeDisabled();
-  // The compact actions always keep the source, so the locked switch says so.
-  await expect(page.locator('#keepOriginal')).toBeChecked();
+  await expect(page.locator('#deleteOriginal')).toBeHidden();
+  // Compact actions always keep the source and do not offer deletion.
+  await expect(page.locator('#deleteOriginal')).toBeHidden();
   await expect(page.locator('#overlap')).toBeDisabled();
   await expect(page.locator('#overlap')).not.toBeChecked();
   await expect(page.locator('.help-wrap').nth(1).locator('.tooltip')).toContainText(/0.5px 重叠|关闭消除缝隙/);
@@ -256,16 +256,16 @@ test('original batch restores legacy gap settings and explains deletion, while c
   await expect(page.locator('#batch-overlay')).toBeVisible();
   await expect(page.locator('#edit-status')).toContainText('已选 2');
   await expect(page.locator('#edit-status')).toContainText('绿线参考：测试图片');
-  await expect(page.locator('#keep-original-row')).toBeHidden();
+  await expect(page.locator('#delete-original-options')).toBeHidden();
   await expect(page.locator('#overlap-row')).toBeHidden();
   await expect(page.locator('#compact-btn')).toBeVisible();
   await expect(page.locator('#batch-warning')).toBeHidden();
   await page.getByRole('radio', { name: '原图直出' }).check();
   await expect(page.locator('#preview-img')).toHaveCSS('width', '200px');
   await expect(page.locator('#compact-btn')).toBeHidden();
-  await expect(page.locator('#keepOriginal')).toBeChecked();
+  await expect(page.locator('#deleteOriginal')).not.toBeChecked();
   await expect(page.locator('#overlap')).toBeChecked();
-  await page.locator('#keep-original-row label.switch').click();
+  await page.locator('#delete-original-options label.switch').click();
   await expect(page.locator('#batch-warning')).toContainText('仅整批成功才删除');
   await expect(page.locator('#batch-warning')).toContainText('Auto Layout');
   await page.evaluate(() => {
@@ -286,11 +286,11 @@ test('original batch restores legacy gap settings and explains deletion, while c
   await expect(page.getByRole('status')).toContainText('说明图层：不是普通图片');
   expect(await page.evaluate(() => window.batchStarts)).toEqual([{
     type: 'batch-start', token: 1, mode: 'original', output: 'component',
-    margins: { left: 0, right: 0, top: 0, bottom: 0 }, keepOriginal: false, overlap: true
+    margins: { left: 0, right: 0, top: 0, bottom: 0 }, deleteOriginal: true, overlap: true
   }]);
   await page.locator('.row:has(#batchMode) label.switch').click();
   await expect(page.locator('#batch-overlay')).toBeHidden();
-  await expect(page.locator('#keepOriginal')).toBeChecked();
+  await expect(page.locator('#deleteOriginal')).toBeHidden();
   await expect(page.locator('#overlap')).not.toBeChecked();
 });
 
@@ -308,7 +308,7 @@ test('selecting an existing component enters update mode with its margins', asyn
   await expect(page.locator('#top')).toHaveValue('10');
   await expect(page.locator('#all')).toHaveValue('');
   await expect(page.locator('#batchMode')).toBeDisabled();
-  await expect(page.locator('#keepOriginal')).toBeDisabled();
+  await expect(page.locator('#deleteOriginal')).toBeHidden();
 
   await page.evaluate(() => window.postMessage({ pluginMessage: {
     type: 'update-preview', bytes: null,
@@ -552,7 +552,7 @@ test('a finished upgrade switches the panel from the upgrade entry to the edit e
   await expect(page.locator('#left')).toHaveValue('16');
   await expect(page.locator('#top')).toHaveValue('4');
   await expect(page.locator('#batchMode')).toBeDisabled();
-  await expect(page.locator('#keepOriginal')).toBeDisabled();
+  await expect(page.locator('#deleteOriginal')).toBeHidden();
 });
 
 test('a rejected plain image structure explains why the upgrade is unavailable', async ({ page }) => {
