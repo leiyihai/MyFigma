@@ -8,7 +8,7 @@ const NINE_SLICE_RECORD_KEY = 'myfigma.nineSlice.v1';
 type Language = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr';
 type Settings = {
   top: number; bottom: number; left: number; right: number; all: number;
-  overlap: boolean; keepOriginal: boolean; batchMode: boolean;
+  overlap: boolean; batchMode: boolean;
   lang: Language | 'auto'; settingsVersion: number;
 };
 type CompactRequest = {
@@ -22,7 +22,7 @@ type CompactRequest = {
 };
 type BatchStart = {
   type: 'batch-start'; token: number; mode: 'compress' | 'splice' | 'original';
-  output: 'image' | 'component'; margins: Margins; keepOriginal: boolean; overlap: boolean;
+  output: 'image' | 'component'; margins: Margins; deleteOriginal?: boolean; overlap: boolean;
 };
 type BatchPixels = Omit<CompactRequest, 'type'> & {
   type: 'batch-pixels'; token: number; index: number;
@@ -60,10 +60,11 @@ type Upgradeable = {
 
 figma.showUI(__html__, { width: 360, height: 740, themeColors: true });
 let currentLang: Language = 'en';
-const defaults: Settings = {
-  top: 0, bottom: 0, left: 0, right: 0, all: 0,
-  overlap: false, keepOriginal: false, batchMode: false, lang: 'auto', settingsVersion: 2
-};
+// Only persist preferences. Deletion consent belongs to a single batch-start request.
+function preferences({ top = 0, bottom = 0, left = 0, right = 0, all = 0,
+  overlap = false, batchMode = false, lang = 'auto' }: Partial<Settings>): Settings {
+  return { top, bottom, left, right, all, overlap, batchMode, lang, settingsVersion: 2 };
+}
 const notifications = {
   zh: { no_img: '❌ 请在画布选中图片图层', success: '✅ 九宫格组件已生成' },
   en: { no_img: '❌ Please select at least one image layer', success: '✅ 9-Slice Component Generated' },
@@ -406,11 +407,11 @@ async function initSettings() {
   } catch (error) {
     console.error('读取设置失败', error);
   }
-  const settings = { ...defaults, ...saved };
+  const settings = preferences(saved);
   if (saved.settingsVersion !== 2) {
-    // One-time migration: earlier releases defaulted these three switches on.
-    settings.overlap = false; settings.keepOriginal = false; settings.batchMode = false;
-    settings.settingsVersion = 2;
+    // Keep the existing migration for the batch and gap preferences.
+    settings.overlap = false;
+    settings.batchMode = false;
   }
   if (isLanguage(settings.lang)) currentLang = settings.lang;
   figma.ui.postMessage({ type: 'init-settings', settings });
@@ -653,6 +654,7 @@ async function generateBatch(msg: BatchStart) {
   const epoch = pageVersion;
   const stillOnPage = () => epoch === pageVersion && batchMatches(snapshot);
   const original = msg.mode === 'original';
+  const deleteOriginal = original && msg.deleteOriginal === true;
   const overlap = original && msg.overlap === true;
   const groups = new Map<SceneNode | Container, BatchSource[]>();
   const groupKey = (source: BatchSource) => source.destination === source.parent ? source.parent : source.anchor;
@@ -722,7 +724,7 @@ async function generateBatch(msg: BatchStart) {
     }
   }
   const success = outputs.length;
-  if (original && msg.keepOriginal === false && success === snapshot.items.length) {
+  if (deleteOriginal && success === snapshot.items.length) {
     try {
       for (const issue of await removeBatchOriginals(outputs, page, stillOnPage)) issues.push(issue);
     } catch (error) {
@@ -810,7 +812,7 @@ function generate(source: ImageNode, msg: Settings): ComponentNode {
     const parent = source.parent;
     if (parent && 'appendChild' in parent) parent.appendChild(component);
     component.name = source.name;
-    component.x = msg.keepOriginal ? source.x + source.width + 50 : source.x;
+    component.x = source.x + source.width + COMPACT_GAP;
     component.y = source.y;
     if (!rememberSlice(component, { left: msg.left, top: msg.top, right: msg.right, bottom: msg.bottom }, msg.overlap))
       throw new Error('九宫格记录写入失败');
@@ -1065,7 +1067,7 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
   if (!msg) return;
   if (msg.type === 'save-only') {
     if (isLanguage(msg.lang)) currentLang = msg.lang;
-    try { await figma.clientStorage.setAsync('nineSliceSettings', { ...msg, settingsVersion: 2 }); }
+    try { await figma.clientStorage.setAsync('nineSliceSettings', preferences(msg)); }
     catch (error) { console.error('保存设置失败', error); }
     return;
   }
@@ -1144,8 +1146,6 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
   const generated: ComponentNode[] = [];
   try {
     for (const source of finalTargets) generated.push(generate(source, msg));
-    // 所有组件成功后才删除原图；中途失败时保留原始素材。
-    if (!msg.keepOriginal) finalTargets.forEach(source => source.remove());
     figma.currentPage.selection = generated;
     figma.viewport.scrollAndZoomIntoView(generated);
     notify('success');
