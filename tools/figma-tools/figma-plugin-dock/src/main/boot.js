@@ -1,0 +1,122 @@
+"use strict";
+
+/**
+ * figma-plugin-dock main-process entry.
+ *
+ * The Figma main.js hook only loads the tiny package in resources/node_modules,
+ * which in turn requires this file. Everything here runs before app "ready".
+ */
+const fs = require("fs");
+const path = require("path");
+
+const { Store } = require("./store.js");
+const { isFigmaPageUrl, STORE_FILE_NAME } = require("./constants.js");
+
+const RUNTIME_DIR = __dirname;
+const BRIDGE_INTERVAL_MS = 400;
+const BRIDGE_TAKE_CODE =
+  "window.__FPD_BRIDGE && typeof window.__FPD_BRIDGE.take === 'function' ? window.__FPD_BRIDGE.take() : null";
+
+function readVersion() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(RUNTIME_DIR, "version.json"), "utf8")).version || "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
+
+function readRenderer() {
+  try {
+    return fs.readFileSync(path.join(RUNTIME_DIR, "renderer.js"), "utf8");
+  } catch (error) {
+    console.error("[figma-plugin-dock] 无法读取 renderer.js", error);
+    return "";
+  }
+}
+
+function escapeForInlineJson(value) {
+  return JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
+function start() {
+  if (global.__FIGMA_PLUGIN_DOCK_LOADED__) return;
+  global.__FIGMA_PLUGIN_DOCK_LOADED__ = true;
+
+  const { app } = require("electron");
+  const store = new Store(path.join(RUNTIME_DIR, STORE_FILE_NAME));
+  const version = readVersion();
+  const renderer = readRenderer();
+  const bridgeTimers = new Map();
+
+  if (!renderer) {
+    console.error("[figma-plugin-dock] 运行时代码不完整，启动栏不会显示");
+    return;
+  }
+
+  function buildInjectionPayload() {
+    const boot = {
+      version,
+      store: store.load(),
+      injectedAt: Date.now(),
+    };
+    return `window.__FPD_BOOT__ = ${escapeForInlineJson(boot)};\n${renderer}`;
+  }
+
+  function stopBridge(webContents) {
+    const timer = bridgeTimers.get(webContents.id);
+    if (timer) {
+      clearInterval(timer);
+      bridgeTimers.delete(webContents.id);
+    }
+  }
+
+  function watchBridge(webContents) {
+    if (bridgeTimers.has(webContents.id)) return;
+    const timer = setInterval(async () => {
+      if (webContents.isDestroyed()) {
+        stopBridge(webContents);
+        return;
+      }
+      try {
+        const payload = await webContents.executeJavaScript(BRIDGE_TAKE_CODE, false);
+        if (typeof payload !== "string" || !payload) return;
+        const parsed = JSON.parse(payload);
+        try {
+          store.save(parsed);
+        } catch (error) {
+          console.error("[figma-plugin-dock] 写入清单失败", error);
+        }
+      } catch {
+        // Navigation replaces the JS context; the next dom-ready re-injects.
+      }
+    }, BRIDGE_INTERVAL_MS);
+    bridgeTimers.set(webContents.id, timer);
+  }
+
+  async function injectInto(webContents) {
+    if (!webContents || webContents.isDestroyed()) return;
+    try {
+      await webContents.executeJavaScript(buildInjectionPayload(), true);
+      watchBridge(webContents);
+    } catch (error) {
+      console.error("[figma-plugin-dock] 注入渲染层失败", error);
+    }
+  }
+
+  app.on("web-contents-created", (_event, webContents) => {
+    webContents.on("dom-ready", () => {
+      if (!isFigmaPageUrl(webContents.getURL())) return;
+      injectInto(webContents);
+    });
+    webContents.on("destroyed", () => stopBridge(webContents));
+  });
+
+  app.on("will-quit", () => {
+    for (const timer of bridgeTimers.values()) clearInterval(timer);
+    bridgeTimers.clear();
+  });
+
+  console.log("[figma-plugin-dock] 已加载", { version, runtime: RUNTIME_DIR });
+}
+
+start();

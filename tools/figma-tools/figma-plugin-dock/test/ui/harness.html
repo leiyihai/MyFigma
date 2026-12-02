@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>figma-plugin-dock UI harness</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        background: #f5f5f5;
+        color: #1e1e1e;
+        font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+        overflow: hidden;
+      }
+      .toolbar {
+        height: 48px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 14px;
+        background: #2c2c2c;
+        color: #fff;
+        font-size: 12px;
+      }
+      .toolbar .brand {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        background: #0d99ff;
+        font-weight: 700;
+      }
+      .toolbar .spacer {
+        flex: 1;
+      }
+      .toolbar button {
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        background: transparent;
+        color: inherit;
+        border-radius: 6px;
+        padding: 5px 10px;
+        font: inherit;
+        cursor: pointer;
+      }
+      .layout {
+        display: flex;
+        height: calc(100% - 48px);
+      }
+      .layers {
+        width: 240px;
+        flex: 0 0 240px;
+        background: #fff;
+        border-right: 1px solid #e6e6e6;
+        padding: 12px;
+        font-size: 12px;
+        color: #555;
+      }
+      .layers h3 {
+        margin: 0 0 12px;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #888;
+      }
+      .layer-row {
+        padding: 6px 8px;
+        border-radius: 5px;
+        margin-bottom: 2px;
+      }
+      .layer-row.active {
+        background: #e5f4ff;
+        color: #0d6efd;
+      }
+      .canvas {
+        position: relative;
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #e9e9e9;
+      }
+      .artboard {
+        width: 560px;
+        height: 380px;
+        background: #fff;
+        border-radius: 2px;
+        box-shadow: 0 2px 16px rgba(0, 0, 0, 0.12);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #b6b6b6;
+        font-size: 13px;
+        letter-spacing: 0.08em;
+      }
+      .properties {
+        width: 240px;
+        flex: 0 0 240px;
+        background: #fff;
+        border-left: 1px solid #e6e6e6;
+        padding: 12px;
+        font-size: 12px;
+        color: #555;
+      }
+      .properties h3 {
+        margin: 0 0 12px;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #888;
+      }
+      .field {
+        height: 30px;
+        border: 1px solid #e6e6e6;
+        border-radius: 5px;
+        margin-bottom: 8px;
+      }
+      .figma-ex-root {
+        position: fixed;
+        top: 42%;
+        right: 12px;
+        width: 40px;
+        height: 180px;
+        border-radius: 10px;
+        background: #222;
+        color: #fff;
+        font-size: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        writing-mode: vertical-rl;
+        letter-spacing: 0.2em;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+      }
+      html.dark body {
+        background: #1e1e1e;
+        color: #e6e6e6;
+      }
+      html.dark .layers,
+      html.dark .properties {
+        background: #2c2c2c;
+        border-color: #3a3a3a;
+        color: #c7c7c7;
+      }
+      html.dark .canvas {
+        background: #2a2a2a;
+      }
+      html.dark .artboard {
+        background: #333;
+        color: #777;
+        box-shadow: 0 2px 16px rgba(0, 0, 0, 0.5);
+      }
+      html.dark .field {
+        border-color: #444;
+      }
+      html.dark .layer-row.active {
+        background: rgba(13, 153, 255, 0.18);
+        color: #7cc4ff;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <div class="brand">F</div>
+      <span>示例文件</span>
+      <div class="spacer"></div>
+      <button id="theme-toggle" type="button">切换明暗</button>
+    </div>
+    <div class="layout">
+      <aside class="layers">
+        <h3>图层</h3>
+        <div class="layer-row active">启动栏示例画板</div>
+        <div class="layer-row">标题</div>
+        <div class="layer-row">图标 / 24</div>
+        <div class="layer-row">说明文字</div>
+      </aside>
+      <main class="canvas">
+        <div class="artboard">设计画布</div>
+      </main>
+      <aside class="properties properties_panel--propertiesPanel">
+        <h3>设计</h3>
+        <div class="field"></div>
+        <div class="field"></div>
+        <div class="field"></div>
+      </aside>
+    </div>
+    <div class="figma-ex-root" id="exbar">EX 启动栏</div>
+
+    <script>
+      window.__FPD_FORCE_EDITOR__ = true;
+
+      var catalogPlugins = [
+        { id: "p1", name: "画板助手", iconUrl: "" },
+        { id: "p2", name: "命名工具", iconUrl: "" },
+        { id: "p3", name: "切图导出", iconUrl: "" },
+        { id: "p4", name: "命令插件", iconUrl: "" },
+      ];
+
+      window.__TEST__ = {
+        runs: [],
+        installs: [],
+        catalogCalls: 0,
+        catalogPlugins: catalogPlugins,
+      };
+
+      window.__FPD_BOOT__ = {
+        version: "test",
+        store: {
+          version: 1,
+          pinned: [
+            { id: "p1", name: "画板助手", iconUrl: "", addedAt: Date.now(), lastSeenAt: Date.now() },
+            { id: "p2", name: "命名工具", iconUrl: "", addedAt: Date.now(), lastSeenAt: Date.now() },
+            { id: "1234567890", name: "已下架插件", iconUrl: "", addedAt: Date.now(), lastSeenAt: 0 },
+          ],
+          catalog: {
+            updatedAt: Date.now() - 1000,
+            plugins: catalogPlugins,
+          },
+          hidden: false,
+          exclusive: true,
+          updatedAt: 0,
+        },
+        deps: {
+          catalog: {
+            list: async function () {
+              window.__TEST__.catalogCalls += 1;
+              await new Promise(function (resolve) {
+                setTimeout(resolve, 80);
+              });
+              return catalogPlugins;
+            },
+          },
+          launcher: {
+            run: async function (entry) {
+              window.__TEST__.runs.push(entry.name);
+              return {
+                ok: true,
+                commands: entry.name === "命令插件",
+                plugin: { id: entry.id, name: entry.name, iconUrl: entry.iconUrl || "" },
+              };
+            },
+            reinstall: async function (entry) {
+              window.__TEST__.installs.push(entry.name);
+              return true;
+            },
+          },
+        },
+      };
+
+      document.getElementById("theme-toggle").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+    </script>
+    <script src="../../installer/payload/runtime/renderer.js"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+# 构建产物、测试输出与本地调研提取物不入库
+installer/payload/
+test/ui/screenshots/
+test-results/
+playwright-report/
+node_modules/
+
+# research 目录只保留结论；客户端 JS/asar 提取物与探针脚本留在本机
+research/*
+!research/RESEARCH_FINDINGS.md

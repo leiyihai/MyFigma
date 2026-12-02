@@ -1,0 +1,308 @@
+(function (FPD) {
+  "use strict";
+
+  const { sleep, waitFor, isVisible, click, keyEscape, firstLine, normalizeLabel } = FPD.util;
+
+  const MENU_SELECTOR = '[role="menu"], [class*="menu-primitive__container"], [class*="multilevel_dropdown--submenu"]';
+  const ITEM_SELECTOR = [
+    '[role="menuitem"]',
+    '[role="menuitemcheckbox"]',
+    '[class*="menu__item"]',
+    '[class*="multilevel_dropdown--optionBase"]',
+  ].join(",");
+  const MAIN_MENU_SELECTORS = [
+    "#toggle-menu-button",
+    'body [data-tooltip*="main-menu"]',
+    '[data-testid="main-menu"]',
+    '[aria-label="主菜单"]',
+    '[aria-label="Main menu"]',
+  ];
+  const PLUGIN_LABELS = ["插件", "plugins", "扩展"];
+  const SAVED_LABELS = ["已保存的插件", "保存的插件", "saved plugins", "installed plugins", "已安装的插件", "已安装"];
+  const NON_PLUGIN_LABELS = new Set(
+    [
+      ...PLUGIN_LABELS,
+      ...SAVED_LABELS,
+      "管理插件",
+      "manage plugins",
+      "开发插件",
+      "development",
+      "开发",
+      "插件管理",
+      "plugin administration",
+      "运行最后一个插件",
+      "run last plugin",
+      "插件不可用",
+      "plugins unavailable",
+      "搜索所有插件",
+      "search all plugins",
+      "最近使用",
+      "recent",
+      "插件设置",
+      "plugin settings",
+      "浏览插件",
+      "browse plugins",
+    ].map(normalizeLabel)
+  );
+
+  function menuElements() {
+    const all = Array.from(document.querySelectorAll(MENU_SELECTOR)).filter(isVisible);
+    return all.filter((node) => !all.some((other) => other !== node && other.contains(node)));
+  }
+
+  function findMainMenuButton() {
+    for (const selector of MAIN_MENU_SELECTORS) {
+      const button = document.querySelector(selector);
+      if (button && isVisible(button)) return button;
+    }
+    return null;
+  }
+
+  function itemCandidates(root) {
+    const nodes = Array.from(root.querySelectorAll(ITEM_SELECTOR)).filter(isVisible);
+    // Keep the outermost hit for each row; Figma nests spans with item classes.
+    return nodes.filter((node) => !nodes.some((other) => other !== node && other.contains(node)));
+  }
+
+  function labelMatches(text, labels) {
+    const normalized = normalizeLabel(text);
+    if (!normalized) return false;
+    return labels.some((label) => {
+      const target = normalizeLabel(label);
+      if (!target) return false;
+      return normalized === target || normalized.startsWith(`${target} `);
+    });
+  }
+
+  function findMenuItem(root, labels) {
+    if (!root) return null;
+    return itemCandidates(root).find((node) => labelMatches(firstLine(node), labels)) || null;
+  }
+
+  function reactFiber(node) {
+    for (const key in node) {
+      if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return node[key];
+    }
+    return null;
+  }
+
+  function shallowRecords(node) {
+    const records = [];
+    let fiber = reactFiber(node);
+    let depth = 0;
+    while (fiber && depth < 12) {
+      if (fiber.memoizedProps) records.push(fiber.memoizedProps);
+      if (fiber.pendingProps) records.push(fiber.pendingProps);
+      fiber = fiber.return;
+      depth += 1;
+    }
+    return records;
+  }
+
+  function recordEntries(record) {
+    if (!record || typeof record !== "object") return [];
+    const keys = ["plugin", "pluginData", "action", "item", "data", "value", "record", "resource", "entries", "items"];
+    const entries = [record];
+    for (const key of keys) {
+      const value = record[key];
+      if (value && typeof value === "object") {
+        if (Array.isArray(value)) {
+          for (const entry of value.slice(0, 40)) {
+            if (entry && typeof entry === "object") entries.push(entry);
+          }
+        } else {
+          entries.push(value);
+        }
+      }
+    }
+    return entries;
+  }
+
+  function validId(value) {
+    const id = String(value == null ? "" : value).trim();
+    if (/^[0-9]{6,25}$/.test(id)) return id;
+    if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id)) return id;
+    return "";
+  }
+
+  function idFromDom(node) {
+    for (const attribute of ["data-plugin-id", "data-pluginid", "data-resource-id"]) {
+      const value = validId(node.getAttribute(attribute));
+      if (value) return value;
+    }
+    return "";
+  }
+
+  function iconFromRecord(record) {
+    const icon = record.iconUrl || record.iconSrc || record.imageUrl || record.thumbnailUrl || record.icon;
+    if (typeof icon === "string" && icon) return icon;
+    if (icon && typeof icon === "object") {
+      if (typeof icon.url === "string" && icon.url) return icon.url;
+      if (typeof icon.src === "string" && icon.src) return icon.src;
+    }
+    return "";
+  }
+
+  function extractFromProps(node, name) {
+    const result = { id: idFromDom(node), iconUrl: "" };
+    for (const props of shallowRecords(node)) {
+      for (const record of recordEntries(props)) {
+        const recordName = String(record.name || record.pluginName || record.title || "").trim();
+        const recordId = record.id != null ? record.id : record.pluginId;
+        if (!result.id && recordId != null && recordName && recordName.toLowerCase() === name.toLowerCase()) {
+          result.id = validId(recordId) || (/^[0-9a-zA-Z:_-]{4,200}$/.test(String(recordId).trim()) ? String(recordId).trim() : "");
+        }
+        if (!result.iconUrl) result.iconUrl = iconFromRecord(record);
+      }
+    }
+    return result;
+  }
+
+  function absoluteIconUrl(value) {
+    if (!value) return "";
+    if (/^https?:\/\//i.test(value)) return value;
+    if (/^data:image\//i.test(value)) return value;
+    if (value.startsWith("/")) return `https://www.figma.com${value}`;
+    return "";
+  }
+
+  function normalizeCandidate(node, name) {
+    const extracted = extractFromProps(node, name);
+    const image = node.querySelector("img");
+    const rawIcon = extracted.iconUrl || (image && (image.currentSrc || image.src)) || "";
+    const iconUrl = absoluteIconUrl(rawIcon);
+    const id = extracted.id || `name:${name.toLowerCase()}`;
+    return { id, name, iconUrl, el: node };
+  }
+
+  function collectPluginItems(root) {
+    const scope = root || menuElements().slice(-1)[0];
+    if (!scope) return [];
+    const plugins = [];
+    const seen = new Set();
+    for (const node of itemCandidates(scope)) {
+      const name = firstLine(node).slice(0, 200);
+      if (!name) continue;
+      if (NON_PLUGIN_LABELS.has(normalizeLabel(name))) continue;
+      if (/[.…]$/.test(name)) continue;
+      const plugin = normalizeCandidate(node, name);
+      if (seen.has(plugin.id)) continue;
+      seen.add(plugin.id);
+      plugins.push(plugin);
+    }
+    return plugins;
+  }
+
+  async function closeMenus() {
+    if (!menuElements().length) return;
+    keyEscape();
+    await sleep(120);
+    if (menuElements().length) {
+      const button = findMainMenuButton();
+      if (button) {
+        click(button);
+        await sleep(120);
+      }
+    }
+    if (menuElements().length) {
+      keyEscape();
+      await sleep(80);
+    }
+  }
+
+  function findItemEverywhere(labels) {
+    for (const menu of menuElements()) {
+      const item = findMenuItem(menu, labels);
+      if (item) return item;
+    }
+    return null;
+  }
+
+  function waitForItemEverywhere(labels, timeoutMs) {
+    return waitFor(() => findItemEverywhere(labels), timeoutMs || 4000, 50);
+  }
+
+  async function openPluginsList() {
+    await closeMenus();
+    const button = findMainMenuButton();
+    if (!button) throw FPD.error("MAIN_MENU_NOT_FOUND");
+
+    click(button);
+    const pluginsItem = await waitForItemEverywhere(PLUGIN_LABELS, 5000);
+    if (!pluginsItem) {
+      await closeMenus();
+      throw FPD.error("PLUGIN_MENU_NOT_FOUND");
+    }
+
+    FPD.util.hoverAndOpen(pluginsItem);
+    let savedItem = await waitForItemEverywhere(SAVED_LABELS, 2000);
+    if (!savedItem) {
+      // Touch builds that only expand submenus on a complete click.
+      click(pluginsItem);
+      savedItem = await waitForItemEverywhere(SAVED_LABELS, 2000);
+    }
+    if (!savedItem) {
+      await closeMenus();
+      throw FPD.error("SAVED_MENU_NOT_FOUND");
+    }
+
+    FPD.util.hoverAndOpen(savedItem);
+    let items = await waitFor(
+      () => {
+        const menu = menuElements().slice(-1)[0];
+        if (!menu) return null;
+        const found = collectPluginItems(menu);
+        return found.length ? found : null;
+      },
+      3000,
+      60
+    );
+    if (!items) {
+      click(savedItem);
+      items = await waitFor(
+        () => {
+          for (const menu of menuElements().slice().reverse()) {
+            const found = collectPluginItems(menu);
+            if (found.length) return found;
+          }
+          return null;
+        },
+        2500,
+        60
+      );
+    }
+    if (!items || !items.length) {
+      await closeMenus();
+      throw FPD.error("SAVED_MENU_NOT_FOUND", "已保存插件列表为空，或 Figma 插件菜单结构已变化");
+    }
+
+    return {
+      items,
+      close: closeMenus,
+      find(entry) {
+        if (!entry) return null;
+        const byId = items.find((item) => item.id && item.id === entry.id);
+        if (byId) return byId;
+        return items.find((item) => item.name.toLowerCase() === String(entry.name || "").toLowerCase()) || null;
+      },
+    };
+  }
+
+  function clickPluginItem(item) {
+    if (!item || !item.el) return false;
+    click(item.el);
+    return true;
+  }
+
+  FPD.menu = {
+    menuElements,
+    findMainMenuButton,
+    findMenuItem,
+    collectPluginItems,
+    openPluginsList,
+    closeMenus,
+    clickPluginItem,
+    labels: { PLUGIN_LABELS, SAVED_LABELS, NON_PLUGIN_LABELS },
+    internals: { reactFiber, extractFromProps, normalizeCandidate, labelMatches, absoluteIconUrl, normalizeLabel },
+  };
+})(window.FPD = window.FPD || {});
