@@ -3,6 +3,12 @@ const assert = require('node:assert/strict');
 const { readFileSync, existsSync } = require('node:fs');
 const path = require('node:path');
 
+test('canonical manifest exposes Power-Slice without changing the plugin ID', () => {
+  const manifest = JSON.parse(readFileSync(path.resolve('manifest.json'), 'utf8'));
+  assert.equal(manifest.name, 'Power-Slice');
+  assert.equal(manifest.id, 'figma-project-assets-nine-slice');
+});
+
 test('canonical manifest points at built main and UI files', () => {
   const manifest = JSON.parse(readFileSync(path.resolve('manifest.json'), 'utf8'));
   for (const field of ['main', 'ui']) {
