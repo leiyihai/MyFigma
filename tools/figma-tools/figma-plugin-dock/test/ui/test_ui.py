@@ -5,8 +5,12 @@
 
 from pathlib import Path
 import json
+import sys
 
 from playwright.sync_api import sync_playwright
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = Path(__file__).resolve().parents[2]
 UI_DIR = Path(__file__).resolve().parent
@@ -107,7 +111,8 @@ def test_dock(browser, errors):
     page.wait_for_timeout(100)
     page.screenshot(path=str(SHOTS / "dock-light.png"))
 
-    # 深色主题
+    # 深色主题（等待提示消失，避免截图里残留 toast）
+    page.wait_for_timeout(3000)
     page.locator("#theme-toggle").click()
     page.wait_for_timeout(1200)
     assert "fpd-dark" in page.locator(".fpd-ui").get_attribute("class")
