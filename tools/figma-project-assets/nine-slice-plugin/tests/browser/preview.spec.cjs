@@ -450,7 +450,7 @@ test('manual project margins expose a restore action that explains manual priori
       type: 'update-preview', bytes: null,
       edit: {
         margins: { left: 20, right: 8, top: 10, bottom: 12 }, overlap: false,
-        target: 'component', name: '已有底板', editable: true, legacy: false, override: true,
+        target: 'component', targetId: 'existing', name: '已有底板', editable: true, legacy: false, override: true,
         project: { left: 6, right: 6, top: 6, bottom: 6 }
       }
     } }, '*');
@@ -461,7 +461,7 @@ test('manual project margins expose a restore action that explains manual priori
   await expect(restore).toBeVisible();
   await expect(restore).toHaveAttribute('title', /恢复项目参数|清除手动/);
   await restore.click();
-  await expect.poll(() => page.evaluate(() => window.restoreMessages)).toEqual([{ type: 'restore-project' }]);
+  await expect.poll(() => page.evaluate(() => window.restoreMessages)).toEqual([{ type: 'restore-project', targetId: 'existing' }]);
 
   // Project-driven margins have no manual state to clear.
   await page.evaluate(() => window.postMessage({ pluginMessage: {
@@ -584,6 +584,28 @@ test('a rejected plain image structure explains why the upgrade is unavailable',
     } }, '*'), reason);
     await expect(page.locator('#edit-status')).toContainText(text);
     await expect(page.locator('#main-btn')).toBeDisabled();
+  }
+});
+
+test('component actions submit only the ID and action of the displayed target', async ({ page }) => {
+  await openPreview(page);
+  await page.evaluate(() => {
+    window.componentRequests = [];
+    window.addEventListener('message', ({ data }) => {
+      if (['generate', 'update-component', 'upgrade-component'].includes(data?.pluginMessage?.type))
+        window.componentRequests.push(data.pluginMessage);
+    });
+  });
+  for (const [target, label, type] of [['component', '更新九宫格组件', 'update-component'],
+    ['upgrade', '升级为九宫格组件', 'upgrade-component']]) {
+    await page.evaluate(target => window.postMessage({ pluginMessage: {
+      type: 'update-preview', edit: { target, targetId: target + '-id', name: target, editable: true,
+        overlap: true, margins: { left: 4, right: 4, top: 4, bottom: 4 } }
+    } }, '*'), target);
+    await page.getByRole('button', { name: label }).click();
+    await expect.poll(() => page.evaluate(() => window.componentRequests.at(-1))).toMatchObject({
+      type, targetId: target + '-id', overlap: true
+    });
   }
 });
 

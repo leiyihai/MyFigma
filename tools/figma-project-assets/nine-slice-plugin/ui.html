@@ -325,7 +325,6 @@
       locate.disabled = true;
       // Every non-plain state restores the general seam-overlap explanation;
       // the plain image branch below replaces it with the compact rule.
-      el('overlap').disabled = false;
       setOverlapHint(editText('overlapTip'));
       // Button A only belongs to a plain image layer; edit, upgrade and
       // unsupported states keep their existing single main action.
@@ -333,6 +332,11 @@
       compact.disabled = true;
       var batch = el('batchMode').checked;
       var original = batch && batchProcessing === 'original';
+      var plain = !batch && !editState && !unsupportedState && plainImageState && sourceBytes;
+      el('keepOriginal').checked = !editState && (!original || originalOptions.keepOriginal);
+      el('keepOriginal').disabled = !original || !!batchJob;
+      el('overlap').checked = original ? originalOptions.overlap : !batch && !!editState?.overlap;
+      el('overlap').disabled = batch ? !original || !!batchJob : !!plain;
       el('keep-original-row').hidden = batch && !original;
       el('overlap-row').hidden = batch && !original;
       el('batch-warning').hidden = !original || el('keepOriginal').checked;
@@ -352,10 +356,6 @@
         compact.innerText = editText('compactImageBtn');
         compact.title = editText('compactImageHint');
         el('batchMode').disabled = !!batchJob;
-        el('keepOriginal').disabled = !original || !!batchJob;
-        el('overlap').disabled = !original || !!batchJob;
-        el('keepOriginal').checked = !original || originalOptions.keepOriginal;
-        el('overlap').checked = original && originalOptions.overlap;
         renderBatchResult();
         return;
       }
@@ -365,7 +365,6 @@
         button.innerText = editText('locateMain');
         button.disabled = true;
         el('batchMode').disabled = !batchAvailable;
-        el('keepOriginal').disabled = true;
         button.title = status.textContent;
         if (unsupportedState === 'instance') showLocateAction();
         return;
@@ -381,10 +380,6 @@
           compact.innerText = editText('compactImageBtn');
           compact.title = editText('compactImageHint');
           el('batchMode').disabled = compactBusy;
-          el('keepOriginal').disabled = true;
-          el('keepOriginal').checked = true;
-          el('overlap').disabled = true;
-          el('overlap').checked = false;
           setOverlapHint(editText('overlapCompactTip'));
           button.title = editText('generateCompactHint');
           return;
@@ -394,7 +389,6 @@
         button.disabled = true;
         button.innerText = editText('generateBtn');
         el('batchMode').disabled = !batchAvailable;
-        el('keepOriginal').disabled = true;
         button.title = currentLang === 'zh'
           ? '请在画布选中普通图片图层；已有组件请使用对应入口'
           : 'Select a plain image layer on the canvas; existing components use their own entry';
@@ -406,7 +400,6 @@
         button.innerText = editText('locateMain');
         button.disabled = true;
         el('batchMode').disabled = !batchAvailable;
-        el('keepOriginal').disabled = true;
         button.title = editText('editInstance');
         showLocateAction();
         return;
@@ -420,7 +413,6 @@
         button.innerText = editText('upgradeBtn');
         button.disabled = false;
         el('batchMode').disabled = !batchAvailable;
-        el('keepOriginal').disabled = true;
         button.title = editText('upgradeHint');
         renderRestoreAction();
         return;
@@ -432,7 +424,6 @@
       button.innerText = editText('updateBtn');
       button.disabled = false;
       el('batchMode').disabled = !batchAvailable;
-      el('keepOriginal').disabled = true;
       button.title = editText('updateHint');
       if (editState.override) renderRestoreAction();
     }
@@ -519,9 +510,6 @@
         sourceBytes = plainImageState && msg.bytes ? msg.bytes : null;
         if (editState) {
           ['top','bottom','left','right'].forEach(k => { el(k).value = editState.margins[k]; });
-          el('overlap').checked = !!editState.overlap;
-          el('batchMode').checked = false;
-          el('keepOriginal').checked = false;
           syncGuidesFromInputs();
         } else if (!inBatch && plainImageState && plainImageState.id !== previousPlainId) {
           // A newly selected plain image starts at its edges. Re-selecting an
@@ -606,6 +594,7 @@
     el('batchMode').onchange = () => { switchBatchMode(); saveSettings(); };
     el('overlap').onchange = () => {
       if (el('batchMode').checked) originalOptions.overlap = el('overlap').checked;
+      else if (editState) editState.overlap = el('overlap').checked;
       saveSettings();
     };
     el('keepOriginal').onchange = () => {
@@ -644,8 +633,9 @@
         startBatch('component');
       } else if (plainImageState) {
         void submitCompact('generate-compact-component');
-      } else {
-        parent.postMessage({ pluginMessage: { type: 'generate', ...currentSettings() }}, '*');
+      } else if (editState?.editable && editState.targetId) {
+        var type = editState.target === 'upgrade' ? 'upgrade-component' : 'update-component';
+        parent.postMessage({ pluginMessage: { type, targetId: editState.targetId, ...currentSettings() }}, '*');
       }
     }
 
@@ -672,7 +662,7 @@
         Object.assign(reply, { bytes: result.bytes, width: result.width, height: result.height, margins: result.margins });
       } catch (error) {
         reply.issue = error instanceof BatchMarginsError ? 'margins'
-          : error instanceof SpliceSamplingError ? 'unreadable' : 'processing';
+          : error instanceof ImageSamplingError ? 'unreadable' : 'processing';
       }
       if (job === batchJob) parent.postMessage({ pluginMessage: reply }, '*');
     }
@@ -681,15 +671,16 @@
       var result = el('batch-result');
       if (!batchResult) { result.textContent = ''; return; }
       if (batchResult.type === 'batch-rejected') { result.textContent = editText('batchStale'); return; }
-      if (batchResult.type === 'batch-interrupted') { result.textContent = editText('batchInterrupted'); return; }
       result.textContent = editText('batchSummary').replace('{success}', batchResult.success)
         .replace('{skipped}', batchResult.skipped).replace('{failed}', batchResult.failed);
+      if (batchResult.type === 'batch-interrupted') result.append(' · ' + editText('batchInterrupted'));
       if (batchResult.deletionFailed) result.append(' · ' + editText('batchDeleteFailed'));
       if (!batchResult.issues?.length) return;
       var list = document.createElement('ul');
       for (var issue of batchResult.issues) {
         var item = document.createElement('li');
-        item.textContent = issue.name + '：' + batchResult.reasons[issue.reason][currentLang === 'zh' ? 0 : 1];
+        item.textContent = issue.name + '：' + batchResult.reasons[issue.reason][currentLang === 'zh' ? 0 : 1] +
+          (issue.detail ? ' — ' + issue.detail : '');
         list.append(item);
       }
       result.append(list);
@@ -782,7 +773,7 @@
       return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
     }
 
-    class SpliceSamplingError extends Error {}
+    class ImageSamplingError extends Error {}
 
     class BatchMarginsError extends Error {}
 
@@ -807,7 +798,7 @@
       try { pixelMargins = normalizeMargins(size, margins); }
       catch (error) { if (batch) throw new BatchMarginsError(); throw error; }
       var visible = await visiblePixelImage({ source, bytes, size, splice }).catch(error => {
-        if (splice || batch) throw new SpliceSamplingError('无法读取删段拼接的图片像素。', { cause: error });
+        if (splice || batch) throw new ImageSamplingError('无法读取图片像素。', { cause: error });
         throw error;
       });
       var compact = processPixels(visible, pixelMargins);
@@ -854,7 +845,7 @@
       } catch (error) {
         console.error('生成九宫格图片失败', error);
         failureKey = error instanceof NineSliceCompact.SpliceMarginsError ? error.reason
-          : error instanceof SpliceSamplingError ? 'unsupportedImageUnreadable'
+          : error instanceof ImageSamplingError ? 'unsupportedImageUnreadable'
           : error instanceof RangeError ? 'compactInvalidMargins' : 'compactComputeFailed';
       } finally {
         compactBusy = false;
@@ -868,7 +859,8 @@
       }
     }
     function restoreProject() {
-      parent.postMessage({ pluginMessage: { type: 'restore-project' }}, '*');
+      if (editState?.editable && editState.targetId)
+        parent.postMessage({ pluginMessage: { type: 'restore-project', targetId: editState.targetId }}, '*');
     }
     function locateMainComponent() {
       parent.postMessage({ pluginMessage: { type: 'locate-main-component' }}, '*');

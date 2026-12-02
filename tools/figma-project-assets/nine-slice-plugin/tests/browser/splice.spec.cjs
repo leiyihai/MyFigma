@@ -313,6 +313,56 @@ for (const useSplice of [false, true]) {
   });
 }
 
+test('switching to original shows the deletion warning before submitting with default options', async ({ page }) => {
+  await openPanel(page);
+  await page.evaluate(() => {
+    window.addEventListener('message', ({ data }) => {
+      const msg = data?.pluginMessage;
+      if (msg?.type === 'batch-mode' && msg.enabled) window.postMessage({ pluginMessage: {
+        type: 'update-preview', batch: { token: 9, count: 1 }, bytes: window.fixture,
+        width: 10, height: 8, plainImage: { id: 'fixture', name: 'fixture', width: 10, height: 8 }
+      } }, '*');
+      if (msg?.type === 'batch-start') window.requests.push(msg);
+    });
+  });
+  await selectImage(page);
+  await page.locator('.row:has(#batchMode) label.switch').click();
+  await expect(page.locator('#batch-warning')).toBeHidden();
+  await page.getByRole('radio', { name: '原图直出' }).check();
+  await expect(page.getByRole('checkbox', { name: '保留原图' })).not.toBeChecked();
+  await expect(page.locator('#batch-warning')).toContainText('仅整批成功才删除所有原图');
+  await expect(page.locator('#batch-warning')).toBeVisible();
+  await page.locator('#keep-original-row label.switch').click();
+  await expect(page.locator('#batch-warning')).toBeHidden();
+  await page.locator('#keep-original-row label.switch').click();
+  await expect(page.locator('#batch-warning')).toBeVisible();
+  await page.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.requests[0])).toMatchObject({ mode: 'original', keepOriginal: false });
+});
+
+test('an interrupted batch report keeps counts and names the failing layer', async ({ page }) => {
+  await openPanel(page);
+  await page.evaluate(() => {
+    const send = pluginMessage => window.postMessage({ pluginMessage }, '*');
+    window.addEventListener('message', ({ data }) => {
+      const msg = data?.pluginMessage;
+      if (msg?.type === 'batch-mode' && msg.enabled)
+        send({ type: 'update-preview', batch: { token: 9, count: 3 } });
+      if (msg?.type === 'batch-start')
+        send({ type: 'batch-interrupted', token: msg.token, success: 1, skipped: 0, failed: 1,
+          issues: [{ name: '第二张', reason: 'interrupted', status: 'failed', detail: 'could not inspect source' }],
+          reasons: { interrupted: ['批量处理意外中止', 'Batch processing stopped unexpectedly'] } });
+    });
+  });
+  await selectImage(page);
+  await page.locator('.row:has(#batchMode) label.switch').click();
+  await page.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
+  const result = page.locator('#batch-result');
+  await expect(result).toContainText('成功 1 · 跳过 0 · 失败 1');
+  await expect(result).toContainText('批量生成中断');
+  await expect(result.getByRole('listitem')).toHaveText('第二张：批量处理意外中止 — could not inspect source');
+});
+
 test('default batch compression produces the same PNG as single compression', async ({ page }) => {
   await openPanel(page);
   await selectImage(page);

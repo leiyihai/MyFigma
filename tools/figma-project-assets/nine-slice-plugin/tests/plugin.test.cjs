@@ -7,7 +7,7 @@ const { builtPath } = require('./built-plugin.cjs');
 function setup(sizes = [[100, 80]], options = {}) {
   const created = [], notices = [], messages = [], saved = [], events = {};
   const rectangles = [], images = [];
-  const parent = { type: 'FRAME', layoutMode: 'NONE', children: [], absoluteTransform: [[1, 0, 0], [0, 1, 0]],
+  const parent = { type: 'FRAME', id: 'source-frame', layoutMode: 'NONE', children: [], absoluteTransform: [[1, 0, 0], [0, 1, 0]],
     appendChild(node) { node.parent = this; this.children.push(node); } };
   const sources = sizes.map(([width, height], index) => ({
     type: 'RECTANGLE', id: `source-${index}`,
@@ -30,6 +30,7 @@ function setup(sizes = [[100, 80]], options = {}) {
   }
   const figma = {
     root: { type: 'DOCUMENT' },
+    async getNodeByIdAsync(id) { return sources.find(node => node.id === id && !node.removed) ?? null; },
     commitUndo() {}, triggerUndo() {},
     showUI() {}, on(name, handler) { events[name] = handler; },
     ui: { postMessage(msg) { messages.push(msg); } },
@@ -41,7 +42,11 @@ function setup(sizes = [[100, 80]], options = {}) {
       return { getBytesAsync: bytes, getSizeAsync: async () => ({ ...imageSize }) };
     },
     notify(text) { notices.push(text); }, viewport: { scrollAndZoomIntoView() {} },
-    createComponent() { const result = node('COMPONENT'); created.push(result); return result; },
+    createComponent() {
+      const result = { ...node('COMPONENT'), id: `generated-${created.length}` };
+      created.push(result);
+      return result;
+    },
     createRectangle() { const result = node('RECTANGLE'); rectangles.push(result); return result; },
     createImage(bytes) {
       images.push(bytes);
@@ -53,7 +58,7 @@ function setup(sizes = [[100, 80]], options = {}) {
   parent.children = [...sources];
   vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), { figma, __html__: '', console, setTimeout, clearTimeout });
   const settings = {
-    type: 'generate', left: 10, right: 10, top: 10, bottom: 10, all: 10,
+    type: 'generate', targetId: sources[0]?.id, left: 10, right: 10, top: 10, bottom: 10, all: 10,
     overlap: false, keepOriginal: true, batchMode: false, lang: 'zh'
   };
   return { figma, created, rectangles, images, sources, notices, messages, settings, saved, events };
@@ -158,6 +163,41 @@ test('batch avoids adjacent page artwork when placing inside an offset non-clipp
   assert.equal(artwork.x, 470);
 });
 
+test('grouped batch stays in its Group but writes coordinates relative to the containing Frame', async () => {
+  const env = setup();
+  const [source] = env.sources;
+  const frame = source.parent;
+  frame.absoluteTransform = [[1, 0, 300], [0, 1, 200]];
+  const outerGroup = { type: 'GROUP', parent: frame,
+    absoluteTransform: [[1, 0, 310], [0, 1, 220]] };
+  const group = { type: 'GROUP', parent: outerGroup, children: [source],
+    absoluteTransform: [[1, 0, 320], [0, 1, 230]],
+    appendChild: frame.appendChild };
+  outerGroup.children = [group];
+  frame.children = [outerGroup];
+  source.parent = group;
+  source.absoluteBoundingBox = { x: 320, y: 230, width: 100, height: 80 };
+  await runBatch(env, await batchPreview(env), { keepOriginal: true });
+  assert.equal(env.created[0].parent, group);
+  assert.deepEqual([env.created[0].x, env.created[0].y], [170, 30]);
+});
+
+test('batch can align to an offset clipping ancestor when the source row is outside it', async () => {
+  const env = setup();
+  const [source] = env.sources;
+  const frame = source.parent;
+  const page = env.figma.currentPage;
+  const clip = { type: 'FRAME', parent: page, children: [frame], clipsContent: true,
+    width: 300, height: 90, absoluteTransform: [[1, 0, 300], [0, 1, 200]] };
+  page.children = [clip];
+  frame.parent = clip;
+  frame.absoluteTransform = [[1, 0, 300], [0, 1, 150]];
+  source.absoluteBoundingBox = { x: 320, y: 180, width: 100, height: 80 };
+  await runBatch(env, await batchPreview(env), { keepOriginal: true });
+  assert.equal(env.created[0]?.parent, frame);
+  assert.deepEqual([env.created[0].x, env.created[0].y], [170, 50]);
+});
+
 test('original batch ignores UI node lists and deletes only its successful selected snapshot', async () => {
   const env = setup([[100, 80], [60, 60]]);
   const [selected, unrelated] = env.sources;
@@ -176,11 +216,84 @@ test('original batch preserves all originals if the deletion phase fails after w
   let removedBeforeDelete;
   env.figma.commitUndo = () => { removedBeforeDelete = env.sources.map(source => source.removed); };
   env.figma.triggerUndo = () => { env.sources.forEach((source, index) => { source.removed = removedBeforeDelete[index]; }); };
+  second.name = '第二张';
   second.remove = () => { throw new Error('Simulated source removal failure'); };
   await runBatch(env, await batchPreview(env));
   assert.equal(env.created.length, 2);
   assert.ok(env.sources.every(source => !source.removed));
-  assert.equal(env.messages.findLast(msg => msg.type === 'batch-result').deletionFailed, true);
+  const result = env.messages.findLast(msg => msg.type === 'batch-result');
+  assert.equal(result.deletionFailed, true);
+  assert.deepEqual([result.success, result.skipped, result.failed], [2, 0, 0]);
+  assert.equal(result.issues[0]?.name, second.name);
+  assert.match(result.issues[0]?.detail ?? '', /Simulated source removal failure/);
+});
+
+test('original batch does not delete sources when an earlier result disappears or is moved', async () => {
+  for (const change of ['removed', 'moved']) {
+    const env = setup([[100, 80], [60, 60]], { getBytes: async () => {
+      if (env.created.length === 1) {
+        if (change === 'removed') env.created[0].remove();
+        else env.figma.currentPage.appendChild(env.created[0]);
+      }
+      return new Uint8Array([1]);
+    } });
+    await runBatch(env, await batchPreview(env));
+    const result = env.messages.findLast(msg => msg.type === 'batch-result');
+    assert.deepEqual([result.success, result.skipped, result.failed], [2, 0, 0]);
+    assert.equal(result.deletionFailed, true, change);
+    assert.ok(env.sources.every(source => !source.removed), change);
+    assert.equal(result.issues[0]?.reason, 'output-changed');
+  }
+});
+
+test('original batch keeps all sources after concurrent visual edits to an already processed source', async () => {
+  for (const [property, value] of Object.entries({ strokes: [{ type: 'SOLID' }], cornerRadius: 8,
+    effects: [{ type: 'DROP_SHADOW' }], relativeTransform: [[0, 1, 20], [-1, 0, 30]],
+    fills: [{ type: 'IMAGE', imageHash: 'replacement' }] })) {
+    const env = setup([[100, 80], [60, 60]], { getBytes: async () => {
+      if (env.created.length === 1) env.sources[0][property] = value;
+      return new Uint8Array([1]);
+    } });
+    await runBatch(env, await batchPreview(env));
+    const result = env.messages.findLast(msg => msg.type === 'batch-result');
+    assert.equal(result.deletionFailed, true, property);
+    assert.ok(env.sources.every(source => !source.removed), property);
+    assert.equal(result.issues[0]?.reason, 'changed');
+  }
+});
+
+test('original batch identifies a source that could not be restored after a failed removal', async () => {
+  const env = setup([[100, 80], [60, 60]]);
+  const [first, second] = env.sources;
+  first.name = '第一张';
+  second.name = '第二张';
+  second.remove = () => { throw new Error('remove rejected'); };
+  env.figma.triggerUndo = () => { throw new Error('undo rejected'); };
+  await runBatch(env, await batchPreview(env));
+  const result = env.messages.findLast(msg => msg.type === 'batch-result');
+  assert.equal(result.deletionFailed, true);
+  assert.deepEqual([result.success, result.skipped, result.failed], [2, 0, 0]);
+  assert.deepEqual(Array.from(result.issues, ({ name, detail }) => [name, detail]),
+    [['第二张', 'remove rejected'], ['第一张', 'undo rejected']]);
+});
+
+test('an interrupted batch reports work already completed', async () => {
+  const env = setup([[100, 80], [60, 60]], { getBytes: async () => new Uint8Array([1]) });
+  const preview = await batchPreview(env);
+  const fills = env.sources[1].fills;
+  let thrown = false;
+  Object.defineProperty(env.sources[1], 'fills', { get() {
+    if (env.created.length && !thrown) {
+      thrown = true;
+      throw new Error('could not inspect source');
+    }
+    return fills;
+  } });
+  await runBatch(env, preview);
+  const result = env.messages.findLast(msg => msg.type === 'batch-interrupted');
+  assert.deepEqual([result.success, result.skipped, result.failed], [1, 0, 1]);
+  assert.equal(result.issues[0]?.detail, 'could not inspect source');
+  assert.ok(env.sources.every(source => !source.removed));
 });
 
 test('original batch does not write from or remove an original whose image changes after the preview', async () => {
@@ -360,12 +473,48 @@ test('new and legacy sessions default the three switches off, then persist delib
   assert.deepEqual([restoredInit.overlap, restoredInit.keepOriginal, restoredInit.batchMode], [true, true, true]);
 });
 
+test('a stale component edit or upgrade cannot generate from or delete the newly selected image', async () => {
+  for (const action of ['generate', 'update-component', 'upgrade-component', 'restore-project']) {
+    const env = setup([[100, 80], [100, 80]]);
+    const [, image] = env.sources;
+    await env.figma.ui.onmessage(env.settings);
+    const [component] = env.created;
+    const target = action === 'upgrade-component' ? plainComponent() : component;
+    env.figma.currentPage.selection = [target];
+    await env.figma.ui.onmessage({ type: 'ui-ready' });
+    await new Promise(setImmediate);
+    const preview = env.messages.findLast(msg => msg.type === 'update-preview');
+    assert.equal(preview.edit.target, action === 'upgrade-component' ? 'upgrade' : 'component');
+    assert.equal(preview.edit.targetId, target.id);
+    env.figma.currentPage.selection = [image];
+    await env.figma.ui.onmessage({ ...env.settings, type: action, targetId: preview.edit.targetId, keepOriginal: false });
+    assert.equal(env.created.length, 1, action);
+    assert.ok(!image.removed, action);
+  }
+});
+
+test('single and batch preview and generation use the visible image instead of a preceding hidden image fill', async () => {
+  const env = setup([[100, 80]]);
+  env.sources[0].fills.unshift({ type: 'IMAGE', imageHash: 'hidden', visible: false, scaleMode: 'TILE' });
+  env.sources[0].fills[1].scaleMode = 'FILL';
+  await new Promise(setImmediate);
+  const single = env.messages.findLast(msg => msg.type === 'update-preview');
+  assert.equal(single.plainImage.scaleMode, 'FILL');
+  await env.figma.ui.onmessage(env.settings);
+  assert.equal(env.created[0].children[0].fills[0].imageHash, 'image');
+  env.figma.currentPage.selection = env.sources;
+  const batch = await batchPreview(env);
+  assert.equal(batch.plainImage.scaleMode, 'FILL');
+  await runBatch(env, batch, { keepOriginal: true });
+  assert.equal(env.created[1].children[0].fills[0].imageHash, 'image');
+});
+
 test('editing a generated component updates it in place and keeps one component', async () => {
   const env = setup();
   await env.figma.ui.onmessage(env.settings);
   const component = env.created[0];
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 20, right: 5, top: 6, bottom: 7 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 20, right: 5, top: 6, bottom: 7 });
   assert.equal(env.created.length, 1);
   assert.equal(component.children.length, 9);
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
@@ -406,7 +555,7 @@ test('applying margins to a resized 9-slice component keeps its image-pixel reco
   };
   component.resize(858, 769);
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 70, right: 30, top: 45, bottom: 85 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 70, right: 30, top: 45, bottom: 85 });
 
   assert.equal(env.created.length, 1);
   assert.equal(env.created[0], component);
@@ -437,7 +586,7 @@ test('editing a legacy overlap component preserves overlap and derives margins',
   component.data = {};
   component.shared = {};
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...settings, left: 14, right: 6, top: 8, bottom: 9 });
+  await env.figma.ui.onmessage({ ...settings, type: 'update-component', targetId: component.id, left: 14, right: 6, top: 8, bottom: 9 });
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.deepEqual(saved.margins, { left: 14, right: 6, top: 8, bottom: 9 });
   assert.equal(saved.overlap, true);
@@ -449,7 +598,7 @@ test('a failed component update leaves the previous slices intact', async () => 
   const component = env.created[0];
   env.figma.currentPage.selection = [component];
   env.figma.createRectangle = () => { throw new Error('Simulated update failure'); };
-  await env.figma.ui.onmessage({ ...env.settings, left: 18 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 18 });
   assert.equal(component.children.length, 9);
   assert.equal(component.children.some(child => child.removed), false);
   assert.ok(env.notices.some(text => text.includes('更新失败')));
@@ -469,7 +618,7 @@ test('selecting an instance prompts for its main component instead of editing it
   const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
   assert.equal(preview.edit.editable, false);
   assert.equal(preview.edit.name, component.name);
-  await env.figma.ui.onmessage({ ...env.settings, left: 25 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: preview.edit.targetId, left: 25 });
   assert.equal(component.children.length, 9);
   assert.equal(JSON.parse(component.data['myfigma.nineSlice.v1']).margins.left, 10);
 });
@@ -481,7 +630,7 @@ test('editing a legacy component derives margins and writes the editable metadat
   component.data = {};
   component.shared = {};
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 12, right: 8, top: 9, bottom: 11 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 12, right: 8, top: 9, bottom: 11 });
   assert.equal(env.created.length, 1);
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.deepEqual(saved.margins, { left: 12, right: 8, top: 9, bottom: 11 });
@@ -553,7 +702,7 @@ test('reads and writes the shared project/current/override record used by the at
     current: { left: 10, top: 10, right: 10, bottom: 10 }, override: false
   });
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 12, right: 7, top: 9, bottom: 11 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 12, right: 7, top: 9, bottom: 11 });
   const edited = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.deepEqual(edited.project, { left: 8, top: 8, right: 8, bottom: 8 });
   assert.deepEqual(edited.current, { left: 12, top: 9, right: 7, bottom: 11 });
@@ -581,7 +730,7 @@ test('an invalid saved manual margin still falls back to slice geometry instead 
     current: { left: 60, top: 60, right: 60, bottom: 60 },
     margins: { left: 60, top: 60, right: 60, bottom: 60 } });
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 20, right: 5, top: 8, bottom: 9 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 20, right: 5, top: 8, bottom: 9 });
   assert.equal(env.created.length, 1);
   assert.equal(component.children.length, 9);
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
@@ -596,13 +745,13 @@ test('submitting unchanged margins keeps the importer project state without a ne
   const component = env.created[0];
   setRecord(component, atlasRecord(false));
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage(env.settings);
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id });
   let saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.deepEqual(saved.current, { left: 10, right: 10, top: 10, bottom: 10 });
   assert.deepEqual(saved.project, { left: 8, right: 8, top: 8, bottom: 8 });
   assert.equal(saved.override, false);
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 12 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 12 });
   saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.deepEqual(saved.current, { left: 12, right: 10, top: 10, bottom: 10 });
   assert.deepEqual(saved.project, { left: 8, right: 8, top: 8, bottom: 8 });
@@ -621,7 +770,7 @@ test('restoring project parameters clears the manual override in place and keeps
     resize(width, height) { this.width = width; this.height = height; }
   };
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ type: 'restore-project' });
+  await env.figma.ui.onmessage({ type: 'restore-project', targetId: component.id });
 
   assert.equal(env.created.length, 1);
   assert.equal(env.created[0], component);
@@ -642,7 +791,7 @@ test('restore refuses missing or unappliable project margins and keeps existing 
   const generated = missing.created[0];
   const before = generated.data['myfigma.nineSlice.v1'];
   missing.figma.currentPage.selection = [generated];
-  await missing.figma.ui.onmessage({ type: 'restore-project' });
+  await missing.figma.ui.onmessage({ type: 'restore-project', targetId: generated.id });
   assert.equal(generated.children.length, 9);
   assert.equal(generated.data['myfigma.nineSlice.v1'], before);
   assert.ok(missing.notices.some(text => text.includes('项目参数')));
@@ -653,7 +802,7 @@ test('restore refuses missing or unappliable project margins and keeps existing 
   setRecord(component, { ...atlasRecord(true), project: { left: 60, top: 60, right: 60, bottom: 60 } });
   const hash = JSON.stringify(component.data['myfigma.nineSlice.v1']);
   invalid.figma.currentPage.selection = [component];
-  await invalid.figma.ui.onmessage({ type: 'restore-project' });
+  await invalid.figma.ui.onmessage({ type: 'restore-project', targetId: component.id });
   assert.equal(component.children.length, 9);
   assert.equal(JSON.stringify(component.data['myfigma.nineSlice.v1']), hash);
   assert.ok(invalid.notices.some(text => text.includes('无法') || text.includes('边距')));
@@ -662,14 +811,14 @@ test('restore refuses missing or unappliable project margins and keeps existing 
 test('selecting an instance with an image fill never converts or deletes it', async () => {
   const env = setup();
   const instance = {
-    type: 'INSTANCE', name: '普通组件实例', width: 100, height: 80, children: [],
+    type: 'INSTANCE', id: 'instance-id', name: '普通组件实例', width: 100, height: 80, children: [],
     fills: [{ type: 'IMAGE', imageHash: 'image' }],
     removed: false,
     async getMainComponentAsync() { return { type: 'COMPONENT', name: '普通组件', children: [], fills: [] }; },
     remove() { this.removed = true; }
   };
   env.figma.currentPage.selection = [instance];
-  await env.figma.ui.onmessage({ ...env.settings, keepOriginal: false });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'generate', targetId: instance.id, keepOriginal: false });
   assert.equal(env.created.length, 0);
   assert.equal(instance.removed, false);
   assert.ok(env.notices.some(text => text.includes('主组件')));
@@ -678,14 +827,14 @@ test('selecting an instance with an image fill never converts or deletes it', as
 test('an unrecognized component gets a clear prompt instead of being rebuilt', async () => {
   const env = setup();
   const component = {
-    type: 'COMPONENT', name: '人工复杂组件', width: 100, height: 80, fills: [], data: {},
+    type: 'COMPONENT', id: 'complex-id', name: '人工复杂组件', width: 100, height: 80, fills: [], data: {},
     children: [{ type: 'RECTANGLE', name: '图层A', fills: [], children: [] }],
     getPluginData(key) { return this.data[key] || ''; },
     setPluginData(key, value) { this.data[key] = value; },
     remove() { this.removed = true; }
   };
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage(env.settings);
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id });
   assert.equal(env.created.length, 0);
   assert.equal(component.removed, undefined);
   assert.equal(component.children.length, 1);
@@ -779,7 +928,7 @@ test('upgrades an importer plain image main component in place, previewing origi
   assert.equal(preview.edit.editable, true);
   assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.imageSize)), { width: 64, height: 40 });
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   // Same component upgraded in place: no replacement component, no second master.
   assert.equal(env.created.length, 0);
   assert.equal(component.removed, false);
@@ -807,7 +956,7 @@ test('rejects margins that only fit the current canvas but overflow the original
   const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
   const component = plainComponent();
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 40, right: 30, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 40, right: 30, top: 4, bottom: 2 });
   assert.equal(component.children.length, 0);
   assert.equal(component.fills.length, 1);
   assert.equal(component.data['myfigma.nineSlice.v1'], undefined);
@@ -830,7 +979,7 @@ test('an instance of a plain image component is never upgraded; it only locates 
   assert.deepEqual([preview.width, preview.height], [64, 40]);
   assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.imageSize)), { width: 64, height: 40 });
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 16 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: preview.edit.targetId, left: 16 });
   assert.equal(component.children.length, 0);
   assert.equal(component.fills.length, 1);
   assert.equal(component.data['myfigma.nineSlice.v1'], undefined);
@@ -851,7 +1000,7 @@ test('a manually changed or complex component is rejected without touching its c
   const complex = plainComponent({ name: '人工改造底板' });
   complex.children = [{ type: 'RECTANGLE', name: '自绘边框', fills: [], children: [], data: {} }];
   env.figma.currentPage.selection = [complex];
-  await env.figma.ui.onmessage({ ...env.settings, left: 8 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: complex.id, left: 8 });
   assert.equal(env.created.length, 0);
   assert.equal(complex.children.length, 1);
   assert.equal(complex.fills.length, 1);
@@ -861,7 +1010,7 @@ test('a manually changed or complex component is rejected without touching its c
   const multiFill = plainComponent({ name: '双层填充' });
   multiFill.fills = [{ type: 'IMAGE', imageHash: 'a' }, { type: 'SOLID', color: { r: 0, g: 0, b: 0 } }];
   env.figma.currentPage.selection = [multiFill];
-  await env.figma.ui.onmessage({ ...env.settings, left: 8 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: multiFill.id, left: 8 });
   assert.equal(multiFill.children.length, 0);
   assert.equal(multiFill.fills.length, 2);
   assert.equal(multiFill.data['myfigma.nineSlice.v1'], undefined);
@@ -872,7 +1021,7 @@ test('a failed upgrade leaves the plain component with its image fill and no par
   const component = plainComponent();
   component.appendChild = function () { throw new Error('Simulated append failure'); };
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   assert.equal(component.children.length, 0);
   assert.equal(component.fills.length, 1);
   assert.equal(component.fills[0].type, 'IMAGE');
@@ -894,7 +1043,7 @@ test('an unmarked hand-made root-fill component upgrades without an importer mar
   assert.equal(preview.edit.imported, false);
   assert.deepEqual([preview.width, preview.height], [64, 40]);
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 8, right: 8, top: 4, bottom: 4 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8, right: 8, top: 4, bottom: 4 });
   assert.equal(env.created.length, 0);
   assert.equal(component.removed, false);
   assert.equal(component.fills.length, 0);
@@ -915,7 +1064,7 @@ test('an importer marker only labels the upgrade source instead of gating it', a
   assert.equal(preview.edit.editable, true);
   assert.equal(preview.edit.imported, true);
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 8, right: 8, top: 4, bottom: 4 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8, right: 8, top: 4, bottom: 4 });
   assert.equal(component.children.length, 9);
   assert.equal(component.fills.length, 0);
   assert.ok(component.data['myfigma.nineSlice.v1']);
@@ -937,7 +1086,7 @@ test('upgrades a component whose only direct image child fully covers it and rep
   assert.equal(preview.edit.imported, false);
   assert.deepEqual([preview.width, preview.height], [64, 40]);
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   assert.equal(env.created.length, 0);
   assert.equal(component.removed, false);
   assert.equal(component.id, 'component-7');
@@ -968,7 +1117,7 @@ test('rejects a single image child that does not fully cover the component', asy
   await new Promise(resolve => setTimeout(resolve, 0));
   const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
   assert.equal(preview.unsupported, 'image-child-not-filled');
-  await env.figma.ui.onmessage({ ...env.settings, left: 8 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8 });
   assert.equal(component.children.length, 1);
   assert.equal(component.children[0], child);
   assert.equal(component.fills.length, 0);
@@ -981,7 +1130,7 @@ test('rejects multiple child layers and extra visible content in a plain image c
   const doubled = childImageComponent({ marked: false });
   imageChild(doubled.component, { name: '第二张图片' });
   multiple.figma.currentPage.selection = [doubled.component];
-  await multiple.figma.ui.onmessage(multiple.settings);
+  await multiple.figma.ui.onmessage({ ...multiple.settings, type: 'upgrade-component', targetId: doubled.component.id });
   assert.equal(doubled.component.children.length, 2);
   assert.equal(doubled.component.data['myfigma.nineSlice.v1'], undefined);
   assert.ok(multiple.notices.some(text => /多个|额外|一张/.test(text)));
@@ -991,7 +1140,7 @@ test('rejects multiple child layers and extra visible content in a plain image c
     marked: false, rootFills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, visible: true }]
   });
   extra.figma.currentPage.selection = [mixed.component];
-  await extra.figma.ui.onmessage(extra.settings);
+  await extra.figma.ui.onmessage({ ...extra.settings, type: 'upgrade-component', targetId: mixed.component.id });
   assert.equal(mixed.component.children.length, 1);
   assert.equal(mixed.component.data['myfigma.nineSlice.v1'], undefined);
   assert.ok(extra.notices.some(text => /多个|额外|一张/.test(text)));
@@ -1006,7 +1155,7 @@ test('rejects multiple child layers and extra visible content in a plain image c
     const nested = childImageComponent({ marked: false });
     decorate(nested.child);
     env.figma.currentPage.selection = [nested.component];
-    await env.figma.ui.onmessage(env.settings);
+    await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: nested.component.id });
     assert.equal(nested.component.children.length, 1);
     assert.equal(nested.component.data['myfigma.nineSlice.v1'], undefined);
     assert.ok(env.notices.some(text => /多个|额外|一张/.test(text)));
@@ -1019,7 +1168,7 @@ test('rejects image children with rounded corners, strokes or effects instead of
     const env = setup([[10, 10]], { imageSize: { width: 64, height: 40 } });
     const { component } = childImageComponent({ marked: false, child: decoration });
     env.figma.currentPage.selection = [component];
-    await env.figma.ui.onmessage({ ...env.settings, left: 8 });
+    await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8 });
     assert.equal(component.children.length, 1);
     assert.equal(component.data['myfigma.nineSlice.v1'], undefined);
     assert.ok(env.notices.some(text => /圆角|描边|效果/.test(text)), `missing hint for ${JSON.stringify(decoration)}`);
@@ -1034,7 +1183,7 @@ test('rejects Auto Layout plain image components and keeps them untouched', asyn
   await new Promise(resolve => setTimeout(resolve, 0));
   const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
   assert.equal(preview.unsupported, 'auto-layout');
-  await env.figma.ui.onmessage({ ...env.settings, left: 8 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8 });
   assert.equal(component.children.length, 0);
   assert.equal(component.fills.length, 1);
   assert.equal(component.data['myfigma.nineSlice.v1'], undefined);
@@ -1060,7 +1209,7 @@ test('an invalid record falls back to slice geometry in image pixels without sca
   assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.margins)), { left: 5, top: 2.5, right: 5, bottom: 2.5 });
   assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.imageSize)), { width: 50, height: 25 });
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 5, right: 5, top: 2.5, bottom: 2.5 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 5, right: 5, top: 2.5, bottom: 2.5 });
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.deepEqual(saved.current, { left: 5, top: 2.5, right: 5, bottom: 2.5 });
   assert.deepEqual(saved.imageSize, { width: 50, height: 25 });
@@ -1076,7 +1225,7 @@ test('a failed shared record write aborts the manual upgrade instead of claiming
   const component = plainComponent();
   component.setSharedPluginData = () => { throw new Error('Simulated shared record failure'); };
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   assert.equal(component.children.length, 0);
   assert.equal(component.fills.length, 1);
   assert.equal(component.data['myfigma.nineSlice.v1'], undefined);
@@ -1094,7 +1243,7 @@ test('an unchanged upgrade keeps the existing project override state', async () 
     current: { left: 8, top: 8, right: 8, bottom: 8 }, override: false
   });
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 8, right: 8, top: 8, bottom: 8 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8, right: 8, top: 8, bottom: 8 });
   const saved = JSON.parse(component.data['myfigma.nineSlice.v1']);
   assert.equal(saved.override, false);
   assert.deepEqual(saved.project, { left: 8, top: 8, right: 8, bottom: 8 });
@@ -1126,7 +1275,7 @@ test('rejects visible strokes, effects or rounded corners on the root of both pl
       assert.equal(preview.unsupported, 'extra-content',
         `${structure.name} ${decoration.name} should be rejected as extra visible content`);
 
-      await env.figma.ui.onmessage({ ...env.settings, left: 8 });
+      await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8 });
       assert.equal(component.children.length, structure.name === 'root fill' ? 0 : 1);
       assert.equal(component.removed, false);
       assert.equal(component.data['myfigma.nineSlice.v1'], undefined);
@@ -1145,7 +1294,7 @@ test('a hidden image child is not treated as the covering image', async () => {
   assert.equal(preview.edit, null);
   assert.equal(preview.unsupported, 'component');
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 8 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 8 });
   assert.equal(component.children.length, 1);
   assert.equal(component.children[0], child);
   assert.equal(child.removed, false);
@@ -1161,7 +1310,7 @@ test('hidden fills, strokes and effects do not count as visible content', async 
     child: { strokes: [{ type: 'SOLID', visible: false }], effects: [{ type: 'DROP_SHADOW', visible: false }] }
   });
   childEnv.figma.currentPage.selection = [withChild.component];
-  await childEnv.figma.ui.onmessage({ ...childEnv.settings, left: 8 });
+  await childEnv.figma.ui.onmessage({ ...childEnv.settings, type: 'upgrade-component', targetId: withChild.component.id, left: 8 });
   assert.equal(withChild.component.children.length, 9);
   assert.equal(withChild.child.removed, true);
 
@@ -1174,7 +1323,7 @@ test('hidden fills, strokes and effects do not count as visible content', async 
   root.strokes = [{ type: 'SOLID', visible: false }];
   root.effects = [{ type: 'DROP_SHADOW', visible: false }];
   rootEnv.figma.currentPage.selection = [root];
-  await rootEnv.figma.ui.onmessage({ ...rootEnv.settings, left: 8 });
+  await rootEnv.figma.ui.onmessage({ ...rootEnv.settings, type: 'upgrade-component', targetId: root.id, left: 8 });
   assert.equal(root.children.length, 9);
   assert.equal(root.fills.length, 0);
 });
@@ -1191,7 +1340,7 @@ test('accepts sub-pixel coverage differences on a direct image child and still r
   const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
   assert.equal(preview.edit.target, 'upgrade');
 
-  await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   assert.equal(component.children.length, 9);
   assert.equal(child.removed, true);
 
@@ -1209,7 +1358,7 @@ test('a failed child-based upgrade keeps the old image child and writes no parti
   const { component, child } = childImageComponent({ marked: false });
   component.appendChild = function () { throw new Error('Simulated append failure'); };
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   assert.equal(component.children.length, 1);
   assert.equal(component.children[0], child);
   assert.equal(child.removed, false);
@@ -1234,7 +1383,7 @@ test('a successful upgrade refreshes the selection preview into the editable 9-s
     // Only the refresh caused by the upgrade itself counts; an extra
     // selectionchange-style duplicate would surface below as a second message.
     env.messages.length = 0;
-    await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+    await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
     await new Promise(resolve => setTimeout(resolve, 0));
     const previews = env.messages.filter(message => message.type === 'update-preview');
     assert.equal(previews.length, 1, `${structure.name} should refresh exactly once`);
@@ -1270,7 +1419,7 @@ test('a failed upgrade never refreshes the UI into the upgraded edit state', asy
     failure.break(component);
     env.figma.currentPage.selection = [component];
     env.messages.length = 0;
-    await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+    await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
     await new Promise(resolve => setTimeout(resolve, 0));
     // A failed upgrade must not present itself as a finished 9-slice.
     assert.equal(env.messages.filter(message => message.type === 'update-preview' &&
@@ -1288,7 +1437,7 @@ test('a failed child removal restores the old image child before reporting the u
     throw new Error('Simulated remove failure');
   };
   env.figma.currentPage.selection = [component];
-  await env.figma.ui.onmessage({ ...env.settings, left: 16, right: 8, top: 4, bottom: 2 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'upgrade-component', targetId: component.id, left: 16, right: 8, top: 4, bottom: 2 });
   assert.equal(component.children.length, 1);
   assert.equal(component.children[0], child);
   assert.equal(component.children.includes(child), true);
@@ -1455,7 +1604,7 @@ test('a horizontal splice PNG creates a matching layer and three constrained sli
   assert.equal(preview.edit.target, 'component');
   assert.deepEqual(JSON.parse(JSON.stringify(preview.edit.margins)), margins);
   assert.deepEqual([preview.width, preview.height], [5, 8]);
-  await env.figma.ui.onmessage({ ...env.settings, ...margins, left: 1 });
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: preview.edit.targetId, ...margins, left: 1 });
   assert.equal(env.created.length, 1);
   assert.equal(env.figma.currentPage.selection[0], component);
   assert.deepEqual(record().current, { ...margins, left: 1 });

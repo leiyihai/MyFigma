@@ -41,7 +41,7 @@ async function restoreWithNineSlicePlugin(figma, component) {
     createRectangle: figma.createRectangle
   };
   vm.runInNewContext(nineSlicePluginCode(), { figma: host, __html__: '', console });
-  await host.ui.onmessage({ type: 'restore-project' });
+  await host.ui.onmessage({ type: 'restore-project', targetId: component.id });
   return notices;
 }
 
@@ -291,7 +291,7 @@ async function upgradeWithNineSlicePlugin(figma, component, imageSize, settings)
   };
   vm.runInNewContext(nineSlicePluginCode(), { figma: host, __html__: '', console });
   await host.ui.onmessage({
-    type: 'generate', left: 0, right: 0, top: 0, bottom: 0, all: 0, overlap: false,
+    type: 'upgrade-component', targetId: component.id, left: 0, right: 0, top: 0, bottom: 0, all: 0, overlap: false,
     keepOriginal: false, batchMode: false, lang: 'zh', ...settings
   });
   return notices;
