@@ -67,6 +67,9 @@
       `body.${MENU_GHOST_CLASS} [role="menu"]{opacity:0.01 !important;clip-path:inset(50%) !important}`,
       `body.${MENU_GHOST_CLASS} div:has(> [role="menu"]){opacity:0.01 !important;clip-path:inset(50%) !important}`,
       `body.${MENU_GHOST_CLASS} div[class*="web_stacking"]:has([role="menu"]){clip-path:inset(50%) !important}`,
+      // The portal layer can be painted for a frame before its menu child is
+      // inserted; clip the floating layers as soon as they exist.
+      `body.${MENU_GHOST_CLASS} div[class*="web_stacking"][class*="nonStaticLayer"]{clip-path:inset(50%) !important}`,
     ].join("\n");
 
     function ensureStyle() {
@@ -304,6 +307,10 @@
       keyEscape();
       await sleep(40);
     }
+    // Menus can linger through their close animation. Keep the ghost (and the
+    // caller's reveal) active until they are really gone, otherwise the menu
+    // stack flashes back for one frame.
+    await waitFor(() => menuElements().length === 0, 500, 20);
   }
 
   function findItemEverywhere(labels) {
@@ -358,6 +365,9 @@
     if (!button) throw FPD.error("MAIN_MENU_NOT_FOUND");
 
     click(button);
+    // The synthetic hover would otherwise leave Figma's "Main menu" tooltip
+    // over the editor; the menu itself stays open.
+    FPD.util.unhover(button);
     const pluginsItem = await waitForItemEverywhere(PLUGIN_LABELS, 3000);
     if (!pluginsItem) {
       await closeMenus();

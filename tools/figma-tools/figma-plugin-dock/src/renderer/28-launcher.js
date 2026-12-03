@@ -46,11 +46,6 @@
             reveal();
             return "commands";
           }
-          const runningId = currentPluginId();
-          if (runningId && runningId !== beforePluginId) {
-            reveal();
-            return "closed";
-          }
           return null;
         },
         4000,

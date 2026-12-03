@@ -39,6 +39,7 @@
 - 处理：自动化期间给 `body` 加临时类，用 `opacity: 0.01` + `clip-path: inset(50%)` 隐藏菜单及其 portal 层；点击插件项或命令子菜单出现时立即恢复，异常路径 `finally` 恢复；同时缩短轮询与关闭等待，并清除合成 hover 留下的“主菜单”提示。
 - 实测：目录打开期间 3 个菜单 `opacity=0.01`、`clip-path=inset(50%)`，portal 层同样裁剪，截图无菜单矩形；启动 Mockplus 时 ghost 先激活、命令/插件界面出现后立即关闭，窗口无菜单闪现或“主菜单”提示。
 - 回归：Playwright harness 断言 ghost 类、菜单 opacity/clip、关闭后恢复，以及开发插件启动时 ghost 释放。
+- 二次修正（用户反馈仍有极短闪现）：portal 浮层可能先于菜单子节点绘制，ghost 期间改为裁剪全部 `web_stacking nonStaticLayer`；关闭动画期间保持 ghost 直到菜单数量为 0；取消 `pluginId` 变化时的提前 reveal。真实 4ms 采样：Power-Slice 启动期间菜单存在（61–430ms）时 ghost 始终开启、菜单与浮层均已裁剪，430ms 菜单归零后才恢复；目录读取 282 个采样中无未裁剪浮层。
 
 ## 未覆盖
 

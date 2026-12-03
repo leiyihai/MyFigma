@@ -53,7 +53,7 @@ v0.1 开发完成，自动化测试与真实客户端验收通过，并已安装
 - **渲染层通信**：Figma 窗口启用 sandbox（无 Node/IPC），因此主进程每 400ms 通过 `executeJavaScript` 取一次渲染层暂存的 JSON，再由主进程写盘。
 - **插件 ID 与图标**：菜单 DOM 不提供 ID/图标。启动栏读取 `recent-plugins-*` 白名单 ID，调用 Figma 的 `/api/plugins/batch` 取官方名称/图标并缓存；启动后读取 `figma.pluginId` 回填稳定 ID。
 - **UI**：Shadow DOM 隔离 Figma 样式；悬浮在属性面板左侧，单列图标、超出滚动、底部 `+` 常驻、悬停显示名称；深浅色跟随 Figma 页面。
-- **菜单闪现**：读取目录或启动插件时，给 `body` 加临时类，用 `opacity: 0.01` + `clip-path: inset(50%)` 隐藏 Figma 原生菜单及其 portal 层；点击插件项或命令子菜单出现时立即恢复，异常路径在 `finally` 恢复。另参考 ExBar 的快速点击缩短了等待。
+- **菜单闪现**：读取目录或启动插件时，给 `body` 加临时类，用 `opacity: 0.01` + `clip-path: inset(50%)` 隐藏 Figma 原生菜单及其 portal 浮层（包括菜单子节点插入前的空浮层）；菜单完全关闭后才恢复，点击插件项或命令子菜单出现时立即恢复。另参考 ExBar 的快速点击缩短了等待。
 - **备份**：首次打补丁前备份；安装器保留最近 5 份 `app.asar.*.bak`。卸载采用反向等长补丁，不直接覆盖备份，避免 Figma 更新后回退到旧版本。
 
 ## 开发与验证
