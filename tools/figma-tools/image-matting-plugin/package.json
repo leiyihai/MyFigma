@@ -1,0 +1,16 @@
+{
+  "name": "myfigma-image-matting-plugin",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "node ../node_modules/typescript/bin/tsc --noEmit",
+    "test": "node build.mjs && node --test tests/*.test.cjs && node ../node_modules/playwright/cli.js test",
+    "test:browser": "node build.mjs && node ../node_modules/playwright/cli.js test"
+  },
+  "devDependencies": {
+    "@figma/plugin-typings": "1.121.0",
+    "@playwright/test": "1.56.1",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

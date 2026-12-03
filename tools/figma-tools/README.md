@@ -7,6 +7,7 @@
 | Figwright v0.8.1 | [导入清单](figwright-plugin-v0.8.1/manifest.json)，用于 AI 搭建 Figma 界面；见[原始仓库](https://github.com/awdr74100/figwright)和[发布校验与许可](figwright-plugin-v0.8.1/UPSTREAM.md)。MCP 服务需按[搭建准备](../../README.md#figma-搭建前的环境准备)单独配置。 |
 | 资源导入器 | [导入清单](atlas-import-plugin/manifest.json)，将项目素材整理为 Figma 主组件。 |
 | Power-Slice | [导入清单](nine-slice-plugin/manifest.json)，独立生成、升级和编辑九宫格。 |
+| 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，单张特效抠图（黑底/白底）并回贴原尺寸透明图层；见[插件说明](image-matting-plugin/README.md)。 |
 | 本地资源助手 | [启动和配对](local-helper/README.md)，负责资源扫描，不是 Figwright 的 MCP 服务。 |
 | 插件启动栏 | [安装与使用](figma-plugin-dock/README.md)，常驻编辑器右侧，固定并快速运行普通 Figma 插件。 |
 

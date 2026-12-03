@@ -1,0 +1,162 @@
+const { test, expect } = require('@playwright/test');
+const { readFile } = require('node:fs/promises');
+const { builtPath } = require('../built-plugin.cjs');
+
+const TRUSTED = 'https://www.figma.com';
+const UNTRUSTED = 'https://untrusted.example';
+
+const SOURCE_PIXELS = [[0, 0, 0, 255], [255, 51, 51, 255], [128, 0, 0, 255], [10, 20, 30, 255]];
+const BLACK_RESULT = [[0, 0, 0, 0], [255, 51, 51, 255], [255, 0, 0, 128], [85, 170, 255, 30]];
+const WHITE_RESULT = [[0, 0, 0, 255], [255, 0, 0, 204], [128, 0, 0, 255], [0, 10, 21, 245]];
+
+function hostBody(origin) {
+  return '<iframe title="bridge" src="' + origin + '/image-matting-bridge.html" ' +
+    'style="width:360px;height:620px;border:0"></iframe>' +
+    '<script>' +
+    'window.pluginMessages = [];' +
+    'window.startMessages = [];' +
+    'window.resultInfo = null;' +
+    'window.sourceBytes = null;' +
+    'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
+    'window.makeSourcePng = async function () {' +
+    '  var canvas = document.createElement("canvas");' +
+    '  canvas.width = 2; canvas.height = 2;' +
+    '  var context = canvas.getContext("2d");' +
+    '  var image = context.createImageData(2, 2);' +
+    '  image.data.set(' + JSON.stringify(SOURCE_PIXELS.flat()) + ');' +
+    '  context.putImageData(image, 0, 0);' +
+    '  var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });' +
+    '  return new Uint8Array(await blob.arrayBuffer());' +
+    '};' +
+    'window.decodePng = async function (bytes) {' +
+    '  var bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }), { premultiplyAlpha: "none" });' +
+    '  var canvas = document.createElement("canvas");' +
+    '  var gl = canvas.getContext("webgl", { antialias: false });' +
+    '  var texture = gl.createTexture();' +
+    '  var framebuffer = gl.createFramebuffer();' +
+    '  gl.bindTexture(gl.TEXTURE_2D, texture);' +
+    '  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);' +
+    '  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);' +
+    '  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);' +
+    '  var data = new Uint8Array(bitmap.width * bitmap.height * 4);' +
+    '  gl.readPixels(0, 0, bitmap.width, bitmap.height, gl.RGBA, gl.UNSIGNED_BYTE, data);' +
+    '  var pixels = [];' +
+    '  for (var i = 0; i < data.length; i += 4) pixels.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);' +
+    '  return { width: bitmap.width, height: bitmap.height, pixels: pixels };' +
+    '};' +
+    'addEventListener("message", async function (event) {' +
+    '  var msg = event.data && event.data.pluginMessage;' +
+    '  if (!msg || event.source !== frames[0]) return;' +
+    '  window.pluginMessages.push({ type: msg.type, mode: msg.mode || null, token: msg.token || 0 });' +
+    '  if (msg.type === "start") {' +
+    '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
+    '    window.postToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
+    '      source: { id: "panel-art", name: "光效底图", layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
+    '      bytes: window.sourceBytes });' +
+    '  }' +
+    '  if (msg.type === "result" && msg.bytes) window.resultInfo = await window.decodePng(msg.bytes);' +
+    '  if (msg.type === "result" && msg.failed) window.resultFailure = msg.message;' +
+    '});' +
+    '</script>';
+}
+
+async function openPanel(page, origin) {
+  const uiUrl = origin + '/image-matting-ui.html';
+  const bridgeUrl = origin + '/image-matting-bridge.html';
+  const hostUrl = origin + '/image-matting-acceptance';
+  await page.route(uiUrl, async route => route.fulfill({
+    contentType: 'text/html; charset=utf-8', body: await readFile(builtPath('ui'), 'utf8')
+  }));
+  await page.route(bridgeUrl, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
+      'style="width:360px;height:620px;border:0"></iframe>' +
+      '<script>addEventListener("message", function (event) {' +
+      '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
+      '});</script>'
+  }));
+  await page.route(hostUrl, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8', body: hostBody(origin)
+  }));
+  await page.goto(hostUrl);
+  return page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+}
+
+async function postSelection(page) {
+  await page.evaluate(async () => {
+    const bytes = await window.makeSourcePng();
+    window.sourceBytes = bytes;
+    window.postToUI({
+      type: 'selection', state: 'ready',
+      source: { id: 'panel-art', name: '光效底图', layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },
+      bytes
+    });
+  });
+}
+
+test('nested Figma panel decodes the source, runs UnMult and returns a transparent PNG for both buttons', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+
+  await expect(ui.locator('#preview-wrap')).toBeHidden();
+  await expect(ui.locator('#hint')).toContainText('请在画布中直接选中');
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+
+  await postSelection(page);
+  await expect(ui.locator('#preview-wrap')).toBeVisible();
+  await expect(ui.locator('#source-name')).toHaveText('光效底图');
+  await expect(ui.locator('#source-size')).toHaveText('源图 2 × 2 · 图层 472 × 606');
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+
+  await ui.getByRole('button', { name: '去黑底' }).click();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(BLACK_RESULT);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && [window.resultInfo.width, window.resultInfo.height]))
+    .toEqual([2, 2]);
+  await expect(ui.locator('#status')).toContainText('正在回贴到画布');
+
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 1, ok: true,
+    message: '✅ 已生成「光效底图 特效抠图（黑底）」，尺寸 2 × 2，位于原图右侧；原图未修改。'
+  }));
+  await expect(ui.locator('#status')).toContainText('已生成');
+  await expect(ui.locator('#status')).toContainText('原图未修改');
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+
+  await ui.getByRole('button', { name: '去白底' }).click();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([
+    { sourceId: 'panel-art', mode: 'black' },
+    { sourceId: 'panel-art', mode: 'white' }
+  ]);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(WHITE_RESULT);
+
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 2, ok: true,
+    message: '✅ 已生成「光效底图 特效抠图（白底）」，尺寸 2 × 2，位于原图右侧；原图未修改。'
+  }));
+  await expect(ui.locator('#status')).toContainText('白底');
+});
+
+test('nested panel ignores selection messages from an untrusted ancestor', async ({ page }) => {
+  const ui = await openPanel(page, UNTRUSTED);
+
+  await postSelection(page);
+  await expect(ui.locator('#preview-wrap')).toBeHidden();
+  await expect(ui.locator('#hint')).toContainText('请在画布中直接选中');
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+});
+
+test('an unsupported selection shows the reason and disables both actions', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  const message = '请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。';
+  await page.evaluate(text => window.postToUI({
+    type: 'selection', state: 'unsupported', reason: 'container', message: text
+  }), message);
+  await expect(ui.locator('#hint')).toHaveText(message);
+  await expect(ui.locator('#preview-wrap')).toBeHidden();
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+});
