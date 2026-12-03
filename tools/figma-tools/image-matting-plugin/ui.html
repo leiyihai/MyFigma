@@ -40,7 +40,7 @@
   }
   #preview-wrap {
     position: relative;
-    height: 190px;
+    height: 150px;
     border: 1px solid var(--border);
     border-radius: 6px;
     background-color: #242424;
@@ -69,7 +69,23 @@
     text-overflow: ellipsis;
   }
   #source-size { color: var(--muted); font-size: 11px; }
-  .actions { display: flex; gap: 8px; }
+  #options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+  }
+  .option-row { display: flex; align-items: center; gap: 8px; }
+  .option-label { flex: none; width: 56px; color: var(--muted); }
+  .mode-buttons { display: flex; flex: 1; gap: 6px; }
+  .mode-buttons button { padding: 6px 4px; font-size: 11px; }
+  #defringe { flex: 1; min-width: 0; accent-color: var(--accent); }
+  #defringe-value { flex: none; width: 58px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .checkbox-row { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+  .checkbox-row input { accent-color: var(--accent); }
   button {
     flex: 1;
     appearance: none;
@@ -133,7 +149,7 @@
 <body>
   <header>
     <h1>图片抠图</h1>
-    <span class="subtitle">单张特效抠图 · 黑底 / 白底</span>
+    <span class="subtitle">单张特效抠图 · 默认自动判底 · 本机智能抠图</span>
   </header>
 
   <div id="hint">请在画布中直接选中一个只有图片填充的图片图层，再运行插件。</div>
@@ -147,9 +163,25 @@
     <span id="source-size"></span>
   </div>
 
-  <div class="actions">
-    <button id="run-black" class="primary" type="button" disabled>去黑底</button>
-    <button id="run-white" class="primary" type="button" disabled>去白底</button>
+  <div id="options">
+    <div class="option-row">
+      <span class="option-label">背景模式</span>
+      <div class="mode-buttons" role="group" aria-label="背景模式">
+        <button id="run-auto" class="primary" type="button" disabled
+          title="默认：按四边亮度自动判断黑底或白底">自动判断</button>
+        <button id="run-black" type="button" disabled>去黑底</button>
+        <button id="run-white" type="button" disabled>去白底</button>
+      </div>
+    </div>
+    <div class="option-row">
+      <label class="option-label" for="defringe">去边强度</label>
+      <input id="defringe" type="range" min="0" max="1" step="0.05" value="0">
+      <output id="defringe-value" for="defringe">0（关闭）</output>
+    </div>
+    <label class="checkbox-row" for="rebuild-alpha">
+      <input id="rebuild-alpha" type="checkbox">
+      <span>重建 Alpha（忽略输入自带 Alpha，重新计算）</span>
+    </label>
   </div>
 
   <section id="helper-panel" aria-label="智能抠图助手">
@@ -190,9 +222,22 @@
       status.classList.toggle('error', kind === 'error');
       status.classList.toggle('ok', kind === 'ok');
     }
-    function setButtons(enabled) {
+    function setActions(enabled) {
+      el('run-auto').disabled = !enabled;
       el('run-black').disabled = !enabled;
       el('run-white').disabled = !enabled;
+    }
+    function setOptionsBusy(busy) {
+      el('defringe').disabled = busy;
+      el('rebuild-alpha').disabled = busy;
+    }
+    function defringeText(value) {
+      return value < 0.005 ? '0（关闭）' : value.toFixed(2);
+    }
+    function syncDefringe() {
+      var value = parseFloat(el('defringe').value);
+      if (!isFinite(value)) value = 0;
+      el('defringe-value').textContent = defringeText(value);
     }
     function releasePreview() {
       if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
@@ -208,7 +253,7 @@
       el('source-meta').hidden = true;
       el('source-name').textContent = '';
       el('source-size').textContent = '';
-      setButtons(false);
+      setActions(false);
     }
 
     function applySelection(msg) {
@@ -232,8 +277,8 @@
         ' · 图层 ' + Math.round(msg.source.layerWidth) + ' × ' + Math.round(msg.source.layerHeight);
       state.previewUrl = URL.createObjectURL(new Blob([msg.bytes], { type: 'image/png' }));
       el('preview-img').src = state.previewUrl;
-      setButtons(!state.busy);
-      if (!state.busy) setStatus('已选中图片，请选择黑底或白底开始抠图。');
+      setActions(!state.busy);
+      if (!state.busy) setStatus('已选中图片，请选择自动判断、黑底或白底开始抠图。');
     }
 
     function readStraightPixels(bitmap) {
@@ -290,7 +335,8 @@
 
     async function processSource(msg) {
       state.busy = true;
-      setButtons(false);
+      setActions(false);
+      setOptionsBusy(true);
       setStatus('正在处理整张源图…');
       if (msg.mode === 'smart') {
         // 智能抠图交给本机助手面板；失败或助手缺失都不影响特效抠图路径。
@@ -298,7 +344,8 @@
         var smart = window.ImageMattingSmart;
         if (!smart) {
           state.busy = false;
-          setButtons(state.ready);
+          setActions(state.ready);
+          setOptionsBusy(false);
           setStatus('智能抠图客户端未加载，请重新打开插件。', 'error');
           parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, failed: true,
             message: '智能抠图客户端未加载，请重新打开插件；原图未修改。' } }, '*');
@@ -308,25 +355,39 @@
         return;
       }
       try {
-        // The request carries the locked source bytes and mode, so a same-page
+        // The request carries the locked source bytes and options, so a same-page
         // reselection cannot swap the image that this run started with.
         var sourceBytes = msg.bytes || state.bytes;
         if (!sourceBytes || !sourceBytes.length) throw new Error('没有可处理的图片字节。');
-        if (msg.mode !== 'black' && msg.mode !== 'white') throw new Error('未知的抠图方式，请重新选择黑底或白底。');
+        if (msg.mode !== 'auto' && msg.mode !== 'black' && msg.mode !== 'white') {
+          throw new Error('未知的抠图方式，请重新选择自动判断、黑底或白底。');
+        }
         var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
         if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
           throw new Error('解码后的图片尺寸与源图不一致，已停止处理。');
         }
-        var output = ImageMatting.unmultRGBA(decoded.data, decoded.width, decoded.height, { mode: msg.mode });
+        var background = msg.mode;
+        if (background === 'auto') {
+          background = ImageMatting.estimateBackground(decoded.data, decoded.width, decoded.height);
+          if (background === 'unknown') {
+            throw new Error('无法自动判断背景颜色，请改选黑底或白底后重试。');
+          }
+        }
+        var output = ImageMatting.unmultRGBA(decoded.data, decoded.width, decoded.height, {
+          mode: background,
+          defringeStrength: msg.defringeStrength == null ? 0 : msg.defringeStrength,
+          rebuildAlpha: msg.rebuildAlpha === true
+        });
         var png = await encodePng(decoded.width, decoded.height, output);
         parent.postMessage({ pluginMessage: { type: 'result', token: msg.token,
-          width: decoded.width, height: decoded.height, bytes: png } }, '*');
+          width: decoded.width, height: decoded.height, bytes: png, background: background } }, '*');
         setStatus('已生成透明图片，正在回贴到画布…');
       } catch (error) {
         console.error('抠图像素处理失败', error);
         setStatus(error && error.message ? error.message : '像素处理失败，未生成图层。', 'error');
         state.busy = false;
-        setButtons(state.ready);
+        setActions(state.ready);
+        setOptionsBusy(false);
         parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, failed: true,
           message: (error && error.message ? error.message : '像素处理失败') + '；原图未修改。' } }, '*');
       }
@@ -334,20 +395,33 @@
 
     function applyDone(msg) {
       state.busy = false;
-      setButtons(state.ready);
-      setStatus(msg.message || (msg.ok ? '已完成。' : '处理失败。'), msg.ok ? 'ok' : 'error');
+      setActions(state.ready);
+      setOptionsBusy(false);
+      var kind = msg.ok ? 'ok' : (msg.skipped ? '' : 'error');
+      setStatus(msg.message || (msg.ok ? '已完成。' : '处理失败。'), kind);
     }
 
     function start(mode) {
-      if (state.busy || !state.ready || !state.source) return;
+      if (state.busy || !state.ready || !state.source) return false;
+      var strength = parseFloat(el('defringe').value);
+      if (!isFinite(strength)) strength = 0;
+      strength = Math.min(1, Math.max(0, strength));
       state.busy = true;
-      setButtons(false);
+      setActions(false);
+      setOptionsBusy(true);
       setStatus('正在准备整张源图…');
-      parent.postMessage({ pluginMessage: { type: 'start', sourceId: state.source.id, mode: mode } }, '*');
+      parent.postMessage({ pluginMessage: {
+        type: 'start', sourceId: state.source.id, mode: mode,
+        defringeStrength: strength, rebuildAlpha: el('rebuild-alpha').checked
+      } }, '*');
+      return true;
     }
 
+    el('run-auto').addEventListener('click', function () { start('auto'); });
     el('run-black').addEventListener('click', function () { start('black'); });
     el('run-white').addEventListener('click', function () { start('white'); });
+    el('defringe').addEventListener('input', syncDefringe);
+    syncDefringe();
 
     window.onmessage = function (event) {
       // Figma may render the plugin UI inside nested iframes: accept the direct
@@ -569,7 +643,10 @@
           return;
         }
         // 主线程锁定选区并回 process；成功/跳过/失败都由 done 结束忙碌状态。
-        panel.start('smart');
+        if (!panel.start('smart')) {
+          finishBusy();
+          setStatus('无法开始智能抠图：请重新选中图片图层后再试。', 'error');
+        }
       }).catch(function (error) {
         finishBusy();
         renderError(error);

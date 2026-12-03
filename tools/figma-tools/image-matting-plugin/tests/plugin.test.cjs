@@ -372,6 +372,69 @@ test('a skipped smart run does not block a following effect run', async () => {
   assert.match(env.created[0].name, /黑底/);
 });
 
+test('effect options default to no defringe and keeping the input alpha', async () => {
+  const env = setup();
+  const { process } = await start(env, 'black');
+  assert.equal(process.mode, 'black');
+  assert.equal(process.defringeStrength, 0);
+  assert.equal(process.rebuildAlpha, false);
+});
+
+test('auto mode and the selected effect options are passed through to the UI', async () => {
+  const env = setup();
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({
+    type: 'start', sourceId: preview.source.id, mode: 'auto', defringeStrength: 0.5, rebuildAlpha: true
+  });
+  await flush();
+
+  const process = env.messages.filter(message => message.type === 'process').at(-1);
+  assert.ok(process, 'the plugin must hand the source bytes and options to the UI');
+  assert.equal(process.mode, 'auto');
+  assert.equal(process.defringeStrength, 0.5);
+  assert.equal(process.rebuildAlpha, true);
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, width: 1280, height: 720, bytes: RESULT_BYTES, background: 'black'
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  assert.match(env.created[0].name, /自动判断/);
+  assert.match(env.created[0].name, /黑底/);
+});
+
+test('an unknown auto background fails without a layer and a manual retry succeeds', async () => {
+  const env = setup();
+  const { process } = await start(env, 'auto');
+  assert.equal(process.mode, 'auto');
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, failed: true,
+    message: '无法自动判断背景颜色，请改选黑底或白底后重试；原图未修改。'
+  });
+  await flush();
+  assert.equal(env.created.length, 0, 'an unknown background must not create a layer');
+  assert.equal(env.images.length, 0);
+  const failed = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /自动判断背景/);
+  assert.match(failed.message, /改选黑底或白底/);
+  assert.equal(env.source.removed, false);
+
+  // The designer picks a manual background and retries the same source.
+  const retry = await start(env, 'black');
+  assert.equal(retry.process.mode, 'black');
+  await env.figma.ui.onmessage({
+    type: 'result', token: retry.process.token, width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  assert.match(env.created[0].name, /黑底/);
+  assert.equal(env.created[0].width, 1280);
+  assert.equal(env.created[0].height, 720);
+});
+
 test('pairing is saved to clientStorage and can be loaded and forgotten', async () => {
   const env = setup();
   const saved = await pairingRpc(env, { type: 'pairing-save', requestId: 1, pairing: PAIRING });
