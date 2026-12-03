@@ -41,6 +41,7 @@
 
 - **Q27 钩子落地方式**：在 `app.asar` 的 `main.js` 中 `require("fg01");` 后插入 `require("figma-plugin-dock");`，并从文件末尾许可注释截去等长字节；`main.js` 与 asar 总长度、头部 JSON、其他文件偏移保持不变，因此无需重打包。钩子包只转发到 `%LOCALAPPDATA%\figma-plugin-dock\boot.js`，不引用 EX 文件。asar 内的 `integrity` 元数据不参与 Electron 运行时校验（见 [research/RESEARCH_FINDINGS.md](research/RESEARCH_FINDINGS.md)）。
 - **Q24 存储桥接**：Figma 渲染层启用 sandbox（无 Node/IPC）。主进程每 400ms 取一次渲染层暂存 JSON 并原子写入 `store.json`；仍是主进程写盘，清站点数据不会清除清单。保存后主进程把规范化清单广播给其他 Figma 窗口，多窗口保持同步。
+- **Q8 目录来源**：除「已保存的插件」与带图标的最近条目外，还会展开「开发」子菜单，读取本地导入的开发插件；`Run last plugin`、API 文档、Console、Hot reload 等开发工具项通过标签过滤，不进入候选列表。
 - **Q18 插件 ID**：菜单 DOM 只提供名称。启动栏读取 `recent-plugins-*` 最近运行 ID，调用 Figma `/api/plugins/batch` 补全官方 ID/图标；启动后再读 `figma.pluginId` 回填。两者都取不到时以名称标识兜底（此时改名会使入口失效），刷新目录或运行一次后会尽量升级为真实 ID。
 - **Q21 图标**：菜单 DOM 不渲染插件图标；优先用 `/api/plugins/batch` 返回的官方图标，取不到用插件名首字。
 - **真实客户端验收**：2026-12-03 在 Figma 126.10.7 完成安装、显示、目录、固定、启动与折叠验收；未覆盖项（真实卸载、EX 启用互斥、多窗口等）见 [VALIDATION.md](VALIDATION.md)。

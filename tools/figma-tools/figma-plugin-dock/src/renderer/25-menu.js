@@ -19,19 +19,32 @@
   ];
   const PLUGIN_LABELS = ["插件", "plugins", "扩展"];
   const SAVED_LABELS = ["已保存的插件", "保存的插件", "saved plugins", "installed plugins", "已安装的插件", "已安装"];
+  const DEVELOPMENT_LABELS = ["开发", "development", "开发中", "in development"];
   const NON_PLUGIN_LABELS = new Set(
     [
       ...PLUGIN_LABELS,
       ...SAVED_LABELS,
+      ...DEVELOPMENT_LABELS,
       "管理插件",
       "manage plugins",
       "开发插件",
       "development",
-      "开发",
-      "插件管理",
-      "plugin administration",
+      "本地开发",
+      "local development",
+      "管理开发中的插件",
+      "manage plugins in development",
       "运行最后一个插件",
       "run last plugin",
+      "查看 api 文档",
+      "view api documentation",
+      "显示/隐藏控制台",
+      "show/hide console",
+      "使用开发者 vm",
+      "use developer vm",
+      "热重载插件",
+      "hot reload plugin",
+      "插件管理",
+      "plugin administration",
       "插件不可用",
       "plugins unavailable",
       "搜索所有插件",
@@ -253,6 +266,40 @@
     return waitFor(() => findItemEverywhere(labels), timeoutMs || 4000, 50);
   }
 
+  async function collectDevelopmentItems(pluginsMenu) {
+    if (!pluginsMenu) return [];
+    const developmentItem = findMenuItem(pluginsMenu, DEVELOPMENT_LABELS);
+    if (!developmentItem) return [];
+    const before = new Set(menuElements());
+    FPD.util.hoverAndOpen(developmentItem);
+    let developmentMenu = await waitFor(
+      () => menuElements().find((menu) => !before.has(menu)),
+      1500,
+      50
+    );
+    if (!developmentMenu) {
+      click(developmentItem);
+      developmentMenu = await waitFor(
+        () => menuElements().find((menu) => !before.has(menu)),
+        1500,
+        50
+      );
+    }
+    const scopes = developmentMenu ? [developmentMenu] : menuElements().slice(-1);
+    const items = [];
+    for (const scope of scopes) items.push(...collectPluginItems(scope));
+    if (!items.length) {
+      for (const menu of menuElements().slice().reverse()) items.push(...collectPluginItems(menu));
+    }
+    const seen = new Set();
+    return items.filter((item) => {
+      const key = item.name.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
   async function openPluginsList() {
     await closeMenus();
     const button = findMainMenuButton();
@@ -317,14 +364,20 @@
         )
       : [];
 
+    // Locally imported development plugins live under the separate
+    // "Development" submenu, not under "Saved plugins".
+    const developmentItems = await collectDevelopmentItems(pluginsMenu);
+
+    const mergedItems = mergeCandidates([recentItems, items, developmentItems]);
+
     return {
-      items: mergeCandidates([recentItems, items]),
+      items: mergedItems,
       close: closeMenus,
       find(entry) {
         if (!entry) return null;
-        const byId = items.find((item) => item.id && item.id === entry.id);
+        const byId = mergedItems.find((item) => item.id && item.id === entry.id);
         if (byId) return byId;
-        return items.find((item) => item.name.toLowerCase() === String(entry.name || "").toLowerCase()) || null;
+        return mergedItems.find((item) => item.name.toLowerCase() === String(entry.name || "").toLowerCase()) || null;
       },
     };
   }
@@ -343,7 +396,7 @@
     openPluginsList,
     closeMenus,
     clickPluginItem,
-    labels: { PLUGIN_LABELS, SAVED_LABELS, NON_PLUGIN_LABELS },
+    labels: { PLUGIN_LABELS, SAVED_LABELS, DEVELOPMENT_LABELS, NON_PLUGIN_LABELS },
     internals: { reactFiber, extractFromProps, normalizeCandidate, labelMatches, absoluteIconUrl, normalizeLabel },
   };
 })(window.FPD = window.FPD || {});

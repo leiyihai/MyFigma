@@ -95,8 +95,28 @@
         recentIcon.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
         recent.appendChild(recentIcon);
         addItem(menu, "浏览全部插件");
-        addItem(menu, "开发插件");
+        var development = addItem(menu, "开发");
+        development.addEventListener("pointerdown", openDevelopmentSubmenu);
+        development.addEventListener("mouseenter", openDevelopmentSubmenu);
         addItem(menu, "管理插件…");
+      }
+
+      function openDevelopmentSubmenu() {
+        if (document.querySelector('[data-fake-level="development"]')) return;
+        var menu = createMenu(280);
+        menu.dataset.fakeLevel = "development";
+        addItem(menu, "本地开发");
+        addItem(menu, "Power-Slice").addEventListener("click", function () {
+          window.__TEST__.launched = "Power-Slice";
+          removeMenus();
+        });
+        addItem(menu, "Figwright").addEventListener("click", function () {
+          window.__TEST__.launched = "Figwright";
+          removeMenus();
+        });
+        addItem(menu, "管理开发中的插件…");
+        addItem(menu, "Run last plugin");
+        addItem(menu, "View API documentation");
       }
 
       function openSavedSubmenu() {

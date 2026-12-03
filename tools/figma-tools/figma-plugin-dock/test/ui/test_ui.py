@@ -154,8 +154,8 @@ def test_menu(browser, errors):
             return result;
         }"""
     )
-    assert collected["names"] == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙"]
-    assert collected["ids"] == ["name:最近插件", "900001", "900002", "name:菜单插件丙"]
+    assert collected["names"] == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "Power-Slice", "Figwright"]
+    assert collected["ids"] == ["name:最近插件", "900001", "900002", "name:菜单插件丙", "name:power-slice", "name:figwright"]
     assert collected["icon"].startswith("data:image/gif;base64")
 
     launched = page.evaluate(
@@ -178,6 +178,15 @@ def test_menu(browser, errors):
     )
     assert commands["ok"] is True and commands["commands"] is True and commands["openMenus"] >= 1
 
+    launched_dev = page.evaluate(
+        """async () => {
+            const launcher = window.FPD.createLauncher();
+            const result = await launcher.run({ id: "name:power-slice", name: "Power-Slice" });
+            return { ok: result.ok, launched: window.__TEST__.launched };
+        }"""
+    )
+    assert launched_dev == {"ok": True, "launched": "Power-Slice"}
+
     not_found = page.evaluate(
         """async () => {
             try {
@@ -196,7 +205,7 @@ def test_menu(browser, errors):
             return plugins.map(plugin => plugin.name);
         }"""
     )
-    assert catalog == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙"]
+    assert catalog == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "Power-Slice", "Figwright"]
     page.close()
 
 

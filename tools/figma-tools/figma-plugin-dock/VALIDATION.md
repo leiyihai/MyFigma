@@ -22,6 +22,15 @@
 
 已清理测试状态：取消测试固定项、`hidden=false`、关闭插件窗口；未主动修改设计内容。
 
+## 2026-12-03 补充：本地开发插件
+
+用户反馈固定面板搜索不到本地导入的 Power-Slice、Figwright。
+
+- 原因：旧目录只打开「已保存的插件」和最近条目，未展开「开发」子菜单；开发插件不在保存列表中。
+- 修复：展开「开发」子菜单收集本地插件，并过滤 Run last plugin、View API documentation、Show/Hide console、Use developer VM、Hot reload 等工具项；同时修正启动器只在已保存列表中查找、找不到合并列表的问题。
+- 实测：真实客户端目录现在包含 Power-Slice、Figwright、CornerEditor、MyFigma 内发光，工具项不出现；面板搜索 `Fig` 能看到 Figwright。
+- 回归：Playwright 菜单 harness 增加 Development 子菜单、工具项过滤和开发插件启动断言。
+
 ## 未覆盖
 
 - 真实客户端卸载：未执行，当前保留已安装状态；假客户端目录的安装/重复安装/卸载 e2e 已通过。
