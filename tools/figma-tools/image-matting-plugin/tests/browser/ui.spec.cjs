@@ -8,6 +8,13 @@ const UNTRUSTED = 'https://untrusted.example';
 const SOURCE_PIXELS = [[0, 0, 0, 255], [255, 51, 51, 255], [128, 0, 0, 255], [10, 20, 30, 255]];
 const BLACK_RESULT = [[0, 0, 0, 0], [255, 51, 51, 255], [255, 0, 0, 128], [85, 170, 255, 30]];
 const WHITE_RESULT = [[0, 0, 0, 255], [255, 0, 0, 204], [128, 0, 0, 255], [0, 10, 21, 245]];
+// A 2 × 2 sample whose every pixel is a dark edge pixel, so auto detection
+// finds a black background. Expected RGBA comes from ArtistToolkit unmult_rgba.
+const DARK_PIXELS = [[0, 0, 0, 255], [16, 16, 16, 255], [8, 8, 8, 255], [4, 4, 4, 255]];
+const DARK_OUTPUT = [[0, 0, 0, 0], [255, 255, 255, 16], [255, 255, 255, 8], [255, 255, 255, 4]];
+// A mid-tone sample cannot be classified as black or white.
+const MID_PIXELS = [[128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255]];
+const MID_BLACK_OUTPUT = [[255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128]];
 
 function hostBody(origin) {
   return '<iframe title="bridge" src="' + origin + '/image-matting-bridge.html" ' +
@@ -16,18 +23,22 @@ function hostBody(origin) {
     'window.pluginMessages = [];' +
     'window.startMessages = [];' +
     'window.resultInfo = null;' +
+    'window.resultFailure = null;' +
+    'window.resultMessages = [];' +
+    'window.lastStartMessage = null;' +
     'window.sourceBytes = null;' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
-    'window.makeSourcePng = async function () {' +
+    'window.makePng = async function (pixels) {' +
     '  var canvas = document.createElement("canvas");' +
     '  canvas.width = 2; canvas.height = 2;' +
     '  var context = canvas.getContext("2d");' +
     '  var image = context.createImageData(2, 2);' +
-    '  image.data.set(' + JSON.stringify(SOURCE_PIXELS.flat()) + ');' +
+    '  image.data.set(pixels.flat());' +
     '  context.putImageData(image, 0, 0);' +
     '  var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });' +
     '  return new Uint8Array(await blob.arrayBuffer());' +
     '};' +
+    'window.makeSourcePng = function () { return window.makePng(' + JSON.stringify(SOURCE_PIXELS) + '); };' +
     'window.decodePng = async function (bytes) {' +
     '  var bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }), { premultiplyAlpha: "none" });' +
     '  var canvas = document.createElement("canvas");' +
@@ -50,10 +61,14 @@ function hostBody(origin) {
     '  window.pluginMessages.push({ type: msg.type, mode: msg.mode || null, token: msg.token || 0 });' +
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
+    '    window.lastStartMessage = { sourceId: msg.sourceId, mode: msg.mode,' +
+    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha };' +
     '    window.postToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
+    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha,' +
     '      source: { id: "panel-art", name: "光效底图", layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
     '      bytes: window.sourceBytes });' +
     '  }' +
+    '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
     '  if (msg.type === "result" && msg.bytes) window.resultInfo = await window.decodePng(msg.bytes);' +
     '  if (msg.type === "result" && msg.failed) window.resultFailure = msg.message;' +
     '});' +
@@ -82,16 +97,16 @@ async function openPanel(page, origin) {
   return page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
 }
 
-async function postSelection(page) {
-  await page.evaluate(async () => {
-    const bytes = await window.makeSourcePng();
+async function postSelection(page, pixels = SOURCE_PIXELS) {
+  await page.evaluate(async imagePixels => {
+    const bytes = await window.makePng(imagePixels);
     window.sourceBytes = bytes;
     window.postToUI({
       type: 'selection', state: 'ready',
       source: { id: 'panel-art', name: '光效底图', layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },
       bytes
     });
-  });
+  }, pixels);
 }
 
 test('nested Figma panel decodes the source, runs UnMult and returns a transparent PNG for both buttons', async ({ page }) => {
@@ -149,7 +164,7 @@ test('nested panel ignores selection messages from an untrusted ancestor', async
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
 });
 
-test('an unsupported selection shows the reason and disables both actions', async ({ page }) => {
+test('an unsupported selection shows the reason and disables every action', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const message = '请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。';
   await page.evaluate(text => window.postToUI({
@@ -157,6 +172,62 @@ test('an unsupported selection shows the reason and disables both actions', asyn
   }), message);
   await expect(ui.locator('#hint')).toHaveText(message);
   await expect(ui.locator('#preview-wrap')).toBeHidden();
+  await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
   await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
   await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+});
+
+test('effect controls default to auto, 0 and off, and send the chosen options with the run', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+
+  await expect(ui.locator('.subtitle')).toContainText('默认自动');
+  await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
+  await expect(ui.locator('#defringe')).toHaveValue('0');
+  await expect(ui.locator('#defringe-value')).toHaveText('0（关闭）');
+  await expect(ui.locator('#rebuild-alpha')).not.toBeChecked();
+
+  await postSelection(page, DARK_PIXELS);
+  await expect(ui.getByRole('button', { name: '自动判断' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+
+  await ui.locator('#defringe').evaluate(input => {
+    input.value = '0.5';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(ui.locator('#defringe-value')).toHaveText('0.50');
+  await ui.locator('#rebuild-alpha').check();
+
+  await ui.getByRole('button', { name: '自动判断' }).click();
+  await expect.poll(() => page.evaluate(() => window.lastStartMessage)).toEqual({
+    sourceId: 'panel-art', mode: 'auto', defringeStrength: 0.5, rebuildAlpha: true
+  });
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toEqual({ token: 1, failed: false, background: 'black' });
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(DARK_OUTPUT);
+  await expect(ui.locator('#status')).toContainText('正在回贴到画布');
+});
+
+test('an unknown auto background asks for a manual choice and a manual retry still produces a result', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page, MID_PIXELS);
+  await page.evaluate(() => {
+    window.resultInfo = null;
+    window.resultFailure = null;
+    window.resultMessages = [];
+  });
+
+  await ui.getByRole('button', { name: '自动判断' }).click();
+  await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('改选黑底或白底');
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toEqual({ token: 1, failed: true, background: null });
+  await expect.poll(() => page.evaluate(() => window.resultInfo)).toBeNull();
+  await expect(ui.locator('#status')).toContainText('改选黑底或白底');
+
+  // The designer picks a manual background and retries the same selection.
+  await ui.getByRole('button', { name: '去黑底' }).click();
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toEqual({ token: 2, failed: false, background: 'black' });
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(MID_BLACK_OUTPUT);
+  await expect(ui.locator('#status')).toContainText('正在回贴到画布');
 });

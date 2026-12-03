@@ -29,9 +29,9 @@ type SelectionState =
 
 type PluginMessage =
   | { type: 'ui-ready' }
-  | { type: 'start'; sourceId?: string; mode?: UnmultMode }
+  | { type: 'start'; sourceId?: string; mode?: UnmultMode; defringeStrength?: number; rebuildAlpha?: boolean }
   | { type: 'result'; token?: number; width?: number; height?: number; bytes?: Uint8Array;
-      failed?: boolean; message?: string };
+      background?: 'black' | 'white'; failed?: boolean; message?: string };
 
 const unsupportedText: Record<UnsupportedReason, string> = {
   multiple: '这个版本一次只处理一张图片：请只选中一个图片填充图层。',
@@ -154,13 +154,22 @@ function postDone(ok: boolean, message: string, extra: Record<string, unknown> =
   figma.ui.postMessage({ type: 'done', ok, message, ...extra });
 }
 
-/** 用户点击黑底/白底：锁定开始页，重新读取完整源图并交给 UI 处理。 */
-async function startRun(message: { sourceId?: string; mode?: UnmultMode }): Promise<void> {
+/** 用户点击自动判断/黑底/白底：锁定开始页，重新读取完整源图并交给 UI 处理。 */
+async function startRun(message: {
+  sourceId?: string; mode?: UnmultMode; defringeStrength?: number; rebuildAlpha?: boolean;
+}): Promise<void> {
   const mode = message.mode;
-  if (mode !== 'black' && mode !== 'white') {
-    postDone(false, '未知的抠图方式，请重新选择黑底或白底。');
+  if (mode !== 'auto' && mode !== 'black' && mode !== 'white') {
+    postDone(false, '未知的抠图方式，请重新选择自动判断、黑底或白底。');
     return;
   }
+  const requestedDefringe = message.defringeStrength ?? 0;
+  if (typeof requestedDefringe !== 'number' || !Number.isFinite(requestedDefringe)) {
+    postDone(false, '去边强度必须是 0 到 1 之间的有限数值。');
+    return;
+  }
+  const defringeStrength = Math.min(1, Math.max(0, requestedDefringe));
+  const rebuildAlpha = message.rebuildAlpha === true;
   const page = figma.currentPage;
   const node = page.selection[0];
   if (!node || node.id !== message.sourceId) {
@@ -185,12 +194,25 @@ async function startRun(message: { sourceId?: string; mode?: UnmultMode }): Prom
     imageHeight: state.source.imageHeight,
     mode
   };
-  figma.ui.postMessage({ type: 'process', token, mode, source: state.source, bytes: state.bytes });
+  figma.ui.postMessage({
+    type: 'process', token, mode, defringeStrength, rebuildAlpha, source: state.source, bytes: state.bytes
+  });
+}
+
+/** 结果名称里的底色说明；自动模式会带上实际判出的黑底或白底。 */
+function resultModeLabel(mode: UnmultMode, background?: 'black' | 'white'): string {
+  if (mode === 'auto') {
+    if (background === 'black') return '自动判断·黑底';
+    if (background === 'white') return '自动判断·白底';
+    return '自动判断';
+  }
+  return mode === 'black' ? '黑底' : '白底';
 }
 
 /** UI 回传透明 PNG：页面未变才创建结果图层。 */
 async function applyResult(message: {
-  token?: number; width?: number; height?: number; bytes?: Uint8Array; failed?: boolean; message?: string;
+  token?: number; width?: number; height?: number; bytes?: Uint8Array;
+  background?: 'black' | 'white'; failed?: boolean; message?: string;
 }): Promise<void> {
   const run = pendingRun;
   if (!run || message.token !== run.token) {
@@ -239,7 +261,7 @@ async function applyResult(message: {
     created = figma.createRectangle();
     created.resize(width, height);
     created.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
-    created.name = `${run.sourceName} ${RESULT_SUFFIX}（${run.mode === 'black' ? '黑底' : '白底'}）`;
+    created.name = `${run.sourceName} ${RESULT_SUFFIX}（${resultModeLabel(run.mode, message.background)}）`;
     figma.currentPage.appendChild(created);
     created.x = bounds.x + bounds.width + RESULT_GAP;
     created.y = bounds.y;
