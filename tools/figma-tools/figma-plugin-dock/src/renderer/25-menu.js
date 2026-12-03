@@ -58,6 +58,58 @@
     ].map(normalizeLabel)
   );
 
+  const MENU_GHOST_CLASS = "figma-plugin-dock-menu-ghost";
+  const menuGhost = (() => {
+    let depth = 0;
+    let style = null;
+    let timer = 0;
+    const css = [
+      `body.${MENU_GHOST_CLASS} [role="menu"]{opacity:0.01 !important;clip-path:inset(50%) !important}`,
+      `body.${MENU_GHOST_CLASS} div:has(> [role="menu"]){opacity:0.01 !important;clip-path:inset(50%) !important}`,
+      `body.${MENU_GHOST_CLASS} div[class*="web_stacking"]:has([role="menu"]){clip-path:inset(50%) !important}`,
+    ].join("\n");
+
+    function ensureStyle() {
+      if (style && style.isConnected) return;
+      style = document.createElement("style");
+      style.id = "figma-plugin-dock-menu-ghost-style";
+      style.textContent = css;
+      document.head.appendChild(style);
+    }
+
+    function remove() {
+      if (document.body) document.body.classList.remove(MENU_GHOST_CLASS);
+      if (timer) window.clearTimeout(timer);
+      timer = 0;
+    }
+
+    function begin() {
+      depth += 1;
+      ensureStyle();
+      document.body.classList.add(MENU_GHOST_CLASS);
+      if (timer) window.clearTimeout(timer);
+      // Safety net: never leave Figma's menus invisible if a caller throws
+      // outside the guarded paths.
+      timer = window.setTimeout(() => {
+        depth = 0;
+        remove();
+      }, 15000);
+    }
+
+    function end() {
+      depth = Math.max(0, depth - 1);
+      if (!depth) remove();
+    }
+
+    return {
+      begin,
+      end,
+      active() {
+        return Boolean(document.body && document.body.classList.contains(MENU_GHOST_CLASS));
+      },
+    };
+  })();
+
   function menuElements() {
     const all = Array.from(document.querySelectorAll(MENU_SELECTOR)).filter(isVisible);
     return all.filter((node) => !all.some((other) => other !== node && other.contains(node)));
@@ -240,17 +292,17 @@
   async function closeMenus() {
     if (!menuElements().length) return;
     keyEscape();
-    await sleep(120);
+    await sleep(60);
     if (menuElements().length) {
       const button = findMainMenuButton();
       if (button) {
         click(button);
-        await sleep(120);
+        await sleep(60);
       }
     }
     if (menuElements().length) {
       keyEscape();
-      await sleep(80);
+      await sleep(40);
     }
   }
 
@@ -263,7 +315,7 @@
   }
 
   function waitForItemEverywhere(labels, timeoutMs) {
-    return waitFor(() => findItemEverywhere(labels), timeoutMs || 4000, 50);
+    return waitFor(() => findItemEverywhere(labels), timeoutMs || 3000, 30);
   }
 
   async function collectDevelopmentItems(pluginsMenu) {
@@ -274,15 +326,15 @@
     FPD.util.hoverAndOpen(developmentItem);
     let developmentMenu = await waitFor(
       () => menuElements().find((menu) => !before.has(menu)),
-      1500,
-      50
+      1000,
+      30
     );
     if (!developmentMenu) {
       click(developmentItem);
       developmentMenu = await waitFor(
         () => menuElements().find((menu) => !before.has(menu)),
-        1500,
-        50
+        1000,
+        30
       );
     }
     const scopes = developmentMenu ? [developmentMenu] : menuElements().slice(-1);
@@ -300,24 +352,24 @@
     });
   }
 
-  async function openPluginsList() {
+  async function openPluginsListInner() {
     await closeMenus();
     const button = findMainMenuButton();
     if (!button) throw FPD.error("MAIN_MENU_NOT_FOUND");
 
     click(button);
-    const pluginsItem = await waitForItemEverywhere(PLUGIN_LABELS, 5000);
+    const pluginsItem = await waitForItemEverywhere(PLUGIN_LABELS, 3000);
     if (!pluginsItem) {
       await closeMenus();
       throw FPD.error("PLUGIN_MENU_NOT_FOUND");
     }
 
     FPD.util.hoverAndOpen(pluginsItem);
-    let savedItem = await waitForItemEverywhere(SAVED_LABELS, 2000);
+    let savedItem = await waitForItemEverywhere(SAVED_LABELS, 1200);
     if (!savedItem) {
       // Touch builds that only expand submenus on a complete click.
       click(pluginsItem);
-      savedItem = await waitForItemEverywhere(SAVED_LABELS, 2000);
+      savedItem = await waitForItemEverywhere(SAVED_LABELS, 1200);
     }
     if (!savedItem) {
       await closeMenus();
@@ -333,8 +385,8 @@
         const found = collectPluginItems(menu);
         return found.length ? found : null;
       },
-      3000,
-      60
+      1500,
+      40
     );
     if (!items) {
       click(savedItem);
@@ -346,8 +398,8 @@
           }
           return null;
         },
-        2500,
-        60
+        1200,
+        40
       );
     }
     if (!items || !items.length) {
@@ -382,6 +434,44 @@
     };
   }
 
+  async function openPluginsList() {
+    menuGhost.begin();
+    let revealed = false;
+    const reveal = () => {
+      if (revealed) return;
+      revealed = true;
+      menuGhost.end();
+      // Synthetic hover can leave Figma's "Main menu" tooltip visible over the
+      // editor even though the real cursor is on the dock.
+      FPD.util.unhover(findMainMenuButton());
+    };
+
+    try {
+      const handle = await openPluginsListInner();
+      let closed = false;
+      return {
+        ...handle,
+        reveal,
+        async close() {
+          if (closed) {
+            reveal();
+            return;
+          }
+          closed = true;
+          try {
+            await handle.close();
+          } finally {
+            reveal();
+          }
+        },
+      };
+    } catch (error) {
+      await closeMenus();
+      reveal();
+      throw error;
+    }
+  }
+
   function clickPluginItem(item) {
     if (!item || !item.el) return false;
     click(item.el);
@@ -396,6 +486,7 @@
     openPluginsList,
     closeMenus,
     clickPluginItem,
+    ghost: menuGhost,
     labels: { PLUGIN_LABELS, SAVED_LABELS, DEVELOPMENT_LABELS, NON_PLUGIN_LABELS },
     internals: { reactFiber, extractFromProps, normalizeCandidate, labelMatches, absoluteIconUrl, normalizeLabel },
   };

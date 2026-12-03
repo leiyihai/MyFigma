@@ -20,28 +20,44 @@
       const opened = await menu.openPluginsList();
       const item = opened.find(entry);
       if (!item || !item.el || !item.el.isConnected) {
-        await menu.closeMenus();
+        await opened.close();
         throw FPD.error("PLUGIN_NOT_FOUND");
       }
       const beforePluginId = currentPluginId();
       const clicked = menu.clickPluginItem(item);
       if (!clicked) {
-        await menu.closeMenus();
+        await opened.close();
         throw FPD.error("PLUGIN_NOT_FOUND", "无法点击 Figma 插件菜单项");
       }
-      const menusBefore = menu.menuElements().length;
+      const menusBefore = new Set(menu.menuElements());
+      const reveal = () => {
+        if (opened.reveal) opened.reveal();
+      };
       const settled = await waitFor(
         () => {
-          const menus = menu.menuElements().length;
-          if (menus === 0) return "closed";
-          if (menus !== menusBefore) return "commands";
+          const menus = menu.menuElements();
+          if (menus.length === 0) {
+            reveal();
+            return "closed";
+          }
+          if (menus.length !== menusBefore.size || menus.some((menu) => !menusBefore.has(menu))) {
+            // The plugin's own command submenu is now on screen; it must not
+            // stay behind the automation ghost.
+            reveal();
+            return "commands";
+          }
+          const runningId = currentPluginId();
+          if (runningId && runningId !== beforePluginId) {
+            reveal();
+            return "closed";
+          }
           return null;
         },
         4000,
-        80
+        30
       );
       if (!settled) {
-        await menu.closeMenus();
+        await opened.close();
         throw FPD.error("MENU_TIMEOUT", "启动超时：Figma 插件菜单没有响应，请重试");
       }
       // A plugin with several commands opens its own submenu; keep it for the
@@ -57,8 +73,8 @@
           const id = currentPluginId();
           return id && id !== beforePluginId ? id : null;
         },
-        1500,
-        60
+        1200,
+        50
       );
       if (runningId) {
         plugin = { ...plugin, id: runningId };

@@ -31,6 +31,15 @@
 - 实测：真实客户端目录现在包含 Power-Slice、Figwright、CornerEditor、MyFigma 内发光，工具项不出现；面板搜索 `Fig` 能看到 Figwright。
 - 回归：Playwright 菜单 harness 增加 Development 子菜单、工具项过滤和开发插件启动断言。
 
+## 2026-12-03 补充：原生菜单闪现
+
+用户反馈点击插件或刷新目录时，左上角 Figma 原生菜单会闪现。
+
+- 原因：目录读取与启动都通过原生菜单自动化完成；旧实现等待较长，菜单在屏幕上停留可见。
+- 处理：自动化期间给 `body` 加临时类，用 `opacity: 0.01` + `clip-path: inset(50%)` 隐藏菜单及其 portal 层；点击插件项或命令子菜单出现时立即恢复，异常路径 `finally` 恢复；同时缩短轮询与关闭等待，并清除合成 hover 留下的“主菜单”提示。
+- 实测：目录打开期间 3 个菜单 `opacity=0.01`、`clip-path=inset(50%)`，portal 层同样裁剪，截图无菜单矩形；启动 Mockplus 时 ghost 先激活、命令/插件界面出现后立即关闭，窗口无菜单闪现或“主菜单”提示。
+- 回归：Playwright harness 断言 ghost 类、菜单 opacity/clip、关闭后恢复，以及开发插件启动时 ghost 释放。
+
 ## 未覆盖
 
 - 真实客户端卸载：未执行，当前保留已安装状态；假客户端目录的安装/重复安装/卸载 e2e 已通过。

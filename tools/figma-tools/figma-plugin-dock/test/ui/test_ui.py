@@ -145,38 +145,54 @@ def test_menu(browser, errors):
     collected = page.evaluate(
         """async () => {
             const opened = await window.FPD.menu.openPluginsList();
+            const menus = window.FPD.menu.menuElements();
             const result = {
                 names: opened.items.map(item => item.name),
                 ids: opened.items.map(item => item.id),
-                icon: opened.items[0].iconUrl.slice(0, 22)
+                icon: opened.items[0].iconUrl.slice(0, 22),
+                ghostDuring: document.body.classList.contains("figma-plugin-dock-menu-ghost"),
+                menuOpacity: menus.length ? getComputedStyle(menus[menus.length - 1]).opacity : null,
+                menuClip: menus.length ? getComputedStyle(menus[menus.length - 1]).clipPath : null
             };
             await opened.close();
+            result.ghostAfter = document.body.classList.contains("figma-plugin-dock-menu-ghost");
             return result;
         }"""
     )
     assert collected["names"] == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "Power-Slice", "Figwright"]
     assert collected["ids"] == ["name:最近插件", "900001", "900002", "name:菜单插件丙", "name:power-slice", "name:figwright"]
     assert collected["icon"].startswith("data:image/gif;base64")
+    assert collected["ghostDuring"] is True
+    assert collected["menuOpacity"] == "0.01"
+    assert collected["menuClip"] == "inset(50%)"
+    assert collected["ghostAfter"] is False
 
     launched = page.evaluate(
         """async () => {
             const launcher = window.FPD.createLauncher();
             const result = await launcher.run({ id: "900001", name: "菜单插件甲" });
-            return { ok: result.ok, commands: result.commands, launched: window.__TEST__.launched };
+            return {
+                ok: result.ok,
+                commands: result.commands,
+                launched: window.__TEST__.launched,
+                ghost: document.body.classList.contains("figma-plugin-dock-menu-ghost")
+            };
         }"""
     )
-    assert launched == {"ok": True, "commands": False, "launched": "菜单插件甲"}
+    assert launched == {"ok": True, "commands": False, "launched": "菜单插件甲", "ghost": False}
 
     commands = page.evaluate(
         """async () => {
             const launcher = window.FPD.createLauncher();
             const result = await launcher.run({ id: "900002", name: "菜单插件乙" });
             const openMenus = window.FPD.menu.menuElements().length;
+            const ghost = document.body.classList.contains("figma-plugin-dock-menu-ghost");
             await window.FPD.menu.closeMenus();
-            return { ok: result.ok, commands: result.commands, openMenus };
+            return { ok: result.ok, commands: result.commands, openMenus, ghost };
         }"""
     )
     assert commands["ok"] is True and commands["commands"] is True and commands["openMenus"] >= 1
+    assert commands["ghost"] is False
 
     launched_dev = page.evaluate(
         """async () => {

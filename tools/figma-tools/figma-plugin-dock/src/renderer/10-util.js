@@ -126,6 +126,14 @@
     fireMouse(node, "mousedown");
   }
 
+  function unhover(node) {
+    if (!node) return;
+    fireMouse(node, "mouseout");
+    fireMouse(node, "mouseleave");
+    firePointer(node, "pointerout");
+    firePointer(node, "pointerleave");
+  }
+
   function keyEscape() {
     const init = {
       key: "Escape",
@@ -214,6 +222,7 @@
     click,
     press,
     hoverAndOpen,
+    unhover,
     keyEscape,
     firstLine,
     normalizeLabel,
