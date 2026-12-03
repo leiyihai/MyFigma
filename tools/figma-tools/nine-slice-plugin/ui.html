@@ -6,125 +6,178 @@
   <style>
     :root {
       color-scheme: light;
-      --panel: var(--figma-color-bg, #fff);
-      --surface: var(--figma-color-bg-secondary, #f5f5f5);
-      --text: var(--figma-color-text, #222);
-      --muted: var(--figma-color-text-secondary, #595959);
-      --border: var(--figma-color-border, #d4d4d4);
-      --field-border: var(--figma-color-border-strong, #8d8d8d);
-      --brand: var(--figma-color-bg-brand, #0866cb);
-      --on-brand: var(--figma-color-text-onbrand, #fff);
-      --focus: var(--figma-color-border-brand-strong, #0866cb);
-      --danger: var(--figma-color-text-danger, #a61b1b);
+      --panel: #f2f2f7;
+      --surface: #e5e5ea;
+      --field: #fff;
+      --text: #1c1c1e;
+      --muted: #55555d;
+      --border: #d1d1d6;
+      --field-border: #8e8e93;
+      --brand: #0064d2;
+      --brand-hover: #0056b8;
+      --on-brand: #fff;
+      --focus: #007aff;
+      --selection: #cce5ff;
+      --switch-off: #d1d1d6;
+      --switch-on: #24843e;
+      --danger: #b42318;
+      --control-radius: 8px;
     }
     :root.figma-dark {
       color-scheme: dark;
-      --panel: var(--figma-color-bg, #2c2c2c);
-      --surface: var(--figma-color-bg-secondary, #383838);
-      --text: var(--figma-color-text, #fff);
-      --muted: var(--figma-color-text-secondary, #c6c6c6);
-      --border: var(--figma-color-border, #505050);
-      --field-border: var(--figma-color-border-strong, #858585);
-      --focus: var(--figma-color-border-brand-strong, #8ac5ff);
-      --danger: var(--figma-color-text-danger, #ffaaa6);
+      --panel: #1c1c1e;
+      --surface: #3a3a3c;
+      --field: #2c2c2e;
+      --text: #f2f2f7;
+      --muted: #aeaeb2;
+      --border: #48484a;
+      --field-border: #7c7c82;
+      --brand: #64aaff;
+      --brand-hover: #85bcff;
+      --on-brand: #101c2c;
+      --focus: #64aaff;
+      --selection: #184e80;
+      --switch-off: #48484a;
+      --switch-on: #288743;
+      --danger: #ff9b94;
     }
     * { box-sizing: border-box; }
-    body { min-height: 100vh; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); color: var(--text); font: 12px/1.4 Inter, "Segoe UI", system-ui, sans-serif; user-select: none; }
+    body { min-height: 100vh; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 7px; background: var(--panel); color: var(--text); font: 12px/1.4 Inter, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; user-select: none; }
     button { font: inherit; color: inherit; }
-    button:focus-visible, input[type="number"]:focus, #processing-mode input:focus-visible, .switch input:focus-visible + .slider { outline: 2px solid var(--focus); outline-offset: 2px; }
-    #canvas-container { flex: 0 0 clamp(300px, 45vh, 420px); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; position: relative; display: grid; place-items: center; background: repeating-conic-gradient(var(--surface) 0% 25%, var(--panel) 0% 50%) 0 0 / 16px 16px; }
+    button:focus-visible, .status-line:focus-visible, .status-detail:focus-visible, #processing-mode label:has(input:focus-visible), .switch input:focus-visible + .slider { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .preview-workspace {
+      --checker-dark: #232325;
+      --checker-light: #2c2c2e;
+      --preview-chrome: #1c1c1e;
+      --preview-text: #f2f2f7;
+      --preview-focus: #64aaff;
+      min-width: 0;
+      position: relative;
+      border: 1px solid var(--checker-light);
+      border-radius: 8px;
+      background: var(--preview-chrome);
+      color: var(--preview-text);
+    }
+    #canvas-container { height: clamp(160px, 37vh, 236px); border-radius: 7px; overflow: hidden; position: relative; display: grid; place-items: center; background: repeating-conic-gradient(var(--checker-light) 0% 25%, var(--checker-dark) 0% 50%) 0 0 / 16px 16px; }
+    .preview-workspace:has(#canvas-container[hidden]) { display: none; }
+    .preview-overlay { position: absolute; inset: auto 0 0; z-index: 1; display: flex; align-items: center; gap: 5px; padding: 2px 6px 2px 8px; border-top: 1px solid #ffffff20; border-radius: 0 0 7px 7px; background: color-mix(in srgb, var(--preview-chrome) 78%, transparent); pointer-events: none; }
+    .preview-name { min-width: 0; padding: 2px 0; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: auto; }
     #viewport { position: absolute; transform-origin: 0 0; transition: transform 0.1s ease-out; }
     #preview-img { display: block; image-rendering: pixelated; pointer-events: none; }
-    #empty-hint { color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 8px 12px; margin: 12px; text-align: center; font-weight: 600; }
+    #empty-hint { max-width: 32ch; margin: 12px; color: #c7c7cc; font-size: 13px; text-align: center; }
     [hidden] { display: none !important; }
     #batch-warning, #batch-result { font-size: 11px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
-    #batch-result ul { max-height: 90px; overflow-y: auto; margin: 4px 0 0; padding-left: 18px; }
-    #batch-overlay { display: none; position: absolute; bottom: 8px; left: 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); pointer-events: none; z-index: 100; font-weight: 600; font-size: 11px; }
+    #batch-result ul { margin: 4px 0 0; padding-left: 18px; }
+    #batch-mode-status { font-weight: 600; }
     .guide-wrapper { position: absolute; background: transparent; pointer-events: all; z-index: 10; display: flex; align-items: center; justify-content: center; }
     .guide-wrapper-h { height: 20px; width: 40000px; left: -20000px; cursor: ns-resize; }
     .guide-wrapper-v { width: 20px; height: 40000px; top: -20000px; cursor: ew-resize; }
     .guide-visual { background: #00ff00; pointer-events: none; position: absolute; }
     .guide-visual-h { height: 1px; width: 100%; top: 50%; transform: translateY(-50%); }
     .guide-visual-v { width: 1px; height: 100%; left: 50%; transform: translateX(-50%); }
-    .interact-bar { display: flex; align-items: center; gap: 4px; margin-top: -4px; }
-    .tool-btn { width: 30px; height: 28px; border-radius: 4px; border: 1px solid transparent; background: transparent; cursor: pointer; display: grid; place-items: center; }
-    .tool-btn:hover { background: var(--surface); border-color: var(--border); }
-    .tool-btn.active { background: var(--brand); color: var(--on-brand); }
-    .zoom-txt { font-variant-numeric: tabular-nums; color: var(--muted); margin-left: auto; padding-right: 4px; }
+    .interact-bar { flex: none; display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+    .tool-btn { width: 24px; height: 24px; padding: 0; border-radius: 4px; border: 0; background: transparent; color: color-mix(in srgb, var(--preview-text) 76%, transparent); cursor: pointer; display: grid; place-items: center; pointer-events: auto; }
+    .tool-btn:is(:hover, :focus-visible) { background: var(--preview-chrome); color: var(--preview-text); }
+    .tool-btn:focus-visible { outline-color: var(--preview-focus); }
+    .tool-btn.active { background: var(--preview-focus); color: var(--preview-chrome); }
+    .zoom-txt { font-size: 11px; font-variant-numeric: tabular-nums; padding: 0 3px 0 4px; border-left: 1px solid var(--checker-light); text-align: right; min-width: 5ch; }
     .help-wrap { position: relative; display: inline-flex; align-items: center; }
     .help-icon { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--field-border); border-radius: 50%; font-size: 9px; color: var(--muted); margin-left: 4px; cursor: help; font-weight: 700; }
     .tooltip { visibility: hidden; width: min(214px, calc(100vw - 16px)); background: var(--panel); color: var(--text); border: 1px solid var(--field-border); text-align: left; border-radius: 5px; padding: 10px; position: fixed; z-index: 2000; left: 0; top: 0; opacity: 0; font-size: 11px; line-height: 1.5; pointer-events: none; }
     .help-wrap:is(:hover, :focus-within) .tooltip { visibility: visible; opacity: 1; }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    .margin-panel { padding-block: 8px; border-block: 1px solid var(--border); }
-    .margin-all { font-weight: 600; }
-    .margin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 8px; }
-    .margin-grid label { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-    input[type="number"] { appearance: textfield; width: 100%; min-width: 0; height: 34px; padding: 0 8px; border: 1px solid var(--field-border); border-radius: 5px; background: var(--panel); color: var(--text); text-align: right; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; user-select: text; }
-    input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
-    #all { width: clamp(72px, 32vw, 114px); }
-    .options { display: grid; gap: 4px; }
-    .options .row { min-height: 20px; }
-    .edit-status { display: none; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+    .margin-panel { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+    .margin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; margin-top: 6px; }
+    .margin-field { display: grid; align-items: center; border-radius: var(--control-radius); }
+    .margin-field > * { grid-area: 1 / 1; }
+    .margin-field > span { position: relative; z-index: 1; width: 47%; padding-inline-start: 9px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+    .margin-all > span { color: var(--text); font-weight: 600; }
+    .margin-field input { appearance: textfield; width: 100%; min-width: 0; height: 34px; padding: 0 9px 0 49%; border: 1px solid var(--field-border); border-radius: inherit; background: var(--field); color: var(--text); text-align: right; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; user-select: text; }
+    .margin-field input:focus { outline: none; border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); }
+    .margin-field input::selection { color: var(--text); background: var(--selection); }
+    @media (forced-colors: active) {
+      .margin-field input:focus { outline: 2px solid Highlight; outline-offset: -2px; }
+    }
+    .margin-field input::-webkit-inner-spin-button, .margin-field input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+    #all { background: var(--surface); font-weight: 600; }
+    .options { display: grid; gap: 2px; }
+    .options .row { min-height: 24px; }
+    .edit-status { margin: 0; font-weight: 500; }
+    .edit-status:empty { display: none; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-    .actions button { flex: 1 1 110px; min-height: 38px; padding: 6px 8px; border-radius: 5px; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
-    .actions button.primary { background: color-mix(in srgb, var(--brand) 82%, black); color: var(--on-brand); border: 1px solid transparent; }
-    .actions button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 74%, black); }
+    .actions button { flex: 1 1 110px; min-height: 38px; padding: 6px 10px; border-radius: var(--control-radius); font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+    .actions button.primary { flex-grow: 1.6; background: var(--brand); color: var(--on-brand); border: 1px solid transparent; }
+    .actions button.primary:hover:not(:disabled) { background: var(--brand-hover); }
     .actions button:disabled { opacity: .65; cursor: not-allowed; }
-    #processing-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-top: 4px; }
-    #processing-label { color: var(--muted); }
-    #processing-mode label { gap: 4px; cursor: pointer; }
-    #processing-mode input { margin: 0; accent-color: var(--brand); }
-    #compact-btn { display: none; background: var(--panel); border: 1px solid var(--field-border); }
+    #processing-mode { display: flex; flex-wrap: wrap; align-items: stretch; gap: 5px; }
+    #processing-label { flex-basis: 100%; color: var(--muted); font-weight: 600; }
+    #processing-mode label { flex: 1 1 auto; min-width: 0; gap: 6px; padding: 5px 7px; border: 1px solid var(--border); border-radius: var(--control-radius); cursor: pointer; overflow-wrap: anywhere; }
+    #processing-mode label:hover { background: var(--surface); }
+    #processing-mode label:has(input:checked) { background: color-mix(in srgb, var(--brand) 10%, var(--field)); border-color: color-mix(in srgb, var(--brand) 55%, var(--field-border)); }
+    #processing-mode input { flex: none; margin: 0; accent-color: var(--brand); }
+    #compact-btn { display: none; background: var(--field); border: 1px solid var(--field-border); }
     #compact-btn:hover:not(:disabled) { background: var(--surface); }
     .edit-status.error { color: var(--danger); }
     #locate-btn { display: none; }
     .switch { position: relative; flex: 0 0 32px; height: 18px; }
     .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; }
     .switch input:disabled + .slider { opacity: .55; cursor: default; }
-    .slider { position: absolute; inset: 0; cursor: pointer; border: 1px solid var(--field-border); background: var(--surface); border-radius: 20px; }
-    .slider:before { position: absolute; content: ""; height: 12px; width: 12px; left: 2px; top: 2px; background: var(--muted); border-radius: 50%; }
-    input:checked + .slider { background: var(--brand); border-color: var(--brand); }
-    input:checked + .slider:before { transform: translateX(14px); background: var(--on-brand); }
-    .footer { margin-top: auto; display: flex; align-items: center; padding-top: 4px; border-top: 1px solid var(--border); position: relative; }
+    .slider { position: absolute; inset: 0; cursor: pointer; border: 1px solid var(--field-border); background: var(--switch-off); border-radius: 20px; }
+    .slider:before { position: absolute; content: ""; height: 12px; width: 12px; left: 2px; top: 2px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px #0005; }
+    input:checked + .slider { background: var(--switch-on); border-color: var(--switch-on); }
+    input:checked + .slider:before { transform: translateX(14px); }
+    .footer { position: relative; margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+    .footer-status { min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .status-line { display: block; padding-block: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: help; }
+    .status-line:empty { display: none; }
+    .status-line.error { color: var(--danger); }
+    .status-detail { position: absolute; inset: auto 0 calc(100% - 7px); z-index: 20; visibility: hidden; display: grid; gap: 4px; max-height: min(210px, 45vh); overflow: auto; overflow-wrap: anywhere; padding: 9px 11px; border: 1px solid var(--field-border); border-radius: var(--control-radius); background: var(--panel); color: var(--text); }
+    .footer-status:not([data-dismissed]):has(.status-line:not(:empty)):is(:hover, :focus-within) .status-detail { visibility: visible; }
+    .language-control { position: relative; }
     .lang-trigger { display: flex; align-items: center; gap: 6px; background: transparent; border: 0; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 11px; color: var(--muted); }
-    .lang-list { display: none; position: absolute; bottom: 100%; left: 0; background: var(--panel); border: 1px solid var(--field-border); border-radius: 5px; padding: 4px; z-index: 2000; min-width: 120px; }
+    .lang-list { display: none; position: absolute; bottom: 100%; right: 0; background: var(--panel); border: 1px solid var(--field-border); border-radius: 5px; padding: 4px; z-index: 2000; min-width: 120px; }
     .lang-list.show { display: grid; }
     .lang-item { padding: 6px 8px; border: 0; background: transparent; border-radius: 3px; cursor: pointer; text-align: left; }
     .lang-trigger:hover, .lang-item:hover { background: var(--surface); color: var(--text); }
-    @media (max-width: 300px) { #canvas-container { flex-basis: clamp(280px, 42vh, 420px); } }
+    @media (max-width: 300px) {
+      body { padding-inline: 10px; }
+      .preview-overlay { padding-inline: 6px 4px; }
+    }
     @media (prefers-reduced-motion: reduce) { #viewport { transition: none; } }
   </style>
 </head>
 <body>
-  <div id="canvas-container">
-    <div id="batch-overlay" data-t="batchOverlay">📦 批量模式已开启</div>
-    <div id="empty-hint" data-t="emptyHint">请在画布选中图片图层</div>
-    <div id="viewport" style="display:none;">
-      <img id="preview-img" draggable="false" src="">
-      <div id="g-top" class="guide-wrapper guide-wrapper-h"><div class="guide-visual guide-visual-h"></div></div>
-      <div id="g-bottom" class="guide-wrapper guide-wrapper-h"><div class="guide-visual guide-visual-h"></div></div>
-      <div id="g-left" class="guide-wrapper guide-wrapper-v"><div class="guide-visual guide-visual-v"></div></div>
-      <div id="g-right" class="guide-wrapper guide-wrapper-v"><div class="guide-visual guide-visual-v"></div></div>
+  <div class="preview-workspace">
+    <div id="canvas-container">
+      <div id="empty-hint" data-t="emptyHint">在画布中选择图片图层</div>
+      <div id="viewport" style="display:none;">
+        <img id="preview-img" draggable="false" src="">
+        <div id="g-top" class="guide-wrapper guide-wrapper-h"><div class="guide-visual guide-visual-h"></div></div>
+        <div id="g-bottom" class="guide-wrapper guide-wrapper-h"><div class="guide-visual guide-visual-h"></div></div>
+        <div id="g-left" class="guide-wrapper guide-wrapper-v"><div class="guide-visual guide-visual-v"></div></div>
+        <div id="g-right" class="guide-wrapper guide-wrapper-v"><div class="guide-visual guide-visual-v"></div></div>
+      </div>
+    </div>
+
+    <div id="preview-overlay" class="preview-overlay" hidden>
+      <span id="preview-name" class="preview-name" hidden></span>
+      <div id="preview-tools" class="interact-bar">
+        <button id="btn-pan" class="tool-btn" aria-pressed="false" onclick="togglePanMode()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg></button>
+        <button class="tool-btn" onclick="changeZoom(0.1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+        <button class="tool-btn" onclick="changeZoom(-0.1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+        <button class="tool-btn" onclick="resetView()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h6v6M9 21H3v-6M21 15v6h-6M3 9V3h6"/></svg></button>
+        <span id="zoom-txt" class="zoom-txt">100%</span>
+      </div>
     </div>
   </div>
 
-  <div id="preview-tools" class="interact-bar" hidden>
-    <button id="btn-pan" class="tool-btn" aria-pressed="false" onclick="togglePanMode()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg></button>
-    <button class="tool-btn" onclick="changeZoom(0.1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
-    <button class="tool-btn" onclick="changeZoom(-0.1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
-    <button class="tool-btn" onclick="resetView()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h6v6M9 21H3v-6M21 15v6h-6M3 9V3h6"/></svg></button>
-    <span id="zoom-txt" class="zoom-txt">100%</span>
-  </div>
-
-  <p id="edit-status" class="edit-status" aria-live="polite"></p>
   <div id="margin-panel" class="margin-panel" hidden>
-    <label class="row margin-all"><span data-t="allLabel">统一边距 (All)</span><input id="all" type="number" value="0" onfocus="this.select()"></label>
+    <label class="margin-field margin-all"><span data-t="allLabel">统一边距 (All)</span><input id="all" type="number" value="0" onfocus="this.select()"></label>
     <div class="margin-grid">
-      <label class="row"><span data-t="topLabel">上</span><input id="top" type="number" value="0" onfocus="this.select()"></label>
-      <label class="row"><span data-t="bottomLabel">下</span><input id="bottom" type="number" value="0" onfocus="this.select()"></label>
-      <label class="row"><span data-t="leftLabel">左</span><input id="left" type="number" value="0" onfocus="this.select()"></label>
-      <label class="row"><span data-t="rightLabel">右</span><input id="right" type="number" value="0" onfocus="this.select()"></label>
+      <label class="margin-field"><span data-t="topLabel">上</span><input id="top" type="number" value="0" onfocus="this.select()"></label>
+      <label class="margin-field"><span data-t="bottomLabel">下</span><input id="bottom" type="number" value="0" onfocus="this.select()"></label>
+      <label class="margin-field"><span data-t="leftLabel">左</span><input id="left" type="number" value="0" onfocus="this.select()"></label>
+      <label class="margin-field"><span data-t="rightLabel">右</span><input id="right" type="number" value="0" onfocus="this.select()"></label>
     </div>
   </div>
 
@@ -169,14 +222,21 @@
     <button id="compact-btn" onclick="submitCompact('generate-compact-image')" data-t="compactImageBtn">生成九宫格图片</button>
     <button id="locate-btn" class="primary" onclick="locateMainComponent()" data-t="locateBtn">定位主组件</button>
   </div>
-  <div id="batch-result" role="status" hidden></div>
-
   <div class="footer">
-    <button id="lang-menu" class="lang-trigger" title="语言 / Language" aria-label="语言 / Language" aria-expanded="false" aria-controls="lang-list" onclick="toggleLangList()">
+    <div id="footer-status" class="footer-status">
+      <span id="status-line" class="status-line" tabindex="0" aria-live="polite"></span>
+      <div id="status-detail" class="status-detail" tabindex="0">
+        <span id="batch-mode-status" data-t="batchOverlay" hidden>📦 批量模式已开启</span>
+        <p id="edit-status" class="edit-status"></p>
+        <div id="batch-result" role="status" hidden></div>
+      </div>
+    </div>
+    <div class="language-control">
+      <button id="lang-menu" class="lang-trigger" title="语言 / Language" aria-label="语言 / Language" aria-expanded="false" aria-controls="lang-list" onclick="toggleLangList()">
         <span id="current-lang-code">ZH</span>
         <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="6 9 12 15 18 9"/></svg>
-    </button>
-    <div id="lang-list" class="lang-list">
+      </button>
+      <div id="lang-list" class="lang-list">
         <button class="lang-item" title="English" onclick="setLang('en')">English</button>
         <button class="lang-item" title="简体中文" onclick="setLang('zh')">简体中文</button>
         <button class="lang-item" title="日本語" onclick="setLang('ja')">日本語</button>
@@ -184,13 +244,14 @@
         <button class="lang-item" title="Русский" onclick="setLang('ru')">Русский</button>
         <button class="lang-item" title="Deutsch" onclick="setLang('de')">Deutsch</button>
         <button class="lang-item" title="Français" onclick="setLang('fr')">Français</button>
+      </div>
     </div>
   </div>
 
   <!--__COMPACT_CORE__-->
   <script>
     const i18n = {
-      zh: { code: "ZH", updateBtn: "更新九宫格组件", editStatus: "正在编辑现有组件", editInstance: "选中实例；请定位主组件后编辑", locateMain: "请选中主组件后编辑", updateHint: "按当前边距更新已有九宫格组件；批量模式不适用于编辑", editLegacy: "旧版组件：按切片结构推导边距", unsupportedComponent: "无法识别该组件：请选择本工具生成的九宫格主组件、普通单图组件或普通图片图层。未做修改。", unsupportedInstance: "选中的是实例；请定位主组件后编辑，不会自动改造实例。", unsupportedAutoLayout: "该组件使用了 Auto Layout，普通单图组件升级不支持自动布局；未做修改。", unsupportedNotFilled: "图片子层未完整铺满组件（需位于 0,0 且尺寸与组件画布一致，允许极小浮点误差）；未做修改。", unsupportedDecorated: "图片子层带圆角、描边或效果；升级会丢失这些视觉属性，因此未做修改。", unsupportedMultipleChildren: "普通单图组件只能包含一张可见图片；该组件有多个子层，未做修改。", unsupportedExtraContent: "普通单图组件只能有一张可见图片，不能混入其他可见内容（根节点或图片子层的额外填充、描边、效果、圆角或子层）；未做修改。", locateBtn: "定位主组件", locateHint: "在画布中选中该实例的主组件；不会修改实例或主组件。", upgradeBtn: "升级为九宫格组件", upgradeStatus: "普通单图组件：按原图像素预览，升级保留组件与实例", upgradeHint: "按原图像素设置边距，在同一个主组件上完成手动九宫格升级；组件 ID、当前宽高与实例关联均保留", batchOverlay: "📦 批量模式已开启", emptyHint: "请在画布选中图片图层", controlHint: "鼠标中键拖拽平移 / 滚轮缩放", allLabel: "统一边距 (All)", topLabel: "上", bottomLabel: "下", leftLabel: "左", rightLabel: "右", batchMode: "批量模式", batchTip: "同步处理多张图片。开启后，选中的所有图层将统一应用当前切片数值。", overlap: "消除缝隙", overlapTip: "修正渲染缝隙。开启后切片间将产生 1px 重叠以消除拼接黑线（透明图片慎用）。", compactImageBtn: "生成九宫格图片", plainImageStatus: "普通图片图层：精简后生成九宫格图片或九宫格组件", compactImageHint: "按当前边距精简后生成九宫格图片；边距按整数像素取整，新图片放在原图右侧并保留原图", generateCompactHint: "按当前边距精简后生成九宫格图片，再用它生成九宫格组件；边距按整数像素取整，原图保留", overlapCompactTip: "九宫格图片的四边带为 1px 或 25%，不使用 0.5px 重叠；普通图片图层上的精简动作固定关闭消除缝隙。", unsupportedNotImage: "当前选区不是普通图片图层；请选择图片图层，已有组件请使用对应入口。未做修改。", unsupportedImageUnreadable: "无法读取该图片的像素数据，不能生成九宫格图片或组件；原图未修改。", compactInvalidMargins: "边距无法用于九宫格图片：需为非负数，且左右之和小于宽度、上下之和小于高度。", compactComputeFailed: "九宫格图片处理失败，未生成；请重试或更换图片。", generateBtn: "生成九宫格组件" },
+      zh: { code: "ZH", updateBtn: "更新九宫格组件", editStatus: "正在编辑现有组件", editInstance: "选中实例；请定位主组件后编辑", locateMain: "请选中主组件后编辑", updateHint: "按当前边距更新已有九宫格组件；批量模式不适用于编辑", editLegacy: "旧版组件：按切片结构推导边距", unsupportedComponent: "无法识别该组件：请选择本工具生成的九宫格主组件、普通单图组件或普通图片图层。未做修改。", unsupportedInstance: "选中的是实例；请定位主组件后编辑，不会自动改造实例。", unsupportedAutoLayout: "该组件使用了 Auto Layout，普通单图组件升级不支持自动布局；未做修改。", unsupportedNotFilled: "图片子层未完整铺满组件（需位于 0,0 且尺寸与组件画布一致，允许极小浮点误差）；未做修改。", unsupportedDecorated: "图片子层带圆角、描边或效果；升级会丢失这些视觉属性，因此未做修改。", unsupportedMultipleChildren: "普通单图组件只能包含一张可见图片；该组件有多个子层，未做修改。", unsupportedExtraContent: "普通单图组件只能有一张可见图片，不能混入其他可见内容（根节点或图片子层的额外填充、描边、效果、圆角或子层）；未做修改。", locateBtn: "定位主组件", locateHint: "在画布中选中该实例的主组件；不会修改实例或主组件。", upgradeBtn: "升级为九宫格组件", upgradeStatus: "普通单图组件：按原图像素预览，升级保留组件与实例", upgradeHint: "按原图像素设置边距，在同一个主组件上完成手动九宫格升级；组件 ID、当前宽高与实例关联均保留", batchOverlay: "📦 批量模式已开启", emptyHint: "在画布中选择图片图层", controlHint: "鼠标中键拖拽平移 / 滚轮缩放", allLabel: "统一边距 (All)", topLabel: "上", bottomLabel: "下", leftLabel: "左", rightLabel: "右", batchMode: "批量模式", batchTip: "同步处理多张图片。开启后，选中的所有图层将统一应用当前切片数值。", overlap: "消除缝隙", overlapTip: "修正渲染缝隙。开启后切片间将产生 1px 重叠以消除拼接黑线（透明图片慎用）。", compactImageBtn: "生成九宫格图片", plainImageStatus: "普通图片图层：精简后生成九宫格图片或九宫格组件", compactImageHint: "按当前边距精简后生成九宫格图片；边距按整数像素取整，新图片放在原图右侧并保留原图", generateCompactHint: "按当前边距精简后生成九宫格图片，再用它生成九宫格组件；边距按整数像素取整，原图保留", overlapCompactTip: "九宫格图片的四边带为 1px 或 25%，不使用 0.5px 重叠；普通图片图层上的精简动作固定关闭消除缝隙。", unsupportedNotImage: "当前选区不是普通图片图层；请选择图片图层，已有组件请使用对应入口。未做修改。", unsupportedImageUnreadable: "无法读取该图片的像素数据，不能生成九宫格图片或组件；原图未修改。", compactInvalidMargins: "边距无法用于九宫格图片：需为非负数，且左右之和小于宽度、上下之和小于高度。", compactComputeFailed: "九宫格图片处理失败，未生成；请重试或更换图片。", generateBtn: "生成九宫格组件" },
       en: { code: "EN", updateBtn: "Update 9-Slice", editStatus: "Editing existing component", editInstance: "Instance selected; locate the main component to edit", locateMain: "Select the main component to edit", updateHint: "Update the existing 9-slice with these margins; Batch mode does not apply", editLegacy: "legacy component: margins derived from slices", unsupportedComponent: "Unrecognized component. Select a 9-slice main component created by this tool, a plain single-image component, or an image layer. Nothing changed.", unsupportedInstance: "An instance is selected. Locate its main component to edit; instances are never converted automatically.", unsupportedAutoLayout: "This component uses Auto Layout, which the plain single-image upgrade does not support. Nothing changed.", unsupportedNotFilled: "The image child does not fully cover the component (it must sit at 0,0 with the component canvas size, allowing for tiny floating-point differences). Nothing changed.", unsupportedDecorated: "The image child uses corner radius, strokes or effects that the upgrade would drop. Nothing changed.", unsupportedMultipleChildren: "A plain single-image component may contain only one visible image; this component has multiple child layers. Nothing changed.", unsupportedExtraContent: "A plain single-image component may contain only one visible image and no other visible content (extra fills, strokes, effects, corner radius or child layers on the root or image child). Nothing changed.", locateBtn: "Locate main component", locateHint: "Select the main component of this instance on the canvas; the instance and its master are not modified.", upgradeBtn: "Upgrade to 9-slice", upgradeStatus: "Plain single-image component: previewed in original image pixels; the component and its instances stay linked", upgradeHint: "Set margins in original image pixels and complete the manual 9-slice upgrade on this same main component; its ID, current size and instances are kept", batchOverlay: "📦 Batch Mode Active", emptyHint: "Please select an image layer", controlHint: "Middle click to pan / Scroll to zoom", allLabel: "All Margins", topLabel: "Top", bottomLabel: "Bottom", leftLabel: "Left", rightLabel: "Right", batchMode: "Batch Mode", batchTip: "Sync multiple images. All selected layers will use the same slice values.", overlap: "Fix Gaps", overlapTip: "Fix rendering gaps. Creates a 1px overlap to eliminate lines.", compactImageBtn: "Generate Compact Image", plainImageStatus: "Plain image layer: generate a nine-slice image or a nine-slice component after compacting", compactImageHint: "Compact the image from these margins, then create a nine-slice image to the right of the source; margins are rounded to whole pixels and the source is kept", generateCompactHint: "Compact the image from these margins, then build a nine-slice component from it; margins are rounded to whole pixels and the source is kept", overlapCompactTip: "A nine-slice image keeps 1px or 25% side bands, so the 0.5px gap overlap does not apply; the compact actions always disable Fix Gaps.", unsupportedNotImage: "The selection is not a plain image layer. Select an image layer, or use the matching entry for an existing component. Nothing changed.", unsupportedImageUnreadable: "The pixels of this image cannot be read, so no nine-slice image or component can be generated. The source is unchanged.", compactInvalidMargins: "These margins cannot be used for a nine-slice image: they must be non-negative and each pair must be smaller than the image width and height.", compactComputeFailed: "Processing the nine-slice image failed, so nothing was generated. Retry or choose another image.", generateBtn: "Generate 9-Slice" },
       ja: { code: "JP", batchOverlay: "📦 一括モード有効", emptyHint: "画像レイヤーを選択してください", controlHint: "中ボタンでパン / スクロールでズーム", allLabel: "一括余白", topLabel: "上", bottomLabel: "下", leftLabel: "左", rightLabel: "右", batchMode: "一括モード", batchTip: "複数の画像を同期します。", overlap: "隙間を補正", overlapTip: "1pxの重なりを作り、境界線を消去します。", generateBtn: "コンポーネント作成" },
       ko: { code: "KO", batchOverlay: "📦 일괄 모드 활성화", emptyHint: "이미지 레이어를 선택하세요", controlHint: "중앙 클릭으로 이동 / 스크롤로 확대", allLabel: "전체 여백", topLabel: "상", bottomLabel: "하", leftLabel: "좌", rightLabel: "우", batchMode: "일괄 모드", batchTip: "모든 레이어에 동일한 수치가 적용됩니다.", overlap: "간격 수정", overlapTip: "1px 중첩을 생성하여 선을 제거합니다.", generateBtn: "구성 요소 생성" },
@@ -219,7 +280,7 @@
     Object.assign(i18n.zh, {
       originalLabel: '原图直出', originalTip: '跳过精简，使用整张原图生成九宫格组件。',
       batchTip: '按同一组像素边距处理所选图片图层。',
-      batchCount: '已选 {count} 项 · 共用像素边距',
+      batchCount: '已选 {count} 项', batchWorkingShort: '正在批量生成…',
       batchReference: '绿线参考：', batchWaiting: '正在读取选区…',
       batchWorking: '正在生成，画布选区变化不会改变本批目标。',
       batchStale: '选区已变化，请确认当前选区后重试。',
@@ -232,7 +293,7 @@
     Object.assign(i18n.en, {
       originalLabel: 'Use original image', originalTip: 'Build components from the whole original image without compacting.',
       batchTip: 'Apply one set of pixel margins to all selected image layers.',
-      batchCount: '{count} selected · Shared pixel margins',
+      batchCount: '{count} selected', batchWorkingShort: 'Generating batch…',
       batchReference: 'Guide reference: ', batchWaiting: 'Reading selection…',
       batchWorking: 'Generating. Canvas selection changes will not change this batch.',
       batchStale: 'Selection changed. Check the current selection and retry.',
@@ -350,7 +411,30 @@
       });
     }
 
+    function renderFooterStatus() {
+      const status = el('edit-status'), result = el('batch-result'), line = el('status-line');
+      let summary = status.textContent;
+      let error = status.classList.contains('error');
+      if (batchJob) {
+        summary = editText('batchWorkingShort');
+      } else if (!result.hidden && batchResult) {
+        error = batchResult.deletionFailed || batchResult.type === 'batch-interrupted' || batchResult.type === 'batch-rejected';
+        if (batchResult.deletionFailed) summary = editText('batchDeleteFailed');
+        else if (batchResult.type === 'batch-interrupted') summary = editText('batchInterrupted');
+        else summary = result.firstChild?.textContent || '';
+      } else if (el('batchMode').checked && batchPreview) {
+        summary = editText('batchCount').replace('{count}', batchPreview.count);
+      }
+      if (line.textContent !== summary) line.textContent = summary;
+      line.classList.toggle('error', Boolean(error));
+    }
+
     function renderEditState() {
+      renderEditControls();
+      renderFooterStatus();
+    }
+
+    function renderEditControls() {
       renderProcessingMode();
       var status = el('edit-status'), button = el('main-btn'), locate = el('locate-btn');
       var compact = el('compact-btn');
@@ -382,7 +466,6 @@
       for (var key of marginFields) el(key).disabled = !!batchJob;
       el('batch-result').hidden = !batch || !batchResult;
       if (batch) {
-        status.style.display = 'block';
         status.textContent = batchJob ? editText('batchWorking') : !batchPreview ? editText('batchWaiting')
           : editText('batchCount').replace('{count}', batchPreview.count) +
             (plainImageState ? ' · ' + editText('batchReference') + plainImageState.name : '');
@@ -398,7 +481,6 @@
         return;
       }
       if (unsupportedState) {
-        status.style.display = 'block';
         status.textContent = unsupportedText(unsupportedState);
         button.disabled = true;
         el('batchMode').disabled = !batchAvailable;
@@ -408,8 +490,7 @@
       }
       if (!editState) {
         if (plainImageState && sourceBytes) {
-          status.style.display = 'block';
-          status.textContent = plainImageState.name;
+          status.textContent = '';
           button.disabled = compactBusy;
           button.innerText = editText('generateBtn');
           compact.style.display = 'block';
@@ -421,7 +502,6 @@
           button.title = editText('generateCompactHint');
           return;
         }
-        status.style.display = 'none';
         status.textContent = '';
         button.disabled = true;
         button.innerText = editText('generateBtn');
@@ -431,7 +511,6 @@
           : 'Select a plain image layer on the canvas; existing components use their own entry';
         return;
       }
-      status.style.display = 'block';
       if (editState.editable === false) {
         status.textContent = editText('editInstance') + '：' + editState.name;
         button.innerText = editText('locateMain');
@@ -463,9 +542,16 @@
       if (!event.target.closest('#lang-menu, #lang-list')) toggleLangList(false);
     });
     window.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && el('lang-list').classList.contains('show')) {
+      if (event.key !== 'Escape') return;
+      if (el('lang-list').classList.contains('show')) {
         toggleLangList(false);
         el('lang-menu').focus();
+        return;
+      }
+      const footerStatus = el('footer-status');
+      if (footerStatus.matches(':hover, :focus-within')) {
+        if (document.activeElement === el('status-detail')) el('status-line').focus();
+        footerStatus.dataset.dismissed = '';
       }
     });
 
@@ -487,6 +573,11 @@
     var batchOverlap = false;
     var deleteBatchOriginals = false;
     var el = function(id) { return document.getElementById(id); };
+    const footerStatus = el('footer-status');
+    footerStatus.addEventListener('pointerenter', () => delete footerStatus.dataset.dismissed);
+    footerStatus.addEventListener('focusin', event => {
+      if (!footerStatus.contains(event.relatedTarget)) delete footerStatus.dataset.dismissed;
+    });
     function canDeleteBatchOriginals() {
       return el('batchMode').checked && batchProcessing === 'original' && !!batchPreview?.count && !!sourceBytes;
     }
@@ -657,10 +748,15 @@
       const hasPreview = state.imgW > 0;
       const canEditMargins = !unsupportedState && editState?.editable !== false
         && (hasPreview || !!editState || !!batchPreview?.count);
-      el('batch-overlay').style.display = isBatch ? 'block' : 'none';
+      el('batch-mode-status').hidden = !isBatch;
       el('empty-hint').hidden = hasPreview;
       container.hidden = !hasPreview && !isBatch && !!(unsupportedState || editState);
-      el('preview-tools').hidden = !hasPreview;
+      el('preview-overlay').hidden = !hasPreview;
+      const name = hasPreview ? (plainImageState?.name || editState?.name || '') : '';
+      const nameLabel = el('preview-name');
+      nameLabel.textContent = name;
+      nameLabel.title = name;
+      nameLabel.hidden = !name;
       el('margin-panel').hidden = !canEditMargins;
       el('options').hidden = !canEditMargins && !isBatch && !batchAvailable;
     }
@@ -937,9 +1033,9 @@
         renderEditState();
         if (failureKey && !isStale()) {
           var status = el('edit-status');
-          status.style.display = 'block';
           status.classList.add('error');
           status.textContent = editText(failureKey);
+          renderFooterStatus();
         }
       }
     }

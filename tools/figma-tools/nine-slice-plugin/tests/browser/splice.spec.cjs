@@ -35,7 +35,7 @@ async function selectImage(page, id = 'fixture', unreadable = false) {
     type: 'update-preview', bytes: unreadable ? new Uint8Array([0]) : window.fixture, width: 10, height: 8,
     plainImage: { id, name: id, width: 10, height: 8, scaleMode: 'FILL' }
   } }, '*'), { id, unreadable });
-  await expect(page.locator('#edit-status')).toContainText(id);
+  await expect(page.locator('#preview-name')).toHaveText(id);
 }
 
 async function readOutputs(page, count) {
@@ -357,7 +357,7 @@ test('original batch keeps sources by default and requires fresh deletion consen
   await expect(overlap).toBeChecked();
   await component.click();
   await assertRequest(0, 9, false);
-  await expect(page.getByRole('status')).toContainText('成功 2');
+  await expect(page.locator('#status-line')).toContainText('成功 2');
   const toggleDeletion = () => page.locator('label.switch').filter({ has: deletion }).click();
   await toggleDeletion();
   await expect(deletion).toBeChecked();
@@ -399,7 +399,11 @@ test('an interrupted batch report keeps counts and names the failing layer', asy
   await selectImage(page);
   await page.locator('.row:has(#batchMode) label.switch').click();
   await page.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
+  const summary = page.locator('#status-line');
+  await expect(summary).toContainText('批量生成中断');
+  await summary.hover();
   const result = page.locator('#batch-result');
+  await expect(result).toBeVisible();
   await expect(result).toContainText('成功 1 · 跳过 0 · 失败 1');
   await expect(result).toContainText('批量生成中断');
   await expect(result.getByRole('listitem')).toHaveText('第二张：批量处理意外中止 — could not inspect source');
@@ -484,7 +488,7 @@ test('batch shares independent margins and produces real PNGs for two locked sou
   expect(outputs.map(o => [o.index, o.pngSize, o.pixels.slice(0, 4)])).toEqual([
     [0, [5, 8], [20, 0, 0, 255]], [1, [5, 8], [0, 0, 0, 255]]
   ]);
-  await expect(page.getByRole('status')).toContainText('成功 2');
+  await expect(page.locator('#status-line')).toContainText('成功 2');
   await batch.click();
   await expect(spliceRadio(page)).toBeChecked();
   await expect(page.locator('#left')).toHaveValue('3');

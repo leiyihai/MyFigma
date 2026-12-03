@@ -40,6 +40,46 @@ test('preview controls describe their action and batch state leaves empty-select
     type: 'update-preview', batch: { token: 2, count: 0 }, bytes: null
   } }, '*'));
   await expect(page.locator('#empty-hint')).toBeVisible();
+  await expect(page.locator('#preview-tools')).toBeHidden();
+  await expect(page.locator('#preview-name')).toBeEmpty();
+  await expect(page.locator('#status-line')).toHaveText('已选 0 项');
+  await expect(page.locator('#status-detail')).toBeHidden();
+  await page.locator('#status-line').hover();
+  await expect(page.locator('#batch-mode-status')).toBeVisible();
+  await expect(page.locator('#edit-status')).toContainText('已选 0');
+});
+
+test('the compact preview keeps long names left and zoom tools at the bottom right', async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 620 });
+  await openPreview(page);
+  const longName = 'img_schedule_title_variant_'.repeat(6);
+  await page.evaluate(async name => {
+    const bytes = new Uint8Array(await (await fetch(document.querySelector('#preview-img').src)).arrayBuffer());
+    window.postMessage({ pluginMessage: {
+      type: 'update-preview', bytes, width: 100, height: 80,
+      plainImage: { id: 'long-name', name, width: 100, height: 80 }
+    } }, '*');
+  }, longName);
+  const name = page.locator('#preview-name');
+  await expect(name).toHaveText(longName);
+  await expect(name).toHaveAttribute('title', longName);
+  expect(await name.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  const canvas = await page.locator('#canvas-container').boundingBox();
+  const nameBox = await name.boundingBox();
+  const tools = await page.locator('#preview-tools').boundingBox();
+  expect(canvas.height).toBeLessThanOrEqual(245);
+  expect(nameBox.x + nameBox.width).toBeLessThan(tools.x);
+  expect(tools.y).toBeGreaterThan(canvas.y + canvas.height - 40);
+  expect(tools.y + tools.height).toBeLessThan(canvas.y + canvas.height);
+  expect(tools.x + tools.width).toBeLessThan(canvas.x + canvas.width);
+  await expect(page.locator('#edit-status')).toBeHidden();
+
+  const zoomText = page.locator('#zoom-txt');
+  const previousZoom = await zoomText.textContent();
+  const zoomBox = await zoomText.boundingBox();
+  await page.mouse.move(zoomBox.x + zoomBox.width / 2, zoomBox.y + zoomBox.height / 2);
+  await page.mouse.wheel(0, -100);
+  await expect(zoomText).not.toHaveText(previousZoom);
 });
 
 test('user can zoom, pan, reset and set margins while batch and source deletion stay unavailable', async ({ page }) => {
@@ -136,8 +176,13 @@ test('invalid margins keep the compact actions available and explain the failure
   // 100 is not smaller than the 100px source width.
   await page.locator('#left').fill('100');
   await page.locator('#compact-btn').click();
-  await expect(page.locator('#edit-status')).toHaveClass(/error/);
-  await expect(page.locator('#edit-status')).toContainText(/边距/);
+  const error = page.locator('.footer #edit-status');
+  await expect(page.locator('#status-line')).toHaveClass(/error/);
+  await expect(page.locator('#status-line')).toContainText(/边距/);
+  await page.locator('#status-line').focus();
+  await expect(error).toBeVisible();
+  await expect(error).toContainText(/且左右之和/);
+  await expect(page.locator('#preview-name')).toHaveText('测试图片');
   expect(await page.evaluate(() => window.compactMessages)).toEqual([]);
   await expect(page.locator('#compact-btn')).toBeVisible();
   await expect(page.locator('#compact-btn')).toBeEnabled();
@@ -250,12 +295,25 @@ test('a plain image layer is FILL-cropped to its visible pixels before compactin
   expect(sampled.pixel).toEqual([0, 0, 255, 255]);
 });
 
+test('the short window keeps actions and the bottom status in view without a large gap', async ({ page }) => {
+  for (const batchMode of [false, true]) {
+    await openPreview(page, batchMode);
+    const actions = page.locator('.actions');
+    const footer = page.locator('.footer');
+    await expect(actions).toBeInViewport({ ratio: 1 });
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    const actionBox = await actions.boundingBox();
+    expect((await footer.boundingBox()).y - actionBox.y - actionBox.height).toBeLessThan(80);
+  }
+});
+
 test('original batch restores legacy gap settings and explains deletion, while compact output hides those controls', async ({ page }) => {
   await openPreview(page, true);
   await expect(page.locator('#batchMode')).toBeChecked();
-  await expect(page.locator('#batch-overlay')).toBeVisible();
-  await expect(page.locator('#edit-status')).toContainText('已选 2');
-  await expect(page.locator('#edit-status')).toContainText('绿线参考：测试图片');
+  await expect(page.locator('#status-line')).toHaveText('已选 2 项');
+  await expect(page.locator('.footer #edit-status')).toContainText('已选 2');
+  await expect(page.locator('.footer #edit-status')).toContainText('绿线参考：测试图片');
+  await expect(page.locator('#preview-name')).toHaveText('测试图片');
   await expect(page.locator('#delete-original-options')).toBeHidden();
   await expect(page.locator('#overlap-row')).toBeHidden();
   await expect(page.locator('#compact-btn')).toBeVisible();
@@ -282,14 +340,19 @@ test('original batch restores legacy gap settings and explains deletion, while c
     });
   });
   await page.locator('#main-btn').click();
-  await expect(page.getByRole('status')).toContainText('成功 1 · 跳过 1 · 失败 0');
+  const summary = page.locator('#status-line');
+  await expect(summary).toHaveText('成功 1 · 跳过 1 · 失败 0');
+  await expect(page.locator('#status-detail')).toBeHidden();
+  await summary.hover();
   await expect(page.getByRole('status')).toContainText('说明图层：不是普通图片');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#status-detail')).toBeHidden();
   expect(await page.evaluate(() => window.batchStarts)).toEqual([{
     type: 'batch-start', token: 1, mode: 'original', output: 'component',
     margins: { left: 0, right: 0, top: 0, bottom: 0 }, deleteOriginal: true, overlap: true
   }]);
   await page.locator('.row:has(#batchMode) label.switch').click();
-  await expect(page.locator('#batch-overlay')).toBeHidden();
+  await expect(page.locator('.footer #batch-mode-status')).toBeHidden();
   await expect(page.locator('#deleteOriginal')).toBeHidden();
   await expect(page.locator('#overlap')).not.toBeChecked();
 });
@@ -440,8 +503,10 @@ test('mixed side margins keep the unified field empty and safe to step', async (
 });
 
 test('light and dark themes stay legible and leave room for margin fields', async ({ page }) => {
-  await page.setViewportSize({ width: 280, height: 740 });
+  await page.setViewportSize({ width: 280, height: 620 });
   await openPreview(page);
+  await page.locator('#lang-menu').click();
+  await page.getByRole('button', { name: 'English', exact: true }).click();
   const measure = () => page.evaluate(() => {
     const parse = color => color.match(/[\d.]+/g).slice(0, 3).map(Number);
     const luminance = rgb => rgb.map(value => {
@@ -455,11 +520,16 @@ test('light and dark themes stay legible and leave room for margin fields', asyn
     const label = document.querySelector('label[for="left"], .margin-panel label');
     const styles = getComputedStyle(label);
     const background = getComputedStyle(document.body).backgroundColor;
-    const field = document.getElementById('left').getBoundingClientRect();
+    const bounds = id => document.getElementById(id).getBoundingClientRect();
+    const field = bounds('left');
+    const allStyle = getComputedStyle(document.getElementById('all'));
+    const primaryStyle = getComputedStyle(document.getElementById('main-btn'));
     return {
       labelContrast: contrast(styles.color, background),
-      textContrast: contrast(getComputedStyle(document.querySelector('#all')).color, background),
+      textContrast: contrast(allStyle.color, allStyle.backgroundColor),
+      primaryContrast: contrast(primaryStyle.color, primaryStyle.backgroundColor),
       field: { width: field.width, height: field.height },
+      aligned: bounds('top').left === field.left && bounds('bottom').left === bounds('right').left,
       overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth
     };
   });
@@ -468,9 +538,13 @@ test('light and dark themes stay legible and leave room for margin fields', asyn
     const result = await measure();
     expect(result.labelContrast).toBeGreaterThanOrEqual(4.5);
     expect(result.textContrast).toBeGreaterThanOrEqual(4.5);
+    expect(result.primaryContrast).toBeGreaterThanOrEqual(4.5);
     expect(result.field.width).toBeGreaterThanOrEqual(76);
     expect(result.field.height).toBeGreaterThanOrEqual(32);
+    expect(result.aligned).toBe(true);
     expect(result.overflow).toBe(false);
+    await expect(page.locator('#main-btn')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('#compact-btn')).toBeInViewport({ ratio: 1 });
   }
 });
 

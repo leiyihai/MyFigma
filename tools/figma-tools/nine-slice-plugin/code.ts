@@ -58,7 +58,7 @@ type Upgradeable = {
   margins: Margins; overlap: boolean;
 };
 
-figma.showUI(__html__, { width: 360, height: 740, themeColors: true });
+figma.showUI(__html__, { width: 360, height: 620, themeColors: true });
 let currentLang: Language = 'en';
 // Only persist preferences. Deletion consent belongs to a single batch-start request.
 function preferences({ top = 0, bottom = 0, left = 0, right = 0, all = 0,
