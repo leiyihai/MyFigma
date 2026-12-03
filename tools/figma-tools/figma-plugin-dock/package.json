@@ -1,0 +1,11 @@
+{
+  "name": "figma-plugin-dock",
+  "version": "0.1.0",
+  "private": true,
+  "description": "常驻 Figma 编辑器右侧的插件启动栏",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node --test test/*.test.mjs",
+    "test:ui": "node scripts/build.mjs && python test/ui/test_ui.py"
+  }
+}

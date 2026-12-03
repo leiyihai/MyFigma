@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>figma-plugin-dock menu harness</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #f0f0f0;
+        font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      #toggle-menu-button {
+        position: absolute;
+        left: 12px;
+        top: 12px;
+        width: 40px;
+        height: 40px;
+        border-radius: 6px;
+        border: 0;
+        background: #2c2c2c;
+        color: #fff;
+        cursor: pointer;
+      }
+      .fake-menu {
+        position: absolute;
+        min-width: 210px;
+        padding: 4px;
+        background: #fff;
+        border: 1px solid #d0d0d0;
+        border-radius: 6px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+        z-index: 100000;
+      }
+      .fake-menu [role="menuitem"] {
+        display: block;
+        width: 100%;
+        padding: 7px 9px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        text-align: left;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .fake-menu [role="menuitem"]:hover {
+        background: #e8f3ff;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="toggle-menu-button" type="button" aria-label="主菜单">菜单</button>
+    <p style="padding: 80px 20px; color: #666; font-size: 12px">模拟 Figma 原生插件菜单</p>
+    <script>
+      window.__FPD_FORCE_EDITOR__ = true;
+      window.__TEST__ = { launched: "", runs: [] };
+
+      function removeMenus() {
+        document.querySelectorAll(".fake-menu").forEach(function (node) {
+          node.remove();
+        });
+      }
+
+      function menuTop() {
+        return 60 + document.querySelectorAll(".fake-menu").length * 40;
+      }
+
+      function createMenu(left) {
+        var menu = document.createElement("div");
+        menu.className = "fake-menu";
+        menu.setAttribute("role", "menu");
+        menu.style.left = (left || 64) + "px";
+        menu.style.top = menuTop() + "px";
+        document.body.appendChild(menu);
+        return menu;
+      }
+
+      function addItem(menu, text) {
+        var item = document.createElement("button");
+        item.type = "button";
+        item.setAttribute("role", "menuitem");
+        item.textContent = text;
+        menu.appendChild(item);
+        return item;
+      }
+
+      function openPluginsSubmenu() {
+        if (document.querySelector('[data-fake-level="plugins"]')) return;
+        var menu = createMenu(280);
+        menu.dataset.fakeLevel = "plugins";
+        addItem(menu, "已保存的插件").addEventListener("pointerdown", openSavedSubmenu);
+        var recent = addItem(menu, "最近插件");
+        var recentIcon = document.createElement("img");
+        recentIcon.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+        recent.appendChild(recentIcon);
+        addItem(menu, "浏览全部插件");
+        addItem(menu, "开发插件");
+        addItem(menu, "管理插件…");
+      }
+
+      function openSavedSubmenu() {
+        if (document.querySelector('[data-fake-level="saved"]')) return;
+        var menu = createMenu(500);
+        menu.dataset.fakeLevel = "saved";
+        var alpha = addItem(menu, "菜单插件甲");
+        alpha.__reactFiber$harness = {
+          memoizedProps: { plugin: { id: "900001", name: "菜单插件甲" } },
+          return: null,
+        };
+        var icon = document.createElement("img");
+        icon.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+        alpha.appendChild(icon);
+        alpha.addEventListener("click", function () {
+          window.__TEST__.launched = "菜单插件甲";
+          removeMenus();
+        });
+
+        var beta = addItem(menu, "菜单插件乙");
+        beta.__reactFiber$harness = {
+          memoizedProps: { plugin: { id: "900002", name: "菜单插件乙" } },
+          return: null,
+        };
+        beta.addEventListener("click", function () {
+          window.__TEST__.launched = "菜单插件乙";
+          setTimeout(function () {
+            var commands = createMenu(720);
+            commands.dataset.fakeLevel = "commands";
+            addItem(commands, "命令一");
+            addItem(commands, "命令二");
+          }, 20);
+        });
+
+        addItem(menu, "菜单插件丙");
+      }
+
+      document.getElementById("toggle-menu-button").addEventListener("click", function () {
+        if (document.querySelector(".fake-menu")) {
+          removeMenus();
+          return;
+        }
+        var menu = createMenu(8);
+        menu.dataset.fakeLevel = "main";
+        var plugins = addItem(menu, "插件");
+        plugins.addEventListener("pointerdown", openPluginsSubmenu);
+        plugins.addEventListener("mouseenter", openPluginsSubmenu);
+        addItem(menu, "文件");
+        addItem(menu, "编辑");
+      });
+
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") removeMenus();
+      });
+    </script>
+    <script>
+      window.__FPD_BOOT__ = {
+        version: "test",
+        store: {
+          version: 1,
+          pinned: [],
+          catalog: { updatedAt: 0, plugins: [] },
+          hidden: false,
+          exclusive: false,
+        },
+        deps: {
+          catalog: {
+            list: async function () {
+              return [{ id: "900001", name: "菜单插件甲", iconUrl: "" }];
+            },
+          },
+          launcher: { run: async function () { return { ok: true }; }, reinstall: async function () { return true; } },
+        },
+      };
+    </script>
+    <script src="../../installer/payload/runtime/renderer.js"></script>
+  </body>
+</html>

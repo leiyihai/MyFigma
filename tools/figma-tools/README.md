@@ -1,6 +1,6 @@
 # Figma 工具箱
 
-插件在 Figma 桌面端的开发插件菜单中导入并使用；工具箱不提供统一启动器。
+插件在 Figma 桌面端的开发插件菜单中导入并使用。插件启动栏是客户端级启动器，按自己的安装器装入客户端，不是开发插件。
 
 | 插件或配套工具 | 用途与入口 |
 | --- | --- |
@@ -8,6 +8,7 @@
 | 资源导入器 | [导入清单](atlas-import-plugin/manifest.json)，将项目素材整理为 Figma 主组件。 |
 | Power-Slice | [导入清单](nine-slice-plugin/manifest.json)，独立生成、升级和编辑九宫格。 |
 | 本地资源助手 | [启动和配对](local-helper/README.md)，负责资源扫描，不是 Figwright 的 MCP 服务。 |
+| 插件启动栏 | [安装与使用](figma-plugin-dock/README.md)，常驻编辑器右侧，固定并快速运行普通 Figma 插件。 |
 
 目录改名后，已导入的开发插件如果仍指向旧路径，请在 Figma 从新位置重新导入相应清单；资源导入器设置中保存的助手文件夹也需重选。插件 ID 和已有设计数据不变。
 
