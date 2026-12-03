@@ -112,6 +112,62 @@
   }
   #status.error { color: var(--danger); border-color: var(--danger); }
   #status.ok { color: var(--ok); }
+  #batch-panel {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .batch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #batch-progress { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #batch-counts { font-size: 11px; color: var(--muted); }
+  #batch-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 168px;
+    overflow-y: auto;
+  }
+  .batch-row {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    border-left: 2px solid var(--border);
+    padding-left: 6px;
+  }
+  .batch-row.processing { border-color: var(--accent); }
+  .batch-row.success { border-color: var(--ok); }
+  .batch-row.skipped { border-color: #d1a000; }
+  .batch-row.failed { border-color: var(--danger); }
+  .batch-row.unprocessed { opacity: 0.65; }
+  .batch-name {
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .batch-state {
+    font-size: 10px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .batch-row.success .batch-state { color: var(--ok); }
+  .batch-row.failed .batch-state { color: var(--danger); }
+  #batch-summary {
+    font-size: 11px;
+    color: var(--muted);
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+    overflow-wrap: anywhere;
+  }
   #helper-panel {
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -149,10 +205,10 @@
 <body>
   <header>
     <h1>图片抠图</h1>
-    <span class="subtitle">单张特效抠图 · 默认自动判底 · 本机智能抠图</span>
+    <span class="subtitle">批量特效抠图 · 默认自动判底 · 本机智能抠图</span>
   </header>
 
-  <div id="hint">请在画布中直接选中一个只有图片填充的图片图层，再运行插件。</div>
+  <div id="hint">请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。</div>
 
   <div id="preview-wrap" hidden>
     <img id="preview-img" alt="所选图片预览">
@@ -162,6 +218,16 @@
     <span id="source-name"></span>
     <span id="source-size"></span>
   </div>
+
+  <section id="batch-panel" aria-label="批量处理" hidden>
+    <div class="batch-head">
+      <span class="helper-title">批量处理</span>
+      <span id="batch-progress">已处理 0 / 0</span>
+    </div>
+    <div id="batch-counts">成功 0 · 跳过 0 · 失败 0</div>
+    <ol id="batch-list"></ol>
+    <div id="batch-summary" hidden></div>
+  </section>
 
   <div id="options">
     <div class="option-row">
@@ -210,7 +276,10 @@
 <script>
   (function () {
     var el = function (id) { return document.getElementById(id); };
-    var state = { source: null, bytes: null, previewUrl: null, busy: false, ready: false };
+    var state = {
+      sources: [], skipped: [], total: 0, bytes: null, previewUrl: null,
+      busy: false, ready: false, batch: null
+    };
 
     function setHint(text) {
       el('hint').textContent = text;
@@ -222,10 +291,15 @@
       status.classList.toggle('error', kind === 'error');
       status.classList.toggle('ok', kind === 'ok');
     }
+    function syncSmartButton() {
+      var smart = window.ImageMattingSmart;
+      if (smart && typeof smart.refresh === 'function') smart.refresh();
+    }
     function setActions(enabled) {
       el('run-auto').disabled = !enabled;
       el('run-black').disabled = !enabled;
       el('run-white').disabled = !enabled;
+      syncSmartButton();
     }
     function setOptionsBusy(busy) {
       el('defringe').disabled = busy;
@@ -245,7 +319,9 @@
     }
     function clearSelection() {
       releasePreview();
-      state.source = null;
+      state.sources = [];
+      state.skipped = [];
+      state.total = 0;
       state.bytes = null;
       state.ready = false;
       el('preview-img').removeAttribute('src');
@@ -256,29 +332,123 @@
       setActions(false);
     }
 
+    // ---- 批量清单与进度（#51）----
+    function newBatch(token, total, items, skipped, running) {
+      return {
+        token: token, total: total, running: running,
+        succeeded: 0, skippedCount: skipped.length, failed: 0,
+        processed: skipped.length,
+        entries: items.map(function (item) {
+          return { key: 'item-' + item.index, index: item.index, name: item.name, status: 'pending', message: '' };
+        }).concat(skipped.map(function (entry, index) {
+          return { key: 'skip-' + index, name: entry.name, status: 'skipped', message: entry.message || '已跳过' };
+        }))
+      };
+    }
+    function entryText(entry) {
+      if (entry.status === 'pending') return '待处理';
+      if (entry.status === 'processing') return '处理中…';
+      if (entry.status === 'success') return entry.message || '成功';
+      if (entry.status === 'skipped') return '跳过 · ' + (entry.message || '未生成结果');
+      if (entry.status === 'failed') return '失败 · ' + (entry.message || '未生成结果');
+      if (entry.status === 'unprocessed') return entry.message || '未处理';
+      return entry.message || '';
+    }
+    function renderBatch() {
+      var batch = state.batch;
+      var panel = el('batch-panel');
+      if (!batch || batch.total <= 1) { panel.hidden = true; return; }
+      panel.hidden = false;
+      el('batch-progress').textContent = '已处理 ' + batch.processed + ' / ' + batch.total;
+      el('batch-counts').textContent =
+        '成功 ' + batch.succeeded + ' · 跳过 ' + batch.skippedCount + ' · 失败 ' + batch.failed;
+      var list = el('batch-list');
+      list.textContent = '';
+      batch.entries.forEach(function (entry) {
+        var row = document.createElement('li');
+        row.className = 'batch-row ' + entry.status;
+        var name = document.createElement('span');
+        name.className = 'batch-name';
+        name.textContent = entry.name;
+        name.title = entry.name;
+        var detail = document.createElement('span');
+        detail.className = 'batch-state';
+        detail.textContent = entryText(entry);
+        detail.title = entryText(entry);
+        row.appendChild(name);
+        row.appendChild(detail);
+        list.appendChild(row);
+      });
+    }
+    function clearBatch() {
+      state.batch = null;
+      el('batch-summary').hidden = true;
+      el('batch-summary').textContent = '';
+      renderBatch();
+    }
+    function endBusy() {
+      state.busy = false;
+      setActions(state.ready);
+      setOptionsBusy(false);
+    }
+
     function applySelection(msg) {
       if (msg.state !== 'ready') {
         clearSelection();
-        setHint(msg.message || '请在画布中直接选中一个只有图片填充的图片图层，再运行插件。');
+        if (!state.busy) clearBatch();
+        setHint(msg.message || '请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。');
         if (!state.busy) setStatus('');
         return;
       }
+      var sources = msg.sources && msg.sources.length ? msg.sources : (msg.source ? [msg.source] : []);
+      var skipped = msg.skipped || [];
       clearSelection();
-      state.source = msg.source;
-      state.bytes = msg.bytes;
-      state.ready = true;
-      el('hint').hidden = true;
-      el('preview-wrap').hidden = false;
-      el('source-meta').hidden = false;
-      el('source-name').textContent = msg.source.name;
-      el('source-name').title = msg.source.name;
-      el('source-size').textContent =
-        '源图 ' + msg.source.imageWidth + ' × ' + msg.source.imageHeight +
-        ' · 图层 ' + Math.round(msg.source.layerWidth) + ' × ' + Math.round(msg.source.layerHeight);
-      state.previewUrl = URL.createObjectURL(new Blob([msg.bytes], { type: 'image/png' }));
-      el('preview-img').src = state.previewUrl;
-      setActions(!state.busy);
-      if (!state.busy) setStatus('已选中图片，请选择自动判断、黑底或白底开始抠图。');
+      state.sources = sources;
+      state.skipped = skipped;
+      state.total = msg.total || (sources.length + skipped.length);
+      state.bytes = msg.bytes || null;
+      state.ready = sources.length > 0;
+      el('source-meta').hidden = !state.ready;
+      if (sources.length === 1) {
+        var source = sources[0];
+        el('source-name').textContent = source.name;
+        el('source-name').title = source.name;
+        el('source-size').textContent =
+          '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
+          ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
+        if (state.bytes) {
+          el('preview-wrap').hidden = false;
+          state.previewUrl = URL.createObjectURL(new Blob([state.bytes], { type: 'image/png' }));
+          el('preview-img').src = state.previewUrl;
+        }
+      } else if (sources.length > 1) {
+        el('source-name').textContent = '已选中 ' + sources.length + ' 张图片';
+        el('source-name').title = sources.map(function (entry) { return entry.name; }).join('、');
+        el('source-size').textContent =
+          sources.slice(0, 3).map(function (entry) { return entry.name; }).join('、') +
+          (sources.length > 3 ? ' 等' : '');
+      }
+      if (skipped.length) {
+        setHint('已选中 ' + state.total + ' 个对象：' + sources.length + ' 张图片会一起处理，' +
+          skipped.length + ' 个对象跳过（' +
+          skipped.map(function (entry) { return entry.name + '：' + entry.message; }).join('；') + '）。');
+      } else {
+        el('hint').hidden = true;
+      }
+      setActions(!state.busy && state.ready);
+      if (state.busy) return;
+      if (sources.length > 1) {
+        state.batch = newBatch(null, state.total, sources.map(function (entry, index) {
+          return { index: index, name: entry.name };
+        }), skipped, false);
+        el('batch-summary').hidden = true;
+        el('batch-summary').textContent = '';
+        renderBatch();
+        setStatus('已选中 ' + sources.length + ' 张图片，选择模式和参数后一次处理整批。');
+        return;
+      }
+      if (state.batch && !state.batch.running) clearBatch();
+      setStatus('已选中图片，请选择自动判断、黑底或白底开始抠图。');
     }
 
     function readStraightPixels(bitmap) {
@@ -333,22 +503,46 @@
       return new Uint8Array(await blob.arrayBuffer());
     }
 
+    function ensureBatchForProcess(msg) {
+      var total = typeof msg.total === 'number' ? msg.total : 1;
+      var index = typeof msg.itemIndex === 'number' ? msg.itemIndex : 0;
+      var name = (msg.source && msg.source.name) || '图片';
+      if (!state.batch || state.batch.token !== msg.token) {
+        var items = [];
+        for (var slot = 0; slot < total; slot += 1) {
+          items.push({ index: slot, name: slot === index ? name : '第 ' + (slot + 1) + ' 张图片' });
+        }
+        state.batch = newBatch(msg.token, total, items, [], true);
+        el('batch-summary').hidden = true;
+        el('batch-summary').textContent = '';
+      }
+      if (typeof msg.itemIndex === 'number') {
+        state.batch.entries.forEach(function (entry) {
+          if (entry.index === msg.itemIndex) { entry.name = name; entry.status = 'processing'; }
+        });
+      }
+      state.batch.running = true;
+      renderBatch();
+      if (state.batch.total > 1) {
+        setStatus('正在处理「' + name + '」（第 ' + (index + 1) + ' 个，共 ' + total + ' 个）…');
+      }
+    }
+
     async function processSource(msg) {
+      ensureBatchForProcess(msg);
+      var batch = state.batch;
       state.busy = true;
       setActions(false);
       setOptionsBusy(true);
-      setStatus('正在处理整张源图…');
+      setStatus(batch && batch.total > 1 && msg.source
+        ? '正在处理「' + msg.source.name + '」的整张源图…'
+        : '正在处理整张源图…');
       if (msg.mode === 'smart') {
         // 智能抠图交给本机助手面板；失败或助手缺失都不影响特效抠图路径。
         setStatus('正在调用本机智能抠图助手…');
         var smart = window.ImageMattingSmart;
         if (!smart) {
-          state.busy = false;
-          setActions(state.ready);
-          setOptionsBusy(false);
-          setStatus('智能抠图客户端未加载，请重新打开插件。', 'error');
-          parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, failed: true,
-            message: '智能抠图客户端未加载，请重新打开插件；原图未修改。' } }, '*');
+          finishLocalFailure('智能抠图客户端未加载，请重新打开插件；原图未修改。');
           return;
         }
         await smart.run(msg);
@@ -379,30 +573,106 @@
           rebuildAlpha: msg.rebuildAlpha === true
         });
         var png = await encodePng(decoded.width, decoded.height, output);
-        parent.postMessage({ pluginMessage: { type: 'result', token: msg.token,
+        parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, itemToken: msg.itemToken,
           width: decoded.width, height: decoded.height, bytes: png, background: background } }, '*');
         setStatus('已生成透明图片，正在回贴到画布…');
       } catch (error) {
         console.error('抠图像素处理失败', error);
+        var text = (error && error.message ? error.message : '像素处理失败') + '；原图未修改。';
         setStatus(error && error.message ? error.message : '像素处理失败，未生成图层。', 'error');
-        state.busy = false;
-        setActions(state.ready);
-        setOptionsBusy(false);
-        parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, failed: true,
-          message: (error && error.message ? error.message : '像素处理失败') + '；原图未修改。' } }, '*');
+        if (!(batch && batch.total > 1)) endBusy();
+        parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, itemToken: msg.itemToken,
+          failed: true, message: text } }, '*');
+      }
+    }
+
+    function finishLocalFailure(message) {
+      var batch = state.batch;
+      if (!(batch && batch.total > 1)) endBusy();
+      setStatus(message, 'error');
+      parent.postMessage({ pluginMessage: { type: 'result', failed: true, message: message,
+        token: batch ? batch.token : undefined } }, '*');
+    }
+
+    function applyBatch(msg) {
+      var skipped = msg.skipped || [];
+      var items = (msg.items || []).map(function (item) { return { index: item.index, name: item.name }; });
+      state.batch = newBatch(msg.token, msg.total, items, skipped, true);
+      el('batch-summary').hidden = true;
+      el('batch-summary').textContent = '';
+      state.busy = true;
+      setActions(false);
+      setOptionsBusy(true);
+      renderBatch();
+      if (msg.total > 1) {
+        setStatus('已开始批量处理：共 ' + msg.total + ' 个对象' +
+          (skipped.length ? '（其中 ' + skipped.length + ' 个跳过）' : '') + '，请等待完成。');
       }
     }
 
     function applyDone(msg) {
-      state.busy = false;
-      setActions(state.ready);
-      setOptionsBusy(false);
-      var kind = msg.ok ? 'ok' : (msg.skipped ? '' : 'error');
-      setStatus(msg.message || (msg.ok ? '已完成。' : '处理失败。'), kind);
+      var batch = state.batch;
+      var handled = false;
+      if (batch && batch.token === msg.token && typeof msg.itemIndex === 'number') {
+        var entry = null;
+        batch.entries.forEach(function (item) { if (item.index === msg.itemIndex) entry = item; });
+        if (entry) {
+          var outcome = msg.skipped ? 'skipped' : (msg.ok ? 'success' : 'failed');
+          entry.status = outcome;
+          entry.message = outcome === 'success'
+            ? ('✓ ' + (msg.width || '') + ' × ' + (msg.height || ''))
+            : (msg.message || (outcome === 'skipped' ? '已跳过' : '处理失败'));
+          if (outcome === 'success') batch.succeeded += 1;
+          else if (outcome === 'skipped') batch.skippedCount += 1;
+          else batch.failed += 1;
+          batch.processed = batch.skippedCount + batch.succeeded + batch.failed;
+          renderBatch();
+          handled = true;
+        }
+      }
+      if (handled && batch.total > 1) {
+        setStatus(msg.message || (msg.ok ? '已完成一项。' : '该项未生成结果。'),
+          msg.ok ? 'ok' : (msg.skipped ? '' : 'error'));
+        if (batch.processed >= batch.total) {
+          batch.running = false;
+          endBusy();
+        }
+        return;
+      }
+      if (batch) batch.running = false;
+      endBusy();
+      renderBatch();
+      setStatus(msg.message || (msg.ok ? '已完成。' : '处理失败。'), msg.ok ? 'ok' : (msg.skipped ? '' : 'error'));
+    }
+
+    function applyBatchDone(msg) {
+      var batch = state.batch;
+      if (batch && batch.token === msg.token) {
+        batch.running = false;
+        batch.total = msg.total;
+        batch.succeeded = msg.succeeded;
+        batch.skippedCount = msg.skippedCount;
+        batch.failed = msg.failedCount;
+        batch.processed = msg.processed;
+        batch.entries.forEach(function (entry) {
+          if (entry.status === 'pending' || entry.status === 'processing') {
+            entry.status = 'unprocessed';
+            entry.message = msg.stopped ? '已切换页面，未处理' : '未处理';
+          }
+        });
+        renderBatch();
+        el('batch-summary').hidden = false;
+        el('batch-summary').textContent = msg.message || '';
+      }
+      endBusy();
+      if (msg.total > 1 || msg.stopped) {
+        setStatus(msg.message || '批量处理已结束。',
+          msg.failedCount ? 'error' : (msg.stopped ? 'error' : 'ok'));
+      }
     }
 
     function start(mode) {
-      if (state.busy || !state.ready || !state.source) return false;
+      if (state.busy || !state.ready || !state.sources.length) return false;
       var strength = parseFloat(el('defringe').value);
       if (!isFinite(strength)) strength = 0;
       strength = Math.min(1, Math.max(0, strength));
@@ -410,10 +680,13 @@
       setActions(false);
       setOptionsBusy(true);
       setStatus('正在准备整张源图…');
-      parent.postMessage({ pluginMessage: {
-        type: 'start', sourceId: state.source.id, mode: mode,
+      var ids = state.sources.map(function (entry) { return entry.id; });
+      var message = {
+        type: 'start', sourceIds: ids, mode: mode,
         defringeStrength: strength, rebuildAlpha: el('rebuild-alpha').checked
-      } }, '*');
+      };
+      if (ids.length === 1) message.sourceId = ids[0];
+      parent.postMessage({ pluginMessage: message }, '*');
       return true;
     }
 
@@ -431,12 +704,18 @@
       var msg = event.data && event.data.pluginMessage;
       if (!msg) return;
       if (msg.type === 'selection') applySelection(msg);
+      else if (msg.type === 'batch') applyBatch(msg);
       else if (msg.type === 'process') void processSource(msg);
       else if (msg.type === 'done') applyDone(msg);
+      else if (msg.type === 'batch-done') applyBatchDone(msg);
     };
 
     // 智能抠图面板复用主脚本的开始入口，锁定同一份选区与源图。
-    window.ImageMattingPanel = { start: start, isBusy: function () { return state.busy; } };
+    window.ImageMattingPanel = {
+      start: start,
+      isBusy: function () { return state.busy; },
+      isBatchRunning: function () { return !!(state.batch && state.batch.running); }
+    };
 
     parent.postMessage({ pluginMessage: { type: 'ui-ready' } }, '*');
   })();
@@ -466,7 +745,11 @@
       node.classList.toggle('error', kind === 'error');
       node.classList.toggle('ok', kind === 'ok');
     }
-    function refreshSmart() { el('run-smart').disabled = !state.selectionReady || state.busy; }
+    function refreshSmart() {
+      var panel = window.ImageMattingPanel;
+      var mainBusy = !!(panel && panel.isBusy && panel.isBusy());
+      el('run-smart').disabled = !state.selectionReady || state.busy || mainBusy;
+    }
     function post(message) { parent.postMessage({ pluginMessage: message }, '*'); }
 
     function rpc(type, payload) {
@@ -587,34 +870,40 @@
       if (!state.client) {
         finishBusy();
         setStatus('还没有配对智能抠图助手：请粘贴令牌后重试；原图未修改。', 'error');
-        post({ type: 'result', token: msg.token, failed: true,
+        post({ type: 'result', token: msg.token, itemToken: msg.itemToken, failed: true,
           message: '还没有配对智能抠图助手；原图未修改。' });
         return Promise.resolve();
       }
-      setStatus('正在本机运行 ISNet 智能抠图…');
+      setStatus('正在本机运行 ISNet 智能抠图' + (msg.source ? '（' + msg.source.name + '）' : '') + '…');
       return state.client.matting(msg.bytes).then(function (result) {
         if (result.status === 'skipped') {
           // 跳过是正常结论：只说明原因，主线程不会创建图层。
           setStatus('已跳过：' + result.message);
-          post({ type: 'result', token: msg.token, skipped: true,
+          post({ type: 'result', token: msg.token, itemToken: msg.itemToken, skipped: true,
             reason: result.reason, message: result.message });
           return;
         }
         setStatus('已生成透明图片，正在回贴到画布…');
-        post({ type: 'result', token: msg.token,
+        post({ type: 'result', token: msg.token, itemToken: msg.itemToken,
           width: result.width, height: result.height, bytes: result.png });
       }).catch(function (error) {
         var message = H.describeHelperError(error);
         state.health = null;
         renderError(error);
         setStatus(message, 'error');
-        post({ type: 'result', token: msg.token, failed: true, message: message + '；原图未修改。' });
+        post({ type: 'result', token: msg.token, itemToken: msg.itemToken, failed: true,
+          message: message + '；原图未修改。' });
         finishBusy();
       });
     }
 
     function onSmart() {
       if (state.busy) return;
+      var mainPanel = window.ImageMattingPanel;
+      if (mainPanel && mainPanel.isBusy && mainPanel.isBusy()) {
+        setStatus('正在处理上一批图片，请等本批完成后再试。', 'error');
+        return;
+      }
       if (!state.pairing || !state.client) {
         setStatus('请先配对智能抠图助手：启动助手、复制 token 文件里的令牌并点击「配对并连接」。', 'error');
         return;
@@ -678,10 +967,10 @@
         refreshSmart();
         return;
       }
-      if (msg.type === 'done') finishBusy();
+      if (msg.type === 'done' || msg.type === 'batch-done') finishBusy();
     });
 
-    window.ImageMattingSmart = { run: run, connect: connect };
+    window.ImageMattingSmart = { run: run, connect: connect, refresh: refreshSmart };
 
     rpc('pairing-load').then(function (saved) {
       if (!saved) {

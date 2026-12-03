@@ -14,12 +14,19 @@ const RESULT_PNG = Buffer.from(
 
 const SOURCE_PIXELS = [[0, 0, 0, 255], [255, 51, 51, 255], [128, 0, 0, 255], [10, 20, 30, 255]];
 
-function hostBody(origin) {
+function hostBody(origin, options = {}) {
+  const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
   return '<iframe title="bridge" src="' + origin + '/matting-smart-bridge.html" ' +
     'style="width:360px;height:620px;border:0"></iframe>' +
     '<script>' +
     'window.startMessages = [];' +
     'window.results = [];' +
+    'window.lastStartIds = null;' +
+    'window.batchPlan = ' + batchPlan + ';' +
+    'window.batchToken = 0;' +
+    'window.batchIndex = 0;' +
+    'window.resultCount = 0;' +
+    'window.batchResults = [];' +
     'window.sourceBytes = null;' +
     'window.pairingStorage = null;' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
@@ -34,11 +41,40 @@ function hostBody(origin) {
     '  var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });' +
     '  return new Uint8Array(await blob.arrayBuffer());' +
     '};' +
+    'window.sendNextItem = function () {' +
+    '  var plan = window.batchPlan;' +
+    '  if (!plan) return;' +
+    '  if (window.batchIndex >= plan.items.length) {' +
+    '    window.postToUI({ type: "batch-done", token: window.batchToken, total: plan.total,' +
+    '      succeeded: plan.items.length, skippedCount: 0, failedCount: 0, processed: plan.total,' +
+    '      message: "本批 " + plan.total + " 个对象，已处理 " + plan.total + " 个：成功 " + plan.items.length +' +
+    '        " 张。原图与已有结果未修改。" });' +
+    '    return;' +
+    '  }' +
+    '  var index = window.batchIndex;' +
+    '  var item = plan.items[index];' +
+    '  window.batchIndex += 1;' +
+    '  window.postToUI({ type: "process", token: window.batchToken, itemToken: 100 + index, itemIndex: index,' +
+    '    total: plan.total, mode: "smart", source: { id: item.id, name: item.name,' +
+    '      layerWidth: 100, layerHeight: 100, imageWidth: 2, imageHeight: 2 },' +
+    '    bytes: window.sourceBytes });' +
+    '};' +
     'addEventListener("message", function (event) {' +
     '  var msg = event.data && event.data.pluginMessage;' +
     '  if (!msg || event.source !== frames[0]) return;' +
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
+    '    window.lastStartIds = msg.sourceIds || null;' +
+    '    if (window.batchPlan) {' +
+    '      window.batchToken = window.startMessages.length;' +
+    '      window.batchIndex = 0;' +
+    '      window.resultCount = 0;' +
+    '      window.postToUI({ type: "batch", token: window.batchToken, mode: "smart", total: window.batchPlan.total,' +
+    '        items: window.batchPlan.items.map(function (item, index) {' +
+    '          return { index: index, name: item.name, imageWidth: 2, imageHeight: 2 }; }), skipped: [] });' +
+    '      window.sendNextItem();' +
+    '      return;' +
+    '    }' +
     '    window.replyToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
     '      source: { id: "panel-art", name: "光效底图", layerWidth: 100, layerHeight: 100, imageWidth: 2, imageHeight: 2 },' +
     '      bytes: window.sourceBytes });' +
@@ -46,6 +82,16 @@ function hostBody(origin) {
     '  if (msg.type === "result") window.results.push({ token: msg.token, skipped: !!msg.skipped,' +
     '    reason: msg.reason || "", width: msg.width || 0, height: msg.height || 0,' +
     '    byteLength: msg.bytes ? msg.bytes.length : 0, message: msg.message || "" });' +
+    '  if (msg.type === "result" && window.batchPlan) {' +
+    '    var index = window.resultCount;' +
+    '    window.resultCount += 1;' +
+    '    var item = window.batchPlan.items[index];' +
+    '    window.postToUI({ type: "done", token: msg.token, itemToken: msg.itemToken, itemIndex: index,' +
+    '      total: window.batchPlan.total, outcome: msg.skipped ? "skipped" : "success",' +
+    '      ok: !msg.skipped, width: msg.width || 0, height: msg.height || 0,' +
+    '      message: msg.skipped ? (msg.message || "已跳过") : ("✅ 已生成「" + item.name + " 智能抠图」，尺寸 2 × 2；原图未修改。") });' +
+    '    window.sendNextItem();' +
+    '  }' +
     '  if (msg.type === "pairing-load" && msg.requestId) window.replyToUI({ type: "pairing", requestId: msg.requestId, result: window.pairingStorage });' +
     '  if (msg.type === "pairing-save" && msg.requestId) {' +
     '    window.pairingStorage = msg.pairing || null;' +
@@ -59,7 +105,7 @@ function hostBody(origin) {
     '</script>';
 }
 
-async function openPanel(page, origin) {
+async function openPanel(page, origin, options = {}) {
   const uiUrl = origin + '/matting-smart-ui.html';
   const bridgeUrl = origin + '/matting-smart-bridge.html';
   const hostUrl = origin + '/matting-smart-host';
@@ -75,7 +121,7 @@ async function openPanel(page, origin) {
       '});</script>'
   }));
   await page.route(hostUrl, route => route.fulfill({
-    contentType: 'text/html; charset=utf-8', body: hostBody(origin)
+    contentType: 'text/html; charset=utf-8', body: hostBody(origin, options)
   }));
   await page.goto(hostUrl);
   return page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
@@ -151,6 +197,15 @@ async function postSelection(page) {
       bytes
     });
   });
+}
+
+async function postBatchSelection(page, sources) {
+  await page.evaluate(async payload => {
+    window.sourceBytes = await window.makeSourcePng();
+    window.postToUI({
+      type: 'selection', state: 'ready', sources: payload, skipped: [], total: payload.length
+    });
+  }, sources);
 }
 
 async function pair(ui, token = TOKEN) {
@@ -282,4 +337,41 @@ test('forgetting the pairing removes it and disables smart until paired again', 
   await ui.getByRole('button', { name: '智能抠图' }).click();
   await expect(ui.locator('#status')).toContainText('配对');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+});
+
+test('a smart batch sends every selected image to the local helper and reports batch progress', async ({ page }) => {
+  const seen = await routeHelper(page, {
+    '/v1/health': healthResponse('ready'),
+    '/v1/matting': () => ({ status: 200, contentType: 'image/png', body: RESULT_PNG })
+  });
+  const plan = {
+    total: 2,
+    items: [{ id: 'panel-art', name: '光效底图' }, { id: 'btn-art', name: '按钮底图' }]
+  };
+  const ui = await openPanel(page, TRUSTED, { batchPlan: plan });
+  await postBatchSelection(page, [
+    { id: 'panel-art', name: '光效底图', layerWidth: 100, layerHeight: 100, imageWidth: 2, imageHeight: 2 },
+    { id: 'btn-art', name: '按钮底图', layerWidth: 100, layerHeight: 100, imageWidth: 2, imageHeight: 2 }
+  ]);
+  await pair(ui);
+  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+
+  await ui.getByRole('button', { name: '智能抠图' }).click();
+  await expect.poll(() => page.evaluate(() => window.results.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.lastStartIds)).toEqual(['panel-art', 'btn-art']);
+
+  const matting = seen.filter(entry => entry.path === '/v1/matting');
+  expect(matting).toHaveLength(2);
+  expect(matting.every(entry => entry.authorization === 'Bearer ' + TOKEN)).toBe(true);
+  expect(matting.every(entry => entry.contentType === 'image/png' && entry.body.length > 0)).toBe(true);
+
+  const results = await page.evaluate(() => window.results);
+  expect(results).toHaveLength(2);
+  expect(results.every(entry => entry.width === 2 && entry.height === 2 && entry.byteLength > 0)).toBe(true);
+
+  await expect(ui.locator('#batch-progress')).toHaveText('已处理 2 / 2');
+  await expect(ui.locator('#batch-counts')).toHaveText('成功 2 · 跳过 0 · 失败 0');
+  await expect(ui.locator('#batch-summary')).toContainText('成功 2 张');
+  await expect(ui.locator('#batch-list .batch-row.success')).toHaveCount(2);
+  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
 });
