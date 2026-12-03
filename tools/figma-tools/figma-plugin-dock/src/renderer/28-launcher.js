@@ -40,9 +40,13 @@
             reveal();
             return "closed";
           }
-          if (menus.length !== menusBefore.size || menus.some((menu) => !menusBefore.has(menu))) {
+          const added = menus.some((menu) => !menusBefore.has(menu));
+          const increased = menus.length > menusBefore.size;
+          if (added || increased) {
             // The plugin's own command submenu is now on screen; it must not
-            // stay behind the automation ghost.
+            // stay behind the automation ghost. Pure removals (menus closing
+            // one by one) are not a command submenu and must stay hidden until
+            // the last menu is gone.
             reveal();
             return "commands";
           }

@@ -159,8 +159,8 @@ def test_menu(browser, errors):
             return result;
         }"""
     )
-    assert collected["names"] == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "Power-Slice", "Figwright"]
-    assert collected["ids"] == ["name:最近插件", "900001", "900002", "name:菜单插件丙", "name:power-slice", "name:figwright"]
+    assert collected["names"] == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "菜单插件丁", "Power-Slice", "Figwright"]
+    assert collected["ids"] == ["name:最近插件", "900001", "900002", "name:菜单插件丙", "name:菜单插件丁", "name:power-slice", "name:figwright"]
     assert collected["icon"].startswith("data:image/gif;base64")
     assert collected["ghostDuring"] is True
     assert collected["menuOpacity"] == "0.01"
@@ -194,6 +194,28 @@ def test_menu(browser, errors):
     assert commands["ok"] is True and commands["commands"] is True and commands["openMenus"] >= 1
     assert commands["ghost"] is False
 
+    removal = page.evaluate(
+        """async () => {
+            window.__removalSamples = [];
+            const started = performance.now();
+            const timer = setInterval(() => {
+                window.__removalSamples.push({
+                    ghost: document.body.classList.contains("figma-plugin-dock-menu-ghost"),
+                    menus: window.FPD.menu.menuElements().length
+                });
+            }, 5);
+            const result = await window.FPD.createLauncher().run({ id: "name:菜单插件丁", name: "菜单插件丁" });
+            await new Promise(resolve => setTimeout(resolve, 300));
+            clearInterval(timer);
+            return {
+                commands: result.commands,
+                ghost: document.body.classList.contains("figma-plugin-dock-menu-ghost"),
+                leaked: window.__removalSamples.filter(sample => sample.menus > 0 && !sample.ghost).length
+            };
+        }"""
+    )
+    assert removal == {"commands": False, "ghost": False, "leaked": 0}
+
     launched_dev = page.evaluate(
         """async () => {
             const launcher = window.FPD.createLauncher();
@@ -221,7 +243,7 @@ def test_menu(browser, errors):
             return plugins.map(plugin => plugin.name);
         }"""
     )
-    assert catalog == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "Power-Slice", "Figwright"]
+    assert catalog == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "菜单插件丁", "Power-Slice", "Figwright"]
     page.close()
 
 
@@ -282,6 +304,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 

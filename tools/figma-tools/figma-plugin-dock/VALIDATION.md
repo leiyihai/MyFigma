@@ -40,6 +40,7 @@
 - 实测：目录打开期间 3 个菜单 `opacity=0.01`、`clip-path=inset(50%)`，portal 层同样裁剪，截图无菜单矩形；启动 Mockplus 时 ghost 先激活、命令/插件界面出现后立即关闭，窗口无菜单闪现或“主菜单”提示。
 - 回归：Playwright harness 断言 ghost 类、菜单 opacity/clip、关闭后恢复，以及开发插件启动时 ghost 释放。
 - 二次修正（用户反馈仍有极短闪现）：portal 浮层可能先于菜单子节点绘制，ghost 期间改为裁剪全部 `web_stacking nonStaticLayer`；关闭动画期间保持 ghost 直到菜单数量为 0；取消 `pluginId` 变化时的提前 reveal。真实 4ms 采样：Power-Slice 启动期间菜单存在（61–430ms）时 ghost 始终开启、菜单与浮层均已裁剪，430ms 菜单归零后才恢复；目录读取 282 个采样中无未裁剪浮层。
+- 三次修正（用户反馈只有前两个插件闪烁）：4ms 采样 Mockplus 发现插件 UI 打开后菜单按 3→2→0 逐级关闭，旧逻辑把“菜单数量变化”误判为命令子菜单出现，在菜单仍有 2 个时提前 reveal，产生约 65ms 可见窗口。修正为只有“新增菜单或数量增加”才视为命令子菜单；纯关闭期间保持 ghost 直到 0。复测 Mockplus：ghost 在 112–388ms 始终开启，菜单归零后才恢复，无菜单泄漏；新增 Playwright 用例模拟菜单逐级移除并断言 5ms 采样中无 ghost 关闭时仍存在的菜单。
 
 ## 未覆盖
 

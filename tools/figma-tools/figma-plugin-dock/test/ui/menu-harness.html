@@ -152,6 +152,15 @@
         });
 
         addItem(menu, "菜单插件丙");
+
+        var delta = addItem(menu, "菜单插件丁");
+        delta.addEventListener("click", function () {
+          // Simulate a plugin that closes one menu level while another menu is
+          // still visible; the launcher must not reveal during this removal.
+          var first = document.querySelector(".fake-menu");
+          if (first) first.remove();
+          setTimeout(removeMenus, 80);
+        });
       }
 
       document.getElementById("toggle-menu-button").addEventListener("click", function () {
