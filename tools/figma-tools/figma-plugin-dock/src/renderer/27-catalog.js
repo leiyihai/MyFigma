@@ -14,8 +14,8 @@
         if (error && error.code) throw error;
         throw FPD.error("CATALOG_FAILED", `读取 Figma 插件列表失败：${error && error.message ? error.message : error}`);
       }
+      let plugins = [];
       try {
-        const plugins = [];
         const seen = new Set();
         for (const item of opened.items) {
           if (!item || !item.name) continue;
@@ -27,8 +27,6 @@
         if (!plugins.length) {
           throw FPD.error("SAVED_MENU_NOT_FOUND", "Figma 已保存插件列表为空");
         }
-        console.log("[figma-plugin-dock] 已读取插件目录", plugins.length);
-        return plugins;
       } finally {
         try {
           await opened.close();
@@ -36,6 +34,13 @@
           /* menu may already be gone */
         }
       }
+      try {
+        plugins = await FPD.registry.enrich(plugins);
+      } catch (error) {
+        console.warn("[figma-plugin-dock] 插件 ID/图标补全失败", error);
+      }
+      console.log("[figma-plugin-dock] 已读取插件目录", plugins.length);
+      return plugins;
     }
 
     return { list };

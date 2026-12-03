@@ -182,9 +182,11 @@
       for (const entry of state.pinned) {
         const match = findCatalogMatch(entry);
         if (!match) continue;
+        const incomingFallback = match.id.startsWith("name:");
+        const keepRealId = !entry.id.startsWith("name:") && incomingFallback;
         const next = {
           ...entry,
-          id: match.id,
+          id: keepRealId ? entry.id : match.id,
           name: match.name,
           iconUrl: match.iconUrl || entry.iconUrl,
           lastSeenAt: Date.now(),
@@ -228,7 +230,9 @@
         stored.id !== normalized.id ||
         stored.name !== normalized.name ||
         (normalized.iconUrl && stored.iconUrl !== normalized.iconUrl);
-      stored.id = normalized.id;
+      const incomingFallback = normalized.id.startsWith("name:");
+      const keepRealId = !stored.id.startsWith("name:") && incomingFallback;
+      stored.id = keepRealId ? stored.id : normalized.id;
       stored.name = normalized.name;
       if (normalized.iconUrl) stored.iconUrl = normalized.iconUrl;
       stored.lastSeenAt = Date.now();

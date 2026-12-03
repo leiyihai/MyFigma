@@ -11,6 +11,7 @@ import { mainJsText, parseAsar } from "./helpers/asar.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const installer = path.join(root, "installer", "install.ps1");
 const uninstaller = path.join(root, "installer", "uninstall.ps1");
+const asarCli = path.join(root, "installer", "lib", "asar-cli.ps1");
 const figmaAsar = "C:\\Program Files\\Figma+汉化+EX\\resources\\app.asar";
 const available = fs.existsSync(figmaAsar) && fs.existsSync(installer);
 
@@ -25,6 +26,13 @@ function runPowerShell(script, args, localAppData) {
   );
 }
 
+function makeCopyClean(asarPath, localAppData) {
+  const buffer = fs.readFileSync(asarPath);
+  if (!mainJsText(parseAsar(buffer), buffer).includes('require("figma-plugin-dock");')) return;
+  const result = runPowerShell(asarCli, ["-Action", "Unpatch", "-AsarPath", asarPath], localAppData);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+}
+
 test("安装器与卸载器端到端：假客户端目录、幂等、保留清单", { skip: !available ? "未找到 Figma 客户端" : false }, () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fpd-install-"));
   const figmaRoot = path.join(tempRoot, "figma");
@@ -36,6 +44,7 @@ test("安装器与卸载器端到端：假客户端目录、幂等、保留清�
     fs.mkdirSync(path.join(resources, "node_modules"), { recursive: true });
     fs.mkdirSync(localAppData, { recursive: true });
     fs.copyFileSync(figmaAsar, asar);
+    makeCopyClean(asar, localAppData);
     const originalSize = fs.statSync(asar).size;
 
     const first = runPowerShell(installer, ["-FigmaRoot", figmaRoot, "-Force"], localAppData);

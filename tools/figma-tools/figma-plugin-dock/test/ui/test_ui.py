@@ -200,12 +200,55 @@ def test_menu(browser, errors):
     page.close()
 
 
+def test_registry(browser, errors):
+    page = browser.new_page()
+    page.on("pageerror", lambda exc: errors.append(f"registry: {exc}"))
+    page.goto((UI_DIR / "harness.html").as_uri())
+    page.wait_for_selector("#figma-plugin-dock-root", state="attached")
+    result = page.evaluate(
+        """async () => {
+            const recent = [{ id: "123456789012345678" }];
+            localStorage.setItem("recent-plugins-figma-design", JSON.stringify(recent));
+            const originalFetch = window.fetch;
+            window.fetch = async (url, init) => {
+                if (String(url).includes("/api/plugins/batch")) {
+                    return new Response(JSON.stringify({
+                        meta: [{
+                            id: "123456789012345678",
+                            current_plugin_version_id: "1",
+                            versions: {
+                                "1": {
+                                    name: "Registry 插件",
+                                    direct_icon_url: "https://example.com/registry-icon.png"
+                                }
+                            }
+                        }]
+                    }), { status: 200, headers: { "Content-Type": "application/json" } });
+                }
+                return originalFetch(url, init);
+            };
+            try {
+                return await window.FPD.registry.enrich([
+                    { id: "name:registry 插件", name: "Registry 插件", iconUrl: "" }
+                ]);
+            } finally {
+                window.fetch = originalFetch;
+                localStorage.removeItem("recent-plugins-figma-design");
+            }
+        }"""
+    )
+    assert result[0]["id"] == "123456789012345678"
+    assert result[0]["iconUrl"] == "https://example.com/registry-icon.png"
+    page.close()
+
+
 def main():
     errors = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         test_dock(browser, errors)
         test_menu(browser, errors)
+        test_registry(browser, errors)
         browser.close()
     assert not errors, "\n".join(errors)
     print("UI 与菜单自动化测试通过")

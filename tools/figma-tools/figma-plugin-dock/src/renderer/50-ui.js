@@ -143,7 +143,6 @@
         button.addEventListener("blur", hideTooltip);
         refs.list.appendChild(button);
       }
-      refs.dock.classList.toggle("is-dimmed", snapshot.pinned.length === 0);
     }
 
     function isPinned(plugin) {

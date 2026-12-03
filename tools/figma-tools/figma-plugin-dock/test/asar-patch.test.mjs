@@ -45,11 +45,21 @@ function runCli(action, asarPath) {
   return JSON.parse(output.slice(start, end + 1));
 }
 
+function makeCopyClean(copy) {
+  const buffer = fs.readFileSync(copy);
+  const layout = parseAsar(buffer);
+  if (readEntry(layout, buffer, "main.js").toString("latin1").includes(HOOK)) {
+    const result = runCli("Unpatch", copy);
+    assert.equal(result.Ok, true, JSON.stringify(result));
+  }
+}
+
 test("app.asar 字节补丁：等长、幂等、可完整卸载", { skip: !available ? "未找到 Figma 客户端或 asar 脚本" : false }, () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "fpd-asar-"));
   const copy = path.join(tempDir, "app.asar");
   try {
     fs.copyFileSync(figmaAsar, copy);
+    makeCopyClean(copy);
     const before = fs.readFileSync(copy);
     const layoutBefore = parseAsar(before);
     const mainBefore = readEntry(layoutBefore, before, "main.js");
@@ -109,6 +119,7 @@ test("app.asar 补丁拒绝缺少锚点的文件", { skip: !available ? "未找�
   const copy = path.join(tempDir, "app.asar");
   try {
     fs.copyFileSync(figmaAsar, copy);
+    makeCopyClean(copy);
     const buffer = fs.readFileSync(copy);
     const layout = parseAsar(buffer);
     const entry = layout.header.files["main.js"];

@@ -7,6 +7,14 @@
     const settings = options || {};
     const menu = settings.menu || FPD.menu;
 
+    function currentPluginId() {
+      try {
+        return String((window.figma && window.figma.pluginId) || "");
+      } catch {
+        return "";
+      }
+    }
+
     async function run(entry) {
       if (!entry || !entry.name) throw FPD.error("PLUGIN_NOT_FOUND", "插件信息不完整");
       const opened = await menu.openPluginsList();
@@ -15,6 +23,7 @@
         await menu.closeMenus();
         throw FPD.error("PLUGIN_NOT_FOUND");
       }
+      const beforePluginId = currentPluginId();
       const clicked = menu.clickPluginItem(item);
       if (!clicked) {
         await menu.closeMenus();
@@ -38,10 +47,32 @@
       // A plugin with several commands opens its own submenu; keep it for the
       // user to pick. A single-command plugin closes the menu by itself.
       await sleep(150);
+
+      // Figma exposes the running plugin id on the editor API. Capturing it
+      // upgrades the name-based fallback to a stable id (and lets us fetch the
+      // official plugin icon) without relying on the menu DOM.
+      let plugin = { id: item.id, name: item.name, iconUrl: item.iconUrl || entry.iconUrl || "" };
+      const runningId = await waitFor(
+        () => {
+          const id = currentPluginId();
+          return id && id !== beforePluginId ? id : null;
+        },
+        1500,
+        60
+      );
+      if (runningId) {
+        plugin = { ...plugin, id: runningId };
+        try {
+          const meta = await FPD.registry.resolve(runningId);
+          if (meta && meta.iconUrl) plugin.iconUrl = meta.iconUrl;
+        } catch {
+          /* metadata is optional */
+        }
+      }
       return {
         ok: true,
         commands: settled === "commands" || menu.menuElements().length > 0,
-        plugin: { id: item.id, name: item.name, iconUrl: item.iconUrl || entry.iconUrl || "" },
+        plugin,
       };
     }
 
@@ -65,7 +96,13 @@
       if (!/^[0-9]{6,25}$/.test(id)) {
         throw FPD.error("INSTALL_FAILED", "该条目没有可用的 Figma 插件 ID，无法自动重新安装");
       }
-      const currentUser = window.figma && window.figma.currentUser;
+      let currentUser = null;
+      try {
+        currentUser = window.figma && window.figma.currentUser;
+      } catch {
+        // A running plugin without the currentuser permission can make this
+        // getter throw; the install request still works without the header.
+      }
       const userId = currentUser && currentUser.id ? String(currentUser.id) : "";
       const profileId = await communityProfileId(userId);
       const headers = {

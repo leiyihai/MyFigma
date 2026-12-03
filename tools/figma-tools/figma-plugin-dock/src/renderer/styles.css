@@ -83,10 +83,6 @@
   transition: opacity 140ms ease, transform 140ms ease;
 }
 
-.fpd-dock.is-dimmed {
-  opacity: 0.55;
-}
-
 .fpd-list {
   display: flex;
   flex-direction: column;
