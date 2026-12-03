@@ -10,7 +10,7 @@ v0.1 开发完成，自动化测试与真实客户端验收通过，并已安装
 
 本机已安装，可直接从第 4 步使用；重装或换新环境时从第 1 步开始。
 
-1. 在 `tools/figma-tools/figma-plugin-dock` 执行 `npm run build`（无第三方依赖）。
+1. 双击 `构建.bat`（或执行 `npm run build`，无第三方依赖）。
 2. 保存工作并**完全退出 Figma**，双击 `installer\安装.bat`。安装器会：
    - 备份当前 `app.asar` 到 `%LOCALAPPDATA%\figma-plugin-dock\backups`；
    - 安装启动栏程序到 `%LOCALAPPDATA%\figma-plugin-dock`；
@@ -58,8 +58,8 @@ v0.1 开发完成，自动化测试与真实客户端验收通过，并已安装
 ## 开发与验证
 
 ```powershell
-npm run build      # 生成 installer/payload
-npm test           # 14 项：store / 构建 / asar / 安装器 e2e / 主进程桥接
+构建.bat           # 双击或命令行运行，生成 installer/payload
+npm test           # 15 项：store / 构建 / asar / 安装器 e2e / 主进程桥接
 npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、主题、菜单自动化
 ```
 
@@ -67,7 +67,7 @@ npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、�
 
 已实际执行：
 
-- `npm test`：14/14 通过。asar 用例在真实 `app.asar` 的临时副本上验证补丁等长、幂等、卸载复原；安装器用例在假客户端目录验证安装、重复安装、卸载与清单保留。
+- `npm test`：15/15 通过。asar 用例在真实 `app.asar` 的临时副本上验证补丁等长、幂等、卸载复原；安装器用例在假客户端目录验证安装、重复安装、卸载与清单保留。
 - `npm run test:ui`：通过。覆盖固定/取消、搜索回车固定、右键排序、失效置灰与重新安装、折叠/ExBar 互斥、明暗主题、原生菜单读取与启动器，以及插件元数据补全。
 - 真实客户端（126.10.7）：安装、启动栏显示、`+` 面板、读取 4 个已保存插件、官方 ID/图标补全、固定并启动 Mockplus、折叠/恢复均已验证；详见 [VALIDATION.md](VALIDATION.md)。
 
@@ -82,9 +82,10 @@ npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、�
 
 本机已安装，可直接使用。修改源码后复验：
 
-1. 在 `tools/figma-tools/figma-plugin-dock` 执行 `npm run build`。
+1. 双击 `构建.bat`，生成 `installer/payload`。
 2. 保存并完全退出 Figma，双击 `installer\安装.bat`；已打钩子时只更新程序文件并保留清单。
 3. 重新打开设计文件，确认右侧启动栏、`+` 读取目录、固定和启动正常。
 4. 检查卸载时运行 `installer\卸载.bat`，确认钩子移除且 `store.json` 保留。
 5. 若菜单读取失败，检查 `%LOCALAPPDATA%\figma-plugin-dock\install.json` 与 Figma 控制台；选择器集中在 [src/renderer/25-menu.js](src/renderer/25-menu.js) 顶部。
+
 

@@ -65,6 +65,16 @@ test("Windows PowerShell 脚本带 UTF-8 BOM，批处理不带 BOM", () => {
   }
 });
 
+test("构建脚本可双击运行且调用本地 build.mjs", () => {
+  const buffer = fs.readFileSync(path.join(root, "构建.bat"));
+  assert.notDeepEqual([...buffer.subarray(0, 3)], [0xef, 0xbb, 0xbf], "构建.bat 不能带 BOM");
+  const text = buffer.toString("utf8");
+  assert.match(text, /node "scripts\\build\.mjs"/);
+  assert.match(text, /chcp 65001/);
+  assert.ok(text.startsWith("@echo off\r\n"));
+  assert.equal(text.replace(/\r\n/g, "").includes("\n"), false);
+});
+
 test("钩子包入口只引用 LOCALAPPDATA 运行时", () => {
   const source = read(path.join(payload, "hook", "index.js"));
   assert.match(source, /LOCALAPPDATA/);

@@ -34,6 +34,6 @@
 ## 复验
 
 1. 保存并退出 Figma。
-2. 更新源码后执行 `npm run build`，再运行 `installer\安装.bat`。
+2. 更新源码后双击 `构建.bat`，再运行 `installer\安装.bat`。
 3. 打开测试文件，按上表逐项检查；卸载另用 `installer\卸载.bat`。
 4. 菜单读取失败时查看 Figma 控制台与 `%LOCALAPPDATA%\figma-plugin-dock\install.json`；选择器在 `src/renderer/25-menu.js`。
