@@ -25,7 +25,8 @@
     flex-direction: column;
     gap: 10px;
     padding: 12px;
-    overflow: hidden;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
   header { display: flex; flex-direction: column; gap: 2px; }
   h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
@@ -95,6 +96,36 @@
   }
   #status.error { color: var(--danger); border-color: var(--danger); }
   #status.ok { color: var(--ok); }
+  #helper-panel {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .helper-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .helper-title { font-weight: 600; }
+  #helper-state { font-size: 11px; color: var(--muted); }
+  #helper-state.ok { color: var(--ok); }
+  #helper-state.error { color: var(--danger); }
+  #helper-message { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+  .pair-row { display: flex; gap: 6px; }
+  .pair-row button { flex: 0 0 auto; white-space: nowrap; }
+  #run-smart { flex: 1; }
+  #helper-token {
+    flex: 1;
+    min-width: 0;
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #2c2c2c;
+    color: var(--text);
+    font: inherit;
+    padding: 6px 8px;
+  }
+  #helper-token:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   footer { color: var(--muted); font-size: 11px; margin-top: auto; }
   [hidden] { display: none !important; }
 </style>
@@ -121,10 +152,28 @@
     <button id="run-white" class="primary" type="button" disabled>去白底</button>
   </div>
 
+  <section id="helper-panel" aria-label="智能抠图助手">
+    <div class="helper-head">
+      <span class="helper-title">智能抠图助手</span>
+      <span id="helper-state">未连接</span>
+    </div>
+    <div id="helper-message">先在 tools/figma-tools/matting-helper 启动助手，再把 token 文件里的令牌粘贴到下方。</div>
+    <div class="pair-row">
+      <input id="helper-token" type="password" autocomplete="off" spellcheck="false"
+        placeholder="粘贴配对令牌（64 位十六进制）" aria-label="配对令牌">
+      <button id="helper-pair" type="button">配对并连接</button>
+    </div>
+    <div class="pair-row">
+      <button id="run-smart" class="primary" type="button" disabled>智能抠图</button>
+      <button id="helper-forget" type="button" disabled>忘记配对</button>
+    </div>
+  </section>
+
   <div id="status" role="status" aria-live="polite"></div>
 
   <footer>结果按整张源图像素尺寸生成，贴在原图右侧；原图与已有结果不改动。</footer>
 
+<!--__MATTING_HELPER__-->
 <!--__MATTING_CORE__-->
 <script>
   (function () {
@@ -243,6 +292,21 @@
       state.busy = true;
       setButtons(false);
       setStatus('正在处理整张源图…');
+      if (msg.mode === 'smart') {
+        // 智能抠图交给本机助手面板；失败或助手缺失都不影响特效抠图路径。
+        setStatus('正在调用本机智能抠图助手…');
+        var smart = window.ImageMattingSmart;
+        if (!smart) {
+          state.busy = false;
+          setButtons(state.ready);
+          setStatus('智能抠图客户端未加载，请重新打开插件。', 'error');
+          parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, failed: true,
+            message: '智能抠图客户端未加载，请重新打开插件；原图未修改。' } }, '*');
+          return;
+        }
+        await smart.run(msg);
+        return;
+      }
       try {
         // The request carries the locked source bytes and mode, so a same-page
         // reselection cannot swap the image that this run started with.
@@ -297,7 +361,262 @@
       else if (msg.type === 'done') applyDone(msg);
     };
 
+    // 智能抠图面板复用主脚本的开始入口，锁定同一份选区与源图。
+    window.ImageMattingPanel = { start: start, isBusy: function () { return state.busy; } };
+
     parent.postMessage({ pluginMessage: { type: 'ui-ready' } }, '*');
+  })();
+</script>
+<script>
+  // 本机智能抠图（#50）：配对、连接/模型状态与智能抠图按钮。
+  // 只在 UI 内发本机回环请求；令牌经主线程 figma.clientStorage 保存或忘记。
+  (function () {
+    var el = function (id) { return document.getElementById(id); };
+    var H = window.MattingHelper;
+    var REQUEST_TIMEOUT_MS = 8000;
+    var state = {
+      pairing: null, client: null, health: null,
+      selectionReady: false, busy: false, sequence: 0, pending: {}
+    };
+
+    function setState(text, kind) {
+      var node = el('helper-state');
+      node.textContent = text;
+      node.classList.toggle('ok', kind === 'ok');
+      node.classList.toggle('error', kind === 'error');
+    }
+    function setMessage(text) { el('helper-message').textContent = text || ''; }
+    function setStatus(text, kind) {
+      var node = el('status');
+      node.textContent = text || '';
+      node.classList.toggle('error', kind === 'error');
+      node.classList.toggle('ok', kind === 'ok');
+    }
+    function refreshSmart() { el('run-smart').disabled = !state.selectionReady || state.busy; }
+    function post(message) { parent.postMessage({ pluginMessage: message }, '*'); }
+
+    function rpc(type, payload) {
+      return new Promise(function (resolve, reject) {
+        var requestId = ++state.sequence;
+        var timer = setTimeout(function () {
+          delete state.pending[requestId];
+          reject(new Error('配对请求超时：请重新打开插件后再试。'));
+        }, REQUEST_TIMEOUT_MS);
+        state.pending[requestId] = { resolve: resolve, reject: reject, timer: timer };
+        var message = { type: type, requestId: requestId };
+        if (payload) Object.keys(payload).forEach(function (key) { message[key] = payload[key]; });
+        post(message);
+      });
+    }
+
+    function renderHealth() {
+      var engine = state.health && state.health.engine;
+      if (!engine) return;
+      if (engine.state === 'ready') {
+        setState('已连接', 'ok');
+        setMessage('模型：' + (engine.model || 'isnet') + '（' + (engine.modelPath || '默认路径') + '）。可以开始智能抠图。');
+      } else if (engine.state === 'missing-model') {
+        setState('模型缺失', 'error');
+        setMessage(engine.message || '模型文件不存在：请手动放置 isnet-general-use.onnx 或指定 --model；助手不会自动下载。');
+      } else {
+        setState('助手不可用', 'error');
+        setMessage(engine.message || '依赖或模型会话不可用：请查看助手窗口的输出。');
+      }
+      refreshSmart();
+    }
+
+    function renderError(error) {
+      var code = error && error.code;
+      var label = code === 'unauthorized' ? '配对失败'
+        : code === 'timeout' ? '连接超时'
+        : code === 'model-missing' ? '模型缺失'
+        : '未连接';
+      setState(label, 'error');
+      setMessage(H.describeHelperError(error));
+    }
+
+    function connect() {
+      if (!state.client) return Promise.resolve(false);
+      setState('连接中…');
+      setMessage('正在检查本机助手…');
+      return state.client.health().then(function (health) {
+        state.health = health;
+        renderHealth();
+        return true;
+      }).catch(function (error) {
+        state.health = null;
+        renderError(error);
+        return false;
+      });
+    }
+
+    function applyPairing(pairing, autoConnect) {
+      state.pairing = pairing;
+      try {
+        state.client = new H.HelperClient(pairing);
+      } catch (error) {
+        state.client = null;
+        renderError(error);
+        return Promise.resolve(false);
+      }
+      el('helper-forget').disabled = false;
+      refreshSmart();
+      return autoConnect === false ? Promise.resolve(true) : connect();
+    }
+
+    function pair() {
+      var token = el('helper-token').value.trim();
+      if (!token) {
+        setMessage('请先粘贴 token 文件里的 64 位令牌。');
+        setStatus('没有填写配对令牌：请打开 %LOCALAPPDATA%\\MyFigmaMatting\\token 复制后粘贴。', 'error');
+        return;
+      }
+      var pairing;
+      try {
+        pairing = H.normalizePairing(H.HELPER_ADDRESS, token);
+      } catch (error) {
+        setMessage(H.describeHelperError(error));
+        setStatus(H.describeHelperError(error), 'error');
+        return;
+      }
+      rpc('pairing-save', { pairing: pairing }).then(function (saved) {
+        if (!saved) throw new Error('插件没有保存配对信息');
+        el('helper-token').value = '';
+        el('helper-token').placeholder = '已保存配对令牌（重新输入可替换）';
+        setStatus('配对信息已保存，正在连接本机助手…');
+        return applyPairing(pairing, true);
+      }).catch(function (error) {
+        setStatus('配对失败：' + (error && error.message ? error.message : '未知原因'), 'error');
+      });
+    }
+
+    function forget() {
+      rpc('pairing-clear').then(function () {
+        state.pairing = null;
+        state.client = null;
+        state.health = null;
+        el('helper-forget').disabled = true;
+        el('helper-token').value = '';
+        el('helper-token').placeholder = '粘贴配对令牌（64 位十六进制）';
+        setState('未连接');
+        setMessage('已忘记配对。需要时重新启动助手、粘贴令牌再配对。');
+        setStatus('已忘记智能抠图配对。');
+        refreshSmart();
+      }).catch(function (error) {
+        setStatus('忘记配对失败：' + (error && error.message ? error.message : '未知原因'), 'error');
+      });
+    }
+
+    function finishBusy() { state.busy = false; refreshSmart(); }
+
+    function run(msg) {
+      if (!state.client) {
+        finishBusy();
+        setStatus('还没有配对智能抠图助手：请粘贴令牌后重试；原图未修改。', 'error');
+        post({ type: 'result', token: msg.token, failed: true,
+          message: '还没有配对智能抠图助手；原图未修改。' });
+        return Promise.resolve();
+      }
+      setStatus('正在本机运行 ISNet 智能抠图…');
+      return state.client.matting(msg.bytes).then(function (result) {
+        if (result.status === 'skipped') {
+          // 跳过是正常结论：只说明原因，主线程不会创建图层。
+          setStatus('已跳过：' + result.message);
+          post({ type: 'result', token: msg.token, skipped: true,
+            reason: result.reason, message: result.message });
+          return;
+        }
+        setStatus('已生成透明图片，正在回贴到画布…');
+        post({ type: 'result', token: msg.token,
+          width: result.width, height: result.height, bytes: result.png });
+      }).catch(function (error) {
+        var message = H.describeHelperError(error);
+        state.health = null;
+        renderError(error);
+        setStatus(message, 'error');
+        post({ type: 'result', token: msg.token, failed: true, message: message + '；原图未修改。' });
+        finishBusy();
+      });
+    }
+
+    function onSmart() {
+      if (state.busy) return;
+      if (!state.pairing || !state.client) {
+        setStatus('请先配对智能抠图助手：启动助手、复制 token 文件里的令牌并点击「配对并连接」。', 'error');
+        return;
+      }
+      state.busy = true;
+      refreshSmart();
+      setStatus('正在检查本机智能抠图助手…');
+      state.client.health().then(function (health) {
+        state.health = health;
+        renderHealth();
+        var engine = health.engine;
+        if (engine.state === 'missing-model') {
+          finishBusy();
+          setStatus('模型缺失：' + (engine.message || '请手动放置 isnet-general-use.onnx；助手不会自动下载。'), 'error');
+          return;
+        }
+        if (engine.state === 'unavailable') {
+          finishBusy();
+          setStatus('智能抠图助手不可用：' + (engine.message || '请查看助手窗口的输出。'), 'error');
+          return;
+        }
+        var panel = window.ImageMattingPanel;
+        if (!panel) {
+          finishBusy();
+          setStatus('插件主线程未就绪，请重新打开插件。', 'error');
+          return;
+        }
+        // 主线程锁定选区并回 process；成功/跳过/失败都由 done 结束忙碌状态。
+        panel.start('smart');
+      }).catch(function (error) {
+        finishBusy();
+        renderError(error);
+        setStatus(H.describeHelperError(error), 'error');
+      });
+    }
+
+    el('helper-pair').addEventListener('click', pair);
+    el('helper-forget').addEventListener('click', forget);
+    el('run-smart').addEventListener('click', onSmart);
+    el('helper-forget').disabled = true;
+    refreshSmart();
+
+    window.addEventListener('message', function (event) {
+      var fromFigmaHost = event.source === top && event.origin === 'https://www.figma.com';
+      if (event.source !== parent && !fromFigmaHost) return;
+      var msg = event.data && event.data.pluginMessage;
+      if (!msg) return;
+      if (msg.type === 'pairing' && state.pending[msg.requestId]) {
+        var pending = state.pending[msg.requestId];
+        delete state.pending[msg.requestId];
+        clearTimeout(pending.timer);
+        if (msg.error) pending.reject(new Error(msg.error));
+        else pending.resolve(msg.result);
+        return;
+      }
+      if (msg.type === 'selection') {
+        state.selectionReady = msg.state === 'ready';
+        refreshSmart();
+        return;
+      }
+      if (msg.type === 'done') finishBusy();
+    });
+
+    window.ImageMattingSmart = { run: run, connect: connect };
+
+    rpc('pairing-load').then(function (saved) {
+      if (!saved) {
+        setState('未连接');
+        setMessage('先在 tools/figma-tools/matting-helper 启动助手，再把 token 文件里的令牌粘贴到下方。');
+        return;
+      }
+      el('helper-token').placeholder = '已保存配对令牌（重新输入可替换）';
+      return applyPairing(saved, true);
+    }).catch(function (error) {
+      setMessage('读取配对信息失败：' + (error && error.message ? error.message : '未知原因'));
+    });
   })();
 </script>
 </body>

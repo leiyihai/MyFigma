@@ -34,6 +34,7 @@ function setup(options = {}) {
   const rectangles = [];
   const images = [];
   const scrolled = [];
+  const storage = new Map();
   const source = makeNode(options.source);
   const frame = { type: 'FRAME', id: 'frame-0', layoutMode: 'NONE', children: [source],
     absoluteBoundingBox: { x: 100, y: 50, width: 800, height: 900 },
@@ -49,6 +50,11 @@ function setup(options = {}) {
     on(name, handler) { events[name] = handler; },
     ui: { postMessage(message) { messages.push(message); }, onmessage: null },
     notify(text) { notices.push(text); },
+    clientStorage: {
+      async getAsync(key) { return storage.get(key); },
+      async setAsync(key, value) { storage.set(key, value); },
+      async deleteAsync(key) { storage.delete(key); }
+    },
     viewport: { scrollAndZoomIntoView(nodes) { scrolled.push(...nodes); } },
     async getNodeByIdAsync(id) { return id === source.id && !source.removed ? source : null; },
     getImageByHash(hash) {
@@ -77,7 +83,7 @@ function setup(options = {}) {
   vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), {
     figma, __html__: '', console, setTimeout, clearTimeout
   });
-  return { figma, source, frame, page, messages, notices, created, rectangles, images, scrolled, events };
+  return { figma, source, frame, page, messages, notices, created, rectangles, images, scrolled, events, storage };
 }
 
 async function flush() {
@@ -291,4 +297,117 @@ test('an unreadable image is reported instead of offering the actions', async ()
   assert.equal(preview.state, 'unsupported');
   assert.equal(preview.reason, 'unreadable');
   assert.match(preview.message, /无法读取/);
+});
+
+const PAIRING = { schemaVersion: 1, address: 'http://localhost:38474', token: 'b'.repeat(64) };
+
+async function pairingRpc(env, message) {
+  await env.figma.ui.onmessage(message);
+  await flush();
+  return env.messages.filter(entry => entry.type === 'pairing' && entry.requestId === message.requestId).at(-1);
+}
+
+test('smart matting creates a page-level result named with the smart mode', async () => {
+  const env = setup();
+  const { process } = await start(env, 'smart');
+  assert.ok(process, 'the plugin must hand the source bytes to the UI for smart matting');
+  assert.equal(process.mode, 'smart');
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  const result = env.created[0];
+  assert.ok(result);
+  assert.equal(result.parent, env.page);
+  assert.equal(result.width, 1280);
+  assert.equal(result.height, 720);
+  assert.match(result.name, /按钮底图/);
+  assert.match(result.name, /智能抠图/);
+  assert.equal(result.x, 632);
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, true);
+  assert.match(done.message, /原图未修改/);
+});
+
+test('a skipped smart result explains why and creates no layer', async () => {
+  const env = setup();
+  const { process } = await start(env, 'smart');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, skipped: true, reason: 'existing-alpha',
+    message: '源图已有透明区域（alpha<10 的像素占比 ≥5%），按原工具规则跳过，未生成结果。'
+  });
+  await flush();
+
+  assert.equal(env.created.length, 0, 'a skipped image must not create a layer');
+  assert.equal(env.images.length, 0, 'a skipped image must not create an image');
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, false);
+  assert.equal(done.skipped, true);
+  assert.equal(done.reason, 'existing-alpha');
+  assert.match(done.message, /跳过/);
+  assert.match(done.message, /透明/);
+  assert.equal(env.source.removed, false);
+  assert.equal(env.page.children.length, 1);
+  assert.deepEqual(env.page.selection, [env.source]);
+});
+
+test('a skipped smart run does not block a following effect run', async () => {
+  const env = setup();
+  const smart = await start(env, 'smart');
+  await env.figma.ui.onmessage({
+    type: 'result', token: smart.process.token, skipped: true, reason: 'existing-alpha', message: '源图已有透明区域。'
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+
+  const effect = await start(env, 'black');
+  await env.figma.ui.onmessage({
+    type: 'result', token: effect.process.token, width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  assert.match(env.created[0].name, /黑底/);
+});
+
+test('pairing is saved to clientStorage and can be loaded and forgotten', async () => {
+  const env = setup();
+  const saved = await pairingRpc(env, { type: 'pairing-save', requestId: 1, pairing: PAIRING });
+  assert.equal(saved.result, true);
+  assert.deepEqual(env.storage.get('imageMatting.pairing.v1'), PAIRING);
+
+  const loaded = await pairingRpc(env, { type: 'pairing-load', requestId: 2 });
+  assert.deepEqual(loaded.result, PAIRING);
+
+  const cleared = await pairingRpc(env, { type: 'pairing-clear', requestId: 3 });
+  assert.equal(cleared.result, true);
+  assert.equal(env.storage.has('imageMatting.pairing.v1'), false);
+});
+
+test('invalid pairing is rejected and never written to storage', async () => {
+  const env = setup();
+  const reply = await pairingRpc(env, {
+    type: 'pairing-save', requestId: 1,
+    pairing: { schemaVersion: 1, address: 'http://evil.example:38474', token: 'b'.repeat(64) }
+  });
+  assert.equal(reply.result, null);
+  assert.match(reply.error, /配对/);
+  assert.equal(env.storage.size, 0);
+});
+
+test('an invalid stored pairing is reported as not paired', async () => {
+  const env = setup();
+  env.storage.set('imageMatting.pairing.v1', { schemaVersion: 1, address: 'http://localhost:38474', token: 'short' });
+  const loaded = await pairingRpc(env, { type: 'pairing-load', requestId: 1 });
+  assert.equal(loaded.result, null);
+});
+
+test('pairing requests without a numeric request id are ignored', async () => {
+  const env = setup();
+  await env.figma.ui.onmessage({ type: 'pairing-save', pairing: PAIRING });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'pairing').length, 0);
+  assert.equal(env.storage.size, 0);
 });

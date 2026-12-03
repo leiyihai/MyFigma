@@ -9,6 +9,7 @@
 | Power-Slice | [导入清单](nine-slice-plugin/manifest.json)，独立生成、升级和编辑九宫格。 |
 | 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，单张特效抠图（黑底/白底）并回贴原尺寸透明图层；见[插件说明](image-matting-plugin/README.md)。 |
 | 本地资源助手 | [启动和配对](local-helper/README.md)，负责资源扫描，不是 Figwright 的 MCP 服务。 |
+| 智能抠图助手 | [启动、配对与模型配置](matting-helper/README.md)，为「图片抠图」插件提供本机 ISNet 智能抠图；手动启动、不下载模型。 |
 | 插件启动栏 | [安装与使用](figma-plugin-dock/README.md)，常驻编辑器右侧，固定并快速运行普通 Figma 插件。 |
 
 目录改名后，已导入的开发插件如果仍指向旧路径，请在 Figma 从新位置重新导入相应清单；资源导入器设置中保存的助手文件夹也需重选。插件 ID 和已有设计数据不变。

@@ -11,6 +11,7 @@
   },
   "include": [
     "code.ts",
+    "src/**/*.ts",
     "../packages/image-matting/src/**/*.ts"
   ]
 }

@@ -1,0 +1,135 @@
+# 本机智能抠图助手
+
+「图片抠图」插件的智能抠图后端：手动启动，只在本机回环 `127.0.0.1:38474` 提供 ISNet 抠图。插件把所选图片的**完整源图字节**发过来，助手返回同像素尺寸的透明 PNG；图片不经过任何远端服务。
+
+规格见[图片抠图规格 #47](https://github.com/leiyihai/MyFigma/issues/47)，本次实现范围为[本机 ISNet 智能抠图 #50](https://github.com/leiyihai/MyFigma/issues/50)。算法移植自 ArtistToolkit，来源与许可说明见 [myfigma_matting/matting_core.py](myfigma_matting/matting_core.py) 顶部注释及文末。
+
+## 启动与退出
+
+需要本机 Python（已安装 `rembg`、`pymatting`、`onnxruntime`、`scipy`、`numpy`、`Pillow`）。安装或更新依赖前先取得许可；本助手不自行安装任何东西。
+
+```bat
+:: 在本目录双击，或：
+start-matting-helper.bat
+
+:: 直接运行（推荐把 Python 装进 PATH，或用完整路径）：
+python -m myfigma_matting
+```
+
+启动后窗口会打印 `LISTEN 38474`、模型状态、令牌文件位置；首次启动还会打印一次配对令牌。**关闭窗口或按 Ctrl+C 即退出**，不安装系统服务、不写开机自启动项。
+
+常用参数：
+
+| 参数 | 作用 | 默认 |
+| --- | --- | --- |
+| `--port` | 监听端口 | `38474` |
+| `--host` | 只允许 `127.0.0.1` / `localhost` | `127.0.0.1` |
+| `--data-dir` | 数据目录（令牌所在） | `%LOCALAPPDATA%\MyFigmaMatting` |
+| `--model` | ISNet ONNX 模型文件 | `~/.u2net/isnet-general-use.onnx` |
+| `--help` | 显示说明 | — |
+
+对应环境变量：`MYFIGMA_MATTING_PORT`、`MYFIGMA_MATTING_HOST`、`MYFIGMA_MATTING_DATA_DIR`、`MYFIGMA_MATTING_MODEL`；命令行优先。
+
+## 令牌配对
+
+- 令牌是 32 字节随机 hex（64 位小写十六进制），保存在 `%LOCALAPPDATA%\MyFigmaMatting\token`。
+- 首次启动生成并打印；之后可随时打开该文件复制。不要贴到聊天、Issue、日志或文档里。
+- 插件面板粘贴令牌后会经主线程 `figma.clientStorage` 记住，可随时「忘记」。
+- 令牌文件损坏时助手会重新生成（旧配对随之失效，重新复制即可）。
+
+## 模型配置
+
+默认 `~/.u2net/isnet-general-use.onnx`（与 rembg / ArtistToolkit 的缓存位置一致）。换位置：
+
+```bat
+python -m myfigma_matting --model D:\models\isnet-general-use.onnx
+set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
+```
+
+- **助手绝不下载模型**：文件缺失时健康检查返回 `missing-model` 并说明路径，插件提示手动放置。
+- 只有 ISNet；首版不提供换模入口。
+- 模型会话惰性创建并缓存：第一次抠图才加载（约 1–3 秒），之后复用；Windows 上优先 DirectML，失败自动回退 CPU。
+
+## 接口契约（插件端按此实现）
+
+| 项目 | 约定 |
+| --- | --- |
+| 监听 | 仅 `127.0.0.1:38474`（可配端口），不对外网开放 |
+| 鉴权 | `Authorization: Bearer <64 位小写 hex>`；预检 `OPTIONS` 免鉴权 |
+| 来源 | `Host` 必须为 `localhost:<port>` / `127.0.0.1:<port>`；`Origin` 允许缺省、`null`、`https://www.figma.com` |
+| CORS | 回显精确 `Origin`，不返回 `*`，附 `Access-Control-Allow-Private-Network: true` |
+| 体积 | 请求体 ≤ 32 MiB |
+
+`GET /v1/health` → 200：
+
+```json
+{"protocol":1,"version":"1.0.0",
+ "engine":{"state":"ready","model":"isnet","modelPath":"C:\\Users\\me\\.u2net\\isnet-general-use.onnx","message":""}}
+```
+
+`state` 取值：
+
+- `ready`：模型文件存在且依赖可用；
+- `missing-model`：模型文件不存在（`message` 说明路径，助手不会下载）；
+- `unavailable`：依赖缺失或模型会话创建失败（`message` 说明原因）。
+
+`POST /v1/matting`，`Content-Type: image/png` 或 `image/jpeg`，body 为整张源图字节：
+
+- 成功：`200 image/png`，同像素尺寸的透明 PNG；
+- 已是透明背景（alpha<10 的像素占比 ≥5%）：`200 application/json`
+  `{"status":"skipped","reason":"existing-alpha","message":"…"}`，不产出图片；
+- 失败：`{"error":{"code":"…","message":"…"}}`，错误码：`unauthorized`(401)、`bad-request`(400)、`too-large`(413)、`unsupported-type`(415)、`model-missing`(409)、`processing-failed`(500)；另有 `forbidden`(403) 表示 Host/Origin 被拒、`method-not-allowed`(405)、`not-found`(404)。
+
+## 算法与默认值
+
+沿用 ArtistToolkit 的智能抠图默认流程，不做「优化」：
+
+1. rembg ISNet 预处理与推理（只复用配置的模型文件，不下载）；
+2. 像素数 ≤ `3,000,000` 时用 PyMatting 闭式 alpha + 前景估计精修；更大的图跳过精修（与原工具常量一致，2048² = 4.19M 不精修）；
+3. `finish` 收尾默认全部开启：背景去边、内部填实 3px、颜色外扩 3px、边缘对比曲线；
+4. alpha<10 的像素占比 ≥5% 时按原工具规则跳过、不产出结果。
+
+可选开关（一般不用）：`MYFIGMA_MATTING_ALPHA_REFINE=on/off` 强制开/关精修，`MYFIGMA_MATTING_RTOL` 精修收敛阈值（默认 `1e-5`），`MYFIGMA_MATTING_ORT_PROVIDERS` 指定执行提供器（如 `cpu`）。
+
+## 故障排查
+
+| 现象 | 处理 |
+| --- | --- |
+| 插件显示「助手未连接」 | 确认本窗口仍在运行；看是否打印 `LISTEN 38474`；端口被占用时换 `--port` 并在插件里配对同一地址 |
+| 插件显示「配对失败 401」 | 令牌不一致：重新从 `%LOCALAPPDATA%\MyFigmaMatting\token` 复制；或删掉 token 文件重启助手重新生成 |
+| 插件显示「模型缺失 409」 | 把 `isnet-general-use.onnx` 放到默认路径，或启动时 `--model` 指向实际文件；助手不会下载 |
+| 插件显示「依赖不可用」 | 缺少 rembg/pymatting/onnxruntime/scipy/numpy/Pillow；**先取得许可**再安装，或用已装好的 Python 启动助手 |
+| 请求超时 | 首次推理要加载模型；大图关掉精修会更慢/更久，重试或先缩小源图。确认没有另一个助手占用端口 |
+| 403 连接来源被拒绝 | 只用 `http://localhost:38474` 配对；不要在浏览器里直接打开接口 |
+| 启动报 `无法监听` | 端口被占用：`netstat -ano | findstr 38474` 找到进程，或换端口 |
+
+日志只输出请求行与状态码，不记录令牌或图片内容；助手不提供任意文件读写接口。
+
+## 验证
+
+默认测试（不需要模型，不加载 rembg 推理；假引擎 + 真实 HTTP 临时端口）：
+
+```bat
+cd tools\figma-tools\matting-helper
+C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe -m unittest discover -s tests -v
+```
+
+- `tests/test_server.py`：鉴权、Host/Origin、CORS/预检、方法、体积、类型、跳过语义、模型缺失/不可用、错误映射；
+- `tests/test_engine.py`：引擎状态区分、惰性缓存、跳过先于推理、RGBA PNG 与原尺寸；
+- `tests/test_rules.py`：3M 精修阈值、透明跳过边界、收尾公式的固定期望值；
+- `tests/test_token.py`：令牌生成/复用/损坏恢复、配置默认值与覆盖。
+
+真实推理冒烟（手动运行，不属于默认测试）：
+
+```bat
+python scripts\smoke_real_inference.py
+python scripts\smoke_real_inference.py --http    :: 请求已启动的助手，验证真实 HTTP + 模型
+```
+
+如果依赖与本机模型都存在，`tests/test_real_inference.py` 也会在默认测试里跑一次真实推理（可用 `MYFIGMA_MATTING_SKIP_REAL=1` 显式跳过）。这是唯一加载 rembg/onnxruntime 的测试。
+
+## 许可与风险
+
+- 移植代码来源：本机 ArtistToolkit（`tools/ai_matting/core.py`、`tools/matting_refine.py`、`tools/ort_ep.py`、`backend.py`）。该仓库未声明开源许可，按默认版权规则「保留所有权利」；**仅在本机工具箱内部按授权复用，不对外分发**。对外分发前需取得原作者明确授权。
+- 第三方依赖：rembg（MIT）、PyMatting（MIT）、SciPy（BSD-3-Clause）、NumPy（BSD-3-Clause）、Pillow（MIT-CMU）、onnxruntime（MIT）。ISNet 模型权重来自 rembg 发布件，其上游许可**未在本地资料中核实**；本仓库不下载、不提交模型。
+- 已知边界：真实 Figma 桌面端尚未验收（只有 HTTP/引擎测试与浏览器构建产物回归）；GPU 选择、超大图内存峰值、Python 3.14 上的 pymatting/numba 组合只在本机实测过一次冒烟，不代表全量兼容。
