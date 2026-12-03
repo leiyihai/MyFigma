@@ -37,20 +37,58 @@ export interface Pairing {
   token: string;
 }
 
-export type HelperErrorCode =
-  | 'invalid-pairing'
-  | 'offline'
-  | 'timeout'
-  | 'aborted'
-  | 'unauthorized'
-  | 'forbidden'
-  | 'bad-request'
-  | 'too-large'
-  | 'unsupported-type'
-  | 'model-missing'
-  | 'processing-failed'
-  | 'protocol'
-  | 'bad-response';
+/**
+ * 错误码的唯一来源：消息、是否属于已知协议码、对应的 HTTP 状态都在这里。
+ * 新增错误码只需加一条表项（需要时再补 `status`），不用同步多个映射。
+ */
+const ERROR_TABLE = {
+  'invalid-pairing': {
+    message: '配对信息无效：地址只能是 http://localhost:<端口>，令牌是 token 文件中的 64 位小写十六进制。'
+  },
+  offline: {
+    message: '智能抠图助手未连接：请在 tools/figma-tools/matting-helper 启动本机助手（start-matting-helper.bat，或 python -m myfigma_matting），看到 LISTEN 后重试。'
+  },
+  timeout: {
+    message: '智能抠图助手响应超时：请确认助手窗口仍在运行；首次推理要加载模型，稍等后重试。'
+  },
+  aborted: { message: '已取消本次智能抠图请求。' },
+  unauthorized: {
+    message: '配对失败：请重新从 %LOCALAPPDATA%\\MyFigmaMatting\\token 复制令牌并配对。',
+    status: 401
+  },
+  forbidden: {
+    message: '助手拒绝了连接来源：请使用 http://localhost:38474，并从 Figma 桌面端重试。',
+    status: 403
+  },
+  'bad-request': { message: '请求无效：请重新选择图片后再试。', status: 400 },
+  'too-large': { message: '图片超过助手允许的大小（32 MiB）：请换更小的源图。', status: 413 },
+  'unsupported-type': { message: '助手只接受 PNG 或 JPEG 图片。', status: 415 },
+  'model-missing': {
+    message: '模型缺失：请把 isnet-general-use.onnx 放到助手提示的模型路径（助手不会自动下载）。',
+    status: 409
+  },
+  'processing-failed': {
+    message: '智能抠图处理失败：请查看助手窗口的输出后重试。',
+    status: 500
+  },
+  protocol: { message: '助手协议版本不兼容：请更新工具箱中的智能抠图助手后重试。' },
+  'bad-response': { message: '助手返回了无法识别的内容：请更新助手或重试。' }
+} as const;
+
+export type HelperErrorCode = keyof typeof ERROR_TABLE;
+
+const KNOWN_CODES = Object.keys(ERROR_TABLE) as HelperErrorCode[];
+
+/** HTTP 状态到错误码：同样从唯一错误表派生，避免两处配置漂移。 */
+const STATUS_CODES: Record<number, HelperErrorCode> = {};
+for (const [code, entry] of Object.entries(ERROR_TABLE)) {
+  const status = (entry as { status?: number }).status;
+  if (status !== undefined) STATUS_CODES[status] = code as HelperErrorCode;
+}
+
+function errorText(code: HelperErrorCode): string {
+  return ERROR_TABLE[code].message;
+}
 
 export class HelperError extends Error {
   readonly code: HelperErrorCode;
@@ -92,38 +130,6 @@ export interface HelperClientOptions {
 export type MattingResult =
   | { status: 'ok'; png: Uint8Array; width: number; height: number }
   | { status: 'skipped'; reason: string; message: string };
-
-const MESSAGES: Record<HelperErrorCode, string> = {
-  'invalid-pairing': '配对信息无效：地址只能是 http://localhost:<端口>，令牌是 token 文件中的 64 位小写十六进制。',
-  offline:
-    '智能抠图助手未连接：请在 tools/figma-tools/matting-helper 启动本机助手（start-matting-helper.bat，或 python -m myfigma_matting），看到 LISTEN 后重试。',
-  timeout: '智能抠图助手响应超时：请确认助手窗口仍在运行；首次推理要加载模型，稍等后重试。',
-  aborted: '已取消本次智能抠图请求。',
-  unauthorized: '配对失败：请重新从 %LOCALAPPDATA%\\MyFigmaMatting\\token 复制令牌并配对。',
-  forbidden: '助手拒绝了连接来源：请使用 http://localhost:38474，并从 Figma 桌面端重试。',
-  'bad-request': '请求无效：请重新选择图片后再试。',
-  'too-large': '图片超过助手允许的大小（32 MiB）：请换更小的源图。',
-  'unsupported-type': '助手只接受 PNG 或 JPEG 图片。',
-  'model-missing': '模型缺失：请把 isnet-general-use.onnx 放到助手提示的模型路径（助手不会自动下载）。',
-  'processing-failed': '智能抠图处理失败：请查看助手窗口的输出后重试。',
-  protocol: '助手协议版本不兼容：请更新工具箱中的智能抠图助手后重试。',
-  'bad-response': '助手返回了无法识别的内容：请更新助手或重试。'
-};
-
-const KNOWN_CODES: HelperErrorCode[] = [
-  'invalid-pairing', 'offline', 'timeout', 'aborted', 'unauthorized', 'forbidden', 'bad-request',
-  'too-large', 'unsupported-type', 'model-missing', 'processing-failed', 'protocol', 'bad-response'
-];
-
-const STATUS_CODES: Record<number, HelperErrorCode> = {
-  400: 'bad-request',
-  401: 'unauthorized',
-  403: 'forbidden',
-  409: 'model-missing',
-  413: 'too-large',
-  415: 'unsupported-type',
-  500: 'processing-failed'
-};
 
 export function isPairing(value: unknown): value is Pairing {
   if (!value || typeof value !== 'object') return false;
@@ -180,7 +186,7 @@ export class HelperClient {
   private readonly mattingTimeoutMs: number;
 
   constructor(pairing: Pairing, options: HelperClientOptions = {}) {
-    if (!isPairing(pairing)) throw new HelperError('invalid-pairing', MESSAGES['invalid-pairing']);
+    if (!isPairing(pairing)) throw new HelperError('invalid-pairing', errorText('invalid-pairing'));
     this.base = pairing.address.replace(/\/+$/, '');
     this.token = pairing.token;
     this.fetchImpl = options.fetch ?? defaultFetch;
@@ -192,11 +198,11 @@ export class HelperClient {
     const response = await this.request('/v1/health', 'GET', undefined, this.healthTimeoutMs, signal);
     if (!response.ok) throw await this.errorFrom(response);
     const value = await parseJson(response);
-    if (!isRecord(value) || value.protocol !== 1) throw new HelperError('protocol', MESSAGES.protocol);
+    if (!isRecord(value) || value.protocol !== 1) throw new HelperError('protocol', errorText('protocol'));
     const engine = isRecord(value.engine) ? value.engine : null;
     const state = engine?.state;
     if (!engine || (state !== 'ready' && state !== 'missing-model' && state !== 'unavailable')) {
-      throw new HelperError('bad-response', MESSAGES['bad-response']);
+      throw new HelperError('bad-response', errorText('bad-response'));
     }
     return {
       protocol: 1,
@@ -223,20 +229,20 @@ export class HelperClient {
           message: typeof value.message === 'string' ? value.message : '源图已满足跳过条件。'
         };
       }
-      throw new HelperError('bad-response', MESSAGES['bad-response']);
+      throw new HelperError('bad-response', errorText('bad-response'));
     }
     if (!contentType.includes('image/png')) {
-      throw new HelperError('bad-response', MESSAGES['bad-response']);
+      throw new HelperError('bad-response', errorText('bad-response'));
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     const size = pngSize(bytes);
-    if (!size) throw new HelperError('bad-response', MESSAGES['bad-response']);
+    if (!size) throw new HelperError('bad-response', errorText('bad-response'));
     return { status: 'ok', png: bytes, width: size.width, height: size.height };
   }
 
   private async request(path: string, method: 'GET' | 'POST', body: Uint8Array | undefined,
     timeoutMs: number, external?: AbortSignal): Promise<ResponseLike> {
-    if (external?.aborted) throw new HelperError('aborted', MESSAGES.aborted);
+    if (external?.aborted) throw new HelperError('aborted', errorText('aborted'));
     const controller = new AbortController();
     let timedOut = false;
     const onExternalAbort = () => controller.abort();
@@ -246,7 +252,7 @@ export class HelperClient {
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-      rejectTimeout?.(new HelperError('timeout', MESSAGES.timeout));
+      rejectTimeout?.(new HelperError('timeout', errorText('timeout')));
     }, timeoutMs);
     try {
       const headers: Record<string, string> = { Authorization: 'Bearer ' + this.token };
@@ -263,9 +269,9 @@ export class HelperClient {
       return await Promise.race([request, timeout]);
     } catch (error) {
       if (error instanceof HelperError) throw error;
-      if (timedOut) throw new HelperError('timeout', MESSAGES.timeout);
-      if (external?.aborted) throw new HelperError('aborted', MESSAGES.aborted);
-      throw new HelperError('offline', MESSAGES.offline);
+      if (timedOut) throw new HelperError('timeout', errorText('timeout'));
+      if (external?.aborted) throw new HelperError('aborted', errorText('aborted'));
+      throw new HelperError('offline', errorText('offline'));
     } finally {
       clearTimeout(timer);
       external?.removeEventListener('abort', onExternalAbort);
@@ -274,7 +280,7 @@ export class HelperClient {
 
   private async errorFrom(response: ResponseLike): Promise<HelperError> {
     let code = STATUS_CODES[response.status] ?? 'bad-response';
-    let message = MESSAGES[code];
+    let message = errorText(code);
     let value: unknown;
     try {
       value = await parseJson(response);
@@ -289,7 +295,7 @@ export class HelperClient {
         code = rawCode as HelperErrorCode;
       }
     }
-    return new HelperError(code, message || MESSAGES[code], response.status);
+    return new HelperError(code, message || errorText(code), response.status);
   }
 }
 
@@ -297,6 +303,6 @@ async function parseJson(response: ResponseLike): Promise<unknown> {
   try {
     return JSON.parse(new TextDecoder().decode(await response.arrayBuffer()));
   } catch {
-    throw new HelperError('bad-response', MESSAGES['bad-response']);
+    throw new HelperError('bad-response', errorText('bad-response'));
   }
 }

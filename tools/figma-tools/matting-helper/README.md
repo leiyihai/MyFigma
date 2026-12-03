@@ -1,6 +1,6 @@
 # 本机智能抠图助手
 
-「图片抠图」插件的智能抠图后端：手动启动，只在本机回环 `127.0.0.1:38474` 提供 ISNet 抠图。插件把所选图片的**完整源图字节**发过来，助手返回同像素尺寸的透明 PNG；图片不经过任何远端服务。
+「图片抠图」插件的智能抠图后端：手动启动，只在本机回环 `127.0.0.1:38474` 提供 ISNet 抠图。插件把所选图片的**完整抠图原图字节**发过来，助手返回同像素尺寸的透明 PNG；图片不经过任何远端服务。
 
 规格见[图片抠图规格 #47](https://github.com/leiyihai/MyFigma/issues/47)，本次实现范围为[本机 ISNet 智能抠图 #50](https://github.com/leiyihai/MyFigma/issues/50)。算法移植自 ArtistToolkit，来源与许可说明见 [myfigma_matting/matting_core.py](myfigma_matting/matting_core.py) 顶部注释及文末。
 
@@ -16,7 +16,7 @@ start-matting-helper.bat
 python -m myfigma_matting
 ```
 
-启动后窗口会打印 `LISTEN 38474`、模型状态、令牌文件位置；首次启动还会打印一次配对令牌。**关闭窗口或按 Ctrl+C 即退出**，不安装系统服务、不写开机自启动项。
+启动后窗口会打印 `LISTEN 38474`、模型状态和令牌文件位置；配对令牌只写入令牌文件，控制台不打印令牌本身。**关闭窗口或按 Ctrl+C 即退出**，不安装系统服务、不写开机自启动项。
 
 常用参数：
 
@@ -33,7 +33,7 @@ python -m myfigma_matting
 ## 令牌配对
 
 - 令牌是 32 字节随机 hex（64 位小写十六进制），保存在 `%LOCALAPPDATA%\MyFigmaMatting\token`。
-- 首次启动生成并打印；之后可随时打开该文件复制。不要贴到聊天、Issue、日志或文档里。
+- 首次启动生成并写入该文件；之后可随时打开该文件复制。**令牌只从令牌文件读取，不打印到控制台或日志**，也不要贴到聊天、Issue 或文档里。
 - 插件面板粘贴令牌后会经主线程 `figma.clientStorage` 记住，可随时「忘记」。
 - 令牌文件损坏时助手会重新生成（旧配对随之失效，重新复制即可）。
 
@@ -73,7 +73,7 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 - `missing-model`：模型文件不存在（`message` 说明路径，助手不会下载）；
 - `unavailable`：依赖缺失或模型会话创建失败（`message` 说明原因）。
 
-`POST /v1/matting`，`Content-Type: image/png` 或 `image/jpeg`，body 为整张源图字节：
+`POST /v1/matting`，`Content-Type: image/png` 或 `image/jpeg`，body 为整张抠图原图字节：
 
 - 成功：`200 image/png`，同像素尺寸的透明 PNG；
 - 已是透明背景（alpha<10 的像素占比 ≥5%）：`200 application/json`
@@ -99,7 +99,7 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 | 插件显示「配对失败 401」 | 令牌不一致：重新从 `%LOCALAPPDATA%\MyFigmaMatting\token` 复制；或删掉 token 文件重启助手重新生成 |
 | 插件显示「模型缺失 409」 | 把 `isnet-general-use.onnx` 放到默认路径，或启动时 `--model` 指向实际文件；助手不会下载 |
 | 插件显示「依赖不可用」 | 缺少 rembg/pymatting/onnxruntime/scipy/numpy/Pillow；**先取得许可**再安装，或用已装好的 Python 启动助手 |
-| 请求超时 | 首次推理要加载模型；大图关掉精修会更慢/更久，重试或先缩小源图。确认没有另一个助手占用端口 |
+| 请求超时 | 首次推理要加载模型；大图关掉精修会更慢/更久，重试或先缩小抠图原图。确认没有另一个助手占用端口 |
 | 403 连接来源被拒绝 | 只用 `http://localhost:38474` 配对；不要在浏览器里直接打开接口 |
 | 启动报 `无法监听` | 端口被占用：`netstat -ano | findstr 38474` 找到进程，或换端口 |
 
@@ -111,7 +111,9 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 
 ```bat
 cd tools\figma-tools\matting-helper
-C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
+:: Python 未加入 PATH 时改用启动器：
+py -3 -m unittest discover -s tests -v
 ```
 
 - `tests/test_server.py`：鉴权、Host/Origin、CORS/预检、方法、体积、类型、跳过语义、模型缺失/不可用、错误映射；

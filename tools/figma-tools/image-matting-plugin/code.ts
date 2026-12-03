@@ -14,16 +14,24 @@ import type { UnmultMode } from '../packages/image-matting/src/index';
  * - 批次开始时用整批页坐标包围盒算出结果列锚点：x = 最右 + 间距，y = 最上；
  *   成功项按结果高度 + 间距占用固定槽位。若该列已有本插件结果，整列下移到旧结果下方，
  *   让重试结果追加而不覆盖旧结果。
+ * - 本插件结果只认私有标记 `myfigma.matting=result`，且左边缘与结果列 x 对齐（0.5px 容差）；
+ *   不按图层名判断，设计者自建的同名图层不影响布局。
  * - 切页（currentpagechange 或页码变化）立即停止本批：不再派发后续项，也不回贴晚到结果，
  *   即使之后返回起始页；已贴好的结果保留。
  *
+ * 结果贴回后不改动 `figma.currentPage.selection`：单张与批量都只把视口滚到首个结果。
  * 主线程还负责保存/忘记本机助手的配对令牌（`figma.clientStorage`），令牌不写入
  * 文档、不上传；HTTP 请求由 UI 发出，助手是否可用不影响特效抠图。
  */
 
 const RESULT_GAP = 40;
+/** 结果左边缘与批次结果列的允许偏差；用于把重试结果追加到同一列下方。 */
+const COLUMN_ALIGN_TOLERANCE = 0.5;
 const RESULT_SUFFIX = '特效抠图';
 const SMART_SUFFIX = '智能抠图';
+/** 结果自身的私有标记键值；重试时只扫描带该标记的图层，不依赖图层名称。 */
+const RESULT_MARKER_KEY = 'myfigma.matting';
+const RESULT_MARKER_VALUE = 'result';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
 
 type MattingMode = UnmultMode | 'smart';
@@ -73,20 +81,31 @@ type PluginMessage =
   | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
   | { type: 'pairing-clear'; requestId?: number };
 
-const unsupportedText: Record<UnsupportedReason, string> = {
-  container: '请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。',
-  'not-image': '选中的图层没有图片填充。请选择只有一张图片填充的图片图层。',
-  'multiple-fills': '该图层有多个可见填充，插件不合成多重填充。请只保留一张图片填充。',
-  masked: '该图层被用作遮罩，插件不合成遮罩效果。请选择普通的图片填充图层。',
-  unreadable: '无法读取该图片的原始像素，请重新选择图片图层。'
-};
-
-const skipText: Record<UnsupportedReason, string> = {
-  container: '插件不会展开组、Frame、组件或实例，已跳过。',
-  'not-image': '没有图片填充，已跳过。',
-  'multiple-fills': '有多个可见填充，插件不合成多重填充，已跳过。',
-  masked: '该图层被用作遮罩，插件不合成遮罩效果，已跳过。',
-  unreadable: '无法读取该图片的原始像素，已跳过。'
+/**
+ * 无法处理的对象只在一处维护文案：`prompt` 用于单张选区的操作提示，
+ * `skip` 用于批量清单里的跳过说明，两者共用同一组原因键。
+ */
+const UNSUPPORTED_TEXT: Record<UnsupportedReason, { prompt: string; skip: string }> = {
+  container: {
+    prompt: '请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。',
+    skip: '插件不会展开组、Frame、组件或实例，已跳过。'
+  },
+  'not-image': {
+    prompt: '选中的图层没有图片填充。请选择只有一张图片填充的图片图层。',
+    skip: '没有图片填充，已跳过。'
+  },
+  'multiple-fills': {
+    prompt: '该图层有多个可见填充，插件不合成多重填充。请只保留一张图片填充。',
+    skip: '有多个可见填充，插件不合成多重填充，已跳过。'
+  },
+  masked: {
+    prompt: '该图层被用作遮罩，插件不合成遮罩效果。请选择普通的图片填充图层。',
+    skip: '该图层被用作遮罩，插件不合成遮罩效果，已跳过。'
+  },
+  unreadable: {
+    prompt: '无法读取该图片的原始像素，请重新选择图片图层。',
+    skip: '无法读取该图片的原始像素，已跳过。'
+  }
 };
 
 const EMPTY_TEXT = '请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。';
@@ -107,7 +126,8 @@ type BatchItem = {
 type Batch = {
   token: number;
   page: PageNode;
-  epoch: number;
+  /** 开始批次时的页版本；`currentpagechange` 会递增 `pageVersion`，两者不等即已切页。 */
+  pageEpoch: number;
   mode: MattingMode;
   defringeStrength: number;
   rebuildAlpha: boolean;
@@ -196,7 +216,7 @@ function pageBounds(node: SceneNode): { x: number; y: number; width: number; hei
 }
 
 function makeSkip(node: SceneNode, reason: UnsupportedReason): SkippedEntry {
-  return { id: node.id, name: node.name, type: node.type, reason, message: skipText[reason] };
+  return { id: node.id, name: node.name, type: node.type, reason, message: UNSUPPORTED_TEXT[reason].skip };
 }
 
 /**
@@ -250,7 +270,7 @@ async function inspectSelection(): Promise<SelectionState> {
   if (selection.length === 1) {
     const inspection = await inspectNode(selection[0], true);
     if (!inspection.ok) {
-      return { state: 'unsupported', reason: inspection.reason, message: unsupportedText[inspection.reason] };
+      return { state: 'unsupported', reason: inspection.reason, message: UNSUPPORTED_TEXT[inspection.reason].prompt };
     }
     return {
       state: 'ready', sources: [inspection.source], skipped: [], total: 1,
@@ -287,8 +307,19 @@ async function sendSelectionToUI(): Promise<void> {
   figma.ui.postMessage({ type: 'selection', ...state });
 }
 
-function postDone(ok: boolean, message: string, extra: Record<string, unknown> = {}): void {
-  figma.ui.postMessage({ type: 'done', ok, message, ...extra });
+/** 批次开始前的整体失败（选区、页面、参数）：只提示原因，不算任何一项的结果。 */
+function postRunFailure(message: string): void {
+  figma.ui.postMessage({ type: 'done', ok: false, message });
+}
+
+/** 单项处理结论：成功／跳过／失败都带本批 token 与项序号，供面板逐项更新。 */
+function postItemOutcome(
+  batch: Batch, item: BatchItem, ok: boolean, message: string, extra: Record<string, unknown> = {}
+): void {
+  figma.ui.postMessage({
+    type: 'done', token: batch.token, itemToken: item.itemToken, itemIndex: item.index,
+    total: batch.total, ok, message, ...extra
+  });
 }
 
 function postBatchDone(batch: Batch, stopped?: 'page'): void {
@@ -318,21 +349,31 @@ function summaryText(batch: Batch): string {
   return `${head}原图与已有结果未修改。`;
 }
 
-/** 本插件创建的抠图结果（页面级图层）；用于让重试结果追加在旧结果下方。 */
+/** 本插件创建的抠图结果：只看私有标记，不看图层名称，用户自建同名图层不算。 */
 function isMattingResult(node: BaseNode): boolean {
-  if (!('name' in node) || typeof node.name !== 'string') return false;
-  const name = node.name;
-  return name.includes(RESULT_SUFFIX) || name.includes(SMART_SUFFIX);
+  const candidate = node as BaseNode & { getPluginData?: (key: string) => string };
+  if (typeof candidate.getPluginData !== 'function') return false;
+  try {
+    return candidate.getPluginData(RESULT_MARKER_KEY) === RESULT_MARKER_VALUE;
+  } catch (error) {
+    console.error('读取抠图结果标记失败', error);
+    return false;
+  }
 }
 
-/** 结果列里已有本插件结果的最低边缘（含间距）；没有则 -Infinity。 */
+/**
+ * 结果列里已有本插件结果的最低边缘（含间距）；没有则 -Infinity。
+ * 只有左边缘与本批列 x 对齐（容差 0.5px）的标记结果参与避让，
+ * 这样其他列或用户移动过的结果不会被误判为本列。
+ */
 function existingResultsBottom(page: PageNode, columnX: number): number {
   let bottom = -Infinity;
   for (const child of page.children) {
     if (!isMattingResult(child)) continue;
     try {
       const bounds = pageBounds(child);
-      if (bounds.x + bounds.width > columnX) bottom = Math.max(bottom, bounds.y + bounds.height + RESULT_GAP);
+      if (Math.abs(bounds.x - columnX) > COLUMN_ALIGN_TOLERANCE) continue;
+      bottom = Math.max(bottom, bounds.y + bounds.height + RESULT_GAP);
     } catch (error) {
       console.error('读取已有结果位置失败', error);
     }
@@ -357,27 +398,40 @@ async function startRun(message: {
 }): Promise<void> {
   const mode = message.mode;
   if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart') {
-    postDone(false, '未知的抠图方式，请重新选择自动判断、黑底、白底或智能抠图。');
+    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底或智能抠图。');
     return;
   }
   const requestedDefringe = message.defringeStrength ?? 0;
   if (typeof requestedDefringe !== 'number' || !Number.isFinite(requestedDefringe)) {
-    postDone(false, '去边强度必须是 0 到 1 之间的有限数值。');
+    postRunFailure('去边强度必须是 0 到 1 之间的有限数值。');
     return;
   }
   const defringeStrength = Math.min(1, Math.max(0, requestedDefringe));
   const rebuildAlpha = message.rebuildAlpha === true;
   const page = figma.currentPage;
+  // dynamic-page: 未加载的页面读不到可靠选区，与 sendSelectionToUI 保持一致。
+  try {
+    await page.loadAsync();
+  } catch (error) {
+    console.error('加载当前页失败', error);
+    postRunFailure('无法加载当前页的选区，本次没有开始处理。请等页面显示完成后再运行插件；'
+      + '若仍失败，请切换页面或重新打开文件后重试。原图未修改。');
+    return;
+  }
+  if (page !== figma.currentPage) {
+    postRunFailure('已切换页面，本次没有开始处理；原图未修改。');
+    return;
+  }
   const nodes = [...page.selection];
   if (nodes.length === 0) {
-    postDone(false, EMPTY_TEXT);
+    postRunFailure(EMPTY_TEXT);
     return;
   }
   const requested = Array.isArray(message.sourceIds) && message.sourceIds.length > 0
     ? message.sourceIds.filter((id): id is string => typeof id === 'string')
     : (typeof message.sourceId === 'string' ? [message.sourceId] : []);
   if (requested.length > 0 && !containsSelection(nodes, requested)) {
-    postDone(false, '画布选择已变化，请重新选中图片图层后再试。');
+    postRunFailure('画布选择已变化，请重新选中图片图层后再试。');
     return;
   }
   // 新的操作取代尚未结束的批次：旧批不再写入，晚到结果按失效处理。
@@ -404,11 +458,11 @@ async function startRun(message: {
     });
   }
   if (page !== figma.currentPage) {
-    postDone(false, '已切换页面，本次没有开始处理；原图未修改。');
+    postRunFailure('已切换页面，本次没有开始处理；原图未修改。');
     return;
   }
   if (items.length === 0) {
-    postDone(false, `选中的 ${nodes.length} 个对象都不能处理，没有开始任务：` +
+    postRunFailure(`选中的 ${nodes.length} 个对象都不能处理，没有开始任务：` +
       skipped.map(entry => `「${entry.name}」${entry.message}`).join('；'));
     return;
   }
@@ -434,7 +488,7 @@ async function startRun(message: {
   const token = ++runSequence;
   for (const item of items) item.itemToken = ++runSequence;
   const batch: Batch = {
-    token, page, epoch: pageVersion, mode, defringeStrength, rebuildAlpha,
+    token, page, pageEpoch: pageVersion, mode, defringeStrength, rebuildAlpha,
     total: items.length + skipped.length, items, skipped,
     columnX, slotY, cursor: 0, succeeded: 0, failed: 0, skippedCount: skipped.length, created: []
   };
@@ -457,9 +511,7 @@ async function startRun(message: {
 function recordFailure(batch: Batch, item: BatchItem, message: string): void {
   batch.failed += 1;
   batch.active = undefined;
-  postDone(false, message, {
-    outcome: 'failed', itemToken: item.itemToken, itemIndex: item.index, total: batch.total
-  });
+  postItemOutcome(batch, item, false, message, { outcome: 'failed' });
 }
 
 /**
@@ -468,7 +520,7 @@ function recordFailure(batch: Batch, item: BatchItem, message: string): void {
  */
 async function advanceBatch(batch: Batch): Promise<void> {
   while (activeBatch === batch && !batch.stopped) {
-    if (figma.currentPage !== batch.page || pageVersion !== batch.epoch) {
+    if (figma.currentPage !== batch.page || pageVersion !== batch.pageEpoch) {
       stopBatch(batch, 'page');
       return;
     }
@@ -505,7 +557,7 @@ async function advanceBatch(batch: Batch): Promise<void> {
       continue;
     }
     if (activeBatch !== batch || batch.stopped) return;
-    if (figma.currentPage !== batch.page || pageVersion !== batch.epoch) {
+    if (figma.currentPage !== batch.page || pageVersion !== batch.pageEpoch) {
       stopBatch(batch, 'page');
       return;
     }
@@ -525,16 +577,17 @@ async function advanceBatch(batch: Batch): Promise<void> {
   }
 }
 
-/** 整批处理完：只选中单张结果（沿用 #48 行为），滚动到结果，报告汇总。 */
+/** 整批处理完：只把视口滚到首个结果，不改变页面选区，然后报告汇总。 */
 function finishBatch(batch: Batch): void {
   if (activeBatch !== batch || batch.stopped) return;
   activeBatch = undefined;
   batch.active = undefined;
-  if (batch.created.length > 0) {
-    if (batch.total <= 1 && batch.page === figma.currentPage) {
-      try { batch.page.selection = [...batch.created]; } catch (error) { console.error('选中抠图结果失败', error); }
+  if (batch.created.length > 0 && batch.page === figma.currentPage) {
+    try {
+      figma.viewport.scrollAndZoomIntoView([batch.created[0]]);
+    } catch (error) {
+      console.error('滚动到抠图结果失败', error);
     }
-    try { figma.viewport.scrollAndZoomIntoView([...batch.created]); } catch (error) { console.error('滚动到抠图结果失败', error); }
   }
   postBatchDone(batch);
 }
@@ -561,13 +614,6 @@ function resultModeLabel(mode: UnmultMode, background?: 'black' | 'white'): stri
   return mode === 'black' ? '黑底' : '白底';
 }
 
-function itemMessage(batch: Batch, item: BatchItem, message: string, extra: Record<string, unknown>): void {
-  figma.ui.postMessage({
-    type: 'done', token: batch.token, itemToken: item.itemToken, itemIndex: item.index,
-    total: batch.total, message, ...extra
-  });
-}
-
 /** UI 回传单张透明 PNG 或跳过/失败原因：页面未变才创建该结果图层，然后派发下一项。 */
 async function applyResult(message: {
   token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
@@ -576,22 +622,28 @@ async function applyResult(message: {
   const batch = activeBatch;
   if (!batch || message.token !== batch.token) {
     if (lastStoppedBatch && message.token === lastStoppedBatch.token) {
-      postDone(false, '已切换页面，本批结果不再回贴；原图未修改。');
+      postRunFailure('已切换页面，本批结果不再回贴；原图未修改。');
     } else {
-      postDone(false, '这次处理已经失效，请重新选中图片图层后再试。');
+      postRunFailure('这次处理已经失效，请重新选中图片图层后再试。');
     }
     return;
   }
   const item = batch.active;
   if (!item || (message.itemToken != null && message.itemToken !== item.itemToken)) {
-    postDone(false, '这次处理已经失效，请重新选中图片图层后再试。');
+    postRunFailure('这次处理已经失效，请重新选中图片图层后再试。');
     return;
   }
-  if (figma.currentPage !== batch.page || pageVersion !== batch.epoch) {
+  if (figma.currentPage !== batch.page || pageVersion !== batch.pageEpoch) {
     stopBatch(batch, 'page');
     return;
   }
   batch.active = undefined;
+
+  // 单项失败统一走这里：记失败、派发下一项，各分支只负责给出原因。
+  const failItem = async (reason: string): Promise<void> => {
+    recordFailure(batch, item, reason);
+    await advanceBatch(batch);
+  };
 
   if (message.skipped) {
     // 智能抠图按原工具规则跳过（例如源图已有透明区域）：只说明原因，不建图层。
@@ -600,36 +652,31 @@ async function applyResult(message: {
     try {
       figma.notify(`⚠️ 已跳过「${item.source.name}」：${reasonText}`);
     } catch (error) { console.error('提示跳过结果失败', error); }
-    itemMessage(batch, item, `已跳过「${item.source.name}」：${reasonText}`, {
-      outcome: 'skipped', ok: false, skipped: true, reason: message.reason ?? ''
+    postItemOutcome(batch, item, false, `已跳过「${item.source.name}」：${reasonText}`, {
+      outcome: 'skipped', skipped: true, reason: message.reason ?? ''
     });
     await advanceBatch(batch);
     return;
   }
   if (message.failed) {
-    recordFailure(batch, item, message.message || '像素处理失败，未生成图层；原图未修改。');
-    await advanceBatch(batch);
+    await failItem(message.message || '像素处理失败，未生成图层；原图未修改。');
     return;
   }
   if (!isPositiveSize(message.width) || !isPositiveSize(message.height)) {
-    recordFailure(batch, item, '结果尺寸无效，未生成图层；原图未修改。');
-    await advanceBatch(batch);
+    await failItem('结果尺寸无效，未生成图层；原图未修改。');
     return;
   }
   if (message.width !== item.source.imageWidth || message.height !== item.source.imageHeight) {
-    recordFailure(batch, item, '结果尺寸与源图像素尺寸不一致，未生成图层；原图未修改。');
-    await advanceBatch(batch);
+    await failItem('结果尺寸与源图像素尺寸不一致，未生成图层；原图未修改。');
     return;
   }
   const bytes = message.bytes;
   if (!bytes || bytes.length === 0) {
-    recordFailure(batch, item, '没有收到透明图片数据，未生成图层；原图未修改。');
-    await advanceBatch(batch);
+    await failItem('没有收到透明图片数据，未生成图层；原图未修改。');
     return;
   }
   if (item.node.removed || !isOnPage(item.node, batch.page)) {
-    recordFailure(batch, item, '原图已被删除或移出当前页，未生成图层。');
-    await advanceBatch(batch);
+    await failItem('原图已被删除或移出当前页，未生成图层。');
     return;
   }
 
@@ -644,6 +691,8 @@ async function applyResult(message: {
     created.name = batch.mode === 'smart'
       ? `${item.source.name} ${SMART_SUFFIX}`
       : `${item.source.name} ${RESULT_SUFFIX}（${resultModeLabel(batch.mode, message.background)}）`;
+    // 先写标记再上页：重试只认这个私有标记，名称变化或用户同名图层都不影响结果列。
+    created.setPluginData(RESULT_MARKER_KEY, RESULT_MARKER_VALUE);
     batch.page.appendChild(created);
     // 固定槽位：批次开始时算好的列锚点，按结果高度 + 间距推进，结果之间不会重叠。
     created.x = batch.columnX;
@@ -652,9 +701,9 @@ async function applyResult(message: {
     batch.created.push(created);
     batch.succeeded += 1;
     try { figma.notify(`✅ 已生成「${created.name}」，原图未修改。`); } catch (error) { console.error('提示抠图结果失败', error); }
-    itemMessage(batch, item,
+    postItemOutcome(batch, item, true,
       `✅ 已生成「${created.name}」，尺寸 ${width} × ${height}，位于原图右侧；原图未修改。`, {
-        outcome: 'success', ok: true, name: created.name, width, height
+        outcome: 'success', name: created.name, width, height
       });
   } catch (error) {
     console.error('生成抠图结果失败', error);

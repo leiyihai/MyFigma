@@ -725,7 +725,7 @@
   // 只在 UI 内发本机回环请求；令牌经主线程 figma.clientStorage 保存或忘记。
   (function () {
     var el = function (id) { return document.getElementById(id); };
-    var H = window.MattingHelper;
+    var helperClient = window.MattingHelper;
     var REQUEST_TIMEOUT_MS = 8000;
     var state = {
       pairing: null, client: null, health: null,
@@ -789,7 +789,7 @@
         : code === 'model-missing' ? '模型缺失'
         : '未连接';
       setState(label, 'error');
-      setMessage(H.describeHelperError(error));
+      setMessage(helperClient.describeHelperError(error));
     }
 
     function connect() {
@@ -810,7 +810,7 @@
     function applyPairing(pairing, autoConnect) {
       state.pairing = pairing;
       try {
-        state.client = new H.HelperClient(pairing);
+        state.client = new helperClient.HelperClient(pairing);
       } catch (error) {
         state.client = null;
         renderError(error);
@@ -830,10 +830,10 @@
       }
       var pairing;
       try {
-        pairing = H.normalizePairing(H.HELPER_ADDRESS, token);
+        pairing = helperClient.normalizePairing(helperClient.HELPER_ADDRESS, token);
       } catch (error) {
-        setMessage(H.describeHelperError(error));
-        setStatus(H.describeHelperError(error), 'error');
+        setMessage(helperClient.describeHelperError(error));
+        setStatus(helperClient.describeHelperError(error), 'error');
         return;
       }
       rpc('pairing-save', { pairing: pairing }).then(function (saved) {
@@ -887,7 +887,7 @@
         post({ type: 'result', token: msg.token, itemToken: msg.itemToken,
           width: result.width, height: result.height, bytes: result.png });
       }).catch(function (error) {
-        var message = H.describeHelperError(error);
+        var message = helperClient.describeHelperError(error);
         state.health = null;
         renderError(error);
         setStatus(message, 'error');
@@ -939,7 +939,7 @@
       }).catch(function (error) {
         finishBusy();
         renderError(error);
-        setStatus(H.describeHelperError(error), 'error');
+        setStatus(helperClient.describeHelperError(error), 'error');
       });
     }
 
