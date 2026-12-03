@@ -7,6 +7,24 @@ const { builtPath } = require('./built-plugin.cjs');
 const SOURCE_BYTES = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]);
 const RESULT_BYTES = new Uint8Array([137, 80, 78, 71, 9, 8, 7, 6]);
 
+function imageNode(id, name, x, y, hash, overrides = {}) {
+  return makeNode({
+    id, name,
+    absoluteBoundingBox: { x, y, width: 472, height: 606 },
+    absoluteTransform: [[1, 0, x], [0, 1, y]],
+    fills: [{ type: 'IMAGE', imageHash: hash, scaleMode: 'FILL' }],
+    ...overrides
+  });
+}
+
+/** 每张图片一个可控的字节来源，尺寸与默认单图不同，方便断言逐项结果。 */
+function batchImages() {
+  return {
+    'image-a': { bytes: SOURCE_BYTES, size: { width: 1280, height: 720 } },
+    'image-b': { bytes: SOURCE_BYTES, size: { width: 640, height: 480 } }
+  };
+}
+
 function makePage(id, children = []) {
   return {
     type: 'PAGE', id, async loadAsync() {}, selection: [], children,
@@ -35,14 +53,16 @@ function setup(options = {}) {
   const images = [];
   const scrolled = [];
   const storage = new Map();
-  const source = makeNode(options.source);
-  const frame = { type: 'FRAME', id: 'frame-0', layoutMode: 'NONE', children: [source],
+  const sources = options.nodes ?? [makeNode(options.source)];
+  const source = sources[0];
+  const frame = { type: 'FRAME', id: 'frame-0', layoutMode: 'NONE', children: [...sources],
     absoluteBoundingBox: { x: 100, y: 50, width: 800, height: 900 },
     absoluteTransform: [[1, 0, 100], [0, 1, 50]], appendChild(node) { node.parent = this; this.children.push(node); } };
-  source.parent = frame;
-  const page = makePage('page-0', [frame]);
+  for (const node of sources) node.parent = frame;
+  const page = makePage('page-0', [frame, ...(options.pageChildren ?? [])]);
+  for (const node of options.pageChildren ?? []) node.parent = page;
   frame.parent = page;
-  page.selection = options.selection ?? [source];
+  page.selection = options.selection ?? sources;
   const figma = {
     root: { type: 'DOCUMENT' },
     currentPage: page,
@@ -58,6 +78,21 @@ function setup(options = {}) {
     viewport: { scrollAndZoomIntoView(nodes) { scrolled.push(...nodes); } },
     async getNodeByIdAsync(id) { return id === source.id && !source.removed ? source : null; },
     getImageByHash(hash) {
+      const table = options.imageTable;
+      if (table) {
+        const entry = table[hash];
+        if (!entry || entry.missing) return null;
+        return {
+          async getBytesAsync() {
+            if (entry.readError) throw new Error('读取图片字节失败');
+            return entry.bytes;
+          },
+          async getSizeAsync() {
+            if (entry.sizeError) throw new Error('读取图片尺寸失败');
+            return entry.size;
+          }
+        };
+      }
       if (hash !== 'image-0') return null;
       return {
         async getBytesAsync() { return options.bytes ?? SOURCE_BYTES; },
@@ -87,7 +122,7 @@ function setup(options = {}) {
 }
 
 async function flush() {
-  for (let index = 0; index < 8; index += 1) await new Promise(resolve => setImmediate(resolve));
+  for (let index = 0; index < 20; index += 1) await new Promise(resolve => setImmediate(resolve));
 }
 
 async function ready(env) {
@@ -111,6 +146,15 @@ test('an empty selection explains how to select an image and creates nothing', a
   assert.match(preview.message, /选中/);
   assert.match(preview.message, /图片填充/);
   assert.equal(env.created.length, 0);
+
+  // 空选区点操作也不启动任务。
+  await env.figma.ui.onmessage({ type: 'start', mode: 'black' });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'batch').length, 0);
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, false);
+  assert.match(done.message, /选中/);
 });
 
 test('a selected group is rejected without searching its children', async () => {
@@ -142,12 +186,16 @@ test('a layer without exactly one image fill is rejected with a reason', async (
   assert.match(preview2.message, /多个可见填充/);
 });
 
-test('selecting more than one layer is rejected because this version handles one image', async () => {
-  const env = setup({ selection: [makeNode(), makeNode({ id: 'source-1' })] });
+test('selecting several image layers previews them as one batch', async () => {
+  const first = imageNode('source-a', '光效A', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮B', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
   const preview = await ready(env);
-  assert.equal(preview.state, 'unsupported');
-  assert.equal(preview.reason, 'multiple');
-  assert.match(preview.message, /一张/);
+  assert.equal(preview.state, 'ready');
+  assert.deepEqual(Array.from(preview.sources.map(source => source.id)), ['source-a', 'source-b']);
+  assert.deepEqual(Array.from(preview.sources.map(source => source.imageWidth)), [1280, 640]);
+  assert.equal(preview.skipped.length, 0);
+  assert.equal(preview.total, 2);
 });
 
 test('a ready selection sends the complete source bytes and the image pixel size', async () => {
@@ -299,8 +347,324 @@ test('an unreadable image is reported instead of offering the actions', async ()
   assert.match(preview.message, /无法读取/);
 });
 
-const PAIRING = { schemaVersion: 1, address: 'http://localhost:38474', token: 'b'.repeat(64) };
+// ---- 批量（#51）：多选、跳过、失败隔离、切页保护与重试 ----
 
+function latest(env, type) {
+  return env.messages.filter(message => message.type === type).at(-1);
+}
+
+async function startBatch(env, mode = 'black') {
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: (preview.sources || []).map(source => source.id), mode
+  });
+  await flush();
+  return { preview, batch: latest(env, 'batch') };
+}
+
+async function finishProcess(env, width, height) {
+  const process = latest(env, 'process');
+  assert.ok(process, 'the batch must hand the next item to the UI');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width, height, bytes: RESULT_BYTES
+  });
+  await flush();
+  return process;
+}
+
+test('a batch creates one full-size result per image in a right-hand column without overlap', async () => {
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  const { batch } = await startBatch(env, 'black');
+
+  assert.ok(batch, 'a batch with more than one image must announce itself before processing');
+  assert.equal(batch.total, 2);
+  assert.deepEqual(Array.from(batch.items.map(item => item.name)), ['光效底图', '按钮底图']);
+  assert.equal(batch.skipped.length, 0);
+
+  const firstProcess = latest(env, 'process');
+  assert.equal(firstProcess.mode, 'black');
+  assert.equal(firstProcess.itemIndex, 0);
+  assert.equal(firstProcess.total, 2);
+  assert.equal(firstProcess.source.id, 'source-a');
+  assert.deepEqual(Array.from(firstProcess.bytes), Array.from(SOURCE_BYTES));
+
+  await finishProcess(env, 1280, 720);
+  const secondProcess = latest(env, 'process');
+  assert.equal(secondProcess.itemIndex, 1);
+  assert.equal(secondProcess.source.id, 'source-b');
+  assert.notEqual(secondProcess.itemToken, firstProcess.itemToken);
+
+  await finishProcess(env, 640, 480);
+
+  assert.equal(env.created.length, 2);
+  const [left, right] = env.created;
+  assert.equal(left.parent, env.page);
+  assert.equal(right.parent, env.page);
+  assert.equal(left.width, 1280);
+  assert.equal(left.height, 720);
+  assert.equal(right.width, 640);
+  assert.equal(right.height, 480);
+  assert.match(left.name, /光效底图/);
+  assert.match(left.name, /特效抠图/);
+  assert.match(left.name, /黑底/);
+  assert.match(right.name, /按钮底图/);
+  assert.match(right.name, /特效抠图/);
+  // Column anchor from the whole batch: x = max right edge + 40, y = topmost.
+  assert.equal(left.x, 1212);
+  assert.equal(left.y, 80);
+  assert.equal(right.x, left.x);
+  assert.equal(right.y, left.y + left.height + 40);
+  assert.ok(right.y >= left.y + left.height, 'results must not overlap');
+
+  // Originals stay where they were; results never enter their container.
+  assert.equal(first.parent, env.frame);
+  assert.equal(second.parent, env.frame);
+  assert.equal(first.x, 20);
+  assert.equal(first.y, 30);
+  assert.equal(env.frame.children.length, 2);
+  assert.equal(first.fills[0].imageHash, 'image-a');
+
+  const summary = latest(env, 'batch-done');
+  assert.equal(summary.total, 2);
+  assert.equal(summary.succeeded, 2);
+  assert.equal(summary.skippedCount, 0);
+  assert.equal(summary.failedCount, 0);
+  assert.equal(summary.processed, 2);
+  assert.match(summary.message, /成功 2/);
+  assert.match(summary.message, /未修改/);
+});
+
+test('a text layer and a container are skipped while the valid images still run', async () => {
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const text = { type: 'TEXT', id: 'text-0', name: '标题文字', width: 240, height: 40,
+    x: 0, y: 0, removed: false, remove() { this.removed = true; } };
+  const group = { type: 'GROUP', id: 'group-0', name: '一组图标', removed: false, children: [first],
+    remove() { this.removed = true; } };
+  const env = setup({
+    nodes: [first, second], imageTable: batchImages(), selection: [first, text, second, group]
+  });
+
+  const { preview, batch } = await startBatch(env, 'black');
+  assert.equal(preview.state, 'ready');
+  assert.deepEqual(Array.from(preview.sources.map(source => source.id)), ['source-a', 'source-b']);
+  assert.equal(preview.total, 4);
+  assert.deepEqual(Array.from(preview.skipped.map(entry => entry.name)), ['标题文字', '一组图标']);
+  assert.match(preview.skipped[0].message, /没有图片填充/);
+  assert.match(preview.skipped[1].message, /组|Frame|组件/);
+
+  assert.equal(batch.total, 4);
+  assert.equal(batch.items.length, 2);
+  assert.deepEqual(Array.from(batch.skipped.map(entry => entry.name)), ['标题文字', '一组图标']);
+
+  await finishProcess(env, 1280, 720);
+  await finishProcess(env, 640, 480);
+  assert.equal(env.created.length, 2);
+  assert.match(env.created[0].name, /光效底图/);
+  assert.match(env.created[1].name, /按钮底图/);
+  assert.equal(env.frame.children.length, 2, 'the skipped objects must not be changed or processed');
+
+  const summary = latest(env, 'batch-done');
+  assert.equal(summary.succeeded, 2);
+  assert.equal(summary.skippedCount, 2);
+  assert.equal(summary.processed, 4);
+  assert.match(summary.message, /跳过 2/);
+});
+
+test('one unreadable item fails alone and the rest of the batch keeps going', async () => {
+  const broken = imageNode('source-a', '坏图', 120, 80, 'image-a');
+  const good = imageNode('source-b', '好图', 700, 300, 'image-b');
+  const env = setup({
+    nodes: [broken, good],
+    imageTable: {
+      'image-a': { bytes: new Uint8Array(0), size: { width: 1280, height: 720 } },
+      'image-b': { bytes: SOURCE_BYTES, size: { width: 640, height: 480 } }
+    }
+  });
+
+  await startBatch(env, 'black');
+  // 第一项读取失败：不发给 UI 处理，直接记失败并继续第二项。
+  const process = latest(env, 'process');
+  assert.equal(process.source.id, 'source-b');
+  assert.equal(process.itemIndex, 1);
+  const failure = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.outcome, 'failed');
+  assert.match(failure.message, /读取/);
+
+  await finishProcess(env, 640, 480);
+  assert.equal(env.created.length, 1);
+  assert.match(env.created[0].name, /好图/);
+  const summary = latest(env, 'batch-done');
+  assert.equal(summary.succeeded, 1);
+  assert.equal(summary.failedCount, 1);
+  assert.match(summary.message, /失败 1/);
+});
+
+test('a page switch stops the batch, and returning later never writes late results', async () => {
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  await startBatch(env, 'black');
+  const process = latest(env, 'process');
+  assert.equal(process.itemIndex, 0);
+
+  const otherPage = makePage('page-1');
+  env.figma.currentPage = otherPage;
+  env.events.currentpagechange();
+  await flush();
+
+  const stopped = latest(env, 'batch-done');
+  assert.equal(stopped.stopped, 'page');
+  assert.match(stopped.message, /切换页面|页面/);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 1,
+    'no further item may be handed to the UI after the page switch');
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.equal(env.images.length, 0);
+  const late = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(late.ok, false);
+  assert.match(late.message, /页面/);
+
+  // Back on the starting page: the stopped batch must not resume.
+  env.figma.currentPage = env.page;
+  env.events.currentpagechange();
+  await flush();
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.equal(env.page.children.length, 1, 'the starting page keeps its original content');
+});
+
+test('changing the selection on the same page does not change the running batch', async () => {
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const other = imageNode('source-z', '别的图层', 1500, 100, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  await startBatch(env, 'black');
+
+  env.page.selection = [other];
+  env.events.selectionchange();
+  await flush();
+
+  await finishProcess(env, 1280, 720);
+  const process = latest(env, 'process');
+  assert.equal(process.source.id, 'source-b', 'the batch keeps its original second image');
+  await finishProcess(env, 640, 480);
+
+  assert.equal(env.created.length, 2);
+  assert.match(env.created[0].name, /光效底图/);
+  assert.match(env.created[1].name, /按钮底图/);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 2);
+});
+
+test('retrying the failed image appends a new result below the existing one', async () => {
+  const env = setup();
+  const first = await start(env, 'black');
+  await env.figma.ui.onmessage({
+    type: 'result', token: first.process.token, width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+  const original = env.created[0];
+  assert.equal(original.y, 80);
+
+  // 用户重新选中同一张原图再操作：新结果追加，旧结果不动。
+  env.page.selection = [env.source];
+  const second = await start(env, 'black');
+  await env.figma.ui.onmessage({
+    type: 'result', token: second.process.token, width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  assert.equal(env.created.length, 2);
+  const retried = env.created[1];
+  assert.notEqual(retried, original);
+  assert.equal(retried.x, original.x);
+  assert.ok(retried.y >= original.y + original.height + 40, 'the retry must not overlap the old result');
+  assert.equal(original.removed, false);
+  assert.equal(original.parent, env.page);
+  assert.equal(original.fills[0].imageHash, 'created-image-1');
+  assert.equal(original.y, 80);
+  assert.equal(env.page.children.filter(node => node.type === 'RECTANGLE').length, 2);
+});
+
+test('one item that cannot judge its background fails alone in a batch', async () => {
+  const first = imageNode('source-a', '灰色图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  await startBatch(env, 'auto');
+
+  const process = latest(env, 'process');
+  assert.equal(process.mode, 'auto');
+  assert.equal(process.itemIndex, 0);
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken, failed: true,
+    message: '无法自动判断背景颜色，请改选黑底或白底后重试；原图未修改。'
+  });
+  await flush();
+
+  const failure = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.outcome, 'failed');
+  assert.match(failure.message, /自动判断背景/);
+
+  // 第二张继续处理。
+  const next = latest(env, 'process');
+  assert.equal(next.itemIndex, 1);
+  await env.figma.ui.onmessage({
+    type: 'result', token: next.token, itemToken: next.itemToken, width: 640, height: 480, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  assert.match(env.created[0].name, /按钮底图/);
+  assert.equal(latest(env, 'batch-done').failedCount, 1);
+});
+
+test('one smart item skipped for existing alpha does not stop the batch', async () => {
+  const first = imageNode('source-a', '已有透明图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  await startBatch(env, 'smart');
+
+  const firstProcess = latest(env, 'process');
+  assert.equal(firstProcess.mode, 'smart');
+  await env.figma.ui.onmessage({
+    type: 'result', token: firstProcess.token, itemToken: firstProcess.itemToken, skipped: true,
+    reason: 'existing-alpha', message: '源图已有透明区域（alpha<10 的像素占比 ≥5%），按原工具规则跳过，未生成结果。'
+  });
+  await flush();
+
+  const skipped = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(skipped.skipped, true);
+  assert.equal(skipped.outcome, 'skipped');
+  assert.match(skipped.message, /透明/);
+
+  const next = latest(env, 'process');
+  assert.equal(next.itemIndex, 1);
+  await env.figma.ui.onmessage({
+    type: 'result', token: next.token, itemToken: next.itemToken, width: 640, height: 480, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  assert.match(env.created[0].name, /按钮底图 智能抠图/);
+  const summary = latest(env, 'batch-done');
+  assert.equal(summary.succeeded, 1);
+  assert.equal(summary.skippedCount, 1);
+  assert.match(summary.message, /跳过 1/);
+});
+
+const PAIRING = { schemaVersion: 1, address: 'http://localhost:38474', token: 'b'.repeat(64) };
 async function pairingRpc(env, message) {
   await env.figma.ui.onmessage(message);
   await flush();
