@@ -41,10 +41,15 @@ const output: Uint8ClampedArray = unmultRGBA(data, width, height, {
 
 ## 构建与测试
 
+依赖安装在本包目录，首次安装需要联网；离线环境可在已有 npm 缓存时用 `npm ci --offline`。
+
 ```sh
-node ../../node_modules/typescript/bin/tsc
-node --test tests/*.test.mjs
+npm ci
+npm run build
+npm test
 ```
+
+`npm test` 先 `npm run build`（`tsc`），再用 `node --test tests/*.test.mjs` 运行测试。
 
 `tests/unmult.test.mjs` 直接测 `dist/index.js`，覆盖黑底／白底基本反解、全不透明输入、alpha 边缘、舍入 0.5 边界、alpha=1 丢弃颜色、输出尺寸不变、非法输入、自动判底三态与 32/255、223/255 阈值附近、去边对 3×3 半透明边的效果与 strength=0 不变、重建 Alpha 与沿用 Alpha 的差异。固定小样的期望字节由 ArtistToolkit `tools/unmult/core.py` 的 numpy 参考实现在开发期算出，测试运行时**不依赖 Python**。
 

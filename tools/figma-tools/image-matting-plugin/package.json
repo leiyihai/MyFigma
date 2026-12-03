@@ -3,9 +3,9 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "node ../node_modules/typescript/bin/tsc --noEmit",
-    "test": "node build.mjs && node --test tests/*.test.cjs && node ../node_modules/playwright/cli.js test",
-    "test:browser": "node build.mjs && node ../node_modules/playwright/cli.js test"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.test.cjs && playwright test",
+    "test:browser": "npm run build && playwright test"
   },
   "devDependencies": {
     "@figma/plugin-typings": "1.121.0",

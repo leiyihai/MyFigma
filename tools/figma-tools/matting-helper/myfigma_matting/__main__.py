@@ -25,7 +25,8 @@ USAGE = """MyFigma 本机智能抠图助手 {version}
   -h, --help         显示本说明
 
 模型不会自动下载；缺失时会明确提示。配对令牌保存在数据目录的 token 文件里，
-首次启动生成并打印一次，之后可随时打开该文件复制。""".format(version=VERSION)
+首次启动生成并写入该文件，之后可随时打开该文件复制；控制台只显示文件路径，
+不打印令牌本身。""".format(version=VERSION)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -66,10 +67,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"提示：{status.message}", flush=True)
     print(f"令牌文件：{config.data_dir / TOKEN_FILENAME}", flush=True)
     if created:
-        print("首次启动已生成配对令牌，请复制到 Figma 插件面板；之后也可从上面的文件读取：", flush=True)
-        print(f"PAIRING TOKEN: {token}", flush=True)
+        print("首次启动已生成配对令牌：请打开上面的令牌文件，把令牌复制到 Figma 插件面板。", flush=True)
     else:
-        print("令牌已存在；如已忘记，请打开上面的令牌文件复制（不要贴到聊天或文档）。", flush=True)
+        print("令牌已存在：请打开上面的令牌文件，把令牌复制到 Figma 插件面板。", flush=True)
+    print("令牌只从令牌文件读取，不会打印到控制台或日志；也不要贴到聊天、Issue 或文档。", flush=True)
     print("按 Ctrl+C 退出。", flush=True)
 
     try:

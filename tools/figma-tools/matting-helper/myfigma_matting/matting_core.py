@@ -36,7 +36,6 @@ MODEL_KEY = "isnet-general-use"
 _FALSE = {"0", "off", "false", "no", "none"}
 _TRUE = {"1", "on", "true", "yes"}
 
-CPU_ONLY = frozenset({"birefnet-general"})
 _ALIASES = {
     "dml": "DmlExecutionProvider",
     "directml": "DmlExecutionProvider",
@@ -234,11 +233,8 @@ def available_providers() -> set[str]:
         return set()
 
 
-def providers_for(model: str) -> list[str]:
-    """该模型应使用的执行提供器链（首选在前，CPU 兜底）。"""
-    if model in CPU_ONLY:
-        return ["CPUExecutionProvider"]
-
+def providers_for() -> list[str]:
+    """ISNet 应使用的执行提供器链（首选在前，CPU 兜底）。"""
     forced = os.environ.get("MYFIGMA_MATTING_ORT_PROVIDERS", "").strip()
     chain: list[str] = []
     if forced:
@@ -258,7 +254,7 @@ def providers_for(model: str) -> list[str]:
 
 def create_isnet_session(model_path, model: str = MODEL_KEY, log=None):
     """惰性创建并缓存 rembg ISNet 会话；GPU 建不起来时回退 CPU。"""
-    chain = providers_for(model)
+    chain = providers_for()
     key = (model, str(model_path), tuple(chain))
     cached = _sessions.get(key)
     if cached is not None:
@@ -299,15 +295,3 @@ def create_isnet_session(model_path, model: str = MODEL_KEY, log=None):
             log(f"  {_LABELS.get(chain[0], chain[0])} 不可用，已回退 CPU")
     _sessions[key] = session
     return session
-
-
-def device(session) -> str:
-    """会话实际使用的设备名，供启动日志使用。"""
-    try:
-        used = list(session.inner_session.get_providers())
-    except Exception:  # noqa: BLE001
-        return "CPU"
-    for provider in used:
-        if provider != "CPUExecutionProvider":
-            return _LABELS.get(provider, provider)
-    return "CPU"

@@ -19,7 +19,6 @@ import sys
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Protocol
 from urllib.parse import urlsplit
 
 from . import PROTOCOL, VERSION
@@ -54,14 +53,6 @@ _MESSAGES = {
     "method-not-allowed": "该接口不支持这个 HTTP 方法。",
     "not-found": "未知接口：可用 GET /v1/health 与 POST /v1/matting。",
 }
-
-
-class _EngineHolder(Protocol):
-    engine: MattingEngine
-    token: str
-    max_body: int
-    version: str
-    engine_lock: threading.Lock
 
 
 class MattingHTTPServer(ThreadingHTTPServer):

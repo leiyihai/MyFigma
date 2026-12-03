@@ -25,15 +25,24 @@ function batchImages() {
   };
 }
 
-function makePage(id, children = []) {
+function makePage(id, children = [], options = {}) {
   return {
-    type: 'PAGE', id, async loadAsync() {}, selection: [], children,
+    type: 'PAGE', id, selection: [], children,
+    async loadAsync() { if (options.loadError) throw new Error('页面尚未加载完成'); },
     appendChild(node) { node.parent = this; this.children.push(node); }
   };
 }
 
+/** 每个节点都像真实 Figma 节点一样能存私有标记（抠图结果靠它被识别）。 */
+function withPluginData(node) {
+  node.pluginData = node.pluginData ?? {};
+  node.setPluginData = function (key, value) { this.pluginData[key] = value; };
+  node.getPluginData = function (key) { return this.pluginData[key] ?? ''; };
+  return node;
+}
+
 function makeNode(overrides = {}) {
-  return {
+  return withPluginData({
     type: 'RECTANGLE', id: 'source-0', name: '按钮底图', width: 472, height: 606,
     x: 20, y: 30, removed: false,
     fills: [{ type: 'IMAGE', imageHash: 'image-0', scaleMode: 'FILL' }],
@@ -41,7 +50,7 @@ function makeNode(overrides = {}) {
     absoluteTransform: [[1, 0, 120], [0, 1, 80]],
     remove() { this.removed = true; },
     ...overrides
-  };
+  });
 }
 
 function setup(options = {}) {
@@ -59,7 +68,7 @@ function setup(options = {}) {
     absoluteBoundingBox: { x: 100, y: 50, width: 800, height: 900 },
     absoluteTransform: [[1, 0, 100], [0, 1, 50]], appendChild(node) { node.parent = this; this.children.push(node); } };
   for (const node of sources) node.parent = frame;
-  const page = makePage('page-0', [frame, ...(options.pageChildren ?? [])]);
+  const page = makePage('page-0', [frame, ...(options.pageChildren ?? [])], { loadError: options.loadError });
   for (const node of options.pageChildren ?? []) node.parent = page;
   frame.parent = page;
   page.selection = options.selection ?? sources;
@@ -100,12 +109,12 @@ function setup(options = {}) {
       };
     },
     createRectangle() {
-      const rect = {
+      const rect = withPluginData({
         type: 'RECTANGLE', id: `result-${rectangles.length}`, name: '', removed: false,
         width: 100, height: 100, x: 0, y: 0, fills: [],
         resize(width, height) { this.width = width; this.height = height; },
         remove() { this.removed = true; }
-      };
+      });
       rectangles.push(rect);
       created.push(rect);
       return rect;
@@ -241,8 +250,9 @@ test('black mode creates a page-level result right of the source at source pixel
   // Page coordinates: source absolute x 120 + width 472 + 40 gap, y 80.
   assert.equal(result.x, 632);
   assert.equal(result.y, 80);
-  assert.equal(env.page.selection.length, 1);
-  assert.equal(env.page.selection[0], result);
+  assert.equal(result.getPluginData('myfigma.matting'), 'result',
+    'the result must be marked with private plugin data so retries can find it');
+  assert.deepEqual(env.page.selection, [env.source], 'creating a result must not change the page selection');
   assert.equal(env.scrolled.length, 1);
   assert.equal(env.scrolled[0], result);
 
@@ -418,6 +428,12 @@ test('a batch creates one full-size result per image in a right-hand column with
   assert.equal(right.x, left.x);
   assert.equal(right.y, left.y + left.height + 40);
   assert.ok(right.y >= left.y + left.height, 'results must not overlap');
+  assert.equal(left.getPluginData('myfigma.matting'), 'result');
+  assert.equal(right.getPluginData('myfigma.matting'), 'result');
+  assert.deepEqual(env.page.selection, [first, second],
+    'a finished batch must not change the page selection');
+  assert.equal(env.scrolled.length, 1, 'the viewport scrolls once, to the first result');
+  assert.equal(env.scrolled[0], left);
 
   // Originals stay where they were; results never enter their container.
   assert.equal(first.parent, env.frame);
@@ -569,7 +585,7 @@ test('changing the selection on the same page does not change the running batch'
   assert.equal(env.messages.filter(message => message.type === 'process').length, 2);
 });
 
-test('retrying the failed image appends a new result below the existing one', async () => {
+test('retrying appends below the marked result even after the old layer was renamed', async () => {
   const env = setup();
   const first = await start(env, 'black');
   await env.figma.ui.onmessage({
@@ -578,8 +594,10 @@ test('retrying the failed image appends a new result below the existing one', as
   await flush();
   const original = env.created[0];
   assert.equal(original.y, 80);
+  // 名称被设计者改掉也不影响避让：识别只认本插件的私有标记。
+  original.name = '我改过的结果名';
 
-  // 用户重新选中同一张原图再操作：新结果追加，旧结果不动。
+  // 用户重新选中同一张抠图原图再操作：新结果追加，旧结果不动。
   env.page.selection = [env.source];
   const second = await start(env, 'black');
   await env.figma.ui.onmessage({
@@ -597,6 +615,71 @@ test('retrying the failed image appends a new result below the existing one', as
   assert.equal(original.fills[0].imageHash, 'created-image-1');
   assert.equal(original.y, 80);
   assert.equal(env.page.children.filter(node => node.type === 'RECTANGLE').length, 2);
+});
+
+test('a user layer with the same result name never pushes the column down', async () => {
+  const lookalike = withPluginData({
+    type: 'RECTANGLE', id: 'user-lookalike', name: '按钮底图 特效抠图（黑底）',
+    width: 1280, height: 720, x: 632, y: 80, removed: false
+  });
+  const env = setup({ pageChildren: [lookalike] });
+  const { process } = await start(env, 'black');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].x, 632);
+  assert.equal(env.created[0].y, 80, 'a same-named user layer must not count as a matting result');
+  assert.equal(lookalike.getPluginData('myfigma.matting'), '');
+  assert.equal(lookalike.name, '按钮底图 特效抠图（黑底）');
+  assert.equal(lookalike.y, 80);
+});
+
+test('only marked results whose left edge aligns with the column push the retry down', async () => {
+  const aligned = withPluginData({
+    type: 'RECTANGLE', id: 'marked-aligned', name: '任意名字', width: 1280, height: 200,
+    x: 631.7, y: 100, removed: false
+  });
+  aligned.setPluginData('myfigma.matting', 'result');
+  const stray = withPluginData({
+    type: 'RECTANGLE', id: 'marked-stray', name: '按钮底图 特效抠图', width: 1280, height: 720,
+    x: 642, y: 80, removed: false
+  });
+  stray.setPluginData('myfigma.matting', 'result');
+  const unmarkedAligned = withPluginData({
+    type: 'RECTANGLE', id: 'unmarked-aligned', name: '别的图层', width: 1280, height: 720,
+    x: 632, y: 80, removed: false
+  });
+  const env = setup({ pageChildren: [aligned, stray, unmarkedAligned] });
+  const { process } = await start(env, 'black');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  // 只有 aligned（x 差 0.3px，在 0.5px 容差内）参与避让：100 + 200 + 40。
+  assert.equal(env.created[0].y, 340);
+  assert.equal(env.created[0].x, 632);
+  assert.equal(aligned.y, 100);
+  assert.equal(stray.y, 80);
+  assert.equal(unmarkedAligned.y, 80);
+});
+
+test('a page that cannot load reports an actionable message and starts no batch', async () => {
+  const env = setup({ loadError: true });
+  await env.figma.ui.onmessage({ type: 'start', mode: 'black', sourceId: 'source-0' });
+  await flush();
+
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'batch').length, 0);
+  assert.equal(env.created.length, 0);
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.ok(done, 'the plugin must report why it could not start');
+  assert.equal(done.ok, false);
+  assert.match(done.message, /加载/);
+  assert.match(done.message, /重试/);
 });
 
 test('one item that cannot judge its background fails alone in a batch', async () => {
