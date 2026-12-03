@@ -10,10 +10,27 @@ const core = await build({
   entryPoints: ['../packages/image-matting/src/index.ts'],
   bundle: true, write: false, format: 'iife', globalName: 'ImageMatting', target: 'es2020'
 });
-const placeholder = '<!--__MATTING_CORE__-->';
+// The local helper client is shipped twice from the same source: an IIFE for the
+// plugin UI, and an ESM artifact so Node tests hit the real fetch boundary.
+const helper = await build({
+  entryPoints: ['src/helper.ts'],
+  bundle: true, write: false, format: 'iife', globalName: 'MattingHelper', target: 'es2020'
+});
+const helperModule = await build({
+  entryPoints: ['src/helper.ts'],
+  bundle: true, write: false, format: 'esm', target: 'es2020'
+});
+await writeFile('dist/helper.mjs', helperModule.outputFiles[0].text);
+
+const corePlaceholder = '<!--__MATTING_CORE__-->';
+const helperPlaceholder = '<!--__MATTING_HELPER__-->';
 const source = await readFile('ui.html', 'utf8');
-if (!source.includes(placeholder)) throw new Error('ui.html is missing the matting core placeholder');
-await writeFile('dist/ui.html', source.replace(placeholder, () => `<script>${core.outputFiles[0].text}</script>`));
+for (const placeholder of [corePlaceholder, helperPlaceholder]) {
+  if (!source.includes(placeholder)) throw new Error(`ui.html is missing ${placeholder}`);
+}
+let html = source.replace(corePlaceholder, () => `<script>${core.outputFiles[0].text}</script>`);
+html = html.replace(helperPlaceholder, () => `<script>${helper.outputFiles[0].text}</script>`);
+await writeFile('dist/ui.html', html);
 
 // Keep one canonical manifest at the plugin root; stale copies point at the wrong main path.
 await rm('dist/manifest.json', { force: true });

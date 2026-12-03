@@ -1,15 +1,24 @@
 import type { UnmultMode } from '../packages/image-matting/src/index';
 
 /**
- * 图片抠图：单张特效抠图（#48）。
+ * 图片抠图：单张特效抠图（#48）与本机智能抠图（#50）。
  *
  * 主线程只做字节搬运与图层写入：读取直接选中的单图片填充图层所引用的完整
- * 源图，把字节交给 UI；UI 解码、运行纯算法并编码 PNG 后送回，主线程在当前
- * 页新建独立图片图层。结果不进入原图层容器，原图与已有结果都不修改。
+ * 源图，把字节交给 UI；UI 解码、运行纯算法或调用本机助手并编码 PNG 后送回，
+ * 主线程在当前页新建独立图片图层。结果不进入原图层容器，原图与已有结果都不修改。
+ *
+ * 主线程还负责保存/忘记本机助手的配对令牌（`figma.clientStorage`），令牌不写入
+ * 文档、不上传；HTTP 请求由 UI 发出，助手是否可用不影响特效抠图。
  */
 
 const RESULT_GAP = 40;
 const RESULT_SUFFIX = '特效抠图';
+const SMART_SUFFIX = '智能抠图';
+const PAIRING_KEY = 'imageMatting.pairing.v1';
+
+type MattingMode = UnmultMode | 'smart';
+
+type Pairing = { schemaVersion: 1; address: string; token: string };
 
 type UnsupportedReason = 'multiple' | 'container' | 'not-image' | 'multiple-fills' | 'masked' | 'unreadable';
 
@@ -29,9 +38,12 @@ type SelectionState =
 
 type PluginMessage =
   | { type: 'ui-ready' }
-  | { type: 'start'; sourceId?: string; mode?: UnmultMode; defringeStrength?: number; rebuildAlpha?: boolean }
+  | { type: 'start'; sourceId?: string; mode?: MattingMode; defringeStrength?: number; rebuildAlpha?: boolean }
   | { type: 'result'; token?: number; width?: number; height?: number; bytes?: Uint8Array;
-      background?: 'black' | 'white'; failed?: boolean; message?: string };
+      background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string }
+  | { type: 'pairing-load'; requestId?: number }
+  | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
+  | { type: 'pairing-clear'; requestId?: number };
 
 const unsupportedText: Record<UnsupportedReason, string> = {
   multiple: '这个版本一次只处理一张图片：请只选中一个图片填充图层。',
@@ -55,7 +67,7 @@ type PendingRun = {
   sourceName: string;
   imageWidth: number;
   imageHeight: number;
-  mode: UnmultMode;
+  mode: MattingMode;
 };
 
 let previewVersion = 0;
@@ -63,7 +75,17 @@ let pageVersion = 0;
 let runSequence = 0;
 let pendingRun: PendingRun | undefined;
 
-figma.showUI(__html__, { width: 360, height: 560, themeColors: true });
+figma.showUI(__html__, { width: 360, height: 700, themeColors: true });
+
+function validPairing(value: unknown): value is Pairing {
+  if (!value || typeof value !== 'object') return false;
+  const pairing = value as Partial<Pairing>;
+  return pairing.schemaVersion === 1
+    && typeof pairing.address === 'string'
+    && /^http:\/\/(?:localhost|127\.0\.0\.1):\d{1,5}$/.test(pairing.address)
+    && typeof pairing.token === 'string'
+    && /^[a-f0-9]{64}$/.test(pairing.token);
+}
 
 function visibleFills(node: SceneNode): readonly Paint[] {
   if (node.visible === false) return [];
@@ -154,13 +176,13 @@ function postDone(ok: boolean, message: string, extra: Record<string, unknown> =
   figma.ui.postMessage({ type: 'done', ok, message, ...extra });
 }
 
-/** 用户点击自动判断/黑底/白底：锁定开始页，重新读取完整源图并交给 UI 处理。 */
+/** 用户点击自动判断/黑底/白底/智能抠图：锁定开始页，重新读取完整源图并交给 UI 处理。 */
 async function startRun(message: {
-  sourceId?: string; mode?: UnmultMode; defringeStrength?: number; rebuildAlpha?: boolean;
+  sourceId?: string; mode?: MattingMode; defringeStrength?: number; rebuildAlpha?: boolean;
 }): Promise<void> {
   const mode = message.mode;
-  if (mode !== 'auto' && mode !== 'black' && mode !== 'white') {
-    postDone(false, '未知的抠图方式，请重新选择自动判断、黑底或白底。');
+  if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart') {
+    postDone(false, '未知的抠图方式，请重新选择自动判断、黑底、白底或智能抠图。');
     return;
   }
   const requestedDefringe = message.defringeStrength ?? 0;
@@ -209,10 +231,10 @@ function resultModeLabel(mode: UnmultMode, background?: 'black' | 'white'): stri
   return mode === 'black' ? '黑底' : '白底';
 }
 
-/** UI 回传透明 PNG：页面未变才创建结果图层。 */
+/** UI 回传透明 PNG 或跳过原因：页面未变才创建结果图层。 */
 async function applyResult(message: {
   token?: number; width?: number; height?: number; bytes?: Uint8Array;
-  background?: 'black' | 'white'; failed?: boolean; message?: string;
+  background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string;
 }): Promise<void> {
   const run = pendingRun;
   if (!run || message.token !== run.token) {
@@ -222,6 +244,14 @@ async function applyResult(message: {
   if (figma.currentPage !== run.page || pageVersion !== run.epoch) {
     pendingRun = undefined;
     postDone(false, '已切换页面，本批结果不再回贴；原图未修改。');
+    return;
+  }
+  if (message.skipped) {
+    // 智能抠图按原工具规则跳过（例如源图已有透明区域）：只说明原因，不建图层。
+    pendingRun = undefined;
+    const reasonText = message.message || '源图已满足跳过条件，未生成结果。';
+    try { figma.notify(`⚠️ 已跳过：${reasonText}`); } catch (error) { console.error('提示跳过结果失败', error); }
+    postDone(false, `已跳过：${reasonText}`, { skipped: true, reason: message.reason ?? '' });
     return;
   }
   if (message.failed) {
@@ -261,7 +291,9 @@ async function applyResult(message: {
     created = figma.createRectangle();
     created.resize(width, height);
     created.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
-    created.name = `${run.sourceName} ${RESULT_SUFFIX}（${resultModeLabel(run.mode, message.background)}）`;
+    created.name = run.mode === 'smart'
+      ? `${run.sourceName} ${SMART_SUFFIX}`
+      : `${run.sourceName} ${RESULT_SUFFIX}（${resultModeLabel(run.mode, message.background)}）`;
     figma.currentPage.appendChild(created);
     created.x = bounds.x + bounds.width + RESULT_GAP;
     created.y = bounds.y;
@@ -279,6 +311,32 @@ async function applyResult(message: {
   }
 }
 
+/** 配对令牌只写在 figma.clientStorage；请求带 requestId，UI 按它取回复。 */
+async function handlePairing(message: PluginMessage): Promise<void> {
+  if (message.type !== 'pairing-load' && message.type !== 'pairing-save' && message.type !== 'pairing-clear') return;
+  const requestId = message.requestId;
+  if (!Number.isInteger(requestId)) return;
+  const reply = (result: unknown, error?: string) =>
+    figma.ui.postMessage({ type: 'pairing', requestId, result, error });
+  try {
+    if (message.type === 'pairing-load') {
+      const stored = await figma.clientStorage.getAsync(PAIRING_KEY);
+      reply(validPairing(stored) ? stored : null);
+      return;
+    }
+    if (message.type === 'pairing-save') {
+      if (!validPairing(message.pairing)) throw new Error('配对信息无效：请检查助手地址与 64 位令牌。');
+      await figma.clientStorage.setAsync(PAIRING_KEY, message.pairing);
+      reply(true);
+      return;
+    }
+    await figma.clientStorage.deleteAsync(PAIRING_KEY);
+    reply(true);
+  } catch (error) {
+    reply(null, error instanceof Error ? error.message : '配对信息保存失败');
+  }
+}
+
 figma.on('selectionchange', () => { void sendSelectionToUI(); });
 figma.on('currentpagechange', () => {
   ++pageVersion;
@@ -292,4 +350,8 @@ figma.ui.onmessage = async (message: PluginMessage) => {
   if (message.type === 'ui-ready') { await sendSelectionToUI(); return; }
   if (message.type === 'start') { await startRun(message); return; }
   if (message.type === 'result') { await applyResult(message); return; }
+  if (message.type === 'pairing-load' || message.type === 'pairing-save' || message.type === 'pairing-clear') {
+    await handlePairing(message);
+    return;
+  }
 };
