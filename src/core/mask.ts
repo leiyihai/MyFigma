@@ -15,6 +15,14 @@ export type MaskResult = {
   foregroundRatio: number;
   /** 有前景像素落在画布最外圈。 */
   subjectTouchesBorder: boolean;
+  /**
+   * 每个像素到最近背景像素的距离（像素），背景像素为 0。
+   *
+   * 报告里的边缘异常度要用**默认蒙版**（收边 0、默认软边）来量，
+   * 不能跟着用户传的收边/软边走——否则同一张图换个收边值置信度就变了。
+   * 暴露距离场让上层不必重跑一遍距离变换。
+   */
+  distance: Float32Array;
 };
 
 const SQRT2 = Math.SQRT2;
@@ -185,5 +193,6 @@ export function buildMask(source: RgbaImage, options: CutoutOptions = {}): MaskR
     background,
     foregroundRatio: total === 0 ? 0 : foreground / total,
     subjectTouchesBorder,
+    distance,
   };
 }
