@@ -4,6 +4,7 @@
 
 ## 确定性缺陷 / 冗余
 
+- [ ] **插件 4096 判定用图层 bbox，会误杀常见场景**：Figma 的上限约束的是**图片资源像素尺寸**，不是图层 bbox。把 1000px 图放大到 8000px 图层展示是完全正常的用法，现在会被计划阶段提前拒掉。修法：删掉 `plan.ts` 里基于 bbox 的 `too-large` 拒绝（或降级为提示但仍尝试），只保留 `auto.ts` 解码后基于 `source.width/height` 的硬性限制——那道已经能拦住真正超限的图，且满足"明确拒绝、不静默缩小"。需要同步改票 07 的验收措辞（"图层尺寸" → "图片像素尺寸"）。
 - [ ] `ALPHA_FLOOR` 的钳制在 `src/core/mask.ts`（`softAlpha`）与 `src/core/index.ts`（`ALPHA_FLOOR_BYTE`）各做了一次。merger-04 实测：去掉 mask 那一层，16 条测试仍全绿——说明它只影响 `foregroundRatio`，且**零测试覆盖**。要么删掉一层，要么给它补一条断言（"α 落在 (0,0.15) 时 foregroundRatio 不计入"）。
 
 ## 测试覆盖缺口
