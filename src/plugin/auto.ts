@@ -74,8 +74,9 @@ export async function runAutoMode(
       continue;
     }
 
-    // 图层尺寸在计划阶段查过一次；图片像素尺寸只有解码后才知道——
-    // Figma 的 4096 上限约束的是图片本身，两层都得挡，且都不许静默缩小。
+    // Figma 的 4096 上限约束的是**图片资源像素尺寸**，图层 bbox 不参与判定
+    // （1000px 图放大到 8000px 图层是正常用法）。这个值只有解码后才知道，
+    // 所以计划阶段不拦，这里按 source.width/height 硬挡，且不许静默缩小。
     if (source.width > MAX_IMAGE_DIMENSION || source.height > MAX_IMAGE_DIMENSION) {
       skip('too-large', oversizeDetail(source.width, source.height));
       continue;

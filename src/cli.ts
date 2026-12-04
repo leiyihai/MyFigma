@@ -23,6 +23,7 @@ import { trimTransparent } from './batch/trim.ts';
 import { batchExitCode } from './batch/layout.ts';
 import type { BatchResult } from './batch/run.ts';
 import { collectSources, runBatch } from './batch/run.ts';
+import { isSameFile } from './io/paths.ts';
 
 const USAGE = [
   '用法：cutout <输入目录或文件> <输出目录或输出.png> [--erode <0–32，0.5 步进>] [--softness <像素>] [--tolerance <色差>] [--recursive] [--trim|--no-trim] [--no-decontaminate] [--json]',
@@ -211,7 +212,7 @@ export function toBatchJson(result: BatchResult): CutoutBatchJson {
           input: entry.input,
           status: entry.status,
           output: null,
-          debug: null,
+          debug: entry.debug,
           reason: entry.reason,
         };
       }
@@ -243,6 +244,15 @@ export async function cutoutFile(
   options: CutoutOptions = {},
   trim = false,
 ): Promise<CutoutOutcome> {
+  // 单文件精确输出的成品路径就是用户给的路径：与输入是同一个文件时必须拒绝。
+  // 这一步在解码之前做，图再大也不会先白读一遍。
+  if (await isSameFile(inputPath, outputPath)) {
+    throw new Error(
+      `输出与输入是同一个文件（${outputPath}）：拒绝覆盖输入；` +
+        '请另选输出路径（例如 <原名>__cutout.png），或把输出写进一个目录',
+    );
+  }
+
   const inputBytes = await readFile(inputPath);
   const decoded = await sharp(inputBytes, { failOn: 'error' })
     .ensureAlpha()
@@ -323,8 +333,11 @@ function printBatch(result: BatchResult): void {
 
   const skipped = entries.filter((entry) => entry.status === 'skipped');
   if (skipped.length > 0) {
-    console.log('跳过：');
-    for (const entry of skipped) console.log(`  ${entry.input} — ${entry.reason}`);
+    console.log('跳过（未产出成品）：');
+    for (const entry of skipped) {
+      const debug = entry.debug === null ? '' : `  调试图：${entry.debug}`;
+      console.log(`  ${entry.input} — ${entry.reason}${debug}`);
+    }
   }
 }
 

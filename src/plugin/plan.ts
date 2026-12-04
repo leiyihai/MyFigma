@@ -28,7 +28,7 @@ export type SkipReason =
   | 'fills-unavailable'
   /** 图片填充存在但 `imageHash` 为空。 */
   | 'image-hash-missing'
-  /** 图层尺寸或图片像素尺寸超过 Figma 的 4096 上限。 */
+  /** 解码后的图片像素尺寸超过 Figma 的 4096 上限（图层 bbox 不参与判定）。 */
   | 'too-large'
   /** 读图片字节失败（imageHash 失效等）。 */
   | 'read-failed'
@@ -78,7 +78,7 @@ export type Plan = {
   skipped: SkipEntry[];
 };
 
-/** 尺寸超限的人话说明（图层尺寸与解码后的图片尺寸共用）。 */
+/** 尺寸超限的人话说明（按解码后的图片像素尺寸说，不是图层 bbox）。 */
 export function oversizeDetail(width: number, height: number): string {
   return `尺寸 ${width}×${height} 超过 Figma 图片上限 ${MAX_IMAGE_DIMENSION}×${MAX_IMAGE_DIMENSION}`;
 }
@@ -103,8 +103,9 @@ function visibleImagePaints(layer: LayerSnapshot): number[] | null {
 /**
  * 把当前选区拆成任务与跳过清单。
  *
- * 顺序：先判"是不是图片图层"，再判尺寸。所以一个 8000px 的纯色底板会以
- * "没有图片填充"跳过，而不是被当成超限图片——它本来就不该进图片处理流程。
+ * 计划阶段**不**按图层 bbox 判 4096：Figma 的限制约束的是图片资源像素尺寸，
+ * 把 1000px 的图放大到 8000px 的图层展示是正常用法。真正的超限检查在解码之后
+ * 按 `source.width/height` 做（见 `auto.ts`），那里才知道图片本身有多大。
  */
 export function planSelection(layers: readonly LayerSnapshot[]): Plan {
   const tasks: ImageTask[] = [];
@@ -129,16 +130,6 @@ export function planSelection(layers: readonly LayerSnapshot[]): Plan {
         layerName: layer.name,
         reason: 'no-image-fill',
         detail: '没有图片填充',
-      });
-      continue;
-    }
-
-    if (layer.width > MAX_IMAGE_DIMENSION || layer.height > MAX_IMAGE_DIMENSION) {
-      skipped.push({
-        layerId: layer.id,
-        layerName: layer.name,
-        reason: 'too-large',
-        detail: oversizeDetail(layer.width, layer.height),
       });
       continue;
     }
