@@ -19,6 +19,8 @@ import {
   updateManualParams,
 } from '../src/plugin/manual.ts';
 import type { ManualParams } from '../src/plugin/manual.ts';
+import { buildProbeView, downscale } from '../src/plugin/preview.ts';
+import type { RgbaImage } from '../src/core/types.ts';
 import type { ImageTask } from '../src/plugin/plan.ts';
 import type { LayerSnapshot } from '../src/plugin/contract.ts';
 
@@ -272,4 +274,70 @@ test('状态机：预览与原图同尺寸时提示不缩略', () => {
   const panel = manualPanelModel(initialManualState(target(), params(), 1), 'result');
 
   assert.match(panel.previewLabel, /同尺寸/);
+});
+
+test('预览图：探针图是源图的亮度灰阶，透明度就是蒙版 α', () => {
+  const source: RgbaImage = {
+    width: 3,
+    height: 1,
+    data: new Uint8Array([
+      255, 0, 0, 255, // 红 → 76
+      0, 255, 0, 255, // 绿 → 150
+      0, 0, 255, 255, // 蓝 → 29
+    ]),
+  };
+  const masked: RgbaImage = {
+    width: 3,
+    height: 1,
+    data: new Uint8Array([1, 2, 3, 0, 4, 5, 6, 128, 7, 8, 9, 255]),
+  };
+
+  const probe = buildProbeView(source, masked);
+
+  assert.deepEqual([...probe.data], [
+    76, 76, 76, 0,
+    150, 150, 150, 128,
+    29, 29, 29, 255,
+  ]);
+});
+
+test('预览图：降采样按块平均，尺寸按缩放比例取整且至少 1px', () => {
+  // 4×4 两色棋盘：缩到 2×2 后每块是四个同色像素的平均，颜色不变。
+  const data = new Uint8Array(4 * 4 * 4);
+  for (let y = 0; y < 4; y += 1) {
+    for (let x = 0; x < 4; x += 1) {
+      const offset = (y * 4 + x) * 4;
+      const dark = (x < 2) === (y < 2);
+      data[offset] = dark ? 0 : 255;
+      data[offset + 1] = dark ? 0 : 255;
+      data[offset + 2] = dark ? 0 : 255;
+      data[offset + 3] = 255;
+    }
+  }
+  const source: RgbaImage = { data, width: 4, height: 4 };
+
+  const half = downscale(source, 0.5);
+
+  assert.equal(half.width, 2);
+  assert.equal(half.height, 2);
+  assert.deepEqual([...half.data.subarray(0, 4)], [0, 0, 0, 255]);
+  assert.deepEqual([...half.data.subarray(4, 8)], [255, 255, 255, 255]);
+
+  const tiny = downscale(source, 0.01);
+  assert.equal(tiny.width, 1, '再小的缩放也至少 1×1，不产出 0 宽');
+  assert.equal(tiny.height, 1);
+});
+
+test('预览图：缩放比例 ≥ 1 时原样返回，不做无谓的重采样', () => {
+  const source: RgbaImage = {
+    width: 2,
+    height: 2,
+    data: Uint8Array.from({ length: 16 }, (_, index) => index),
+  };
+
+  const same = downscale(source, 1);
+
+  assert.equal(same.width, 2);
+  assert.equal(same.height, 2);
+  assert.deepEqual([...same.data], [...source.data]);
 });
