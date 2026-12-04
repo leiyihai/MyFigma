@@ -9,6 +9,7 @@
  */
 
 import type { Host, LayerSnapshot, PaintSnapshot } from './contract.ts';
+import { MANUAL_PARAMS_STORAGE_KEY } from './manual.ts';
 
 /** Figma 的 Paint：这里只声明自动模式用到的字段，其余原样保留（写回时整个对象展开）。 */
 export type FigmaPaint = {
@@ -38,6 +39,10 @@ export type FigmaApi = {
   currentPage: { readonly selection: readonly FigmaNode[] };
   getImageByHash(hash: string): FigmaImage | null;
   createImage(bytes: Uint8Array): FigmaImage;
+  clientStorage: {
+    getAsync(key: string): Promise<unknown>;
+    setAsync(key: string, value: unknown): Promise<void>;
+  };
   ui: {
     postMessage(message: unknown): void;
     onmessage: ((message: unknown) => void) | null;
@@ -125,6 +130,21 @@ export function createFigmaHost(figma: FigmaApi): Host {
       );
       // Figma 的 fills 是整体赋值；只替换这一项，其余保持引用与内容不变。
       (node as { fills: readonly FigmaPaint[] }).fills = next;
+    },
+
+    /**
+     * 手动模式的参数存 `figma.clientStorage`：关掉插件再打开仍然是上次的值。
+     *
+     * 只存一个键（见 `MANUAL_PARAMS_STORAGE_KEY`），值是可 JSON 序列化的纯对象；
+     * 归一化与兜底在 `manual.ts`，这里不做任何解释。
+     */
+    storage: {
+      async load() {
+        return figma.clientStorage.getAsync(MANUAL_PARAMS_STORAGE_KEY);
+      },
+      async save(value) {
+        await figma.clientStorage.setAsync(MANUAL_PARAMS_STORAGE_KEY, value);
+      },
     },
   };
 }

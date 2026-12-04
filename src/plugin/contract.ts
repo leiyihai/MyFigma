@@ -41,8 +41,16 @@ export type LayerSnapshot = {
   fills: readonly PaintSnapshot[] | null;
 };
 
+/** 参数持久化缝：插件里是 `figma.clientStorage`，测试里是内存表。 */
+export type HostStorage = {
+  /** 读上次保存的值；从未保存过时返回 undefined。 */
+  load(): Promise<unknown>;
+  /** 保存一次（值必须可 JSON 序列化）。 */
+  save(value: unknown): Promise<void>;
+};
+
 /**
- * 宿主缝：自动模式用到的全部 Figma 能力。
+ * 宿主缝：两种模式用到的全部 Figma 能力。
  *
  * 写回只改 image paint 的 `imageHash`，不动节点的尺寸、坐标、圆角、效果与层级——
  * 这也是"原地换 fill"的承诺能成立的原因。
@@ -52,4 +60,6 @@ export type Host = {
   readImageBytes(imageHash: string): Promise<Uint8Array>;
   createImage(bytes: Uint8Array): Promise<string>;
   replaceImageFill(layerId: string, paintIndex: number, imageHash: string): Promise<void>;
+  /** 手动模式参数的持久化（自动模式不用）。 */
+  storage: HostStorage;
 };

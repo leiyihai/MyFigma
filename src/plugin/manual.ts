@@ -75,6 +75,9 @@ export function decideManualTarget(layers: readonly LayerSnapshot[]): ManualDeci
   return { kind: 'manual', target: task };
 }
 
+/** `figma.clientStorage` 里手动模式参数用的键；宿主与测试共用这一个常量。 */
+export const MANUAL_PARAMS_STORAGE_KEY = 'cutout.manual.params';
+
 /** 预览长边上限（像素）：与规格一致，约 1200px。 */
 export const PREVIEW_MAX_EDGE = 1200;
 
