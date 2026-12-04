@@ -241,19 +241,25 @@ test('批量：输入目录与输出目录相同也不覆盖输入，产物加�
   assert.equal((await stat(source)).mtimeMs, mtimeBefore, '输入修改时间必须不变');
 });
 
-test('单文件精确输出：保持旧契约不裁边，显式 --trim 才裁', async (t) => {
+test('单文件精确输出：命令行默认裁边，--no-trim 才保留原画布', async (t) => {
   const workdir = await withWorkdir(t);
   const source = path.join(workdir, 'in', 'single.png');
   const plain = path.join(workdir, 'plain.png');
-  const trimmed = path.join(workdir, 'trimmed.png');
+  const untrimmed = path.join(workdir, 'untrimmed.png');
+  const explicitTrim = path.join(workdir, 'explicit-trim.png');
   await writeIcon(source, [255, 255, 255], [225, 225, 225]);
 
   assert.equal(runCli([source, plain]).status, 0);
-  assert.equal(runCli([source, trimmed, '--trim']).status, 0);
+  assert.equal(runCli([source, untrimmed, '--no-trim']).status, 0);
+  assert.equal(runCli([source, explicitTrim, '--trim']).status, 0);
 
-  assert.deepEqual(await imageSize(plain), { width: 80, height: 80 });
-  const size = await imageSize(trimmed);
-  assert.ok(size.width < 80 && size.height < 80, `--trim 应裁边：${size.width}×${size.height}`);
+  const plainSize = await imageSize(plain);
+  assert.ok(
+    plainSize.width < 80 && plainSize.height < 80,
+    `默认应裁边：${plainSize.width}×${plainSize.height}`,
+  );
+  assert.deepEqual(await imageSize(untrimmed), { width: 80, height: 80 });
+  assert.deepEqual(await imageSize(explicitTrim), plainSize);
 });
 
 test('批量 --json：stdout 只有一个可解析的文档，含逐条结果与汇总', async (t) => {

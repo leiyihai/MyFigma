@@ -32,8 +32,8 @@ const USAGE = [
   '  --softness        软边宽度：α 从 0 到 1 的过渡长度（像素），默认 1.2',
   '  --tolerance       容差：逐通道色差不超过它仍算背景，默认 24',
   '  --recursive       连子目录一起处理，并保留目录结构',
-  '  --trim            裁掉四周透明留白（批量默认裁；单文件默认不裁）',
-  '  --no-trim         不裁边（批量时关掉默认值）',
+  '  --trim            裁掉四周透明留白（命令行默认裁）',
+  '  --no-trim         保留原始画布尺寸，不裁边',
   '  --no-decontaminate 关掉去污染（默认开；只用于对照实验）',
   '  --json            把完整报告打成一个 JSON 文档（stdout），供批量与插件消费',
 ].join('\n');
@@ -47,7 +47,7 @@ type ParsedArgs = {
   options: CutoutOptions;
   json: boolean;
   recursive: boolean;
-  /** `--trim` / `--no-trim`；undefined 表示按用法（批量裁、单文件不裁）。 */
+  /** `--trim` / `--no-trim`；undefined 表示用命令行默认值（裁）。 */
   trim: boolean | undefined;
 };
 
@@ -376,7 +376,7 @@ export async function main(argv: string[]): Promise<number> {
       parsed.inputPath,
       parsed.outputPath,
       parsed.options,
-      parsed.trim ?? false,
+      parsed.trim ?? true,
     );
     if (parsed.json) {
       console.log(JSON.stringify(toJson(outcome)));
