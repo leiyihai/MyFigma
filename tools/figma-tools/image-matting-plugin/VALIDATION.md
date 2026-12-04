@@ -129,8 +129,27 @@ node --test tests/*.test.cjs
 
 视觉与交互核对（Chromium 截图，420 × 700、DPR 2）：深色 Figma 插件风格；页头与 Tab 固定、`#app-scroll` 独立纵向滚动、`#status` 固定底部；Tab 用 `role="tab"`、`aria-selected` 与底部 2px 强调线表达选中态；420px 下所有卡片与按钮收缩换行，文档、`body` 与滚动容器的 `scrollWidth` 均不大于 `clientWidth`。截图仅用于本地自查，未入库。
 
+## 白底抠图（#54，2026-12-04）
+
+- 工作树：`.agents/worktrees/issue-54`，分支 `feat/54`；基于 `integration-matting-52`（含 #53 的两 Tab 面板）；完成前执行 `git merge integration-matting-52`。
+- 变更范围：`packages/image-matting` 新增 `white-background.ts`（泛洪保洞纯函数）并导出；插件 `code.ts` 新增 `white-bg` 模式与结果命名 `原图层名 白底抠图`（复用现有批次、逐项失败、切页保护与结果列写回）；`ui.html` 在抠图 Tab 的特效与智能之间新增「白底抠图」卡片与按钮；特效／智能的选项、默认值、命名与消息语义未改。`icon-cutout-plugin` 目录与根 `GLOSSARY.md` 未改。
+- 本轮实际执行的命令与结果：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 19 | 0 | `node ../../node_modules/typescript/bin/tsc --noEmit`、`tsc`、`node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node | 54 | 0 | `node build.mjs`、`node ../node_modules/typescript/bin/tsc --noEmit`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 17 | 0 | `node ../node_modules/playwright/cli.js test` |
+
+核心 12 → 19：新增 7 项白底抠图用例（背景估计、边框连通与保洞、软边斜坡、颜色反解、输出尺寸、字节 α 下限、非法输入）。插件 Node 50 → 54：新增模式透传、单张结果命名／尺寸／位置／标记／原图不动、批量同列、切页停止 4 项。浏览器 16 → 17：新增白底抠图按钮的禁用／启用、`mode: 'white-bg'` 请求与真实回传透明 PNG 1 项。其余既有用例全部保持通过。
+
+算法与 `icon-cutout-plugin` 一致性的实测范围：用独立构造的 6 组小样（软边彩色边界、黑环围住的内部白块、220 灰暗环、4 图标合图、非方形噪环、纯白）分别运行本包 `cutoutWhiteBackground` 与 `icon-cutout` 的 `core()` 默认参数，逐字节比较 `maxByteDiff = 0`，且 `estimateWhiteBackground` 与 `core().report.background` 完全一致。该对照脚本是一次性开发期验证，不入库、测试不依赖 `icon-cutout`；未运行其黄金语料，未覆盖手动模式（本轮范围外）。
+
 ## 未验证项
 
+- **#54 白底抠图真实客户端未验收**：只验证了构建产物的消息协议、按钮状态与 Chromium 内的真实像素处理；Figma 画布上透明边缘的观感、内部白色在真实图标上的保留、暗底／渐变底／彩色底的误判均未在真实客户端核对。
+- **#54 算法一致性范围有限**：6 组小样逐字节一致，不等于 `icon-cutout` 黄金语料的完整回归；本包不保留其手动模式、去污染开关与置信度报告。
+- **#54 白底抠图没有拒识**：非白底图会按容差把接近估计背景色的区域判为背景，没有「不是白底」的提示或失败态；效果由设计者判断。
 - **#53 真实客户端未验收**：本轮只验证构建产物在 420 × 700 Chromium iframe 中的行为；未在真实 Figma 客户端重新导入插件核对 420 × 700 打开、Tab 切换与配色渲染。键盘方向键切换 Tab 已实现，但只有人工交互路径，没有自动化断言。
 - **固定深色主题**：面板未使用 Figma 主题变量，客户端切到浅色主题时仍是深色面板（票面允许深色方案，但未在真实客户端核对对比度）。
 

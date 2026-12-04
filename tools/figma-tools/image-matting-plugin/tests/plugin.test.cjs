@@ -926,6 +926,120 @@ test('pairing requests without a numeric request id are ignored', async () => {
   assert.equal(env.storage.size, 0);
 });
 
+// ---- 白底抠图（#54）：第三种抠图方式，复用同一套批次与写回 ----
+
+test('白底抠图 mode is handed to the UI with the locked source bytes', async () => {
+  const env = setup();
+  const { process } = await start(env, 'white-bg');
+  assert.ok(process, 'the plugin must hand the source bytes to the UI for white-background matting');
+  assert.equal(process.mode, 'white-bg');
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+  assert.equal(process.source.imageWidth, 1280);
+  assert.equal(process.source.imageHeight, 720);
+});
+
+test('白底抠图 creates a page-level result named 原图层名 白底抠图 at source pixel size', async () => {
+  const env = setup();
+  const { process } = await start(env, 'white-bg');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  const result = env.created[0];
+  assert.ok(result, 'a result layer must be created');
+  assert.equal(result.parent, env.page);
+  assert.equal(result.width, 1280);
+  assert.equal(result.height, 720);
+  assert.equal(result.name, '按钮底图 白底抠图', 'the result name carries the 白底抠图 suffix only');
+  assert.equal(result.x, 632);
+  assert.equal(result.y, 80);
+  assert.equal(result.fills[0].type, 'IMAGE');
+  assert.equal(result.fills[0].imageHash, 'created-image-1');
+  assert.equal(result.getPluginData('myfigma.matting'), 'result');
+
+  // 原图、原容器与选区都不改，只把视口滚到首个结果。
+  assert.equal(env.source.removed, false);
+  assert.equal(env.source.parent, env.frame);
+  assert.equal(env.source.fills[0].imageHash, 'image-0');
+  assert.deepEqual(env.page.selection, [env.source]);
+  assert.equal(env.scrolled.length, 1);
+  assert.equal(env.scrolled[0], result);
+
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, true);
+  assert.equal(done.width, 1280);
+  assert.equal(done.height, 720);
+  assert.match(done.message, /原图未修改/);
+  // 白底抠图不使用特效抠图的底色标签，命名不掺入「黑底／白底（反解）」。
+  assert.doesNotMatch(result.name, /特效抠图/);
+  assert.doesNotMatch(result.name, /智能抠图/);
+});
+
+test('a 白底抠图 batch names every result and keeps one right-hand column', async () => {
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  const { batch } = await startBatch(env, 'white-bg');
+
+  assert.equal(batch.total, 2);
+  assert.equal(batch.items.length, 2);
+  assert.equal(latest(env, 'process').mode, 'white-bg');
+
+  await finishProcess(env, 1280, 720);
+  assert.equal(latest(env, 'process').source.id, 'source-b');
+  await finishProcess(env, 640, 480);
+
+  assert.equal(env.created.length, 2);
+  const [left, right] = env.created;
+  assert.equal(left.name, '光效底图 白底抠图');
+  assert.equal(right.name, '按钮底图 白底抠图');
+  assert.equal(left.x, 1212);
+  assert.equal(left.y, 80);
+  assert.equal(right.x, left.x);
+  assert.equal(right.y, left.y + left.height + 40);
+  assert.equal(left.getPluginData('myfigma.matting'), 'result');
+  assert.equal(right.getPluginData('myfigma.matting'), 'result');
+  assert.equal(first.parent, env.frame);
+  assert.equal(second.parent, env.frame);
+  assert.equal(first.fills[0].imageHash, 'image-a');
+  assert.equal(env.frame.children.length, 2);
+
+  const summary = latest(env, 'batch-done');
+  assert.equal(summary.succeeded, 2);
+  assert.equal(summary.failedCount, 0);
+  assert.match(summary.message, /成功 2/);
+});
+
+test('a page switch stops a 白底抠图 batch and rejects the late result', async () => {
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  await startBatch(env, 'white-bg');
+  const process = latest(env, 'process');
+
+  const otherPage = makePage('page-1');
+  env.figma.currentPage = otherPage;
+  env.events.currentpagechange();
+  await flush();
+
+  const stopped = latest(env, 'batch-done');
+  assert.equal(stopped.stopped, 'page');
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 1);
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1280, height: 720, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.equal(env.images.length, 0);
+  const late = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(late.ok, false);
+  assert.match(late.message, /页面/);
+});
+
 test('the panel opens at 420 × 700 so both tabs fit without leaving the status area', async () => {
   const env = setup();
   // #53：面板从 360 宽的单页改为 420 × 700 的双 Tab 工作台；尺寸变化不改消息协议。
