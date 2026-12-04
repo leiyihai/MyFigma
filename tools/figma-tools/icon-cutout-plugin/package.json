@@ -1,0 +1,22 @@
+{
+  "name": "cutout",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 生成图标的背景去除：一套零依赖算法核心 + Figma 插件 + Node CLI。",
+  "bin": {
+    "cutout": "src/cli.ts"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "golden": "node src/gate.ts",
+    "cutout": "node src/cli.ts",
+    "build:plugin": "node scripts/build-plugin.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
