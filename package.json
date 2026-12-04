@@ -14,5 +14,8 @@
   },
   "dependencies": {
     "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }
