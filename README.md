@@ -15,6 +15,12 @@ npm run golden   # 黄金语料回归闸门：7 张图全跑一遍，任一项�
 参数：`--erode <0–32，0.5 步进>`（收边，默认 1）、`--softness <像素>`（软边宽度，默认 1.2）。
 两者单位都是**源图像素**，与任何预览缩放无关。
 
+`--json` 把完整报告打成一个可 `JSON.parse` 的文档（形状见 `src/cli.ts` 的
+`CutoutJsonReport`）：置信度、估计背景色、前景占比、告警，以及 `supported` /
+`autoProcessable` 两个结论字段。背景不是浅色（最外 2px 环亮度中位数 < 200）时判不支持：
+不写成品、退出码 1、报告里写明原因；主体贴边只挂 `subject-touches-border` 告警，仍然产出。
+置信度 = 边框一致性 × (1 − 边缘异常度)，低于 0.9 视为需要人工复核（退出码 1）。
+
 当前进度：源图 → 软蒙版（1–2px 过渡）→ 收边（默认 1px）→ 去污染 → 8-bit RGBA PNG。
 `npm run golden` 是改算法后判断"改好了还是改坏了"的唯一依据：它按
 `fixtures/corpus/expected-options.json` 里每张图自己的选项跑，先校验

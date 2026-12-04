@@ -32,6 +32,22 @@ export const ALPHA_FLOOR = 0.15;
 /** 去污染默认开：白边是用户回 PS 手动抹边的直接原因，默认就该修掉。 */
 export const DEFAULT_DECONTAMINATE = true;
 
+/**
+ * 自动处理的置信度门槛（0–1）。
+ *
+ * 低于它就不再无人干预地出成品：命令行归入 `_review`，插件跳过该图层
+ * （见 spec「置信度与降级」与调研里的 90% 门槛）。7 张黄金语料的实测值都在 0.97 以上。
+ */
+export const MIN_AUTO_CONFIDENCE = 0.9;
+
+/**
+ * 边缘污染余量：去污染后的边缘像素亮度只要还在背景亮度下方这么近，就算"仍然像背景"。
+ *
+ * 用它算边缘异常度。32 这个量级让正常抗锯齿（白底下灰色过渡）不算异常，
+ * 只有"边缘还是背景色"才计入——否则会把 7 张黄金语料全部误杀。
+ */
+export const EDGE_CONTAMINATION_MARGIN = 32;
+
 /** 收边量是否落在 0.5 的整数倍上（浮点容差内）。 */
 export function isErodeStepAligned(value: number): boolean {
   const steps = value / ERODE_STEP;

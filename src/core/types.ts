@@ -47,15 +47,31 @@ export type CutoutWarning =
   /** 主体像素接触画布最外圈：有被当成背景切掉的风险。 */
   | 'subject-touches-border'
   /** 采样环上的像素一致性偏低：背景可能有渐变/暗角，或根本不是均匀浅色。 */
-  | 'background-not-uniform';
+  | 'background-not-uniform'
+  /** 背景不是浅色（最外 2px 环亮度中位数低于 200）：不支持自动处理。 */
+  | 'background-too-dark';
 
-/** 处理报告：至少能回答"背景是什么颜色、留了多少主体、有多确信"。 */
+/** 处理报告：至少能回答"背景是什么颜色、留了多少主体、有多确信、能不能自动处理"。 */
 export type CutoutReport = {
   background: BackgroundColor;
   /** 前景（α>0）像素占比，0–1。 */
   foregroundRatio: number;
-  /** 置信度，0–1：采样环上落在背景容差内的像素占比。 */
+  /**
+   * 置信度，0–1：`背景一致性 × (1 − 边缘异常度)`。
+   *
+   * 两个乘数分别回答"边框像不像同一片浅色背景"和"切出来的边缘还像不像背景"。
+   */
   confidence: number;
+  /** 置信度构成之一：采样环上落在背景容差内的像素占比，0–1。 */
+  backgroundConsistency: number;
+  /** 置信度构成之二：默认蒙版的边缘像素里，去污染后仍然接近背景亮度的占比，0–1。 */
+  edgeAnomaly: number;
+  /** 背景是不是浅色（最外 2px 环亮度中位数 ≥ 200）。false 时壳不应产出成品。 */
+  supported: boolean;
+  /** 能不能无人干预地自动处理：`supported` 且置信度达标。 */
+  autoProcessable: boolean;
+  /** `supported` 为 false 时的人话原因；否则 null。 */
+  reason: string | null;
   warnings: CutoutWarning[];
 };
 
