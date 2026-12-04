@@ -61,6 +61,7 @@ class EngineStatus:
 @dataclass(frozen=True)
 class MattingOutput:
     png: bytes
+    strategy: str = "isnet"
 
 
 @dataclass(frozen=True)
@@ -176,25 +177,33 @@ class IsnetEngine:
         image = _decode_image(blob)
         rgba = image.convert("RGBA")
 
-        from .matting_core import is_transparent
+        from .matting_core import chroma_matting, flat_background, is_transparent
 
         if is_transparent(rgba):
             return MattingSkipped(SKIP_EXISTING_ALPHA, SKIP_EXISTING_ALPHA_MESSAGE)
 
-        session = self._ensure_session()
-        matting_fn = self._matting_fn or default_matting_fn
-        try:
-            result = matting_fn(rgba, session)
-        except EngineUnavailableError:
-            raise
-        except InvalidImageError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - 推理/精修失败按处理失败上报
-            raise EngineUnavailableError(f"智能抠图处理失败：{exc}") from exc
+        # 纯色底素材（图标、特效图、切好的精灵图）用底色反解比深度模型干净，
+        # 也不会吃掉细描边；只有背景不均匀时才走 ISNet。
+        background = flat_background(rgba)
+        if background is not None:
+            result = chroma_matting(rgba, background)
+            strategy = "chroma"
+        else:
+            session = self._ensure_session()
+            matting_fn = self._matting_fn or default_matting_fn
+            try:
+                result = matting_fn(rgba, session)
+            except EngineUnavailableError:
+                raise
+            except InvalidImageError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 推理/精修失败按处理失败上报
+                raise EngineUnavailableError(f"智能抠图处理失败：{exc}") from exc
+            strategy = "isnet"
 
         buffer = io.BytesIO()
         result.convert("RGBA").save(buffer, format="PNG")
-        return MattingOutput(buffer.getvalue())
+        return MattingOutput(buffer.getvalue(), strategy)
 
     def _ensure_session(self):
         if self._session is not None:

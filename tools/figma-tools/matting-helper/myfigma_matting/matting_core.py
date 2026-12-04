@@ -81,6 +81,73 @@ def is_transparent(img) -> bool:
     return (alpha < 10).sum() / alpha.size >= 0.05
 
 
+FLAT_BACKGROUND_BAND = 4
+FLAT_BACKGROUND_SPREAD = 8.0 / 255.0
+FLAT_WHITE_FLOOR = 223.0 / 255.0
+FLAT_BLACK_CEILING = 32.0 / 255.0
+
+
+def flat_background(rgba):
+    """四边窄带是均匀的白底或黑底时返回该底色（0..1 的 RGB），否则 None。
+
+    纯色底的图标、特效图用深度模型反而会吃掉细描边；这类素材改用「按底色反解」
+    能得到干净结果，与特效抠图的算法同源。只认白底和黑底，颜色背景仍交给 ISNet，
+    避免把同色系的素材内容当成背景去掉。
+    """
+    import numpy as np
+
+    pixels = np.asarray(rgba)
+    if pixels.ndim != 3 or pixels.shape[2] < 4:
+        return None
+    # 已有半透明边缘的图不当作纯色底，交给既有的透明跳过或模型流程。
+    if pixels[:, :, 3].min() < 250:
+        return None
+    rgb = pixels[:, :, :3].astype(np.float32) / 255.0
+    band = FLAT_BACKGROUND_BAND
+    height, width = rgb.shape[:2]
+    if height < band * 2 or width < band * 2:
+        return None
+    edges = np.concatenate([
+        rgb[:band, :, :].reshape(-1, 3),
+        rgb[-band:, :, :].reshape(-1, 3),
+        rgb[:, :band, :].reshape(-1, 3),
+        rgb[:, -band:, :].reshape(-1, 3),
+    ])
+    mean = edges.mean(axis=0)
+    if float(np.abs(edges - mean).max()) > FLAT_BACKGROUND_SPREAD:
+        return None
+    if mean.min() >= FLAT_WHITE_FLOOR or mean.max() <= FLAT_BLACK_CEILING:
+        return tuple(float(value) for value in mean)
+    return None
+
+
+def chroma_matting(rgba, background):
+    """按已知的纯色背景反解 alpha 与前景色（等同于对该底色做 UnMult）。"""
+    import numpy as np
+    from PIL import Image
+
+    pixels = np.asarray(rgba)
+    rgb = pixels[:, :, :3].astype(np.float32) / 255.0
+    bg = np.asarray(background, dtype=np.float32).reshape(3)
+    eps = 1.0 / 255.0
+    if bg.min() >= 0.98:
+        alpha = 1.0 - rgb.min(axis=-1)
+    elif bg.max() <= 0.02:
+        alpha = rgb.max(axis=-1)
+    else:
+        alpha = 1.0 - (rgb / np.maximum(bg, 0.02)).min(axis=-1)
+    alpha = np.clip(alpha, 0.0, 1.0)
+    strong = alpha > eps
+    safe = np.where(strong, alpha, 1.0)[..., None]
+    foreground = (rgb - (1.0 - alpha)[..., None] * bg) / safe
+    foreground = np.clip(foreground, 0.0, 1.0)
+    foreground = np.where(strong[..., None], foreground, 0.0)
+    out = np.zeros(pixels.shape, dtype=np.uint8)
+    out[:, :, :3] = np.round(foreground * 255.0)
+    out[:, :, 3] = np.round(alpha * 255.0)
+    return Image.fromarray(out, "RGBA")
+
+
 def matting(img, session, log=None):
     """去除背景并收尾，返回新的 RGBA 图（与 ArtistToolkit ``matting`` 同序）。"""
     use_matting = matting_enabled(img.size[0] * img.size[1], MAX_MATTING_PIXELS)

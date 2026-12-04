@@ -1,6 +1,13 @@
 # 本机智能抠图助手
 
-「图片抠图」插件的智能抠图后端：手动启动，只在本机回环 `127.0.0.1:38474` 提供 ISNet 抠图。插件把所选图片的**完整抠图原图字节**发过来，助手返回同像素尺寸的透明 PNG；图片不经过任何远端服务。
+「图片抠图」插件的智能抠图后端：手动启动，只在本机回环 `127.0.0.1:38474` 提供抠图。插件把所选图片的**完整抠图原图字节**发过来，助手返回同像素尺寸的透明 PNG；图片不经过任何远端服务。
+
+抠图策略按素材自动选择：
+
+- 四边是均匀**白底或黑底**的图标、特效图、精灵图 → 按底色反解（与特效抠图同源），速度快、不会吃掉细描边，也不需要推理会话；
+- 其余图片 → ISNet 模型 + 可选 PyMatting 精修（与 ArtistToolkit 默认流程一致）。
+
+响应头 `X-Matting-Strategy` 会标明本次用了 `chroma` 还是 `isnet`，便于排查。
 
 规格见[图片抠图规格 #47](https://github.com/leiyihai/MyFigma/issues/47)，本次实现范围为[本机 ISNet 智能抠图 #50](https://github.com/leiyihai/MyFigma/issues/50)。算法移植自 ArtistToolkit，来源与许可说明见 [myfigma_matting/matting_core.py](myfigma_matting/matting_core.py) 顶部注释及文末。
 

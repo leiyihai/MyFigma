@@ -245,7 +245,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"status": "skipped", "reason": result.reason, "message": result.message})
             return
         if isinstance(result, MattingOutput):
-            self._send_bytes(200, "image/png", result.png)
+            self._send_bytes(200, "image/png", result.png, {"X-Matting-Strategy": result.strategy})
             return
         self._send_error(500, "processing-failed", _MESSAGES["processing-failed"])
 
@@ -274,18 +274,22 @@ class _Handler(BaseHTTPRequestHandler):
     def _send_error(self, status: int, code: str, message: str) -> None:
         self._send_json(status, {"error": {"code": code, "message": message}})
 
-    def _send_bytes(self, status: int, content_type: str, body: bytes) -> None:
-        self._respond(status, content_type, body)
+    def _send_bytes(self, status: int, content_type: str, body: bytes,
+                    extra_headers: dict[str, str] | None = None) -> None:
+        self._respond(status, content_type, body, extra_headers)
 
     def _send_empty(self, status: int) -> None:
         self._respond(status, None, b"")
 
-    def _respond(self, status: int, content_type: str | None, body: bytes) -> None:
+    def _respond(self, status: int, content_type: str | None, body: bytes,
+                 extra_headers: dict[str, str] | None = None) -> None:
         try:
             self.send_response(status)
             if content_type is not None:
                 self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            for name, value in (extra_headers or {}).items():
+                self.send_header(name, value)
             self._common_headers()
             self.end_headers()
             if body and self.command != "HEAD":
