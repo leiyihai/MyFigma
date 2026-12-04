@@ -33,6 +33,14 @@ export type CutoutOptions = {
   erode?: number;
   /** 软边宽度（像素）：α 从 0 到 1 的过渡长度。默认 1.2。 */
   softness?: number;
+  /**
+   * 去污染：用当前蒙版把边缘像素里混进去的背景色反算掉。默认开。
+   *
+   * 只影响 0<α<1 的边缘像素的 RGB，不改变蒙版本身；α=1 的像素原样透传，
+   * 所以图标本体不会被洗色。插件高级区的开关与命令行的 `--no-decontaminate`
+   * 都落到这一个布尔值上（关掉是为了做对照实验，不是常规用法）。
+   */
+  decontaminate?: boolean;
 };
 
 export type CutoutWarning =

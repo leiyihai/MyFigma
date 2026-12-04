@@ -1,10 +1,11 @@
 import type {
+  BackgroundColor,
   CutoutOptions,
   CutoutResult,
   CutoutWarning,
   RgbaImage,
 } from './types.ts';
-import { ALPHA_FLOOR } from './options.ts';
+import { ALPHA_FLOOR, DEFAULT_DECONTAMINATE } from './options.ts';
 import { buildMask } from './mask.ts';
 
 /** 采样环一致性低于此值就认为背景可疑（渐变、暗角或不是均匀浅色）。 */
@@ -18,16 +19,58 @@ const MIN_CONFIDENCE = 0.9;
  */
 const ALPHA_FLOOR_BYTE = Math.ceil(ALPHA_FLOOR * 255);
 
-/** 把 0–1 覆盖度应用到源图，只改 alpha；RGB 原样保留。 */
-function applyMask(source: RgbaImage, mask: Float32Array): RgbaImage {
+/** 四舍五入并夹到 0–255；Uint8Array 会按 256 回绕，截断必须在这里做。 */
+function clampByte(value: number): number {
+  if (value <= 0) return 0;
+  if (value >= 255) return 255;
+  return Math.round(value);
+}
+
+/**
+ * 去污染的反算：`F = (C - (1-α)·B) / α`。
+ *
+ * `C` 是源图里被背景污染过的颜色（源图完全不透明，边缘像素是前景与背景的混合），
+ * `α` 是这条流水线给出的覆盖度，`B` 是估计出的背景色。把混进去的那部分背景减掉、
+ * 再按覆盖率还原，就得到不含背景色的前景色 `F`。
+ *
+ * 注意 α 是"当前蒙版的覆盖度"而不是真值：这条反算只保证"输出用这个 α 合成回
+ * 背景上能复现源图颜色"，不能修正蒙版本身偏高或偏低。
+ */
+function unmix(channel: number, alpha: number, background: number): number {
+  return clampByte((channel - (1 - alpha) * background) / alpha);
+}
+
+/**
+ * 把 0–1 覆盖度应用到源图：α 来自蒙版，RGB 在边缘像素上做去污染反算。
+ *
+ * α=1 的像素原样透传（不除 1、不取整，逐字节不变）；α 落成 0 的像素不参与反算，
+ * 保留源图 RGB——反正它已经不可见。
+ */
+function applyMask(
+  source: RgbaImage,
+  mask: Float32Array,
+  background: BackgroundColor,
+  decontaminate: boolean,
+): RgbaImage {
   const data = new Uint8Array(source.data.length);
   for (let pixel = 0; pixel < mask.length; pixel += 1) {
     const offset = pixel * 4;
-    data[offset] = source.data[offset];
-    data[offset + 1] = source.data[offset + 1];
-    data[offset + 2] = source.data[offset + 2];
-    const alpha = Math.round(mask[pixel] * 255);
-    data[offset + 3] = alpha > 0 && alpha < ALPHA_FLOOR_BYTE ? 0 : alpha;
+    const quantized = Math.round(mask[pixel] * 255);
+    const alpha = quantized > 0 && quantized < ALPHA_FLOOR_BYTE ? 0 : quantized;
+
+    if (decontaminate && alpha > 0 && alpha < 255) {
+      // 用落地后的 α 反算，保证"输出按这个 α 合成回背景"能复现源图颜色。
+      const coverage = alpha / 255;
+      data[offset] = unmix(source.data[offset], coverage, background.r);
+      data[offset + 1] = unmix(source.data[offset + 1], coverage, background.g);
+      data[offset + 2] = unmix(source.data[offset + 2], coverage, background.b);
+    } else {
+      data[offset] = source.data[offset];
+      data[offset + 1] = source.data[offset + 1];
+      data[offset + 2] = source.data[offset + 2];
+    }
+
+    data[offset + 3] = alpha;
   }
   return { data, width: source.width, height: source.height };
 }
@@ -39,13 +82,14 @@ function applyMask(source: RgbaImage, mask: Float32Array): RgbaImage {
  */
 export function core(source: RgbaImage, options: CutoutOptions = {}): CutoutResult {
   const { mask, background, foregroundRatio, subjectTouchesBorder } = buildMask(source, options);
+  const decontaminate = options.decontaminate ?? DEFAULT_DECONTAMINATE;
 
   const warnings: CutoutWarning[] = [];
   if (subjectTouchesBorder) warnings.push('subject-touches-border');
   if (background.consistency < MIN_CONFIDENCE) warnings.push('background-not-uniform');
 
   return {
-    image: applyMask(source, mask),
+    image: applyMask(source, mask, background.color, decontaminate),
     report: {
       background: background.color,
       foregroundRatio,
