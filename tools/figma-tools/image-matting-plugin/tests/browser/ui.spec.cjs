@@ -26,7 +26,7 @@ async function runEffect(ui, modeName) {
 function hostBody(origin, options = {}) {
   const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
   return '<iframe title="bridge" src="' + origin + '/image-matting-bridge.html" ' +
-    'style="width:360px;height:620px;border:0"></iframe>' +
+    'style="width:420px;height:700px;border:0"></iframe>' +
     '<script>' +
     'window.pluginMessages = [];' +
     'window.startMessages = [];' +
@@ -145,7 +145,7 @@ async function openPanel(page, origin, options = {}) {
   await page.route(bridgeUrl, route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
     body: '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
-      'style="width:360px;height:620px;border:0"></iframe>' +
+      'style="width:420px;height:700px;border:0"></iframe>' +
       '<script>addEventListener("message", function (event) {' +
       '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
       '});</script>'
@@ -368,6 +368,95 @@ test('an offline helper still leaves the effect batch fully usable', async ({ pa
   await expect(ui.locator('#batch-counts')).toHaveText('成功 2 · 跳过 1 · 失败 0');
   await expect(ui.locator('#batch-progress')).toHaveText('已处理 3 / 3');
   await expect(ui.locator('#batch-summary')).toContainText('原图与已有结果未修改');
+});
+
+// #53：面板固定 420 × 700，顶部两个 Tab；状态区不随内容滚动。
+test('the panel opens on 抠图 at 420 × 700 with no horizontal scroll and an always-visible status', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await expect(ui.getByRole('tab', { name: '抠图' })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.getByRole('tab', { name: '图标拆分' })).toHaveAttribute('aria-selected', 'false');
+  await expect(ui.locator('#panel-matting')).toBeVisible();
+  await expect(ui.locator('#panel-split')).toBeHidden();
+  await expect(ui.locator('.subtitle')).toContainText('默认自动');
+
+  // 用批量清单把内容撑到需要纵向滚动，再检查滚动后状态区仍在面板内。
+  await postBatchSelection(page, BATCH_SOURCES, BATCH_SKIPPED);
+  await expect(ui.locator('#batch-list')).toContainText('按钮底图');
+
+  const metrics = await ui.locator('body').evaluate(() => {
+    const scroller = document.getElementById('app-scroll');
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      rootScrollWidth: document.documentElement.scrollWidth,
+      rootClientWidth: document.documentElement.clientWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+      bodyClientWidth: document.body.clientWidth,
+      scrollerScrollWidth: scroller.scrollWidth,
+      scrollerClientWidth: scroller.clientWidth,
+      scrollerScrollHeight: scroller.scrollHeight,
+      scrollerClientHeight: scroller.clientHeight
+    };
+  });
+  expect(metrics.innerWidth).toBe(420);
+  expect(metrics.innerHeight).toBe(700);
+  expect(metrics.rootScrollWidth).toBeLessThanOrEqual(metrics.rootClientWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
+  expect(metrics.scrollerScrollWidth).toBeLessThanOrEqual(metrics.scrollerClientWidth);
+  expect(metrics.scrollerScrollHeight).toBeGreaterThan(metrics.scrollerClientHeight);
+
+  await ui.locator('#app-scroll').evaluate(node => { node.scrollTop = node.scrollHeight; });
+  const status = await ui.locator('#status').evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      visible: rect.top >= 0 && rect.bottom <= window.innerHeight
+    };
+  });
+  expect(status.visible).toBe(true);
+
+  const afterScroll = await ui.locator('#app-scroll').evaluate(node => node.scrollTop);
+  expect(afterScroll).toBeGreaterThan(0);
+});
+
+test('图标拆分 only shows a placeholder, posts nothing, and switching back keeps matting usable', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page);
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect.poll(() => page.evaluate(() => window.pluginMessages.filter(message => message.type === 'pairing-load').length))
+    .toBe(1);
+  const messagesBefore = await page.evaluate(() => window.pluginMessages.length);
+
+  await ui.getByRole('tab', { name: '图标拆分' }).click();
+  await expect(ui.locator('#panel-split')).toBeVisible();
+  await expect(ui.locator('#panel-matting')).toBeHidden();
+  await expect(ui.getByRole('tab', { name: '图标拆分' })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.locator('#panel-split')).toContainText('即将支持');
+  await expect(ui.locator('#panel-split')).toContainText('不会生成图层');
+  // 占位页没有任何可执行控件，也不会因为切换发出 start 消息或其它消息。
+  await expect(ui.locator('#panel-split button')).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.pluginMessages.length)).toBe(messagesBefore);
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+
+  const splitMetrics = await ui.locator('body').evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth
+  }));
+  expect(splitMetrics.scrollWidth).toBeLessThanOrEqual(splitMetrics.clientWidth);
+
+  await ui.getByRole('tab', { name: '抠图' }).click();
+  await expect(ui.locator('#panel-matting')).toBeVisible();
+  await expect(ui.locator('#panel-split')).toBeHidden();
+  await expect(ui.locator('#preview-wrap')).toBeVisible();
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+
+  await runEffect(ui, '去黑底');
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(BLACK_RESULT);
+  await expect(ui.locator('#status')).toContainText('正在回贴到画布');
 });
 
 

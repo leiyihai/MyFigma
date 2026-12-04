@@ -17,7 +17,7 @@ const SOURCE_PIXELS = [[0, 0, 0, 255], [255, 51, 51, 255], [128, 0, 0, 255], [10
 function hostBody(origin, options = {}) {
   const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
   return '<iframe title="bridge" src="' + origin + '/matting-smart-bridge.html" ' +
-    'style="width:360px;height:620px;border:0"></iframe>' +
+    'style="width:420px;height:700px;border:0"></iframe>' +
     '<script>' +
     'window.startMessages = [];' +
     'window.results = [];' +
@@ -115,7 +115,7 @@ async function openPanel(page, origin, options = {}) {
   await page.route(bridgeUrl, route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
     body: '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
-      'style="width:360px;height:620px;border:0"></iframe>' +
+      'style="width:420px;height:700px;border:0"></iframe>' +
       '<script>addEventListener("message", function (event) {' +
       '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
       '});</script>'

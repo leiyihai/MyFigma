@@ -5,50 +5,104 @@
 <title>图片抠图</title>
 <style>
   :root {
-    --bg: #2c2c2c;
-    --panel: #383838;
-    --border: #4a4a4a;
-    --text: #ffffff;
-    --muted: #b3b3b3;
+    --bg: #1b1b1b;
+    --surface: #232323;
+    --surface-raised: #2c2c2c;
+    --surface-hover: #343434;
+    --border: #3a3a3a;
+    --border-strong: #4b4b4b;
+    --text: #f2f2f2;
+    --text-muted: #a8a8a8;
+    --text-faint: #7d7d7d;
     --accent: #0d99ff;
-    --danger: #ff6b6b;
+    --accent-strong: #0b87e0;
+    --danger: #ff7b72;
     --ok: #7ee787;
+    --warn: #d1a000;
+    --radius: 10px;
+    --radius-sm: 7px;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    width: 360px;
+    width: 100%;
+    height: 100vh;
     background: var(--bg);
     color: var(--text);
-    font: 12px/1.5 "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
+    font: 12px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  .panel-head { flex: none; padding: 15px 16px 10px; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
+  .tabs {
+    flex: none;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    margin: 0 16px 12px;
+    padding: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .tab {
+    appearance: none;
+    min-width: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-weight: 600;
+    padding: 7px 8px;
+    cursor: pointer;
+  }
+  .tab:hover:not([aria-selected="true"]) { color: var(--text); background: var(--surface-hover); }
+  .tab[aria-selected="true"] {
+    color: var(--text);
+    background: var(--surface-raised);
+    border-color: var(--border-strong);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #app-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    padding: 0 16px 14px;
+    scrollbar-width: thin;
+    scrollbar-color: #4d4d4d transparent;
   }
-  header { display: flex; flex-direction: column; gap: 2px; }
-  h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
-  .subtitle { color: var(--muted); font-size: 11px; }
+  #app-scroll::-webkit-scrollbar { width: 10px; }
+  #app-scroll::-webkit-scrollbar-thumb { background: #4d4d4d; border-radius: 5px; border: 2px solid var(--bg); }
+  #app-scroll::-webkit-scrollbar-track { background: transparent; }
+  #panel-matting, #panel-split { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .subtitle { margin: 0; color: var(--text-muted); font-size: 11px; }
   #hint {
-    background: var(--panel);
+    background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 10px;
-    color: var(--muted);
+    border-left: 2px solid var(--accent);
+    border-radius: var(--radius-sm);
+    padding: 9px 11px;
+    color: var(--text-muted);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
   }
   #preview-wrap {
     position: relative;
-    height: 150px;
+    height: 158px;
     border: 1px solid var(--border);
-    border-radius: 6px;
-    background-color: #242424;
+    border-radius: var(--radius);
+    background-color: #171717;
     background-image:
-      linear-gradient(45deg, #333 25%, transparent 25%),
-      linear-gradient(-45deg, #333 25%, transparent 25%),
-      linear-gradient(45deg, transparent 75%, #333 75%),
-      linear-gradient(-45deg, transparent 75%, #333 75%);
+      linear-gradient(45deg, #242424 25%, transparent 25%),
+      linear-gradient(-45deg, #242424 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #242424 75%),
+      linear-gradient(-45deg, transparent 75%, #242424 75%);
     background-size: 16px 16px;
     background-position: 0 0, 0 8px, 8px -8px, -8px 0;
     display: flex;
@@ -56,75 +110,74 @@
     justify-content: center;
     overflow: hidden;
   }
-  #preview-img {
-    max-width: 100%;
-    max-height: 100%;
-    display: block;
-  }
-  #source-meta { display: flex; flex-direction: column; gap: 1px; }
-  #source-name {
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  #source-size { color: var(--muted); font-size: 11px; }
-  #options {
+  #preview-img { max-width: 100%; max-height: 100%; display: block; }
+  #source-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  #source-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #source-size { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+  #batch-panel, #options, #helper-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 10px;
+    gap: 10px;
+    min-width: 0;
   }
-  .option-row { display: flex; align-items: center; gap: 8px; }
-  .option-label { flex: none; width: 56px; color: var(--muted); }
-  .mode-buttons { display: flex; flex: 1; gap: 6px; }
-  .mode-buttons button { padding: 6px 4px; font-size: 11px; }
-  .mode-buttons button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  #defringe { flex: 1; min-width: 0; accent-color: var(--accent); }
-  #defringe-value { flex: none; width: 58px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .checkbox-row { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
-  .checkbox-row input { accent-color: var(--accent); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .card-title { font-size: 12px; font-weight: 600; }
+  .card-note { color: var(--text-faint); font-size: 10px; white-space: nowrap; }
+  .option-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .option-label { color: var(--text-muted); font-size: 11px; }
+  .mode-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .mode-buttons button { padding: 6px 2px; font-size: 11px; }
+  .mode-buttons button[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  .mode-buttons button[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+  }
+  .slider-field { display: grid; grid-template-columns: minmax(0, 1fr) 60px; align-items: center; gap: 8px; }
+  #defringe { width: 100%; min-width: 0; accent-color: var(--accent); }
+  #defringe-value { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.5;
+    cursor: pointer;
+  }
+  .check-row input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
   button {
-    flex: 1;
     appearance: none;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--panel);
+    min-width: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
     color: var(--text);
     font: inherit;
     padding: 8px 10px;
     cursor: pointer;
   }
-  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:hover:not(:disabled) { background: var(--surface-hover); border-color: #575757; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  #status {
-    min-height: 34px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--panel);
-    padding: 8px 10px;
-    color: var(--muted);
-    overflow-wrap: anywhere;
+  button.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+  button.primary:disabled {
+    background: var(--surface-raised);
+    border-color: var(--border);
+    color: var(--text-faint);
   }
-  #status.error { color: var(--danger); border-color: var(--danger); }
-  #status.ok { color: var(--ok); }
-  #batch-panel {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--panel);
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
+  #run-effect { width: 100%; }
   .batch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  #batch-progress { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  #batch-counts { font-size: 11px; color: var(--muted); }
+  #batch-progress, #batch-counts { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   #batch-list {
     margin: 0;
     padding: 0;
@@ -132,8 +185,9 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: 168px;
+    max-height: 150px;
     overflow-y: auto;
+    overflow-x: hidden;
   }
   .batch-row {
     display: flex;
@@ -141,10 +195,11 @@
     gap: 1px;
     border-left: 2px solid var(--border);
     padding-left: 6px;
+    min-width: 0;
   }
   .batch-row.processing { border-color: var(--accent); }
   .batch-row.success { border-color: var(--ok); }
-  .batch-row.skipped { border-color: #d1a000; }
+  .batch-row.skipped { border-color: var(--warn); }
   .batch-row.failed { border-color: var(--danger); }
   .batch-row.unprocessed { opacity: 0.65; }
   .batch-name {
@@ -155,7 +210,7 @@
   }
   .batch-state {
     font-size: 10px;
-    color: var(--muted);
+    color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -164,119 +219,232 @@
   .batch-row.failed .batch-state { color: var(--danger); }
   #batch-summary {
     font-size: 11px;
-    color: var(--muted);
+    color: var(--text-muted);
     border-top: 1px solid var(--border);
     padding-top: 6px;
     overflow-wrap: anywhere;
   }
-  #helper-panel {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--panel);
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  #helper-state {
+    flex: none;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    white-space: nowrap;
   }
-  .helper-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .helper-title { font-weight: 600; }
-  #helper-state { font-size: 11px; color: var(--muted); }
-  #helper-state.ok { color: var(--ok); }
-  #helper-state.error { color: var(--danger); }
-  #helper-message { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-  #helper-hint { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-  .pair-row { display: flex; gap: 6px; }
-  .pair-row button { flex: 0 0 auto; white-space: nowrap; }
-  #run-smart { flex: 1; }
+  #helper-state.ok { color: var(--ok); border-color: rgba(126, 231, 135, 0.45); background: rgba(126, 231, 135, 0.1); }
+  #helper-state.error { color: var(--danger); border-color: rgba(255, 123, 114, 0.45); background: rgba(255, 123, 114, 0.1); }
+  #helper-message { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+  #helper-hint {
+    margin: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    color: var(--text-faint);
+    font-size: 10px;
+    overflow-wrap: anywhere;
+  }
+  .pair-row { display: flex; gap: 6px; min-width: 0; }
   #helper-token {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     appearance: none;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: #2c2c2c;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: #1b1b1b;
     color: var(--text);
     font: inherit;
-    padding: 6px 8px;
+    padding: 7px 9px;
   }
   #helper-token:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  footer { color: var(--muted); font-size: 11px; margin-top: auto; }
+  .pair-row button { flex: 0 0 auto; white-space: nowrap; font-size: 11px; padding: 7px 10px; }
+  #run-smart { flex: 1 1 auto; }
+  .split-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, #262626, #202020);
+  }
+  .split-badge {
+    align-self: flex-start;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--accent);
+    background: rgba(13, 153, 255, 0.12);
+    border: 1px solid rgba(13, 153, 255, 0.35);
+    border-radius: 999px;
+    padding: 2px 9px;
+  }
+  h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+  .split-hero p { margin: 0; color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+  .split-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .split-list li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+  }
+  .split-list li:first-child { border-top: 0; }
+  .split-title { font-weight: 600; font-size: 11px; }
+  .split-note { margin: 0; color: var(--text-faint); font-size: 10px; overflow-wrap: anywhere; }
+  .panel-footer { margin: 0; color: var(--text-faint); font-size: 10px; overflow-wrap: anywhere; }
+  #status {
+    flex: none;
+    display: block;
+    min-height: 44px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    box-shadow: 0 -8px 18px rgba(0, 0, 0, 0.22);
+  }
+  #status::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: #666;
+    vertical-align: 1px;
+  }
+  #status.error { color: var(--danger); }
+  #status.error::before { background: var(--danger); }
+  #status.ok { color: var(--ok); }
+  #status.ok::before { background: var(--ok); }
+  #status:empty::after { content: '就绪 · 选中图片后即可开始'; color: var(--text-faint); }
   [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
 </style>
 </head>
 <body>
-  <header>
+  <header class="panel-head">
     <h1>图片抠图</h1>
-    <span class="subtitle">批量特效抠图 · 默认自动判底 · 本机智能抠图</span>
   </header>
 
-  <div id="hint">请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。</div>
-
-  <div id="preview-wrap" hidden>
-    <img id="preview-img" alt="所选图片预览">
+  <div class="tabs" role="tablist" aria-label="面板视图">
+    <button id="tab-matting" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-matting">抠图</button>
+    <button id="tab-split" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-split">图标拆分</button>
   </div>
 
-  <div id="source-meta" hidden>
-    <span id="source-name"></span>
-    <span id="source-size"></span>
-  </div>
+  <div id="app-scroll">
+    <section id="panel-matting" role="tabpanel" aria-labelledby="tab-matting">
+      <p class="subtitle">批量特效抠图 · 默认自动判底 · 本机智能抠图</p>
 
-  <section id="batch-panel" aria-label="批量处理" hidden>
-    <div class="batch-head">
-      <span class="helper-title">批量处理</span>
-      <span id="batch-progress">已处理 0 / 0</span>
-    </div>
-    <div id="batch-counts">成功 0 · 跳过 0 · 失败 0</div>
-    <ol id="batch-list"></ol>
-    <div id="batch-summary" hidden></div>
-  </section>
+      <div id="hint">请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。</div>
 
-  <section id="options" aria-label="特效抠图">
-    <div class="helper-head">
-      <span class="helper-title">特效抠图</span>
-    </div>
-    <div class="option-row">
-      <span class="option-label">背景模式</span>
-      <div class="mode-buttons" role="group" aria-label="背景模式">
-        <button id="run-auto" class="mode" type="button" aria-pressed="true" disabled
-          title="默认：按四边亮度自动判断黑底或白底">自动判断</button>
-        <button id="run-black" class="mode" type="button" aria-pressed="false" disabled>去黑底</button>
-        <button id="run-white" class="mode" type="button" aria-pressed="false" disabled>去白底</button>
+      <div id="preview-wrap" hidden>
+        <img id="preview-img" alt="所选图片预览">
       </div>
-    </div>
-    <div class="option-row">
-      <label class="option-label" for="defringe">去边强度</label>
-      <input id="defringe" type="range" min="0" max="1" step="0.05" value="0">
-      <output id="defringe-value" for="defringe">0（关闭）</output>
-    </div>
-    <label class="checkbox-row" for="rebuild-alpha">
-      <input id="rebuild-alpha" type="checkbox">
-      <span>重建 Alpha（忽略输入自带 Alpha，重新计算）</span>
-    </label>
-    <button id="run-effect" class="primary" type="button" disabled>特效抠图</button>
-  </section>
 
-  <section id="helper-panel" aria-label="智能抠图助手">
-    <div class="helper-head">
-      <span class="helper-title">智能抠图助手</span>
-      <span id="helper-state">未连接</span>
-    </div>
-    <div id="helper-message">先在 tools/figma-tools/matting-helper 启动助手，再把 token 文件里的令牌粘贴到下方。</div>
-    <div class="pair-row">
-      <input id="helper-token" type="password" autocomplete="off" spellcheck="false"
-        placeholder="粘贴配对令牌（64 位十六进制）" aria-label="配对令牌">
-      <button id="helper-pair" type="button">配对并连接</button>
-    </div>
-    <div class="pair-row">
-      <button id="run-smart" class="primary" type="button" disabled>智能抠图</button>
-      <button id="helper-forget" type="button" disabled>忘记配对</button>
-    </div>
-    <p id="helper-hint">白底／黑底的图标、特效图会自动按底色反解，其余图片用 ISNet；两种都返回完整源图尺寸。</p>
-  </section>
+      <div id="source-meta" hidden>
+        <span id="source-name"></span>
+        <span id="source-size"></span>
+      </div>
+
+      <section id="batch-panel" aria-label="批量处理" hidden>
+        <div class="batch-head">
+          <span class="card-title">批量处理</span>
+          <span id="batch-progress">已处理 0 / 0</span>
+        </div>
+        <div id="batch-counts">成功 0 · 跳过 0 · 失败 0</div>
+        <ol id="batch-list"></ol>
+        <div id="batch-summary" hidden></div>
+      </section>
+
+      <section id="options" aria-label="特效抠图">
+        <div class="card-head">
+          <span class="card-title">特效抠图</span>
+          <span class="card-note">按底色反解</span>
+        </div>
+        <div class="option-row">
+          <span class="option-label">背景模式</span>
+          <div class="mode-buttons" role="group" aria-label="背景模式">
+            <button id="run-auto" class="mode" type="button" aria-pressed="true" disabled
+              title="默认：按四边亮度自动判断黑底或白底">自动判断</button>
+            <button id="run-black" class="mode" type="button" aria-pressed="false" disabled>去黑底</button>
+            <button id="run-white" class="mode" type="button" aria-pressed="false" disabled>去白底</button>
+          </div>
+        </div>
+        <div class="option-row">
+          <label class="option-label" for="defringe">去边强度</label>
+          <div class="slider-field">
+            <input id="defringe" type="range" min="0" max="1" step="0.05" value="0">
+            <output id="defringe-value" for="defringe">0（关闭）</output>
+          </div>
+        </div>
+        <label class="check-row" for="rebuild-alpha">
+          <input id="rebuild-alpha" type="checkbox">
+          <span>重建 Alpha（忽略输入自带 Alpha，重新计算）</span>
+        </label>
+        <button id="run-effect" class="primary" type="button" disabled>特效抠图</button>
+      </section>
+
+      <section id="helper-panel" aria-label="智能抠图">
+        <div class="card-head">
+          <span class="card-title">智能抠图</span>
+          <span id="helper-state">未连接</span>
+        </div>
+        <div id="helper-message">先在 tools/figma-tools/matting-helper 启动助手，再把 token 文件里的令牌粘贴到下方。</div>
+        <div class="pair-row">
+          <input id="helper-token" type="password" autocomplete="off" spellcheck="false"
+            placeholder="粘贴配对令牌（64 位十六进制）" aria-label="配对令牌">
+          <button id="helper-pair" type="button">配对并连接</button>
+        </div>
+        <div class="pair-row">
+          <button id="run-smart" class="primary" type="button" disabled>智能抠图</button>
+          <button id="helper-forget" type="button" disabled>忘记配对</button>
+        </div>
+        <p id="helper-hint">白底／黑底的图标、特效图会自动按底色反解，其余图片用 ISNet；两种都返回完整源图尺寸。</p>
+      </section>
+
+      <p class="panel-footer">结果按整张源图像素尺寸生成，贴在原图右侧；原图与已有结果不改动。</p>
+    </section>
+
+    <section id="panel-split" role="tabpanel" aria-labelledby="tab-split" hidden>
+      <div class="split-hero">
+        <span class="split-badge">即将支持</span>
+        <h2>把图标合图拆成单个图标</h2>
+        <p>选中图标合图后，一次抠掉底色并按内容拆成多个独立图标图层，散图按原图中的相对位置排布，原合图保持不动。</p>
+      </div>
+      <ul class="split-list">
+        <li>
+          <span class="split-title">按内容拆分</span>
+          <span class="split-note">自动识别连通内容与白色缝隙，保留原始像素</span>
+        </li>
+        <li>
+          <span class="split-title">按原图排布</span>
+          <span class="split-note">散图按行优先编号，位置对应原合图</span>
+        </li>
+        <li>
+          <span class="split-title">批量与重试</span>
+          <span class="split-note">多张合图逐项处理，失败项单独说明</span>
+        </li>
+      </ul>
+      <p class="split-note">当前版本只展示说明：不会生成图层，也不会发起拆分任务。图标拆分将在后续版本开放。</p>
+    </section>
+  </div>
 
   <div id="status" role="status" aria-live="polite"></div>
-
-  <footer>结果按整张源图像素尺寸生成，贴在原图右侧；原图与已有结果不改动。</footer>
 
 <!--__MATTING_HELPER__-->
 <!--__MATTING_CORE__-->
@@ -1004,6 +1172,37 @@
       return applyPairing(saved, true);
     }).catch(function (error) {
       setMessage('读取配对信息失败：' + (error && error.message ? error.message : '未知原因'));
+    });
+  })();
+</script>
+<script>
+  // 顶部两个 Tab（#53）：默认落在「抠图」；「图标拆分」本票只有说明占位。
+  // 切换只改面板可见性与 ARIA 状态，不发任何插件消息、不创建图层。
+  (function () {
+    var tabs = [document.getElementById('tab-matting'), document.getElementById('tab-split')];
+    var panels = {
+      'tab-matting': document.getElementById('panel-matting'),
+      'tab-split': document.getElementById('panel-split')
+    };
+
+    function selectTab(tab, focus) {
+      tabs.forEach(function (entry) {
+        var selected = entry === tab;
+        entry.setAttribute('aria-selected', selected ? 'true' : 'false');
+        entry.tabIndex = selected ? 0 : -1;
+        panels[entry.id].hidden = !selected;
+      });
+      if (focus) tab.focus();
+    }
+
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () { selectTab(tab, false); });
+      tab.addEventListener('keydown', function (event) {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        var step = event.key === 'ArrowRight' ? 1 : tabs.length - 1;
+        selectTab(tabs[(tabs.indexOf(tab) + step) % tabs.length], true);
+      });
     });
   })();
 </script>

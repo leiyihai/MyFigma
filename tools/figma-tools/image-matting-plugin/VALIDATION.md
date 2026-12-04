@@ -113,7 +113,26 @@ node --test tests/*.test.cjs
 
 自动化：助手 66 项 unittest（新增 11 项：白/黑底检测、彩色/灰底不误判、部分透明不参与、白/黑底反解、把 8 位半透明像素、纯色底不创建推理会话、非纯色底仍走模型）；插件 49 + 14 项不变。真实客户端再次运行 `Image 342 1` 的智能抠图，回贴结果无残留。
 
+## 面板双 Tab 重构（#53，2026-12-04）
+
+- 工作树：`.agents/worktrees/issue-53`，分支 `feat/53-tabs`；起点 `01ca1a5`，完成前执行 `git merge integration-matting-52`（Already up to date，集成分支无更新）。
+- 变更范围：`figma.showUI` 改为 420 × 700；`ui.html` 顶部两个 Tab（默认「抠图」，「图标拆分」仅说明占位）；消息协议、抠图算法与 `packages/image-matting` 语义未改；`manifest.json` 与构建产物文件名不变。
+- 本轮实际执行的命令与结果：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 12 | 0 | `node ../../node_modules/typescript/bin/tsc`、`tsc --noEmit`、`node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node | 50 | 0 | `node build.mjs`、`node ../node_modules/typescript/bin/tsc --noEmit`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 16 | 0 | `node ../node_modules/playwright/cli.js test` |
+
+本插件 Node 用例 49 → 50：新增「`figma.showUI` 以 420 × 700 打开」断言，其余 49 项不变。浏览器 14 → 16：新增「默认落在抠图、420 × 700 无横向滚动、滚动后状态区仍可见」与「图标拆分只显示占位且不发消息、切回后抠图仍可用」；原有 14 项在 420 × 700 宿主下全部通过。
+
+视觉与交互核对（Chromium 截图，420 × 700、DPR 2）：深色 Figma 插件风格；页头与 Tab 固定、`#app-scroll` 独立纵向滚动、`#status` 固定底部；Tab 用 `role="tab"`、`aria-selected` 与底部 2px 强调线表达选中态；420px 下所有卡片与按钮收缩换行，文档、`body` 与滚动容器的 `scrollWidth` 均不大于 `clientWidth`。截图仅用于本地自查，未入库。
+
 ## 未验证项
+
+- **#53 真实客户端未验收**：本轮只验证构建产物在 420 × 700 Chromium iframe 中的行为；未在真实 Figma 客户端重新导入插件核对 420 × 700 打开、Tab 切换与配色渲染。键盘方向键切换 Tab 已实现，但只有人工交互路径，没有自动化断言。
+- **固定深色主题**：面板未使用 Figma 主题变量，客户端切到浅色主题时仍是深色面板（票面允许深色方案，但未在真实客户端核对对比度）。
 
 - **真实 Windows Figma 桌面端**：2026-12-04 已完成一次桌面端验收（见上一节）；未覆盖切页瞬间正在写入的极端时序、超大批次与真实选区顺序差异。
 - **插件 UI 与真实助手的故障态**：已连通真实助手跑通智能抠图；助手异常退出、模型损坏、端口被占用等故障态的面板表现未实测。
