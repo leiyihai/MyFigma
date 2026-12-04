@@ -133,7 +133,7 @@ export async function openManual(
     return {
       kind: 'blocked',
       reason: 'too-large',
-      message: `尺寸 ${oversizeDetail(source.width, source.height)}，无法写回 Figma。`,
+      message: `${oversizeDetail(source.width, source.height)}，无法写回 Figma。`,
     };
   }
 

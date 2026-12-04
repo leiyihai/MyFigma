@@ -341,3 +341,7 @@ test('预览图：缩放比例 ≥ 1 时原样返回，不做无谓的重采样'
   assert.equal(same.height, 2);
   assert.deepEqual([...same.data], [...source.data]);
 });
+
+test('模式选择：单个非图片图层仍然走自动模式（自动模式会把它列进跳过并说明原因）', () => {
+  assert.equal(chooseMode([imageLayer({ fills: [{ type: 'SOLID', visible: true }] })]), 'auto');
+});

@@ -287,3 +287,26 @@ test('端到端：会话对象只带状态、源图与预览，没有把参数�
 
   assert.deepEqual(Object.keys(session).sort(), ['maxLongEdge', 'preview', 'source', 'state']);
 });
+
+test('端到端：解码后图片超过 4096 时拒绝手动模式，不静默缩小', async () => {
+  const wide: RgbaImage = {
+    data: new Uint8Array(4097 * 8 * 4).fill(255),
+    width: 4097,
+    height: 8,
+  };
+  const png = await sharpCodec.encodePng(wide);
+  const layer = imageLayer({
+    width: 100,
+    height: 100,
+    fills: [{ type: 'IMAGE', visible: true, imageHash: 'wide' }],
+  });
+  const host = createFakeHost([layer], new Map([['wide', png]]));
+
+  const result = await openManual(host, sharpCodec);
+
+  assert.equal(result.kind, 'blocked');
+  if (result.kind !== 'blocked') return;
+  assert.equal(result.reason, 'too-large');
+  assert.match(result.message, /4097×8/);
+  assert.equal(host.created.length, 0, '超限时不许缩小后再写回');
+});

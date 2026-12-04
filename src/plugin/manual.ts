@@ -22,8 +22,14 @@ import type { LayerSnapshot } from './contract.ts';
 /** 插件启动时走哪条路：单选进手动模式，其余（多选、空选）走自动模式。 */
 export type PluginMode = 'manual' | 'auto';
 
+/**
+ * 默认模式：只有"单个、且真的能手动调"的图层才进手动模式。
+ *
+ * 单个非图片图层仍然走自动模式——自动模式会把它列进"跳过"并说明原因，
+ * 这比把用户丢进一个什么都调不了的手动面板更清楚。
+ */
 export function chooseMode(layers: readonly LayerSnapshot[]): PluginMode {
-  return layers.length === 1 ? 'manual' : 'auto';
+  return layers.length === 1 && decideManualTarget(layers).kind === 'manual' ? 'manual' : 'auto';
 }
 
 /** 手动模式被拒绝的原因；前两个是"选区不对"，其余复用自动模式的跳过原因。 */
