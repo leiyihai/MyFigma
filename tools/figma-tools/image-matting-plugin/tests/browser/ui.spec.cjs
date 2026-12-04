@@ -41,7 +41,9 @@ function hostBody(origin, options = {}) {
     'window.resultFailure = null;' +
     'window.resultMessages = [];' +
     'window.sourceBytes = null;' +
+    'window.pairingStorage = null;' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
+    'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makePng = async function (pixels) {' +
     '  var canvas = document.createElement("canvas");' +
     '  canvas.width = 2; canvas.height = 2;' +
@@ -130,6 +132,15 @@ function hostBody(origin, options = {}) {
     '      message: "✅ 已生成「" + item.name + (window.batchPlan.mode === "smart" ? " 智能抠图" : " 特效抠图（黑底）") +' +
     '        "」，尺寸 2 × 2，位于原图右侧；原图未修改。" });' +
     '    await window.sendNextItem();' +
+    '  }' +
+    '  if (msg.type === "pairing-load" && msg.requestId) window.replyToUI({ type: "pairing", requestId: msg.requestId, result: window.pairingStorage });' +
+    '  if (msg.type === "pairing-save" && msg.requestId) {' +
+    '    window.pairingStorage = msg.pairing || null;' +
+    '    window.replyToUI({ type: "pairing", requestId: msg.requestId, result: true });' +
+    '  }' +
+    '  if (msg.type === "pairing-clear" && msg.requestId) {' +
+    '    window.pairingStorage = null;' +
+    '    window.replyToUI({ type: "pairing", requestId: msg.requestId, result: true });' +
     '  }' +
     '});' +
     '</script>';

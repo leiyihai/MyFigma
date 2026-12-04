@@ -1,6 +1,6 @@
 # 图片抠图插件：验证记录
 
-本文件只记录**本机实际执行过**的命令与结果，供 #47–#51 的评审修复追溯。没有执行过的项目列在文末「未验证项」，不写成通过。
+本文件只记录**本机实际执行过**的命令与结果，供 #47–#57 的评审修复追溯。没有执行过的项目列在文末「未验证项」，不写成通过。
 
 ## 范围与基线
 
@@ -129,8 +129,38 @@ node --test tests/*.test.cjs
 
 视觉与交互核对（Chromium 截图，420 × 700、DPR 2）：深色 Figma 插件风格；页头与 Tab 固定、`#app-scroll` 独立纵向滚动、`#status` 固定底部；Tab 用 `role="tab"`、`aria-selected` 与底部 2px 强调线表达选中态；420px 下所有卡片与按钮收缩换行，文档、`body` 与滚动容器的 `scrollWidth` 均不大于 `clientWidth`。截图仅用于本地自查，未入库。
 
+## 助手自启与免配对（#57，2026-12-04）
+
+- 工作树：`.agents/worktrees/issue-57`，分支 `feat/57`；起点 `21a17c3`（集成分支 `integration-matting-52`）；完成前执行 `git merge integration-matting-52`，结果为 `Already up to date`（集成分支无更新）。
+- 变更范围：助手 `--install-startup` / `--uninstall-startup`（Windows 当前用户启动文件夹）、`POST /v1/claim`、插件无配对时自动认领与手动回退；抠图算法、消息协议、`manifest.json` 与既有认证/体积限制未改。
+- 本轮实际执行的命令与结果：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `image-matting-plugin` Node | 60 | 0 | `node build.mjs`、`node ../node_modules/typescript/bin/tsc --noEmit`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 19 | 0 | `node ../node_modules/playwright/cli.js test` |
+| `matting-helper` Python | 86 | 0 | `python -m unittest discover -s tests` |
+
+用例数变化：插件 Node 50 → 60（新增认领成功／403／坏令牌／超时，以及启动配对顺序：已有配对优先、未配对认领并保存、认领／保存／读取失败回退）；浏览器 16 → 19（新增自动认领成功、认领被拒回退手动、已有配对不重复认领）；助手 66 → 86（新增认领允许／拒绝路径 9 项、启动快捷方式 7 项、命令行自启 4 项）。原有 50 项插件测试、16 项浏览器测试、66 项助手测试全部保持通过。
+
+认领防护边界（`POST /v1/claim`，实测于真实 HTTP 临时端口）：
+
+| 条件 | 结果 |
+| --- | --- |
+| 回环地址 + `Host` 为 `localhost:<port>`/`127.0.0.1:<port>` + `Origin` 缺省或 `https://www.figma.com` + `User-Agent` 含 `Figma/` | 200，返回 `{"token":"<当前令牌>"}` |
+| 普通浏览器 UA、缺 UA、空 UA | 403 `forbidden`，响应体不含令牌 |
+| `Origin: null`、`https://evil.example`、其它来源 | 403 `forbidden` |
+| 非回环客户端地址（`192.168.*` / `10.*` / 公网） | 403（对纯判定函数实测） |
+| 错误 `Host`（如 `evil.example:38474`） | 403 `forbidden` |
+| 非 `POST` 方法 | 405 `method-not-allowed` |
+| 业务接口无 Bearer（认领成功后） | 仍为 401 `unauthorized` |
+
+登录自启：自动化在临时目录经 Windows Shell（PowerShell `WScript.Shell`）创建**真实** `.lnk`，再用独立的 PowerShell 读取路径断言目标为当前解释器、参数为 `-m myfigma_matting`；覆盖安装后仍只有一个快捷方式且内容有效；卸载后目录为空、重复卸载返回「无需卸载」。测试与 `--startup-dir` 均未指向真实 `%APPDATA%` 启动文件夹。
+
 ## 未验证项
 
+- **#57 自动认领未在真实 Figma 客户端验收**：浏览器回归只验证了构建产物在伪造宿主中的认领流程与请求形态；真实客户端插件 iframe 的 `Origin`（可能为不透明来源）与 `User-Agent`（是否含 `Figma/`）能否满足认领条件未实测。若不满足，面板回退手动配对，不影响智能抠图。
+- **#57 登录自启未写入真实启动文件夹**：只在临时目录验证了真实 `.lnk` 的创建／覆盖／删除；未在真实 `%APPDATA%\...\Startup` 安装，也未实测登录 Windows 后是否自动启动、换 Python 解释器后的失效表现。
 - **#53 真实客户端未验收**：本轮只验证构建产物在 420 × 700 Chromium iframe 中的行为；未在真实 Figma 客户端重新导入插件核对 420 × 700 打开、Tab 切换与配色渲染。键盘方向键切换 Tab 已实现，但只有人工交互路径，没有自动化断言。
 - **固定深色主题**：面板未使用 Figma 主题变量，客户端切到浅色主题时仍是深色面板（票面允许深色方案，但未在真实客户端核对对比度）。
 

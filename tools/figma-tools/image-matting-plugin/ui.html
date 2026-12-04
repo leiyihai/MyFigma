@@ -1162,17 +1162,43 @@
 
     window.ImageMattingSmart = { run: run, connect: connect, refresh: refreshSmart };
 
-    rpc('pairing-load').then(function (saved) {
-      if (!saved) {
-        setState('未连接');
-        setMessage('先在 tools/figma-tools/matting-helper 启动助手，再把 token 文件里的令牌粘贴到下方。');
-        return;
-      }
-      el('helper-token').placeholder = '已保存配对令牌（重新输入可替换）';
-      return applyPairing(saved, true);
-    }).catch(function (error) {
-      setMessage('读取配对信息失败：' + (error && error.message ? error.message : '未知原因'));
-    });
+    // 认领期间不锁住手动配对：主线程回包慢或认领失败时，使用者仍可立即粘贴令牌。
+    // 失败只改智能抠图卡片内的状态，不覆盖底部操作状态（批量/抠图进度）。
+    function fallbackToManual(error) {
+      if (state.pairing) return; // 已手动配对成功，晚到的认领失败不再改状态。
+      setState('未连接');
+      setMessage('自动认领未成功：' + helperClient.describeHelperError(error) +
+        ' 请手动配对：启动助手后打开 %LOCALAPPDATA%\\MyFigmaMatting\\token 复制令牌，粘贴到下方。');
+      refreshSmart();
+    }
+
+    // 启动时：已保存的配对优先；没有才认领。认领失败不弹窗，回退手动配对。
+    function startPairing() {
+      setState('连接中…');
+      setMessage('正在检查本机助手并自动认领配对令牌…');
+      helperClient.startupPairing({
+        load: function () { return rpc('pairing-load'); },
+        claim: function () { return helperClient.claimPairing(); },
+        save: function (pairing) { return rpc('pairing-save', { pairing: pairing }); },
+        onClaim: function () {
+          if (state.pairing) return;
+          setState('连接中…');
+          setMessage('本机助手已响应，正在认领配对令牌…');
+        }
+      }).then(function (result) {
+        if (state.pairing) return; // 手动配对优先，迟到的自动结果不覆盖。
+        if (result.status === 'unpaired') {
+          fallbackToManual(result.error);
+          return;
+        }
+        el('helper-token').placeholder = '已保存配对令牌（重新输入可替换）';
+        return applyPairing(result.pairing, true);
+      }).catch(function (error) {
+        fallbackToManual(error);
+      });
+    }
+
+    startPairing();
   })();
 </script>
 <script>

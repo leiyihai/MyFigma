@@ -21,7 +21,11 @@ from myfigma_matting.engine import (  # noqa: E402
     MattingSkipped,
     InvalidImageError,
 )
-from myfigma_matting.server import MAX_BODY_BYTES, create_server  # noqa: E402
+from myfigma_matting.server import (  # noqa: E402
+    MAX_BODY_BYTES,
+    claim_allowed,
+    create_server,
+)
 
 TOKEN = "a" * 64
 SOURCE_PNG = b"\x89PNG\r\n\x1a\n" + b"source-bytes"
@@ -265,6 +269,108 @@ class MattingTests(ServerCase):
         )
         self.assertEqual(status, 401)
         self.assertEqual(self.json_body(body)["error"]["code"], "unauthorized")
+
+
+class ClaimTests(ServerCase):
+    """`POST /v1/claim`：只允许本机 Figma 桌面客户端免令牌认领当前令牌。"""
+
+    FIGMA_UA = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Figma/126.10.7 Chrome/150.0.0.0 Electron/43.7.9 Safari/537.36"
+    )
+    BROWSER_UA = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+    )
+
+    def claim(self, headers=None, host=None):
+        return self.request("POST", "/v1/claim", headers=headers, host=host)
+
+    def figma_headers(self, extra=None):
+        headers = {"User-Agent": self.FIGMA_UA}
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def test_the_local_figma_client_can_claim_the_token_without_authorization(self):
+        self.start()
+        status, headers, body = self.claim(self.figma_headers())
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", headers["content-type"])
+        self.assertEqual(self.json_body(body), {"token": TOKEN})
+        self.assertEqual(headers["cache-control"], "no-store")
+        self.assertEqual(headers["x-content-type-options"], "nosniff")
+        self.assertEqual(self.engine.calls, [])
+
+    def test_the_figma_origin_is_allowed_and_echoed_without_a_wildcard(self):
+        self.start()
+        status, headers, body = self.claim(self.figma_headers({"Origin": "https://www.figma.com"}))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.json_body(body)["token"], TOKEN)
+        self.assertEqual(headers["access-control-allow-origin"], "https://www.figma.com")
+        self.assertNotEqual(headers["access-control-allow-origin"], "*")
+        self.assertEqual(headers["access-control-allow-private-network"], "true")
+
+    def test_ordinary_browser_and_missing_user_agents_are_rejected(self):
+        self.start()
+        for user_agent in (None, "", self.BROWSER_UA, "Mozilla/5.0 (Windows NT 10.0) Chrome/150"):
+            headers = {} if user_agent is None else {"User-Agent": user_agent}
+            status, _headers, body = self.claim(headers)
+            self.assertEqual(status, 403, user_agent)
+            error = self.json_body(body)["error"]
+            self.assertEqual(error["code"], "forbidden")
+            self.assertNotIn(TOKEN, body.decode("utf-8"))
+
+    def test_foreign_and_opaque_origins_are_rejected(self):
+        self.start()
+        for origin in ("https://evil.example", "null", "http://localhost:3000"):
+            status, _headers, body = self.claim(self.figma_headers({"Origin": origin}))
+            self.assertEqual(status, 403, origin)
+            self.assertEqual(self.json_body(body)["error"]["code"], "forbidden")
+
+    def test_a_foreign_host_header_is_rejected(self):
+        self.start()
+        status, _headers, body = self.claim(self.figma_headers(), host="evil.example:38474")
+        self.assertEqual(status, 403)
+        self.assertEqual(self.json_body(body)["error"]["code"], "forbidden")
+
+    def test_non_loopback_clients_are_rejected_even_with_a_figma_user_agent(self):
+        loopback = ("127.0.0.1", "::1")
+        for client_host in ("192.168.1.20", "10.0.0.5", "203.0.113.9"):
+            self.assertFalse(
+                claim_allowed(client_host, "127.0.0.1:38474", None, self.FIGMA_UA, 38474),
+                client_host,
+            )
+        for client_host in loopback:
+            self.assertTrue(
+                claim_allowed(client_host, "127.0.0.1:38474", None, self.FIGMA_UA, 38474),
+                client_host,
+            )
+
+    def test_claim_only_accepts_post(self):
+        self.start()
+        status, _headers, body = self.request("GET", "/v1/claim", headers=self.figma_headers())
+        self.assertEqual(status, 405)
+        self.assertEqual(self.json_body(body)["error"]["code"], "method-not-allowed")
+
+    def test_claiming_does_not_authenticate_the_business_endpoints(self):
+        self.start()
+        status, _headers, _body = self.claim(self.figma_headers())
+        self.assertEqual(status, 200)
+
+        status, _headers, body = self.request("GET", "/v1/health")
+        self.assertEqual(status, 401)
+        self.assertEqual(self.json_body(body)["error"]["code"], "unauthorized")
+
+        status, _headers, _body = self.request("GET", "/v1/health", headers=self.auth())
+        self.assertEqual(status, 200)
+
+    def test_claim_responses_are_not_served_from_cache(self):
+        self.start()
+        status, headers, _body = self.claim(self.figma_headers())
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["cache-control"], "no-store")
+        self.assertEqual(headers["vary"], "Origin")
 
 
 class SourceTests(ServerCase):
