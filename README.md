@@ -6,10 +6,10 @@ AI 生成图标的背景去除：一套零依赖算法核心 + Figma 插件（�
 
 ```sh
 npm install
-# 单文件（精确输出路径：保持源画布尺寸，不裁边）
+# 单文件（默认裁掉透明留白；要保留原画布加 --no-trim）
 node src/cli.ts fixtures/corpus/原图/内部有白色填充.png out/内部有白色填充.png
 node src/cli.ts "fixtures/corpus/原图/不想要描边、需要往里切掉黑边的.png" out/balls.png --erode 12
-# 批量交付：整个目录 → <原名>__cutout.png；不可信的进 _review/；默认裁掉四周透明留白
+# 批量交付：整个目录 → <原名>__cutout.png；不可信的进 _review/
 node src/cli.ts fixtures/corpus/原图 out
 node src/cli.ts fixtures/corpus/原图 out --recursive
 npm test
@@ -28,8 +28,7 @@ npm run golden   # 黄金语料回归闸门：7 张图全跑一遍，任一项�
 `<原名>__lowconf.png` 加一张 `<原名>__debug.png`。调试图把"边缘去污染后仍然接近背景亮度"
 的像素染红，没找到可疑边缘时逐级退到整条过渡带 / 可见轮廓 / 画框，保证一定标出东西。
 
-- 命令行批量默认**裁掉四周透明留白**（`--no-trim` 关掉）；单文件精确输出路径保持旧契约不裁
-  （显式 `--trim` 才裁）。插件不裁——它要原地替换图层、不能改尺寸。
+- 命令行默认**裁掉四周透明留白**（`--no-trim` 保留原画布尺寸）；插件不裁——它要原地替换图层、不能改尺寸。
 - 输入永远不被覆盖（产物带后缀；输入目录与输出目录相同也能跑），输入的字节与修改时间不变。
 - 单个文件读不了/不是图片只跳过这一张，整批继续，并计入清单。
 - 退出码：全部成功 0；存在低置信度或跳过 1；参数/IO 错误 2。

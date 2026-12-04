@@ -25,8 +25,8 @@ test('命令行：一张图 → 8-bit RGBA PNG，输入不变、两次运行字�
 
   const sourceBytesBefore = await readFile(SOURCE);
 
-  const run = (out: string): void => {
-    execFileSync(process.execPath, [path.join(ROOT, 'src/cli.ts'), SOURCE, out], {
+  const run = (out: string, extra: string[] = ['--no-trim']): void => {
+    execFileSync(process.execPath, [path.join(ROOT, 'src/cli.ts'), SOURCE, out, ...extra], {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -66,6 +66,16 @@ test('命令行：一张图 → 8-bit RGBA PNG，输入不变、两次运行字�
   );
 
   assertMetric('IoU', binaryIoU(output, normal), { atLeast: 0.95 });
+
+  // 命令行默认裁边（规格的唯一轴是「CLI 默认裁 / 插件默认不裁」）：
+  // 不传 --trim 时输出必须小于源图画布，--no-trim 才是"保留原尺寸"的逃生口。
+  const trimmed = path.join(workdir, '默认裁边.png');
+  run(trimmed, []);
+  const trimmedMeta = await sharp(trimmed).metadata();
+  assert.ok(
+    (trimmedMeta.width ?? 0) < 1024 || (trimmedMeta.height ?? 0) < 1024,
+    `命令行默认应裁掉透明留白，实际 ${trimmedMeta.width}×${trimmedMeta.height}`,
+  );
 
   assert.deepEqual(await readFile(second), await readFile(first), '同一输入连跑两次输出字节必须一致');
 });
