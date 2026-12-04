@@ -54,7 +54,9 @@ test('白底中央黑方块：方块不透明、贴着画布边的背景透明',
   const source = solid(20, 20, [255, 255, 255]);
   paintRect(source, 8, 8, 4, 4, [0, 0, 0]);
 
-  const { image, report } = core(source);
+  // 这一组量的是软边本身的形状（最外一圈是过渡像素），固定在 erode 0 上量；
+  // 产品默认的 erode 1 会把这圈切掉，见「默认参数」那条。
+  const { image, report } = core(source, { erode: 0 });
 
   assert.equal(alphaAt(image, 10, 10), 255, '方块内部应不透明');
   // 软边落在最外一圈：边界像素是半透明的过渡像素（见「软边」那组测试），
@@ -82,7 +84,7 @@ test('软边：方块边界是 0<α<255 的过渡像素，过渡带 1–2px', ()
   const source = solid(20, 20, [255, 255, 255]);
   paintRect(source, 6, 6, 8, 8, [0, 0, 0]);
 
-  const { image } = core(source);
+  const { image } = core(source, { erode: 0 });
 
   const edge = alphaAt(image, 6, 10);
   assert.ok(edge > 0 && edge < 255, `边界像素应是半透明，实际 α=${edge}`);
@@ -98,7 +100,7 @@ test('软边：α 小于 0.15 的像素被压到 0，输出里不存在 (0, 0.15
   paintRect(source, 6, 6, 8, 8, [0, 0, 0]);
 
   // 软边 8px 时，d=1 的边界像素算出来只有 0.125，正好落在要压掉的那个区间。
-  const { image } = core(source, { softness: 8 });
+  const { image } = core(source, { erode: 0, softness: 8 });
 
   assert.equal(alphaAt(image, 6, 10), 0, 'α=0.125 应被压到 0');
   assert.ok(alphaAt(image, 7, 10) > 0, 'α=0.25 应保留');
@@ -159,15 +161,16 @@ test('核心拒收负收边：这是调用方错误，不静默夹取', () => {
   assert.throws(() => core(source, { erode: -1 }), RangeError);
 });
 
-test('默认参数不回归：不传选项、erode 0、softness 1.2 三者输出字节一致', () => {
+test('默认参数：不传选项等价于 erode 1 + softness 1.2，erode 0 会切得不一样', () => {
   const source = solid(20, 20, [255, 255, 255]);
   paintRect(source, 6, 6, 8, 8, [0, 0, 0]);
 
   const base = core(source).image.data;
 
-  assert.deepEqual(core(source, { erode: 0 }).image.data, base);
+  assert.deepEqual(core(source, { erode: 1 }).image.data, base);
   assert.deepEqual(core(source, { softness: 1.2 }).image.data, base);
-  assert.deepEqual(core(source, { erode: 0, softness: 1.2 }).image.data, base);
+  assert.deepEqual(core(source, { erode: 1, softness: 1.2 }).image.data, base);
+  assert.notDeepEqual(core(source, { erode: 0 }).image.data, base);
 });
 
 test('黑描边围出的内部白色填充：保持不透明（保洞）', () => {
@@ -176,7 +179,7 @@ test('黑描边围出的内部白色填充：保持不透明（保洞）', () =>
   paintRect(source, 6, 6, 10, 10, [0, 0, 0]);
   paintRect(source, 8, 8, 6, 6, [255, 255, 255]);
 
-  const { image } = core(source);
+  const { image } = core(source, { erode: 0 });
 
   assert.equal(alphaAt(image, 11, 11), 255, '内部白色填充应不透明');
   // 同上：最外一圈是软边过渡像素，往里一像素才是满的 255。

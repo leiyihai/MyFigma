@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { DEFAULT_ERODE } from '../src/core/options.ts';
+
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE = path.join(ROOT, 'fixtures/corpus/原图/内部有白色填充.png');
 
@@ -42,15 +44,29 @@ test('命令行：--erode 12 被接受，且输出与默认不同', async (t) =>
   assert.notDeepEqual(erodedBytes, plainBytes, '收边 12 应改变输出蒙版');
 });
 
-test('命令行：--erode 0 与不传参数输出字节一致（默认行为不回归）', async (t) => {
+test('命令行：不传参数等价于 --erode 1（默认收边 1px，复刻手工收缩 1px）', async (t) => {
   const workdir = await withWorkdir(t);
   const plain = path.join(workdir, 'plain.png');
+  const one = path.join(workdir, 'one.png');
   const zero = path.join(workdir, 'zero.png');
 
   assert.equal(runCli([SOURCE, plain]).status, 0);
-  assert.equal(runCli([SOURCE, zero, '--erode', '0']).status, 0);
+  assert.equal(runCli([SOURCE, one, '--erode', '1']).status, 0);
+  assert.deepEqual(await readFile(one), await readFile(plain), '不传参数应等价于 --erode 1');
 
-  assert.deepEqual(await readFile(zero), await readFile(plain));
+  assert.equal(runCli([SOURCE, zero, '--erode', '0']).status, 0);
+  assert.notDeepEqual(
+    await readFile(zero),
+    await readFile(plain),
+    '默认收边是 1，--erode 0 应产出不同的蒙版',
+  );
+});
+
+test('命令行：用法文案里的收边默认值与实际默认值一致', () => {
+  const run = runCli([]);
+
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, new RegExp(`默认 ${DEFAULT_ERODE}\\b`), `用法应写明默认 ${DEFAULT_ERODE}：${run.stderr}`);
 });
 
 test('命令行：--softness 1.2 与默认一致，--softness 3 会变', async (t) => {
