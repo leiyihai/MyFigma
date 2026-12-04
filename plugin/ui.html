@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Cutout · 自动去背景</title>
+    <title>Cutout · 去背景</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -26,7 +26,7 @@
         align-items: baseline;
         justify-content: space-between;
         gap: 8px;
-        margin-bottom: 14px;
+        margin-bottom: 10px;
       }
 
       h1 {
@@ -46,12 +46,13 @@
       }
 
       #status {
-        margin: 0 0 14px;
+        margin: 0 0 12px;
         font-size: 12px;
         color: var(--figma-color-text-secondary, #666);
       }
 
-      #status.error {
+      #status.error,
+      .manual-status.error {
         color: var(--figma-color-text-danger, #b3261e);
       }
 
@@ -151,54 +152,208 @@
         cursor: default;
       }
 
-      .hint {
+      .seg {
+        padding: 4px 10px;
+        border-radius: 999px;
+      }
+
+      .seg.active {
+        border-color: var(--figma-color-border-selected, #0d99ff);
+        color: var(--figma-color-text-selected, #0d99ff);
+      }
+
+      .modes,
+      .view-switch {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+
+      #manual-section .preview {
+        margin-bottom: 10px;
+      }
+
+      #preview-canvas {
+        display: block;
+        width: 100%;
+        max-height: 320px;
+        object-fit: contain;
+        border-radius: 8px;
+        border: 1px solid var(--figma-color-border, #e5e5e5);
+        background: var(--figma-color-bg-secondary, #f0f0f0);
+        image-rendering: auto;
+      }
+
+      /* 最终结果垫棋盘格：透明区域一眼能看出来（探针视图用纯色底，方便读亮度）。 */
+      #preview-canvas.checkerboard {
+        background-color: #ffffff;
+        background-image:
+          linear-gradient(45deg, #d9d9d9 25%, transparent 25%),
+          linear-gradient(-45deg, #d9d9d9 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, #d9d9d9 75%),
+          linear-gradient(-45deg, transparent 75%, #d9d9d9 75%);
+        background-size: 12px 12px;
+        background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+      }
+
+      .hint,
+      #preview-label {
+        margin: 0 0 8px;
         font-size: 10px;
         color: var(--figma-color-text-secondary, #666);
+      }
+
+      .manual-status {
+        margin: 0 0 10px;
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #666);
+      }
+
+      .slider {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin-bottom: 10px;
+      }
+
+      .slider label {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+      }
+
+      .slider output {
+        font-variant-numeric: tabular-nums;
+        color: var(--figma-color-text-secondary, #666);
+      }
+
+      input[type="range"] {
+        width: 100%;
+        margin: 0;
+      }
+
+      details {
+        margin-bottom: 12px;
+      }
+
+      summary {
+        cursor: pointer;
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #666);
+      }
+
+      .check {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 6px;
+        font-size: 11px;
+      }
+
+      #manual-section footer {
+        justify-content: flex-end;
+      }
+
+      #apply {
+        border-color: var(--figma-color-border-selected, #0d99ff);
+        color: var(--figma-color-text-selected, #0d99ff);
       }
     </style>
   </head>
   <body>
     <header>
-      <h1>自动去背景</h1>
+      <h1>去背景</h1>
       <span class="tag">断网运行 · 图片不出本机</span>
     </header>
 
-    <p id="status">正在处理选中的图层…</p>
-
-    <div id="summary" hidden>
-      <div class="metric">
-        <span class="value" id="count-applied">0</span>
-        <span class="label">已换掉</span>
-      </div>
-      <div class="metric">
-        <span class="value" id="count-kept">0</span>
-        <span class="label">保持原样</span>
-      </div>
-      <div class="metric">
-        <span class="value" id="count-skipped">0</span>
-        <span class="label">跳过</span>
-      </div>
+    <div class="modes">
+      <button id="mode-auto" class="seg active" type="button">自动</button>
+      <button id="mode-manual" class="seg" type="button">手动</button>
     </div>
 
-    <section id="applied-section" hidden>
-      <h2>已换掉</h2>
-      <ul id="applied-list"></ul>
+    <p id="status">正在处理选中的图层…</p>
+
+    <section id="auto-section">
+      <div id="summary" hidden>
+        <div class="metric">
+          <span class="value" id="count-applied">0</span>
+          <span class="label">已换掉</span>
+        </div>
+        <div class="metric">
+          <span class="value" id="count-kept">0</span>
+          <span class="label">保持原样</span>
+        </div>
+        <div class="metric">
+          <span class="value" id="count-skipped">0</span>
+          <span class="label">跳过</span>
+        </div>
+      </div>
+
+      <section id="applied-section" hidden>
+        <h2>已换掉</h2>
+        <ul id="applied-list"></ul>
+      </section>
+
+      <section id="kept-section" hidden>
+        <h2>保持原样 · 想处理请手动调低门槛或换图</h2>
+        <ul id="kept-list"></ul>
+      </section>
+
+      <section id="skipped-section" hidden>
+        <h2>跳过</h2>
+        <ul id="skipped-list"></ul>
+      </section>
+
+      <footer>
+        <button id="restore" type="button" hidden>还原本次</button>
+        <span class="hint">Ctrl+Z 可整体撤销这次插件操作</span>
+      </footer>
     </section>
 
-    <section id="kept-section" hidden>
-      <h2>保持原样 · 想处理请手动调低门槛或换图</h2>
-      <ul id="kept-list"></ul>
-    </section>
+    <section id="manual-section" hidden>
+      <div class="preview">
+        <canvas id="preview-canvas" width="1" height="1"></canvas>
+      </div>
 
-    <section id="skipped-section" hidden>
-      <h2>跳过</h2>
-      <ul id="skipped-list"></ul>
-    </section>
+      <div class="view-switch">
+        <button id="view-probe" class="seg active" type="button">探针 + 蒙版</button>
+        <button id="view-result" class="seg" type="button">最终结果</button>
+      </div>
+      <p id="preview-label" class="hint"></p>
 
-    <footer>
-      <button id="restore" type="button" hidden>还原本次</button>
-      <span class="hint">Ctrl+Z 可整体撤销这次插件操作</span>
-    </footer>
+      <p id="manual-status" class="manual-status">拖动两个端点看效果；点「应用」才写回图层。</p>
+
+      <div class="slider">
+        <label for="black">黑场 · 多少色差以内仍算背景 <output id="black-value">24</output></label>
+        <input id="black" type="range" min="0" max="64" step="1" value="24" />
+      </div>
+
+      <div class="slider">
+        <label for="white">白场 · 边缘过渡宽度（源图像素） <output id="white-value">1.2</output></label>
+        <input id="white" type="range" min="0.5" max="16" step="0.1" value="1.2" />
+      </div>
+
+      <details>
+        <summary>高级</summary>
+        <div class="slider">
+          <label for="erode">收边（源图像素，0.5 步进） <output id="erode-value">1.0</output></label>
+          <input id="erode" type="range" min="0" max="32" step="0.5" value="1" />
+        </div>
+        <label class="check">
+          <input id="decontaminate" type="checkbox" checked />
+          去污染（把边缘混进去的背景色反算掉）
+        </label>
+        <label class="check">
+          <input id="trim" type="checkbox" />
+          裁掉透明留白（会改变图片尺寸）
+        </label>
+      </details>
+
+      <footer>
+        <button id="restore-manual" type="button" disabled>还原</button>
+        <button id="apply" type="button">应用</button>
+      </footer>
+    </section>
 
     <!-- 打包时由 scripts/build-plugin.mjs 把 ui.js 内联到这里 -->
     <!-- ui-bundle -->
