@@ -2,15 +2,18 @@
  * 图标拆分的结果布局规划（#56）纯函数。
  *
  * 每张合图各自成块：散图块紧贴该合图的右侧（`x = 合图右边 + 间距`，`y = 合图顶边`），
- * 图标仍按合图内的像素坐标偏移；多张合图分别以自己的位置为锚点，不会共用一列。
+ * 图标按合图内的像素坐标偏移；图层被缩放时，偏移与结果尺寸都乘「图层 ÷ 源图」的比例
+ * （`scaleX`／`scaleY`）。多张合图分别以自己的位置为锚点，不会共用一列。
  * 同批结果块彼此重叠时，后来的块整体下移避开，散图与副本始终一起移动。
  *
  * 勾选统一尺寸副本时，副本块整体放在散图块的右侧，按散图的行列关系排成 `size × size`
- * 的网格；副本块顶部与散图的首行图标对齐，行列顺序与散图一致。
+ * 的网格；副本块顶部与散图的首行图标对齐，行列顺序与散图一致。副本边长是用户设定的
+ * 固定值，不随图层缩放变化。
  *
  * 本模块不依赖 DOM、Canvas 或 Figma，供插件主线程与 Node 测试共用。
  */
 
+import { clusterTolerance } from './icon-cluster.js';
 import type { IconBox } from './icon-split.js';
 
 /** 结果块与合图、块与块之间的默认间距。 */
@@ -36,6 +39,13 @@ export type SplitLayoutOptions = {
   tileGap?: number;
   /** 同批其它合图已经占用的结果块（含副本块）；新块会整体下移避开。 */
   occupied?: readonly PageRect[];
+  /**
+   * 合图图层在页面上的显示宽度 ÷ 源图像素宽度，默认 1。
+   * 图层被缩放时，散图偏移与结果图层尺寸都乘这个比例。
+   */
+  scaleX?: number;
+  /** 合图图层显示高度 ÷ 源图像素高度，默认 1；与 {@link scaleX} 独立。 */
+  scaleY?: number;
 };
 
 export type PlacedIcon = IconBox & { iconIndex: number };
@@ -81,6 +91,12 @@ function validBox(box: IconBox): void {
   }
 }
 
+function validScale(value: number, label: string): void {
+  if (!isFiniteNumber(value) || value <= 0) {
+    throw new RangeError(`${label}必须是大于 0 的有限数值。`);
+  }
+}
+
 function overlaps(a: PageRect, b: PageRect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width
     && a.y < b.y + b.height && b.y < a.y + a.height;
@@ -115,19 +131,17 @@ function clusterCenters(centers: readonly number[], tolerance: number): number[]
   return assignments;
 }
 
-function median(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
-}
-
-/** 与 `icon-split` 的行优先排序一致：容差取框高／宽中位数的一半，至少 4px。 */
+/** 与 `icon-split` 的行优先排序共用同一套容差：框尺寸中位数的一半，至少 4px。 */
 function rowColumnIndices(icons: readonly IconBox[]): { rows: number[]; columns: number[] } {
-  const rowTolerance = Math.max(4, median(icons.map(icon => Math.max(1, icon.height - 1))) * 0.5);
-  const columnTolerance = Math.max(4, median(icons.map(icon => Math.max(1, icon.width - 1))) * 0.5);
   return {
-    rows: clusterCenters(icons.map(icon => icon.y + icon.height / 2), rowTolerance),
-    columns: clusterCenters(icons.map(icon => icon.x + icon.width / 2), columnTolerance)
+    rows: clusterCenters(
+      icons.map(icon => icon.y + icon.height / 2),
+      clusterTolerance(icons.map(icon => icon.height))
+    ),
+    columns: clusterCenters(
+      icons.map(icon => icon.x + icon.width / 2),
+      clusterTolerance(icons.map(icon => icon.width))
+    )
   };
 }
 
@@ -154,16 +168,21 @@ export function planSplitLayout(montage: MontageLayout, options: SplitLayoutOpti
     : undefined;
   const occupied = options.occupied ?? [];
   for (const rect of occupied) validRect(rect, '已占用结果块');
+  const scaleX = options.scaleX ?? 1;
+  const scaleY = options.scaleY ?? 1;
+  validScale(scaleX, '合图横向缩放');
+  validScale(scaleY, '合图纵向缩放');
 
   const maxX = icons.reduce((value, icon) => Math.max(value, icon.x + icon.width), 0);
   const maxY = icons.reduce((value, icon) => Math.max(value, icon.y + icon.height), 0);
   const minY = icons.reduce((value, icon) => Math.min(value, icon.y), Number.POSITIVE_INFINITY);
 
+  // 块宽高是画布上的实际范围：源图像素范围乘图层缩放；位置锚点仍是合图自己的页坐标。
   const block: PageRect = {
     x: montage.bounds.x + montage.bounds.width + gap,
     y: montage.bounds.y,
-    width: maxX,
-    height: maxY
+    width: maxX * scaleX,
+    height: maxY * scaleY
   };
 
   let tileBlock: PageRect | undefined;
@@ -176,7 +195,7 @@ export function planSplitLayout(montage: MontageLayout, options: SplitLayoutOpti
     const columnCount = Math.max(...tileGrid.columns) + 1;
     tileBlock = {
       x: block.x + block.width + gap,
-      y: block.y + minY,
+      y: block.y + minY * scaleY,
       width: columnCount * (tileSize + tileGap) - tileGap,
       height: rowCount * (tileSize + tileGap) - tileGap
     };
@@ -207,10 +226,10 @@ export function planSplitLayout(montage: MontageLayout, options: SplitLayoutOpti
 
   const scatter: PlacedIcon[] = icons.map((icon, iconIndex) => ({
     iconIndex,
-    x: block.x + icon.x,
-    y: block.y + icon.y,
-    width: icon.width,
-    height: icon.height
+    x: block.x + icon.x * scaleX,
+    y: block.y + icon.y * scaleY,
+    width: icon.width * scaleX,
+    height: icon.height * scaleY
   }));
 
   const tiles: PlacedTile[] = [];

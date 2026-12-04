@@ -56,6 +56,16 @@ def normalized(path: str) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
+def expected_target() -> Path:
+    """登录自启用无控制台的 pythonw.exe；没有时退回当前解释器。"""
+    windowed = Path(sys.executable).with_name("pythonw.exe")
+    return windowed if windowed.is_file() else Path(sys.executable)
+
+
+def expected_arguments() -> str:
+    return "-m myfigma_matting --tray"
+
+
 @unittest.skipIf(WINDOWS_ONLY, "登录自启只支持 Windows，且需要 PowerShell")
 class StartupShortcutTests(unittest.TestCase):
     def setUp(self):
@@ -68,8 +78,18 @@ class StartupShortcutTests(unittest.TestCase):
         self.assertEqual(link, self.folder / startup.SHORTCUT_NAME)
         self.assertTrue(link.is_file())
         shortcut = read_shortcut(link)
-        self.assertEqual(normalized(shortcut["target"]), normalized(sys.executable))
-        self.assertEqual(shortcut["arguments"], "-m myfigma_matting")
+        self.assertEqual(normalized(shortcut["target"]), normalized(expected_target()))
+        self.assertEqual(shortcut["arguments"], expected_arguments())
+
+    def test_install_uses_the_windowed_interpreter_and_tray_argument(self):
+        # 登录自启要在托盘静默常驻：不能弹出控制台窗口，并显式带 --tray。
+        link = startup.install_startup(self.folder)
+        shortcut = read_shortcut(link)
+        target = Path(shortcut["target"])
+        if (Path(sys.executable).with_name("pythonw.exe")).is_file():
+            self.assertEqual(target.name.casefold(), "pythonw.exe")
+        self.assertIn("--tray", shortcut["arguments"].split())
+        self.assertEqual(shortcut["arguments"], expected_arguments())
 
     def test_install_only_writes_the_shortcut(self):
         link = startup.install_startup(self.folder)
@@ -86,8 +106,8 @@ class StartupShortcutTests(unittest.TestCase):
         self.assertTrue(second.is_file())
         # 覆盖安装仍指向同一个解释器和模块入口，而不是丢掉或重复创建。
         shortcut = read_shortcut(second)
-        self.assertEqual(normalized(shortcut["target"]), normalized(sys.executable))
-        self.assertEqual(shortcut["arguments"], "-m myfigma_matting")
+        self.assertEqual(normalized(shortcut["target"]), normalized(expected_target()))
+        self.assertEqual(shortcut["arguments"], expected_arguments())
         self.assertEqual(len(content), len(second.read_bytes()))
 
     def test_uninstall_removes_the_shortcut_and_is_idempotent(self):

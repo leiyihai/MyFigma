@@ -19,11 +19,12 @@ import {
  * 不读写特效抠图的去边／重建 Alpha 选项。
  *
  * 图标拆分（#55／#56）复用同一套选图、批次、逐项失败与切页保护，但一个合图项会回传多个
- * 图标：UI 按抠图方式（自动／白底反解／智能模型）抠掉底色，再在 `packages/image-matting`
+ * 图标：UI 按抠图方式（自动／白底抠图／智能模型）抠掉底色，再在 `packages/image-matting`
  * 里做连通域与白缝拆分，然后逐个编码 PNG 回传；勾选高级选项时再按旧版裁切规则生成
  * 统一尺寸副本。主线程用 `planSplitLayout` 为每张合图各自规划一个结果块（紧贴该合图右侧），
- * 同批块重叠时整体下移；散图名称 `原合图名 001` 行优先补三位，副本名称
- * `原合图名 001 · 128`，副本块排在散图块右侧并保持行列关系。原合图与已有结果不动。
+ * 按「图层 ÷ 源图」的缩放换算散图偏移与尺寸，同批块重叠时整体下移；散图名称 `原合图名 001`
+ * 行优先补三位，副本名称 `原合图名 001 · 128`，副本块排在散图块右侧并保持行列关系。
+ * 原合图与已有结果不动。
  *
  * 主线程只做字节搬运、结果布局与图层写入：操作开始时快照当前页直接选中的图片填充图层
  * 及页坐标，逐项读取图层引用的完整源图，把字节与参数交给 UI；UI 解码、运行纯算法或
@@ -62,15 +63,16 @@ const ICON_MARKER_VALUE = 'icon';
 const ICON_TILE_MARKER_VALUE = 'icon-tile';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
 
-type MattingMode = UnmultMode | 'smart' | 'white-bg' | 'split';
+/** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底抠图或图标拆分。 */
+type RunMode = UnmultMode | 'smart' | 'white-bg' | 'split';
 
-/** 图标拆分的抠图方式：自动按白底判定选反解或模型；白底反解只走本地；智能模型只走助手。 */
+/** 图标拆分的抠图方式：自动按白底判定选本地白底抠图或模型；白底抠图只走本地；智能模型只走助手。 */
 type SplitMode = 'auto' | 'white' | 'model';
 
 /** 统一尺寸副本参数；只接受 UI 提供的三种形状。 */
 type SplitTiles = {
   size: number;
-  shape: Exclude<IconTileShape, 'original'>;
+  shape: IconTileShape;
   radiusRatio: number;
 };
 
@@ -127,7 +129,7 @@ type SplitTilesPayload = { size?: number; shape?: string; radiusRatio?: number }
 
 type PluginMessage =
   | { type: 'ui-ready' }
-  | { type: 'start'; sourceId?: string; sourceIds?: string[]; mode?: MattingMode;
+  | { type: 'start'; sourceId?: string; sourceIds?: string[]; mode?: RunMode;
       defringeStrength?: number; rebuildAlpha?: boolean;
       splitMode?: string; tiles?: SplitTilesPayload }
   | { type: 'result'; token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
@@ -186,7 +188,7 @@ type Batch = {
   page: PageNode;
   /** 开始批次时的页版本；`currentpagechange` 会递增 `pageVersion`，两者不等即已切页。 */
   pageEpoch: number;
-  mode: MattingMode;
+  mode: RunMode;
   defringeStrength: number;
   rebuildAlpha: boolean;
   /** 图标拆分的抠图方式；其它模式固定为 auto。 */
@@ -528,7 +530,7 @@ function parseSplitTiles(value: unknown): { ok: true; tiles?: SplitTiles } | { o
 
 /** 用户点击自动判断/黑底/白底/白底抠图/智能抠图/图标拆分：快照选区与参数，开始一批处理。 */
 async function startRun(message: {
-  sourceId?: string; sourceIds?: string[]; mode?: MattingMode; defringeStrength?: number;
+  sourceId?: string; sourceIds?: string[]; mode?: RunMode; defringeStrength?: number;
   rebuildAlpha?: boolean; splitMode?: string; tiles?: SplitTilesPayload;
 }): Promise<void> {
   const mode = message.mode;
@@ -546,7 +548,7 @@ async function startRun(message: {
   const rebuildAlpha = message.rebuildAlpha === true;
   const splitMode: SplitMode = message.splitMode === undefined ? 'auto' : message.splitMode as SplitMode;
   if (mode === 'split' && !SPLIT_MODES.has(splitMode)) {
-    postRunFailure('未知的图标拆分抠图方式，请重新选择自动、白底反解或智能模型。');
+    postRunFailure('未知的图标拆分抠图方式，请重新选择自动、白底抠图或智能模型。');
     return;
   }
   let tiles: SplitTiles | undefined;
@@ -961,9 +963,16 @@ async function applySplitResult(
   const boxes: IconBox[] = icons.map(icon => ({
     x: icon.x, y: icon.y, width: icon.width, height: icon.height
   }));
+  // 合图图层可能被缩放（图层 472 × 606 显示 1024 × 1024 源图）：散图偏移与结果尺寸
+  // 按「图层 ÷ 源图」换算，画布上的相对位置才与合图一致；图片字节仍是原始像素。
+  const scaleX = item.source.layerWidth / item.source.imageWidth;
+  const scaleY = item.source.layerHeight / item.source.imageHeight;
   const plan = planSplitLayout(
     { bounds: item.bounds, icons: boxes },
-    { gap: RESULT_GAP, occupied: batch.blocks, ...(batch.tiles ? { tileSize: batch.tiles.size } : {}) }
+    {
+      gap: RESULT_GAP, occupied: batch.blocks, scaleX, scaleY,
+      ...(batch.tiles ? { tileSize: batch.tiles.size } : {})
+    }
   );
 
   const layers: RectangleNode[] = [];
@@ -973,7 +982,7 @@ async function applySplitResult(
       const placed = plan.scatter[index];
       const image = figma.createImage(icon.bytes);
       const layer = figma.createRectangle();
-      layer.resize(icon.width, icon.height);
+      layer.resize(placed.width, placed.height);
       layer.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
       layer.name = `${item.source.name} ${String(index + 1).padStart(3, '0')}`;
       // 图标散图用独立标记值，既表明来源，也不参与抠图结果列的避让。

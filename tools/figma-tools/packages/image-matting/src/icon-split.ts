@@ -12,6 +12,9 @@
  * 本模块不依赖 DOM、Canvas 或 Figma，供插件 UI 与 Node 测试共用。
  */
 
+import { clusterTolerance } from './icon-cluster.js';
+import { validateImageSize, validateRgbaLength } from './validate.js';
+
 /** Alpha 大于该值才算前景；半透明暗边不参与连通域。 */
 export const ICON_ALPHA_THRESHOLD = 10;
 
@@ -52,18 +55,6 @@ export type IconPixels = {
 };
 
 type Component = IconBox & { size: number };
-
-function validateSize(width: number, height: number): void {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-    throw new RangeError('图片尺寸必须为正整数。');
-  }
-}
-
-function validateLength(data: Uint8Array | Uint8ClampedArray, width: number, height: number): void {
-  if (data.length !== width * height * 4) {
-    throw new RangeError('RGBA 数据长度与图片尺寸不匹配。');
-  }
-}
 
 /**
  * 4 邻接连通域，返回未过滤的块（含像素数）。
@@ -172,9 +163,7 @@ function boxCenterX(box: IconBox): number {
  */
 function sortRowMajor(boxes: readonly IconBox[]): IconBox[] {
   if (boxes.length === 0) return [];
-  const heights = boxes.map(box => Math.max(1, box.height - 1)).sort((a, b) => a - b);
-  const typicalHeight = heights[Math.floor(heights.length / 2)];
-  const rowTolerance = Math.max(4, typicalHeight * 0.5);
+  const rowTolerance = clusterTolerance(boxes.map(box => box.height));
   const rows: { centerY: number; boxes: IconBox[] }[] = [];
   const ordered = [...boxes].sort((a, b) =>
     boxCenterY(a) - boxCenterY(b) || a.x - b.x || a.y - b.y);
@@ -385,8 +374,8 @@ export function montageHasTransparency(
   width: number,
   height: number
 ): boolean {
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
   const total = width * height;
   let transparent = 0;
   for (let pixel = 0; pixel < total; pixel += 1) {
@@ -404,8 +393,8 @@ export function segmentIconMontage(
   width: number,
   height: number
 ): IconBox[] {
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
   const foreground = new Uint8Array(width * height);
   for (let pixel = 0; pixel < foreground.length; pixel += 1) {
     if (data[pixel * 4 + 3] > ICON_ALPHA_THRESHOLD) foreground[pixel] = 1;
@@ -436,8 +425,8 @@ export function cropIcon(
   height: number,
   region: IconBox
 ): IconPixels {
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
   const values = [region.x, region.y, region.width, region.height];
   if (!values.every(value => Number.isInteger(value))
     || region.width <= 0 || region.height <= 0

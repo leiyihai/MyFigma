@@ -4,10 +4,10 @@
  * 规则对齐 ArtistToolkit `tools/icon_export/core.py` 的 `crop_icon`：
  * - `square`：以最小边为基准撑满目标边长，再放大 {@link ICON_TILE_FIT_SCALE} 倍，
  *   中心裁出正方形，消除裁切边缘的少量镂空；
- * - `original`：等比缩放到最长边撑满目标边长，居中贴到透明正方形画布，不裁形状；
  * - `circle` / `rounded`：先按方形规则取内容，再叠 4 倍超采样蒙版（圆或圆角），
  *   圆角半径默认 14%，限制在 1%–50%。
  *
+ * 规格只要求方形／圆形／圆角；`original`（原比例）分支不在规格内，已删除。
  * 重采样按通道独立做 Lanczos3（与 Pillow 的 RGBA 缩放一致，不做预乘），
  * 保证透明边缘的半透明像素不因预乘被压暗。本模块不依赖 DOM、Canvas 或 Figma。
  */
@@ -29,8 +29,8 @@ export const ICON_TILE_FIT_SCALE = 1.08;
 /** 圆／圆角蒙版的超采样倍数。 */
 export const ICON_TILE_SUPERSAMPLE = 4;
 
-/** 统一尺寸副本的形状；`original` 保留原比例、不裁形状。 */
-export type IconTileShape = 'square' | 'circle' | 'rounded' | 'original';
+/** 统一尺寸副本的形状。 */
+export type IconTileShape = 'square' | 'circle' | 'rounded';
 
 /** 与 `icon-split` 相同的直通 RGBA8 图片。 */
 export type TilePixels = {
@@ -39,7 +39,7 @@ export type TilePixels = {
   data: Uint8ClampedArray;
 };
 
-const SHAPES: readonly IconTileShape[] = ['square', 'circle', 'rounded', 'original'];
+const SHAPES: readonly IconTileShape[] = ['square', 'circle', 'rounded'];
 
 function validateSize(value: number, label: string, maximum: number): void {
   if (!Number.isInteger(value) || value <= 0 || value > maximum) {
@@ -242,31 +242,6 @@ function fitSquare(icon: TilePixels, size: number): TilePixels {
   return cropRegion(resized, width, Math.floor((width - size) / 2), Math.floor((height - size) / 2), size, size);
 }
 
-/** Python `round()` 的银行家舍入，和 `icon_export` 的原比例缩放一致。 */
-function roundHalfEven(value: number): number {
-  const floor = Math.floor(value);
-  const fraction = value - floor;
-  if (fraction > 0.5) return floor + 1;
-  if (fraction < 0.5) return floor;
-  return floor % 2 === 0 ? floor : floor + 1;
-}
-
-/** 原比例规则：最长边撑满目标边长，居中贴到透明正方形。 */
-function fitOriginal(icon: TilePixels, size: number): TilePixels {
-  const scale = size / Math.max(icon.width, icon.height);
-  const width = Math.max(1, roundHalfEven(icon.width * scale));
-  const height = Math.max(1, roundHalfEven(icon.height * scale));
-  const resized = resizeLanczos(icon.data, icon.width, icon.height, width, height);
-  const data = new Uint8ClampedArray(size * size * 4);
-  const left = Math.floor((size - width) / 2);
-  const top = Math.floor((size - height) / 2);
-  for (let row = 0; row < height; row += 1) {
-    const start = row * width * 4;
-    data.set(resized.subarray(start, start + width * 4), ((top + row) * size + left) * 4);
-  }
-  return { width: size, height: size, data };
-}
-
 /**
  * 把一张已裁到内容外接框的图标输出成 `size × size` 的统一尺寸副本。
  *
@@ -284,9 +259,8 @@ export function cropIconToSize(
   validateIcon(icon);
   validateSize(size, '统一尺寸边长', 1_000_000);
   if (!SHAPES.includes(shape)) {
-    throw new RangeError('统一尺寸形状必须是 square、circle、rounded 或 original。');
+    throw new RangeError('统一尺寸形状必须是 square、circle 或 rounded。');
   }
-  if (shape === 'original') return fitOriginal(icon, size);
   const square = fitSquare(icon, size);
   if (shape === 'square') return square;
   return applyShapeMask(square, shape, clampIconCornerRatio(cornerRatio));

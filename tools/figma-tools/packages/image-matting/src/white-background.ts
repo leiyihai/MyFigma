@@ -14,6 +14,8 @@
  * 也不处理多图片填充图层；固定使用下面的产品常量。
  */
 
+import { validateImageSize, validateRgbaLength } from './validate.js';
+
 /** 背景采样环宽度（像素）：只取最外这一圈。 */
 export const WHITE_BG_RING_WIDTH = 3;
 
@@ -52,18 +54,6 @@ export type WhiteBackgroundColor = {
   b: number;
 };
 
-function validateSize(width: number, height: number): void {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-    throw new RangeError('图片尺寸必须为正整数。');
-  }
-}
-
-function validateLength(data: Uint8Array | Uint8ClampedArray, width: number, height: number): void {
-  if (data.length !== width * height * 4) {
-    throw new RangeError('RGBA 数据长度与图片尺寸不匹配。');
-  }
-}
-
 /** 采样环上像素的索引（行优先的像素序号，不是字节序号）。 */
 function ringPixelIndices(width: number, height: number, ringWidth: number): number[] {
   const ring = Math.max(1, Math.min(ringWidth, Math.ceil(Math.min(width, height) / 2)));
@@ -97,6 +87,41 @@ function colorDistance(
   );
 }
 
+type RingSample = { r: number; g: number; b: number; luma: number };
+
+/**
+ * 采样环上去暗后的像素：先按亮度升序，丢掉最暗的 {@link DARK_TRIM_RATIO}。
+ * 背景估计与均匀白底判定共用这一条规则，避免两处采样漂移。
+ */
+function trimmedRingSamples(
+  data: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number
+): RingSample[] {
+  const samples = ringPixelIndices(width, height, WHITE_BG_RING_WIDTH).map((pixel) => {
+    const offset = pixel * 4;
+    const r = data[offset];
+    const g = data[offset + 1];
+    const b = data[offset + 2];
+    return { r, g, b, luma: luminance(r, g, b) };
+  });
+  const sorted = [...samples].sort((a, b) => a.luma - b.luma);
+  return sorted.slice(Math.floor(sorted.length * DARK_TRIM_RATIO));
+}
+
+/** 已去暗环像素的逐通道精确均值；调用方自己决定是否四舍五入。 */
+function ringMean(samples: readonly RingSample[]): { r: number; g: number; b: number } {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (const sample of samples) {
+    r += sample.r;
+    g += sample.g;
+    b += sample.b;
+  }
+  return { r: r / samples.length, g: g / samples.length, b: b / samples.length };
+}
+
 /**
  * 从最外 {@link WHITE_BG_RING_WIDTH} 像素的环上估背景色。
  *
@@ -108,32 +133,14 @@ export function estimateWhiteBackground(
   width: number,
   height: number
 ): WhiteBackgroundColor {
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
 
-  const samples = ringPixelIndices(width, height, WHITE_BG_RING_WIDTH).map((pixel) => {
-    const offset = pixel * 4;
-    const r = data[offset];
-    const g = data[offset + 1];
-    const b = data[offset + 2];
-    return { r, g, b, luma: luminance(r, g, b) };
-  });
-
-  const sorted = [...samples].sort((a, b) => a.luma - b.luma);
-  const keep = sorted.slice(Math.floor(sorted.length * DARK_TRIM_RATIO));
-
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  for (const sample of keep) {
-    r += sample.r;
-    g += sample.g;
-    b += sample.b;
-  }
+  const mean = ringMean(trimmedRingSamples(data, width, height));
   return {
-    r: Math.round(r / keep.length),
-    g: Math.round(g / keep.length),
-    b: Math.round(b / keep.length)
+    r: Math.round(mean.r),
+    g: Math.round(mean.g),
+    b: Math.round(mean.b)
   };
 }
 
@@ -154,28 +161,11 @@ export function isUniformWhiteBackground(
   width: number,
   height: number
 ): boolean {
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
 
-  const samples = ringPixelIndices(width, height, WHITE_BG_RING_WIDTH).map((pixel) => {
-    const offset = pixel * 4;
-    const r = data[offset];
-    const g = data[offset + 1];
-    const b = data[offset + 2];
-    return { r, g, b, luma: luminance(r, g, b) };
-  });
-  const sorted = [...samples].sort((a, b) => a.luma - b.luma);
-  const keep = sorted.slice(Math.floor(sorted.length * DARK_TRIM_RATIO));
-
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  for (const sample of keep) {
-    r += sample.r;
-    g += sample.g;
-    b += sample.b;
-  }
-  const mean = { r: r / keep.length, g: g / keep.length, b: b / keep.length };
+  const keep = trimmedRingSamples(data, width, height);
+  const mean = ringMean(keep);
   if (mean.r < WHITE_MEAN_MIN || mean.g < WHITE_MEAN_MIN || mean.b < WHITE_MEAN_MIN) return false;
 
   return keep.every(sample => colorDistanceFromMean(sample, mean) <= WHITE_BG_TOLERANCE);
@@ -287,8 +277,8 @@ export function cutoutWhiteBackground(
   width: number,
   height: number
 ): Uint8ClampedArray {
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
 
   const background = estimateWhiteBackground(data, width, height);
   const total = width * height;

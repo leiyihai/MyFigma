@@ -492,12 +492,12 @@
           <span class="option-label">抠图方式</span>
           <div class="mode-buttons" role="group" aria-label="抠图方式">
             <button id="split-mode-auto" class="mode" type="button" aria-pressed="true"
-              title="四边均匀白底用白底反解（不调用助手），其余调用本机智能模型">自动</button>
-            <button id="split-mode-white" class="mode" type="button" aria-pressed="false">白底反解</button>
+              title="四边均匀白底用白底抠图（不调用助手），其余调用本机智能模型">自动</button>
+            <button id="split-mode-white" class="mode" type="button" aria-pressed="false">白底抠图</button>
             <button id="split-mode-model" class="mode" type="button" aria-pressed="false">智能模型</button>
           </div>
         </div>
-        <p id="split-note">自动：四边均匀白底用白底反解，不调用助手；其余用本机智能模型。非白底且助手不可用时该项失败并提示启动助手，其余合图继续。</p>
+        <p id="split-note">自动：四边均匀白底用白底抠图，不调用助手；其余用本机智能模型。非白底且助手不可用时该项失败并提示启动助手，其余合图继续。</p>
         <div id="split-advanced">
           <button id="split-advanced-toggle" type="button" aria-expanded="false" aria-controls="split-advanced-body">
             <span>高级选项</span>
@@ -952,7 +952,7 @@
      * 任何失败都不输出图标。
      */
     function splitModeLabel(mode) {
-      if (mode === 'white') return '白底反解';
+      if (mode === 'white') return '白底抠图';
       if (mode === 'model') return '智能模型';
       return '自动';
     }
@@ -971,7 +971,7 @@
           ? window.MattingHelper.describeHelperError(error)
           : (error && error.message ? error.message : '智能模型调用失败');
         throw new Error((autoMode ? '该合图不是均匀白底，需要智能模型；' : '智能模型抠图失败：') + reason +
-          ' 请启动本机智能抠图助手后重试' + (autoMode ? '，或改选「白底反解」' : '') + '；未生成任何图标。');
+          ' 请启动本机智能抠图助手后重试' + (autoMode ? '，或改选「白底抠图」' : '') + '；未生成任何图标。');
       }
       if (result && result.status === 'skipped') {
         throw new Error('智能模型跳过了这张合图：' + (result.message || '源图已满足跳过条件') +
@@ -1018,11 +1018,11 @@
           cutout = decoded.data;
         } else if (splitMode === 'white' || (splitMode === 'auto'
             && ImageMatting.isUniformWhiteBackground(decoded.data, decoded.width, decoded.height))) {
-          // 显式白底反解，或自动模式判出均匀白底：本地反解，不调用助手。
+          // 显式白底抠图，或自动模式判出均匀白底：本地反解，不调用助手。
           if (!ImageMatting.isUniformWhiteBackground(decoded.data, decoded.width, decoded.height)) {
             throw new Error('不是均匀白底：请把抠图方式改为「智能模型」，或换一张纯白底图标合图；未生成任何图标。');
           }
-          setStatus('正在按白底反解抠掉合图底色…');
+          setStatus('正在按白底抠图去掉合图底色…');
           cutout = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
         } else {
           // 自动模式判为非白底，或显式选择智能模型：调用本机助手（白底由助手自动走 chroma）。
