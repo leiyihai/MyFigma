@@ -1,6 +1,6 @@
 # 图片抠图插件：验证记录
 
-本文件只记录**本机实际执行过**的命令与结果，供 #47–#51 的评审修复追溯。没有执行过的项目列在文末「未验证项」，不写成通过。
+本文件只记录**本机实际执行过**的命令与结果，供 #47–#57 的评审修复追溯。没有执行过的项目列在文末「未验证项」，不写成通过。
 
 ## 范围与基线
 
@@ -129,27 +129,58 @@ node --test tests/*.test.cjs
 
 视觉与交互核对（Chromium 截图，420 × 700、DPR 2）：深色 Figma 插件风格；页头与 Tab 固定、`#app-scroll` 独立纵向滚动、`#status` 固定底部；Tab 用 `role="tab"`、`aria-selected` 与底部 2px 强调线表达选中态；420px 下所有卡片与按钮收缩换行，文档、`body` 与滚动容器的 `scrollWidth` 均不大于 `clientWidth`。截图仅用于本地自查，未入库。
 
+## 助手自启与免配对（#57，2026-12-04）
+
+- 工作树：`.agents/worktrees/issue-57`，分支 `feat/57`；起点 `21a17c3`（集成分支 `integration-matting-52`）。本票自测阶段 `git merge integration-matting-52` 为 `Already up to date`；合入集成分支前 #54 已经落地，故改为先合并 #54 的内容再重跑，见下面「合并 #54 与 #57」。
+- 变更范围：助手 `--install-startup` / `--uninstall-startup`（Windows 当前用户启动文件夹）、`POST /v1/claim`、插件无配对时自动认领与手动回退；抠图算法、消息协议、`manifest.json` 与既有认证/体积限制未改。
+
+本票自身的用例数变化：插件 Node 50 → 60（新增认领成功／403／坏令牌／超时，以及启动配对顺序：已有配对优先、未配对认领并保存、认领／保存／读取失败回退）；浏览器 16 → 19（新增自动认领成功、认领被拒回退手动、已有配对不重复认领）；助手 66 → 86（新增认领允许／拒绝路径 9 项、启动快捷方式 7 项、命令行自启 4 项）。原有 50 项插件测试、16 项浏览器测试、66 项助手测试全部保持通过。
+
+认领防护边界（`POST /v1/claim`，实测于真实 HTTP 临时端口）：
+
+| 条件 | 结果 |
+| --- | --- |
+| 回环地址 + `Host` 为 `localhost:<port>`/`127.0.0.1:<port>` + `Origin` 缺省或 `https://www.figma.com` + `User-Agent` 含 `Figma/` | 200，返回 `{"token":"<当前令牌>"}` |
+| 普通浏览器 UA、缺 UA、空 UA | 403 `forbidden`，响应体不含令牌 |
+| `Origin: null`、`https://evil.example`、其它来源 | 403 `forbidden` |
+| 非回环客户端地址（`192.168.*` / `10.*` / 公网） | 403（对纯判定函数实测） |
+| 错误 `Host`（如 `evil.example:38474`） | 403 `forbidden` |
+| 非 `POST` 方法 | 405 `method-not-allowed` |
+| 业务接口无 Bearer（认领成功后） | 仍为 401 `unauthorized` |
+
+登录自启：自动化在临时目录经 Windows Shell（PowerShell `WScript.Shell`）创建**真实** `.lnk`，再用独立的 PowerShell 读取路径断言目标为当前解释器、参数为 `-m myfigma_matting`；覆盖安装后仍只有一个快捷方式且内容有效；卸载后目录为空、重复卸载返回「无需卸载」。测试与 `--startup-dir` 均未指向真实 `%APPDATA%` 启动文件夹。
+
 ## 白底抠图（#54，2026-12-04）
 
 - 工作树：`.agents/worktrees/issue-54`，分支 `feat/54`；基于 `integration-matting-52`（含 #53 的两 Tab 面板）；完成前执行 `git merge integration-matting-52`。
 - 变更范围：`packages/image-matting` 新增 `white-background.ts`（泛洪保洞纯函数）并导出；插件 `code.ts` 新增 `white-bg` 模式与结果命名 `原图层名 白底抠图`（复用现有批次、逐项失败、切页保护与结果列写回）；`ui.html` 在抠图 Tab 的特效与智能之间新增「白底抠图」卡片与按钮；特效／智能的选项、默认值、命名与消息语义未改。`icon-cutout-plugin` 目录与根 `GLOSSARY.md` 未改。
-- 本轮实际执行的命令与结果：
+
+本票自身的用例数变化：核心 12 → 19，新增 7 项白底抠图用例（背景估计、边框连通与保洞、软边斜坡、颜色反解、输出尺寸、字节 α 下限、非法输入）。插件 Node 50 → 54：新增模式透传、单张结果命名／尺寸／位置／标记／原图不动、批量同列、切页停止 4 项。浏览器 16 → 17：新增白底抠图按钮的禁用／启用、`mode: 'white-bg'` 请求与真实回传透明 PNG 1 项。其余既有用例全部保持通过。
+
+算法与 `icon-cutout-plugin` 一致性的实测范围：用独立构造的 6 组小样（软边彩色边界、黑环围住的内部白块、220 灰暗环、4 图标合图、非方形噪环、纯白）分别运行本包 `cutoutWhiteBackground` 与 `icon-cutout` 的 `core()` 默认参数，逐字节比较 `maxByteDiff = 0`，且 `estimateWhiteBackground` 与 `core().report.background` 完全一致。该对照脚本是一次性开发期验证，不入库、测试不依赖 `icon-cutout`；未运行其黄金语料，未覆盖手动模式（本轮范围外）。
+
+## 合并 #54 与 #57（2026-12-04）
+
+- 合并方式：在 `feat/57` 上 `git merge integration-matting-52`（该分支已含 #54）；集成分支随后 `git merge --no-ff feat/57`。
+- 冲突三处，均在文档：`tools/figma-tools/AGENTS.md`、`image-matting-plugin/README.md`、`image-matting-plugin/VALIDATION.md`。代码与测试（`code.ts`、`ui.html`、`tests/*`）自动合并通过。解决原则是两边意图全部保留：420 × 700 两个 Tab、抠图 Tab 内的白底抠图卡片、助手登录自启与免配对认领；README 的入口列表、使用步骤编号（白底抠图为第 4 步、智能抠图为第 5 步）、测试覆盖与未验证项逐条合并而不是二选一。
+- 合并后本轮实际执行的命令与结果：
 
 | 范围 | 通过数 | 失败 | 命令 |
 | --- | --- | --- | --- |
 | `packages/image-matting` 核心 | 19 | 0 | `node ../../node_modules/typescript/bin/tsc --noEmit`、`tsc`、`node --test tests/*.test.mjs` |
-| `image-matting-plugin` Node | 54 | 0 | `node build.mjs`、`node ../node_modules/typescript/bin/tsc --noEmit`、`node --test tests/*.test.cjs` |
-| `image-matting-plugin` 浏览器 | 17 | 0 | `node ../node_modules/playwright/cli.js test` |
+| `image-matting-plugin` Node | 64 | 0 | `node build.mjs`、`node ../node_modules/typescript/bin/tsc --noEmit`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 20 | 0 | `node ../node_modules/playwright/cli.js test` |
+| `matting-helper` Python | 86 | 0 | `python -m unittest discover -s tests` |
 
-核心 12 → 19：新增 7 项白底抠图用例（背景估计、边框连通与保洞、软边斜坡、颜色反解、输出尺寸、字节 α 下限、非法输入）。插件 Node 50 → 54：新增模式透传、单张结果命名／尺寸／位置／标记／原图不动、批量同列、切页停止 4 项。浏览器 16 → 17：新增白底抠图按钮的禁用／启用、`mode: 'white-bg'` 请求与真实回传透明 PNG 1 项。其余既有用例全部保持通过。
-
-算法与 `icon-cutout-plugin` 一致性的实测范围：用独立构造的 6 组小样（软边彩色边界、黑环围住的内部白块、220 灰暗环、4 图标合图、非方形噪环、纯白）分别运行本包 `cutoutWhiteBackground` 与 `icon-cutout` 的 `core()` 默认参数，逐字节比较 `maxByteDiff = 0`，且 `estimateWhiteBackground` 与 `core().report.background` 完全一致。该对照脚本是一次性开发期验证，不入库、测试不依赖 `icon-cutout`；未运行其黄金语料，未覆盖手动模式（本轮范围外）。
+合并后共 189 项、0 失败，等于两条线的增量叠加：插件 Node 50 基础 + 4（#54 白底）+ 10（#57 认领／自启）= 64；浏览器 16 基础 + 1（#54）+ 3（#57）= 20；核心 12 + 7 = 19；助手 66 + 20 = 86。没有用例因合并被删除或改写，两票的既有断言都保持通过。
 
 ## 未验证项
 
 - **#54 白底抠图真实客户端未验收**：只验证了构建产物的消息协议、按钮状态与 Chromium 内的真实像素处理；Figma 画布上透明边缘的观感、内部白色在真实图标上的保留、暗底／渐变底／彩色底的误判均未在真实客户端核对。
 - **#54 算法一致性范围有限**：6 组小样逐字节一致，不等于 `icon-cutout` 黄金语料的完整回归；本包不保留其手动模式、去污染开关与置信度报告。
 - **#54 白底抠图没有拒识**：非白底图会按容差把接近估计背景色的区域判为背景，没有「不是白底」的提示或失败态；效果由设计者判断。
+- **#57 自动认领未在真实 Figma 客户端验收**：浏览器回归只验证了构建产物在伪造宿主中的认领流程与请求形态；真实客户端插件 iframe 的 `Origin`（可能为不透明来源）与 `User-Agent`（是否含 `Figma/`）能否满足认领条件未实测。若不满足，面板回退手动配对，不影响智能抠图。
+- **#57 登录自启未写入真实启动文件夹**：只在临时目录验证了真实 `.lnk` 的创建／覆盖／删除；未在真实 `%APPDATA%\...\Startup` 安装，也未实测登录 Windows 后是否自动启动、换 Python 解释器后的失效表现。
 - **#53 真实客户端未验收**：本轮只验证构建产物在 420 × 700 Chromium iframe 中的行为；未在真实 Figma 客户端重新导入插件核对 420 × 700 打开、Tab 切换与配色渲染。键盘方向键切换 Tab 已实现，但只有人工交互路径，没有自动化断言。
 - **固定深色主题**：面板未使用 Figma 主题变量，客户端切到浅色主题时仍是深色面板（票面允许深色方案，但未在真实客户端核对对比度）。
 

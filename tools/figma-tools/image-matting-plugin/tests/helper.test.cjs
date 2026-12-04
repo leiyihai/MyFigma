@@ -231,3 +231,135 @@ test('an external abort is reported as aborted and never as a helper failure', a
     return true;
   });
 });
+
+test('claiming pairs the helper without an existing token and never sends Authorization', async () => {
+  const helper = await helperModule();
+  const calls = [];
+  const pairing = await helper.claimPairing({
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      return jsonReply(200, { token: TOKEN });
+    }
+  });
+  assert.deepEqual({ ...pairing }, PAIRING);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'http://localhost:38474/v1/claim');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers.Authorization, undefined);
+});
+
+test('a rejected claim is a forbidden error, not a generic failure', async () => {
+  const helper = await helperModule();
+  await assert.rejects(
+    helper.claimPairing({
+      fetch: async () => jsonReply(403, { error: { code: 'forbidden', message: '自动认领被拒绝。' } })
+    }),
+    error => {
+      assert.equal(error.code, 'forbidden');
+      assert.equal(error.status, 403);
+      return true;
+    }
+  );
+});
+
+test('a claim with a malformed token is rejected instead of stored', async () => {
+  const helper = await helperModule();
+  for (const body of [{ token: 'short' }, { token: 'A'.repeat(64) }, {}, { token: 42 }]) {
+    await assert.rejects(
+      helper.claimPairing({ fetch: async () => jsonReply(200, body) }),
+      error => {
+        assert.equal(error.code, 'bad-response');
+        return true;
+      }
+    );
+  }
+});
+
+test('an unanswered claim times out with the timeout classification', async () => {
+  const helper = await helperModule();
+  const started = Date.now();
+  await assert.rejects(
+    helper.claimPairing({ fetch: () => new Promise(() => {}), timeoutMs: 20 }),
+    error => {
+      assert.equal(error.code, 'timeout');
+      assert.ok(Date.now() - started < 2000);
+      return true;
+    }
+  );
+});
+
+test('startup without a stored pairing claims once, saves it, and reports claimed', async () => {
+  const helper = await helperModule();
+  const order = [];
+  const result = await helper.startupPairing({
+    load: async () => { order.push('load'); return null; },
+    claim: async () => { order.push('claim'); return PAIRING; },
+    save: async pairing => { order.push(['save', pairing]); },
+    onClaim: () => order.push('onClaim')
+  });
+  assert.deepEqual(result, { status: 'claimed', pairing: PAIRING });
+  assert.deepEqual(order, ['load', 'onClaim', 'claim', ['save', PAIRING]]);
+});
+
+test('a stored pairing wins and is never claimed again', async () => {
+  const helper = await helperModule();
+  let claimed = false;
+  let saved = false;
+  const result = await helper.startupPairing({
+    load: async () => PAIRING,
+    claim: async () => { claimed = true; return PAIRING; },
+    save: async () => { saved = true; }
+  });
+  assert.deepEqual(result, { status: 'stored', pairing: PAIRING });
+  assert.equal(claimed, false);
+  assert.equal(saved, false);
+});
+
+test('an invalid stored pairing is ignored and replaced by a claim', async () => {
+  const helper = await helperModule();
+  const saved = [];
+  const result = await helper.startupPairing({
+    load: async () => ({ schemaVersion: 1, address: 'http://evil.example:38474', token: TOKEN }),
+    claim: async () => PAIRING,
+    save: async pairing => { saved.push(pairing); }
+  });
+  assert.deepEqual(result, { status: 'claimed', pairing: PAIRING });
+  assert.deepEqual(saved, [PAIRING]);
+});
+
+test('a failed claim falls back without saving anything', async () => {
+  const helper = await helperModule();
+  let saved = false;
+  const result = await helper.startupPairing({
+    load: async () => null,
+    claim: async () => { throw new helper.HelperError('forbidden', '来源被拒绝'); },
+    save: async () => { saved = true; }
+  });
+  assert.equal(result.status, 'unpaired');
+  assert.equal(result.error.code, 'forbidden');
+  assert.equal(saved, false);
+});
+
+test('an unreadable stored pairing does not trigger a claim that could overwrite it', async () => {
+  const helper = await helperModule();
+  let claimed = false;
+  const result = await helper.startupPairing({
+    load: async () => { throw new Error('读取超时'); },
+    claim: async () => { claimed = true; return PAIRING; },
+    save: async () => {}
+  });
+  assert.equal(result.status, 'unpaired');
+  assert.match(result.error.message, /读取超时/);
+  assert.equal(claimed, false);
+});
+
+test('a claim that cannot be saved is reported as unpaired', async () => {
+  const helper = await helperModule();
+  const result = await helper.startupPairing({
+    load: async () => null,
+    claim: async () => PAIRING,
+    save: async () => { throw new Error('clientStorage 不可用'); }
+  });
+  assert.equal(result.status, 'unpaired');
+  assert.match(result.error.message, /clientStorage/);
+});

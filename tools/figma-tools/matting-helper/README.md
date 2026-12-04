@@ -1,6 +1,6 @@
 # 本机智能抠图助手
 
-「图片抠图」插件的智能抠图后端：手动启动，只在本机回环 `127.0.0.1:38474` 提供抠图。插件把所选图片的**完整抠图原图字节**发过来，助手返回同像素尺寸的透明 PNG；图片不经过任何远端服务。
+「图片抠图」插件的智能抠图后端：默认手动启动，也可按需安装登录自启；只在本机回环 `127.0.0.1:38474` 提供抠图。插件把所选图片的**完整抠图原图字节**发过来，助手返回同像素尺寸的透明 PNG；图片不经过任何远端服务。
 
 抠图策略按素材自动选择：
 
@@ -23,7 +23,7 @@ start-matting-helper.bat
 python -m myfigma_matting
 ```
 
-启动后窗口会打印 `LISTEN 38474`、模型状态和令牌文件位置；配对令牌只写入令牌文件，控制台不打印令牌本身。**关闭窗口或按 Ctrl+C 即退出**，不安装系统服务、不写开机自启动项。
+启动后窗口会打印 `LISTEN 38474`、模型状态和令牌文件位置；配对令牌只写入令牌文件，控制台不打印令牌本身。**关闭窗口或按 Ctrl+C 即退出**，不会写注册表 Run 键或安装系统服务；登录自启是单独的可选命令，见下一节。
 
 常用参数：
 
@@ -33,16 +33,40 @@ python -m myfigma_matting
 | `--host` | 只允许 `127.0.0.1` / `localhost` | `127.0.0.1` |
 | `--data-dir` | 数据目录（令牌所在） | `%LOCALAPPDATA%\MyFigmaMatting` |
 | `--model` | ISNet ONNX 模型文件 | `~/.u2net/isnet-general-use.onnx` |
+| `--install-startup` | 为当前 Windows 用户安装登录自启 | — |
+| `--uninstall-startup` | 卸载登录自启 | — |
+| `--startup-dir` | 启动文件夹（主要供测试注入） | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` |
 | `--help` | 显示说明 | — |
 
 对应环境变量：`MYFIGMA_MATTING_PORT`、`MYFIGMA_MATTING_HOST`、`MYFIGMA_MATTING_DATA_DIR`、`MYFIGMA_MATTING_MODEL`；命令行优先。
+
+## 登录自启（可选）
+
+只覆盖 Windows 当前用户：在「启动」文件夹创建或删除**一个**快捷方式，指向**当前解释器** + `-m myfigma_matting`。
+
+```bat
+:: 启用：登录 Windows 后自动启动；重复执行幂等（覆盖同一个快捷方式）
+python -m myfigma_matting --install-startup
+
+:: 卸载：删除快捷方式，恢复为手动启动
+python -m myfigma_matting --uninstall-startup
+```
+
+- 快捷方式位置：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\MyFigma 智能抠图助手.lnk`。
+- 只写这一个 `.lnk`：不写注册表 Run 键、不建 Windows 服务、不安装任何依赖；卸载就是删除快捷方式。
+- 重复安装不会产生重复项，始终指向同一个解释器与模块入口。
+- 安装失败（例如找不到 PowerShell、权限不足）只影响自启，**不影响手动启动**；按提示直接运行 `python -m myfigma_matting` 即可。
+- `--startup-dir` 可指向其它启动文件夹；自动化测试只在临时目录验证快捷方式，不触碰真实启动文件夹。
+- 换 Python 解释器或移动助手目录后，请重新执行一次 `--install-startup`。
 
 ## 令牌配对
 
 - 令牌是 32 字节随机 hex（64 位小写十六进制），保存在 `%LOCALAPPDATA%\MyFigmaMatting\token`。
 - 首次启动生成并写入该文件；之后可随时打开该文件复制。**令牌只从令牌文件读取，不打印到控制台或日志**，也不要贴到聊天、Issue 或文档里。
-- 插件面板粘贴令牌后会经主线程 `figma.clientStorage` 记住，可随时「忘记」。
-- 令牌文件损坏时助手会重新生成（旧配对随之失效，重新复制即可）。
+- 插件打开时若没有已保存的配对，会通过 `POST /v1/claim` 自动认领并写入 `figma.clientStorage`；已有配对优先，不会重复认领。
+- 认领失败（助手未启动、来源被拒、超时等）时面板回退到手动配对：打开令牌文件复制令牌粘贴即可，不弹错误对话框。
+- 插件经主线程 `figma.clientStorage` 记住令牌，可随时「忘记」。
+- 令牌文件损坏时助手会重新生成（旧配对随之失效，重新认领或复制即可）。
 
 ## 模型配置
 
@@ -62,8 +86,9 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 | 项目 | 约定 |
 | --- | --- |
 | 监听 | 仅 `127.0.0.1:38474`（可配端口），不对外网开放 |
-| 鉴权 | `Authorization: Bearer <64 位小写 hex>`；预检 `OPTIONS` 免鉴权 |
+| 鉴权 | 业务接口要求 `Authorization: Bearer <64 位小写 hex>`；预检 `OPTIONS` 与 `POST /v1/claim` 免鉴权 |
 | 来源 | `Host` 必须为 `localhost:<port>` / `127.0.0.1:<port>`；`Origin` 允许缺省、`null`、`https://www.figma.com` |
+| 认领 | `POST /v1/claim` 额外要求 `Origin` 缺省或 `https://www.figma.com`（不接受 `null`），且 `User-Agent` 含 `Figma/` |
 | CORS | 回显精确 `Origin`，不返回 `*`，附 `Access-Control-Allow-Private-Network: true` |
 | 体积 | 请求体 ≤ 32 MiB |
 
@@ -87,6 +112,13 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
   `{"status":"skipped","reason":"existing-alpha","message":"…"}`，不产出图片；
 - 失败：`{"error":{"code":"…","message":"…"}}`，错误码：`unauthorized`(401)、`bad-request`(400)、`too-large`(413)、`unsupported-type`(415)、`model-missing`(409)、`processing-failed`(500)；另有 `forbidden`(403) 表示 Host/Origin 被拒、`method-not-allowed`(405)、`not-found`(404)。
 
+`POST /v1/claim`（免 `Authorization`，仅本机 Figma 桌面客户端）：
+
+- 仅当请求来自回环地址、`Host` 为 `localhost:<port>` / `127.0.0.1:<port>`、`Origin` 缺省或 `https://www.figma.com`、且 `User-Agent` 含 `Figma/`（大小写不敏感）时，返回 `200 {"token":"<当前令牌>"}`；
+- 其它情况（普通浏览器 UA、其它来源、`Origin: null`、非回环地址、错误 Host）一律 `403 forbidden`，响应体不含令牌；
+- 认领只用于首次免手动配对；业务接口仍然只认 Bearer，认证与体积限制不变。
+- 防护强度有限：本机其它进程本就能读令牌文件，认领主要挡住普通网页的跨站调用，不能替代 Bearer 令牌。
+
 ## 算法与默认值
 
 沿用 ArtistToolkit 的智能抠图默认流程，不做「优化」：
@@ -103,6 +135,7 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 | 现象 | 处理 |
 | --- | --- |
 | 插件显示「助手未连接」 | 确认本窗口仍在运行；看是否打印 `LISTEN 38474`；端口被占用时换 `--port` 并在插件里配对同一地址 |
+| 插件显示「自动认领未成功」 | 助手未启动、不是 Figma 桌面端或请求被拒；启动助手后按提示手动粘贴令牌即可，不影响其他功能 |
 | 插件显示「配对失败 401」 | 令牌不一致：重新从 `%LOCALAPPDATA%\MyFigmaMatting\token` 复制；或删掉 token 文件重启助手重新生成 |
 | 插件显示「模型缺失 409」 | 把 `isnet-general-use.onnx` 放到默认路径，或启动时 `--model` 指向实际文件；助手不会下载 |
 | 插件显示「依赖不可用」 | 缺少 rembg/pymatting/onnxruntime/scipy/numpy/Pillow；**先取得许可**再安装，或用已装好的 Python 启动助手 |
@@ -123,7 +156,8 @@ python -m unittest discover -s tests -v
 py -3 -m unittest discover -s tests -v
 ```
 
-- `tests/test_server.py`：鉴权、Host/Origin、CORS/预检、方法、体积、类型、跳过语义、模型缺失/不可用、错误映射；
+- `tests/test_server.py`：鉴权、Host/Origin、CORS/预检、方法、体积、类型、跳过语义、模型缺失/不可用、错误映射；认领接口的回环/UA/Origin/Host 允许与拒绝，以及业务接口仍要求 Bearer；
+- `tests/test_startup.py`：在临时目录用 Windows Shell 创建真实快捷方式，验证目标解释器、`-m myfigma_matting` 参数、覆盖安装幂等与卸载删除；不触碰真实启动文件夹；
 - `tests/test_engine.py`：引擎状态区分、惰性缓存、跳过先于推理、RGBA PNG 与原尺寸；
 - `tests/test_rules.py`：3M 精修阈值、透明跳过边界、收尾公式的固定期望值；
 - `tests/test_token.py`：令牌生成/复用/损坏恢复、配置默认值与覆盖。
