@@ -61,18 +61,22 @@ function pollutedSquare(background: number, boundary: number): RgbaImage {
   return source;
 }
 
+// 这几条把 d=1 的覆盖率写死在纸上（0.5 / 0.125），所以固定在 erode 0 上算：
+// 产品默认的 erode 1 会把 d=1 整圈切掉，那是"切掉污染带"而不是"反算污染色"。
+// 产品默认值本身由「默认参数」那条断言与黄金闸门覆盖。
+
 test('去污染：边界像素按 F = (C - (1-α)·B) / α 反算，混进去的白色被拿掉', () => {
   // 黑前景压在白底上、覆盖率 0.5 的像素：C = 0.5·0 + 0.5·255 = 128。
   // 反算应还原出前景色 0；不反算则原样留下 128 的灰边。
   const source = pollutedSquare(255, blend(0, 255, 0.5));
 
-  const { image } = core(source, { softness: 2 });
+  const { image } = core(source, { erode: 0, softness: 2 });
 
   assert.equal(alphaAt(image, 6, 10), 128, '覆盖率 0.5 应落地成 α=128（与源图像素对齐）');
   const [r, g, b] = rgbAt(image, 6, 10);
   assert.ok(Math.max(r, g, b) <= 2, `反算后应还原成前景黑，实际 RGB=${r},${g},${b}`);
 
-  const off = core(source, { softness: 2, decontaminate: false }).image;
+  const off = core(source, { erode: 0, softness: 2, decontaminate: false }).image;
   assert.deepEqual(rgbAt(off, 6, 10), [128, 128, 128], '关掉去污染时边界像素保留源图的灰');
   assert.equal(alphaAt(off, 6, 10), 128, '去污染只改 RGB，不改 α');
 });
@@ -81,7 +85,7 @@ test('去污染：反算出负值的像素截断到 0，不靠 Uint8Array 回绕
   // 覆盖率 0.5 的蒙版 + 几乎纯黑的源像素：(26 - 0.5·255) / 0.5 = -203。
   const source = pollutedSquare(255, 26);
 
-  const { image } = core(source, { softness: 2 });
+  const { image } = core(source, { erode: 0, softness: 2 });
 
   assert.deepEqual(rgbAt(image, 6, 10), [0, 0, 0], '负值应截断到 0');
 });
@@ -92,7 +96,7 @@ test('去污染：反算超过 255 的像素截断到 255，不靠 Uint8Array �
   paintRect(source, 6, 6, 8, 8, [0, 0, 0]);
   paintRect(source, 6, 6, 1, 8, [255, 255, 255]);
 
-  const { image } = core(source, { softness: 2 });
+  const { image } = core(source, { erode: 0, softness: 2 });
 
   assert.equal(alphaAt(image, 6, 10), 128);
   assert.deepEqual(rgbAt(image, 6, 10), [255, 255, 255], '超出 255 应截断到 255（不是 310-256=54）');
@@ -102,7 +106,7 @@ test('去污染：α 被压到 0 的像素不参与反算，RGB 保持源图', (
   // 软边 8 时 d=1 的覆盖率是 0.125，低于 0.15 的下限 → α=0，不能拿它去除。
   const source = pollutedSquare(255, 128);
 
-  const { image } = core(source, { softness: 8 });
+  const { image } = core(source, { erode: 0, softness: 8 });
 
   assert.equal(alphaAt(image, 6, 10), 0, 'α=0.125 应被压到 0');
   assert.deepEqual(rgbAt(image, 6, 10), [128, 128, 128], 'α=0 的像素不参与反算');
@@ -132,9 +136,9 @@ test('去污染：完全不透明的像素 RGB 逐字节不变（本体不被洗
 test('去污染：默认开启，显式 true 与不传选项输出字节一致', () => {
   const source = pollutedSquare(255, 128);
 
-  const byDefault = core(source).image;
-  const explicitOn = core(source, { decontaminate: true }).image;
-  const explicitOff = core(source, { decontaminate: false }).image;
+  const byDefault = core(source, { erode: 0 }).image;
+  const explicitOn = core(source, { erode: 0, decontaminate: true }).image;
+  const explicitOff = core(source, { erode: 0, decontaminate: false }).image;
 
   assert.deepEqual(explicitOn.data, byDefault.data);
   assert.notDeepEqual(explicitOff.data, byDefault.data, '关掉去污染应改变边界像素的 RGB');
