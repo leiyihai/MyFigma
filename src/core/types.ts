@@ -24,6 +24,15 @@ export type CutoutOptions = {
   tolerance?: number;
   /** 背景采样环宽度（像素）。只取最外这一圈，默认 3。 */
   ringWidth?: number;
+  /**
+   * 收边：把蒙版向内切掉多少**源图像素**。默认 0。
+   *
+   * 0–32 的范围与 0.5 步进是壳（命令行/插件）的产品约束，核心只要求 ≥ 0：
+   * 核心是纯函数，值域越界属于调用方错误，不在这里静默夹取。
+   */
+  erode?: number;
+  /** 软边宽度（像素）：α 从 0 到 1 的过渡长度。默认 1.2。 */
+  softness?: number;
 };
 
 export type CutoutWarning =
@@ -35,7 +44,7 @@ export type CutoutWarning =
 /** 处理报告：至少能回答"背景是什么颜色、留了多少主体、有多确信"。 */
 export type CutoutReport = {
   background: BackgroundColor;
-  /** 前景（不透明）像素占比，0–1。 */
+  /** 前景（α>0）像素占比，0–1。 */
   foregroundRatio: number;
   /** 置信度，0–1：采样环上落在背景容差内的像素占比。 */
   confidence: number;

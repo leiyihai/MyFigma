@@ -1,0 +1,31 @@
+/**
+ * 收边与软边的共享常量。
+ *
+ * 单位一律是**源图像素**，与任何预览缩放无关：插件把图降采样到约 1200px 预览时，
+ * 数值不改（预览只看形状）；应用时核心按源图分辨率切。所以核心这一层不出现
+ * 任何依赖缩放的换算，换算（如果需要）由壳负责。
+ */
+
+/** 收边下限（像素）。 */
+export const ERODE_MIN = 0;
+/** 命令行暴露的收边上限（像素）。核心不设硬上限，产品边界由壳负责。 */
+export const ERODE_MAX = 32;
+/** 收边步进（像素）：滑杆与命令行都按这个粒度取值。 */
+export const ERODE_STEP = 0.5;
+/** 收边默认值：不往里切。 */
+export const DEFAULT_ERODE = 0;
+/** 软边宽度默认值（像素）：α 从 0 到 1 的过渡长度。 */
+export const DEFAULT_SOFTNESS = 1.2;
+
+/**
+ * 覆盖度下限：α 低于这个值的像素直接压到 0。
+ *
+ * 这是下一票去污染的接口——去污染要除以 α，α 很小时会把噪声放大成彩色噪点。
+ */
+export const ALPHA_FLOOR = 0.15;
+
+/** 收边量是否落在 0.5 的整数倍上（浮点容差内）。 */
+export function isErodeStepAligned(value: number): boolean {
+  const steps = value / ERODE_STEP;
+  return Math.abs(steps - Math.round(steps)) < 1e-9;
+}

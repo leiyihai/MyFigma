@@ -7,10 +7,14 @@ AI 生成图标的背景去除：一套零依赖算法核心 + Figma 插件（�
 ```sh
 npm install
 node src/cli.ts fixtures/corpus/原图/内部有白色填充.png out/内部有白色填充.png
+node src/cli.ts "fixtures/corpus/原图/不想要描边、需要往里切掉黑边的.png" out/balls.png --erode 12
 npm test
 ```
 
-当前进度：单张图 → 二值蒙版 → 8-bit RGBA PNG。软边、收边、去污染属于后续票。
+参数：`--erode <0–32，0.5 步进>`（收边，默认 0）、`--softness <像素>`（软边宽度，默认 1.2）。
+两者单位都是**源图像素**，与任何预览缩放无关。
+
+当前进度：单张图 → 软蒙版（1–2px 过渡）→ 8-bit RGBA PNG，边缘可收边可调软。去污染属于后续票。
 
 ## 目录
 
