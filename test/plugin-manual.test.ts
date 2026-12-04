@@ -4,17 +4,31 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_MANUAL_PARAMS,
   PREVIEW_MAX_EDGE,
+  canApply,
+  canRestore,
   chooseMode,
   decideManualTarget,
+  initialManualState,
+  manualApplyDone,
+  manualPanelModel,
+  manualRestoreDone,
+  normalizeManualParams,
   previewScale,
   toCutoutOptions,
   toPreviewOptions,
+  updateManualParams,
 } from '../src/plugin/manual.ts';
 import type { ManualParams } from '../src/plugin/manual.ts';
+import type { ImageTask } from '../src/plugin/plan.ts';
 import type { LayerSnapshot } from '../src/plugin/contract.ts';
 
 function params(overrides: Partial<ManualParams> = {}): ManualParams {
   return { ...DEFAULT_MANUAL_PARAMS, ...overrides };
+}
+
+/** 手动模式的目标：一个图层的第 0 个图片填充。 */
+function target(): ImageTask {
+  return { layerId: '1:1', layerName: '图标 A', paintIndex: 0, imageHash: 'hash-a' };
 }
 
 /** 选中快照的最小形状：只有一个可见的图片填充。 */
@@ -161,4 +175,101 @@ test('预览换算：极小缩放下软边仍然为正（核心拒收 0 软边�
 test('应用用源图像素：同一个收边值进核心时与预览缩放无关', () => {
   assert.equal(toCutoutOptions(params({ erode: 6 })).erode, 6);
   assert.equal(toPreviewOptions(params({ erode: 6 }), previewScale(2048, 2048)).erode, 6 * (1200 / 2048));
+});
+
+test('参数归一：存储里没有值或值是一团垃圾时，回落到默认参数而不是抛错', () => {
+  for (const raw of [undefined, null, 0, 'garbage', [], { black: 'abc' }]) {
+    assert.deepEqual(normalizeManualParams(raw), DEFAULT_MANUAL_PARAMS, `输入 ${JSON.stringify(raw)}`);
+  }
+});
+
+test('参数归一：合法参数原样往返（clientStorage 只存可 JSON 序列化的纯对象）', () => {
+  const stored = {
+    black: 40,
+    white: 4,
+    erode: 6.5,
+    decontaminate: false,
+    trim: true,
+  };
+
+  const restored = normalizeManualParams(JSON.parse(JSON.stringify(stored)));
+
+  assert.deepEqual(restored, stored);
+});
+
+test('参数归一：越界或不在步进上的存储值被夹取/对齐，不把坏参数带进核心', () => {
+  const restored = normalizeManualParams({
+    black: 999,
+    white: 0,
+    erode: 5.3,
+    decontaminate: 'yes',
+    trim: 1,
+  });
+
+  assert.equal(restored.black, 64);
+  assert.equal(restored.white, 0.5);
+  assert.equal(restored.erode, 5.5);
+  assert.equal(restored.decontaminate, true, '非布尔值回落默认值');
+  assert.equal(restored.trim, false, '非布尔值回落默认值');
+});
+
+test('状态机：打开时是"预览中"——可应用、不可还原，状态提示点应用才写回', () => {
+  const state = initialManualState(target(), params(), 0.68);
+
+  assert.equal(state.phase, 'preview');
+  assert.equal(canApply(state), true);
+  assert.equal(canRestore(state), false);
+  assert.match(manualPanelModel(state, 'probe').status, /应用/);
+
+  const panel = manualPanelModel(state, 'probe');
+  assert.equal(panel.layerName, '图标 A');
+  assert.equal(panel.erodeSourcePixels, 1, '面板显示的是源图像素，不是预览像素');
+  assert.match(panel.previewLabel, /68%/);
+});
+
+test('状态机：应用后"已应用"——应用按钮关掉、还原按钮打开，状态提示可还原', () => {
+  const applied = manualApplyDone(initialManualState(target(), params(), 0.5), 'new:1');
+
+  assert.equal(applied.phase, 'applied');
+  assert.equal(applied.appliedImageHash, 'new:1');
+  assert.equal(canApply(applied), false);
+  assert.equal(canRestore(applied), true);
+
+  const panel = manualPanelModel(applied, 'result');
+  assert.match(panel.status, /还原/);
+  assert.equal(panel.canApply, false);
+  assert.equal(panel.canRestore, true);
+});
+
+test('状态机：应用后又改参数 → 结果已过期（可再应用，也能还原到最初的原图）', () => {
+  const applied = manualApplyDone(initialManualState(target(), params(), 1), 'new:1');
+  const changed = updateManualParams(applied, params({ erode: 6 }));
+
+  assert.equal(changed.stale, true);
+  assert.equal(changed.appliedImageHash, 'new:1', '仍然记得写回过什么，还原才有依据');
+  assert.equal(changed.originalImageHash, 'hash-a', '还原永远回到打开时的原图');
+  assert.equal(canApply(changed), true);
+  assert.equal(canRestore(changed), true);
+  assert.match(manualPanelModel(changed, 'result').status, /上次|过期/);
+});
+
+test('状态机：还原后回到可应用、不可还原，且再改参数就回到"预览中"', () => {
+  const applied = manualApplyDone(initialManualState(target(), params(), 1), 'new:1');
+  const restored = manualRestoreDone(applied);
+
+  assert.equal(restored.phase, 'restored');
+  assert.equal(restored.appliedImageHash, null);
+  assert.equal(canRestore(restored), false);
+  assert.equal(canApply(restored), true);
+  assert.match(manualPanelModel(restored, 'result').status, /还原/);
+
+  const changedAgain = updateManualParams(restored, params({ white: 3 }));
+  assert.equal(changedAgain.phase, 'preview');
+  assert.equal(canRestore(changedAgain), false);
+});
+
+test('状态机：预览与原图同尺寸时提示不缩略', () => {
+  const panel = manualPanelModel(initialManualState(target(), params(), 1), 'result');
+
+  assert.match(panel.previewLabel, /同尺寸/);
 });

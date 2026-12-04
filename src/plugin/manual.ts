@@ -86,7 +86,7 @@ export const BLACK_STEP = 1;
 /** 白场端点量程：软边宽度，**源图像素**（核心默认 1.2）。 */
 export const WHITE_MIN = 0.5;
 export const WHITE_MAX = 16;
-export const WHITE_STEP = 0.5;
+export const WHITE_STEP = 0.1;
 
 /**
  * 预览软边下限：降采样很狠时 `softness × scale` 会趋近 0，而核心拒收 ≤0 的软边。
@@ -128,6 +128,12 @@ export const DEFAULT_MANUAL_PARAMS: ManualParams = {
 function clamp(value: number, low: number, high: number): number {
   if (!Number.isFinite(value)) return low;
   return value < low ? low : value > high ? high : value;
+}
+
+/** 按小数位取整：避免 1.2000000000000002 这种浮点尾巴进存储与面板。 */
+function roundTo(value: number, digits: number): number {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
 }
 
 /** 把收边对齐到 0.5 的整数倍（滑杆与存储值共用同一套取整）。 */
@@ -181,5 +187,150 @@ export function toPreviewOptions(params: ManualParams, scale: number): CutoutOpt
     ),
     erode: snapErode(params.erode) * factor,
     decontaminate: params.decontaminate,
+  };
+}
+
+/** 合法的数字就用，否则回落；NaN / Infinity / 字符串一律不认。 */
+function numberOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function booleanOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+/**
+ * 把外部来源（clientStorage、UI 回传的参数）归一成合法参数。
+ *
+ * 存储里的旧值可能是手写的、可能是上一版留下的、也可能被别的插件键撞上：
+ * 越界就夹取、不在步进上就对齐、类型不对就回落默认值，绝不把坏参数喂给核心。
+ */
+export function normalizeManualParams(raw: unknown): ManualParams {
+  if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_MANUAL_PARAMS };
+  const source = raw as Record<string, unknown>;
+  const black = Math.round(
+    clamp(numberOr(source.black, DEFAULT_MANUAL_PARAMS.black), BLACK_MIN, BLACK_MAX),
+  );
+  const white = roundTo(
+    clamp(numberOr(source.white, DEFAULT_MANUAL_PARAMS.white), WHITE_MIN, WHITE_MAX),
+    1,
+  );
+  return {
+    black,
+    white,
+    erode: snapErode(numberOr(source.erode, DEFAULT_MANUAL_PARAMS.erode)),
+    decontaminate: booleanOr(source.decontaminate, DEFAULT_MANUAL_PARAMS.decontaminate),
+    trim: booleanOr(source.trim, DEFAULT_MANUAL_PARAMS.trim),
+  };
+}
+
+/** 面板上切哪个预览：探针图 + 蒙版，还是最终结果（棋盘格底）。 */
+export type ManualView = 'probe' | 'result';
+
+export type ManualPhase = 'preview' | 'applied' | 'restored';
+
+/**
+ * 手动模式的界面状态。
+ *
+ * 只记"画布上现在是什么、用户正在调什么"，不存像素：预览图由 `manual-run.ts`
+ * 按需要重算。`originalImageHash` 在打开手动模式时就钉死，之后无论应用几次，
+ * 「还原」都回到最初那张图——这才是用户说的"回到处理前"。
+ */
+export type ManualState = {
+  phase: ManualPhase;
+  target: ImageTask;
+  /** 打开手动模式时图层上的原 imageHash。 */
+  originalImageHash: string;
+  /** 应用后写回的 imageHash；还没写过为 null。 */
+  appliedImageHash: string | null;
+  params: ManualParams;
+  scale: number;
+  /** 应用之后参数又被改过：画布上还是上一次的结果。 */
+  stale: boolean;
+};
+
+export type ManualPanelModel = {
+  layerName: string;
+  view: ManualView;
+  status: string;
+  canApply: boolean;
+  canRestore: boolean;
+  stale: boolean;
+  /** 面板上显示的收边量，永远是源图像素（不是预览像素）。 */
+  erodeSourcePixels: number;
+  previewLabel: string;
+};
+
+export function initialManualState(
+  target: ImageTask,
+  params: ManualParams,
+  scale: number,
+): ManualState {
+  return {
+    phase: 'preview',
+    target,
+    originalImageHash: target.imageHash,
+    appliedImageHash: null,
+    params: normalizeManualParams(params),
+    scale: scale > 0 && scale <= 1 ? scale : 1,
+    stale: false,
+  };
+}
+
+/** 参数变了：重新预览；如果已经应用过，标记"结果已过期"，但保留还原依据。 */
+export function updateManualParams(state: ManualState, params: ManualParams): ManualState {
+  return {
+    ...state,
+    params: normalizeManualParams(params),
+    phase: state.phase === 'restored' ? 'preview' : state.phase,
+    stale: state.appliedImageHash !== null,
+  };
+}
+
+export function manualApplyDone(state: ManualState, newImageHash: string): ManualState {
+  return { ...state, phase: 'applied', appliedImageHash: newImageHash, stale: false };
+}
+
+export function manualRestoreDone(state: ManualState): ManualState {
+  return { ...state, phase: 'restored', appliedImageHash: null, stale: false };
+}
+
+/** 应用按钮是否可用：刚应用过且参数没变就没什么可写回的。 */
+export function canApply(state: ManualState): boolean {
+  return state.phase !== 'applied' || state.stale;
+}
+
+export function canRestore(state: ManualState): boolean {
+  return state.appliedImageHash !== null;
+}
+
+/** 面板数据源：状态文字、按钮可用性、缩放说明。UI 只负责画。 */
+export function manualPanelModel(
+  state: ManualState,
+  view: ManualView = 'probe',
+): ManualPanelModel {
+  let status: string;
+  if (state.phase === 'restored') {
+    status = '已还原到处理前的原图；可以继续调参数再应用。';
+  } else if (state.appliedImageHash !== null && state.stale) {
+    status = `参数已改，画布上还是上次的结果（已过期）：点「应用」写回新结果，或点「还原」回到原图。`;
+  } else if (state.phase === 'applied') {
+    status = '已写回图层；点「还原」回到处理前。';
+  } else {
+    status = '拖动两个端点与收边看效果；点「应用」才写回图层。';
+  }
+
+  return {
+    layerName: state.target.layerName,
+    view,
+    status,
+    canApply: canApply(state),
+    canRestore: canRestore(state),
+    stale: state.stale,
+    erodeSourcePixels: snapErode(state.params.erode),
+    previewLabel:
+      state.scale >= 1
+        ? '预览与原图同尺寸'
+        : `预览缩到 ${Math.round(state.scale * 100)}%（长边 ${PREVIEW_MAX_EDGE}px）`,
   };
 }
