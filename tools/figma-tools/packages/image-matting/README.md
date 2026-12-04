@@ -1,9 +1,10 @@
 # 图片抠图核心（`@myfigma/image-matting`）
 
-图片抠图的纯像素核心，包含两种处理方式，输入、输出都是直通（非预乘）RGBA8，行优先，长度等于 `width * height * 4`：
+图片抠图的纯像素核心，包含三种处理方式，输入、输出都是直通（非预乘）RGBA8，行优先，长度等于 `width * height * 4`：
 
 - **特效抠图（UnMult）**：按黑底／白底反解透明度与前景色，入口 `estimateBackground`、`unmultRGBA`。
-- **白底抠图（泛洪保洞，`#54`）**：从图片边框泛洪判定白底背景，用距离场生成软边并反解颜色，被围住的内部白色保留，入口 `estimateWhiteBackground`、`cutoutWhiteBackground`。
+- **白底抠图（泛洪保洞，`#54`）**：从图片边框泛洪判定白底背景，用距离场生成软边并反解颜色，被围住的内部白色保留，入口 `estimateWhiteBackground`、`cutoutWhiteBackground`；`isUniformWhiteBackground` 判断合图边框能否按均匀白底处理。
+- **图标拆分（`#55`）**：对已抠底的图标合图做连通域与白缝拆分，并按内容外接框裁出原始像素，入口 `segmentIconMontage`、`cropIcon`。
 
 模块不依赖 DOM、Canvas 或 Figma，也不做文件 IO；插件 UI 只负责解码和编码。
 
@@ -23,19 +24,36 @@ const output: Uint8ClampedArray = unmultRGBA(data, width, height, {
 ```
 
 ```ts
-import { cutoutWhiteBackground, estimateWhiteBackground } from '@myfigma/image-matting';
+import { cutoutWhiteBackground, estimateWhiteBackground, isUniformWhiteBackground } from '@myfigma/image-matting';
 
 const background = estimateWhiteBackground(data, width, height);
 // { r, g, b }：最外 3px 环丢弃最暗 25% 后的逐通道均值。
 
+const uniform: boolean = isUniformWhiteBackground(data, width, height);
+// 边框是否像均匀白底；false 时图标拆分不进入抠图，直接按失败处理。
+
 const output: Uint8ClampedArray = cutoutWhiteBackground(data, width, height);
 // 与输入同尺寸的直通 RGBA8；背景透明、边缘 0–1 软过渡、内部白色保留。
+```
+
+```ts
+import { cropIcon, segmentIconMontage } from '@myfigma/image-matting';
+
+const boxes = segmentIconMontage(data, width, height);
+// 已抠底合图的图标外接框，按视觉行优先排序；拆不出时为空数组。
+// { x, y, width, height } 均为源图像素，右下边界是开区间。
+
+const icon = cropIcon(data, width, height, boxes[0]);
+// { width, height, data }：只复制框内原始像素，不缩放、不统一尺寸。
 ```
 
 - `estimateBackground`：按 ArtistToolkit 的规则采样上、下各 5 行与左、右各 5 列（角像素重复采样），取 RGB 全通道 float32 均值：`< 32/255` 为黑底、`> 223/255` 为白底，其余 `unknown`。图片小于 5px 时行／列带会覆盖整张图；Alpha 不参与判底。
 - `unmultRGBA` 的 `mode` 只接受确定底色 `'black'`／`'white'`；`'auto'` 在调用前由 `estimateBackground` 解析。其他值抛出 `RangeError`。
 - `estimateWhiteBackground`：采样最外 3px 环（宽高不足时自动收窄，至少 1px），按亮度丢弃最暗的 25%，对剩余像素逐通道取均值（四舍五入）。它只返回背景色，不做「是不是白底」的判断，也不猜底色。
 - `cutoutWhiteBackground`：没有选项，固定使用产品常量 `WHITE_BG_RING_WIDTH = 3`、`WHITE_BG_TOLERANCE = 24`、`WHITE_BG_ERODE = 1`、`WHITE_BG_SOFTNESS = 1.2`、`WHITE_BG_ALPHA_FLOOR = 0.15`。
+- `isUniformWhiteBackground`：与背景估计使用同一条 3px 环比与去暗规则；剩余环像素逐通道均值 `≥ 223` 且与均值的逐通道差 `≤ 24` 时返回 `true`。它不抠图，也不保证抠图后没有残留。
+- `segmentIconMontage`：只做连通域、白缝与排序，输入应为已抠底图片；返回按行优先排序的内容外接框。拆不出任何块时返回空数组，由调用方按「疑似白缝不足」处理。
+- `cropIcon`：按外接框复制原始像素；框必须是图片范围内的正整数区域，否则抛出 `RangeError`。
 - 尺寸必须为正整数，`data.length` 必须等于 `width * height * 4`。
 - `defringeStrength` 必须为有限数；`rebuildAlpha` 必须为布尔或省略。
 - 返回与输入同长度的 `Uint8ClampedArray`。
@@ -69,6 +87,25 @@ const output: Uint8ClampedArray = cutoutWhiteBackground(data, width, height);
 
 与 `icon-cutout-plugin` 的差异仅在入口与守卫：这里没有选项与手动模式，也不处理多图片填充；算法主体（采样环、裁暗、泛洪、chamfer、软边、反解、字节下限）逐行对应。开发期用独立构造的 6 组小样（软边、保洞、暗环、图标合图、非方形噪环、纯白）与 `icon-cutout` 的 `core()` 默认参数输出逐字节对比，全部 `maxByteDiff = 0`；这只覆盖这 6 组小样，不等于其黄金语料的完整回归。
 
+## 图标拆分算法契约
+
+移植自 ArtistToolkit `tools/icon_export/core.py` 的拆图阶段，只保留本插件需要的部分；不在这里抠图，不做统一尺寸，也不读取帧描述数据。
+
+1. **连通域**：`alpha > 10` 是前景，按 4 邻接标记连通域；对角相邻不算连通。
+2. **碎块过滤**：丢弃像素数 `< 500` 或 `< 最大连通块 2%` 的块。两个条件都是「小于」判定，恰好 500 px 与恰好 2% 的块保留。
+3. **白缝再切分**：仅对外接框宽或高 `> 300 px` 的块，在块内按行、列投影找谷：
+   - 分隔线前景数 `≤ max(1, 最忙方向峰值 × 2%)` 才算贯穿；
+   - 谷的 prominence `≥ 该方向峰值 × 10%`，谷宽 `≥ 2` 个采样；
+   - 连续相等的谷底按平台取中间一列；按行切分线 × 列切分线组合出子块，子块内像素数 `< 500` 的丢弃；
+   - 子块外接框再取内容包围盒；任何子块都不满足阈值时该大块不产出图标。
+4. **合并重叠框**：真正相交的框合并成并集；紧挨着但不相交的框保持独立。
+5. **行优先排序**：以框中心聚类成行，行容差 = `max(4, 框高中位数 ÷ 2)`；行内按中心 `x` 从左到右。
+6. **裁剪**：`cropIcon` 按外接框复制原始像素，输出宽高就是框的像素尺寸，不缩放、不补边、不统一尺寸。
+
+阈值常量全部导出：`ICON_ALPHA_THRESHOLD = 10`、`ICON_MIN_PIXELS = 500`、`ICON_MIN_MAX_RATIO = 0.02`、`ICON_SPLIT_MIN_EDGE = 300`、`ICON_GAP_PEAK_RATIO = 0.02`、`ICON_GAP_PROMINENCE_RATIO = 0.1`、`ICON_GAP_MIN_WIDTH = 2`。
+
+`isUniformWhiteBackground` 与白底抠图共用最外 3px 环与「按亮度丢弃最暗 25%」的规则：剩余环像素逐通道均值都必须 `≥ 223/255`，且每个像素与均值的逐通道差都 `≤ 24`。灰底、彩色底与明暗不均的底返回 `false`；它只回答「像不像均匀白底」，不做抠图。
+
 ## 构建与测试
 
 依赖安装在本包目录，首次安装需要联网；离线环境可在已有 npm 缓存时用 `npm ci --offline`。
@@ -84,6 +121,8 @@ npm test
 `tests/unmult.test.mjs` 直接测 `dist/index.js`，覆盖黑底／白底基本反解、全不透明输入、alpha 边缘、舍入 0.5 边界、alpha=1 丢弃颜色、输出尺寸不变、非法输入、自动判底三态与 32/255、223/255 阈值附近、去边对 3×3 半透明边的效果与 strength=0 不变、重建 Alpha 与沿用 Alpha 的差异。固定小样的期望字节由 ArtistToolkit `tools/unmult/core.py` 的 numpy 参考实现在开发期算出，测试运行时**不依赖 Python**。
 
 `tests/white-background.test.mjs` 覆盖白底抠图：最外 3px 环的去暗均值背景估计、边框连通与保洞、chamfer 软边斜坡、`F = (C - (1-a)B) / a` 颜色反解、输出尺寸不变、字节 α 下限与非法输入。期望值来自独立构造的小样（手算 + `icon-cutout` 参考实现的一次性对照），不复用被测函数生成。
+
+`tests/icon-split.test.mjs` 覆盖图标拆分：4 邻接连通域与紧贴内容外接框、`< 500 px` 与 `< 最大块 2%` 碎块过滤、`> 300 px` 大块的行/列投影白缝切分、重叠框合并、行优先排序、按框原样裁剪，以及均匀白底检测（纯白、灰底、明暗不均、彩色底）。小样与期望坐标由手算构造，不复用被测函数生成期望值。
 
 ## 已知边界
 

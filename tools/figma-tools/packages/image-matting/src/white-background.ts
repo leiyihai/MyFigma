@@ -32,6 +32,9 @@ export const WHITE_BG_ALPHA_FLOOR = 0.15;
 /** 环上最暗的这一比例被当成"可能被主体污染"的像素丢掉，余下的取均值。 */
 const DARK_TRIM_RATIO = 0.25;
 
+/** 「白底」的逐通道均值下限，与自动判底的 223/255 阈值一致。 */
+const WHITE_MEAN_MIN = 223;
+
 /**
  * 落地成 8-bit 时低于这个字节值的一律写 0。
  *
@@ -132,6 +135,62 @@ export function estimateWhiteBackground(
     g: Math.round(g / keep.length),
     b: Math.round(b / keep.length)
   };
+}
+
+/**
+ * 判断四边窄带是不是「均匀白底」，供图标拆分决定能否直接按白底反解抠图。
+ *
+ * 与背景估计使用同一条最外 {@link WHITE_BG_RING_WIDTH} 环、同样按亮度裁掉最暗 25%
+ * （贴边的深色图标不会直接判失败），然后要求剩余环像素：
+ *
+ * 1. 逐通道均值都不低于 223/255（和自动判底的「白底」阈值一致）；
+ * 2. 每个像素与均值的逐通道差都不超过 {@link WHITE_BG_TOLERANCE}。
+ *
+ * 灰底、彩色底、明暗不均的底都返回 `false`；它只回答「像不像均匀白底」，
+ * 不做抠图，也不保证抠图后一定没有残留。
+ */
+export function isUniformWhiteBackground(
+  data: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number
+): boolean {
+  validateSize(width, height);
+  validateLength(data, width, height);
+
+  const samples = ringPixelIndices(width, height, WHITE_BG_RING_WIDTH).map((pixel) => {
+    const offset = pixel * 4;
+    const r = data[offset];
+    const g = data[offset + 1];
+    const b = data[offset + 2];
+    return { r, g, b, luma: luminance(r, g, b) };
+  });
+  const sorted = [...samples].sort((a, b) => a.luma - b.luma);
+  const keep = sorted.slice(Math.floor(sorted.length * DARK_TRIM_RATIO));
+
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (const sample of keep) {
+    r += sample.r;
+    g += sample.g;
+    b += sample.b;
+  }
+  const mean = { r: r / keep.length, g: g / keep.length, b: b / keep.length };
+  if (mean.r < WHITE_MEAN_MIN || mean.g < WHITE_MEAN_MIN || mean.b < WHITE_MEAN_MIN) return false;
+
+  return keep.every(sample => colorDistanceFromMean(sample, mean) <= WHITE_BG_TOLERANCE);
+}
+
+/** 环像素与均值的逐通道最大差；采样时已经拿到 RGB，不再回读字节。 */
+function colorDistanceFromMean(
+  sample: { r: number; g: number; b: number },
+  mean: { r: number; g: number; b: number }
+): number {
+  return Math.max(
+    Math.abs(sample.r - mean.r),
+    Math.abs(sample.g - mean.g),
+    Math.abs(sample.b - mean.b)
+  );
 }
 
 /**
