@@ -184,6 +184,7 @@
   #helper-state.ok { color: var(--ok); }
   #helper-state.error { color: var(--danger); }
   #helper-message { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+  #helper-hint { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
   .pair-row { display: flex; gap: 6px; }
   .pair-row button { flex: 0 0 auto; white-space: nowrap; }
   #run-smart { flex: 1; }
@@ -270,6 +271,7 @@
       <button id="run-smart" class="primary" type="button" disabled>智能抠图</button>
       <button id="helper-forget" type="button" disabled>忘记配对</button>
     </div>
+    <p id="helper-hint">纯色背景（白底／黑底）的图标、特效图更适合用上方「特效抠图」；智能抠图更适合照片或复杂背景。</p>
   </section>
 
   <div id="status" role="status" aria-live="polite"></div>
