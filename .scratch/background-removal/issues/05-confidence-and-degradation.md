@@ -13,3 +13,12 @@
 - [ ] 把主体平移出画布边缘的合成图 → 仍然产出，但报告里有贴边告警
 - [ ] JSON 输出可被直接解析，字段名与含义稳定
 - [ ] 7 张黄金语料全部判为可自动处理（零误杀）
+
+## Comments
+
+**实现（impl-05）**：核心报告新增 `backgroundConsistency`（边框一致性）、`edgeAnomaly`（边缘异常度）、`supported`、`autoProcessable`、`reason`；`confidence = 一致性 × (1 − 异常度)`。深色背景按 spec 用**最外 2px 环亮度中位数 < 200** 判不支持（Image 331 实测 253.7；7 张全部 ≥ 252），命令行不写成品、退出 1；主体贴边只挂 `subject-touches-border` 告警、照常产出。`--json` 打一份平铺报告（`CutoutJsonReport`，字段形状由 `test/cli-json.test.ts` 钉住）。
+
+- 7 张语料实测 confidence 0.973–0.986，全部 `autoProcessable`，零误杀。
+- `edgeAnomaly` 固定用**默认蒙版**（收边 0、默认软边）去污染后的残留亮度来量，所以换收边值不会改变置信度；32 的亮度余量按"正常抗锯齿不算异常"实测定，避免误杀。
+- 低置信度（< 0.9）目前只体现在 `autoProcessable=false` 与退出码 1；`_review/` 归置、`__lowconf` 命名与调试图属于票 06。
+
