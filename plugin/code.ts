@@ -18,7 +18,13 @@ import { createFigmaHost } from '../src/plugin/figma-host.ts';
 import type { FigmaApi } from '../src/plugin/figma-host.ts';
 import { buildPanelModel } from '../src/plugin/plan.ts';
 import type { AutoResult } from '../src/plugin/plan.ts';
-import { chooseMode, manualPanelModel, normalizeManualParams } from '../src/plugin/manual.ts';
+import type { AutoOptions } from '../src/plugin/auto.ts';
+import {
+  chooseMode,
+  manualPanelModel,
+  normalizeManualParams,
+  toCutoutOptions,
+} from '../src/plugin/manual.ts';
 import type { ManualParams, ManualView } from '../src/plugin/manual.ts';
 import {
   applyManual,
@@ -103,9 +109,25 @@ async function openManualSession(): Promise<void> {
   }
 }
 
+/**
+ * 自动模式要用的核心选项：复用上次手动调好并存进 `clientStorage` 的参数。
+ *
+ * 这就是用户故事 8——"手动模式里调好的参数被记住，下一批同类图直接用自动模式跑"。
+ * 没存过时 `normalizeManualParams(undefined)` 会给默认值（与核心默认一致）；
+ * 读存储失败也回落默认值：持久化是锦上添花，不该让整次自动模式跑不起来。
+ */
+async function autoOptions(): Promise<AutoOptions> {
+  try {
+    const stored = await host.storage.load();
+    return { cutout: toCutoutOptions(normalizeManualParams(stored)) };
+  } catch {
+    return {};
+  }
+}
+
 async function runAuto(): Promise<void> {
   try {
-    const result = await runAutoMode(host, bridge.codec);
+    const result = await runAutoMode(host, bridge.codec, await autoOptions());
     autoResult = result;
     figma.ui.postMessage({
       type: 'report',

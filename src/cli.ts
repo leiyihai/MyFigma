@@ -28,7 +28,7 @@ import { isSameFile } from './io/paths.ts';
 const USAGE = [
   '用法：cutout <输入目录或文件> <输出目录或输出.png> [--erode <0–32，0.5 步进>] [--softness <像素>] [--tolerance <色差>] [--recursive] [--trim|--no-trim] [--no-decontaminate] [--json]',
   '  输入目录          批量交付：产物 <原名>__cutout.png；低置信度/不支持进 _review/（附 __debug.png）',
-  '  输出.png          单文件兼容用法：输出就是这一张，默认不裁边',
+  '  输出.png          单文件精确输出：输出就是这一张，默认裁边（--no-trim 保留原画布）',
   '  --erode           收边：把蒙版向内切掉多少源图像素（0–32，0.5 步进），默认 ' + DEFAULT_ERODE,
   '  --softness        软边宽度：α 从 0 到 1 的过渡长度（像素），默认 1.2',
   '  --tolerance       容差：逐通道色差不超过它仍算背景，默认 24',
@@ -242,7 +242,7 @@ export async function cutoutFile(
   inputPath: string,
   outputPath: string,
   options: CutoutOptions = {},
-  trim = false,
+  trim = true,
 ): Promise<CutoutOutcome> {
   // 单文件精确输出的成品路径就是用户给的路径：与输入是同一个文件时必须拒绝。
   // 这一步在解码之前做，图再大也不会先白读一遍。
@@ -345,7 +345,7 @@ function printBatch(result: BatchResult): void {
  * 输出位置是不是"目录"：批量交付走目录，单文件精确路径用带 `.png` 的文件名。
  *
  * 这是唯一的模式判定口：输入是目录 → 一定是批量；输入是文件时，输出以 `.png`
- * 结尾就按旧契约当成精确输出文件（不裁边），否则当成目录（一张的批量、默认裁边）。
+ * 结尾就按单文件精确输出（同样是命令行默认裁边），否则当成目录（一张的批量、默认裁边）。
  */
 async function isDirectoryOutput(outputPath: string): Promise<boolean> {
   if (/[\\/]$/.test(outputPath)) return true;

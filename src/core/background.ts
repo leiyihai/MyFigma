@@ -20,7 +20,11 @@ const DARK_TRIM_RATIO = 0.25;
 
 export type BackgroundEstimate = {
   color: BackgroundColor;
-  /** 环上落在估计背景容差内的像素占比，即置信度。 */
+  /**
+   * 环上落在估计背景容差内的像素占比，即**背景一致度**。
+   *
+   * 注意它只是置信度的两个乘数之一：置信度 = 一致度 × (1 − 边缘异常度)。
+   */
   consistency: number;
   /**
    * 最外 {@link BORDER_LUMA_RING_WIDTH} 像素环的亮度**中位数**。

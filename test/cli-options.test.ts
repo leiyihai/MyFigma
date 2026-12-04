@@ -44,7 +44,7 @@ test('命令行：--erode 12 被接受，且输出与默认不同', async (t) =>
   assert.notDeepEqual(erodedBytes, plainBytes, '收边 12 应改变输出蒙版');
 });
 
-test('命令行：不传参数等价于 --erode 1（默认收边 1px，复刻手工收缩 1px）', async (t) => {
+test('命令行：不传参数等价于 --erode 1（默认收边 1px，复刻手工收边 1px）', async (t) => {
   const workdir = await withWorkdir(t);
   const plain = path.join(workdir, 'plain.png');
   const one = path.join(workdir, 'one.png');
