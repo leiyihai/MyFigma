@@ -1,14 +1,21 @@
 import type { UnmultMode } from '../packages/image-matting/src/index';
 
 /**
- * 图片抠图：批量特效抠图（#48／#49／#51）、本机智能抠图（#50）与白底抠图（#54）。
+ * 图片抠图：批量特效抠图（#48／#49／#51）、本机智能抠图（#50）、白底抠图（#54）
+ * 与图标拆分（#55）。
  * 面板在 #53 改为 420 × 700、顶部「抠图／图标拆分」两个 Tab：抠图 Tab 承载全部既有能力，
- * 图标拆分 Tab 本票只有说明占位，不参与消息协议。
+ * 图标拆分 Tab 从 #55 起处理单张白底图标合图。
  *
  * 白底抠图（#54）只处理「恰好一个可见图片填充」的图层，算法在 `packages/image-matting`
  * 的 `cutoutWhiteBackground`：从边框泛洪判背景、距离场生成软边并反解颜色，被围住的
  * 内部白色保留。它复用同一套批次、逐项失败、切页保护与结果列写回，只是模式与命名不同；
  * 不读写特效抠图的去边／重建 Alpha 选项。
+ *
+ * 图标拆分（#55）复用同一套选图、批次、逐项失败与切页保护，但一个合图项会回传多个
+ * 图标：UI 先按白底反解抠掉白底，再在 `packages/image-matting` 里做连通域与白缝拆分，
+ * 然后逐个编码 PNG 回传。主线程按合图内相对坐标在原合图右侧铺开独立图层，名称
+ * `原合图名 001` 行优先补三位，原合图与已有结果不动。本票只处理单张合图，多选时
+ * 不发任务并提示「一次只处理一张合图」；多选批量留给 #56。
  *
  * 主线程只做字节搬运与图层写入：操作开始时快照当前页直接选中的图片填充图层，
  * 逐项读取图层引用的完整源图，把字节交给 UI；UI 解码、运行纯算法或调用本机助手
@@ -22,7 +29,8 @@ import type { UnmultMode } from '../packages/image-matting/src/index';
  *   成功项按结果高度 + 间距占用固定槽位。若该列已有本插件结果，整列下移到旧结果下方，
  *   让重试结果追加而不覆盖旧结果。
  * - 本插件结果只认私有标记 `myfigma.matting=result`，且左边缘与结果列 x 对齐（0.5px 容差）；
- *   不按图层名判断，设计者自建的同名图层不影响布局。
+ *   不按图层名判断，设计者自建的同名图层不影响布局。图标散图用私有标记
+ *   `myfigma.matting=icon`，不参与抠图结果列的避让。
  * - 切页（currentpagechange 或页码变化）立即停止本批：不再派发后续项，也不回贴晚到结果，
  *   即使之后返回起始页；已贴好的结果保留。
  *
@@ -40,9 +48,11 @@ const WHITE_BG_SUFFIX = '白底抠图';
 /** 结果自身的私有标记键值；重试时只扫描带该标记的图层，不依赖图层名称。 */
 const RESULT_MARKER_KEY = 'myfigma.matting';
 const RESULT_MARKER_VALUE = 'result';
+/** 图标拆分结果（图标散图）的私有标记值，与抠图结果区分。 */
+const ICON_MARKER_VALUE = 'icon';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
 
-type MattingMode = UnmultMode | 'smart' | 'white-bg';
+type MattingMode = UnmultMode | 'smart' | 'white-bg' | 'split';
 
 type Pairing = { schemaVersion: 1; address: string; token: string };
 
@@ -79,12 +89,22 @@ type SelectionState =
       bytes?: Uint8Array;
     };
 
+/** UI 从一张合图拆出的一个图标：合图内坐标 + 原始像素尺寸 + 透明 PNG 字节。 */
+type SplitIconPayload = {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  bytes?: Uint8Array;
+};
+
 type PluginMessage =
   | { type: 'ui-ready' }
   | { type: 'start'; sourceId?: string; sourceIds?: string[]; mode?: MattingMode;
       defringeStrength?: number; rebuildAlpha?: boolean }
   | { type: 'result'; token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
-      background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string }
+      background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string;
+      icons?: SplitIconPayload[] }
   | { type: 'pairing-load'; requestId?: number }
   | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
   | { type: 'pairing-clear'; requestId?: number };
@@ -405,8 +425,9 @@ async function startRun(message: {
   sourceId?: string; sourceIds?: string[]; mode?: MattingMode; defringeStrength?: number; rebuildAlpha?: boolean;
 }): Promise<void> {
   const mode = message.mode;
-  if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart' && mode !== 'white-bg') {
-    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图或智能抠图。');
+  if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart'
+    && mode !== 'white-bg' && mode !== 'split') {
+    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图、智能抠图或图标拆分。');
     return;
   }
   const requestedDefringe = message.defringeStrength ?? 0;
@@ -440,6 +461,11 @@ async function startRun(message: {
     : (typeof message.sourceId === 'string' ? [message.sourceId] : []);
   if (requested.length > 0 && !containsSelection(nodes, requested)) {
     postRunFailure('画布选择已变化，请重新选中图片图层后再试。');
+    return;
+  }
+  // #55：图标拆分本票只处理单张合图；多选批量留给 #56，不静默只取第一张。
+  if (mode === 'split' && (nodes.length !== 1 || requested.length > 1)) {
+    postRunFailure('图标拆分一次只处理一张合图：请只选中一张白底图标合图后再试；原图未修改。');
     return;
   }
   // 新的操作取代尚未结束的批次：旧批不再写入，晚到结果按失效处理。
@@ -490,7 +516,9 @@ async function startRun(message: {
   if (!Number.isFinite(minY)) minY = 0;
   if (!Number.isFinite(maxRight)) maxRight = 0;
   const columnX = maxRight + RESULT_GAP;
-  const existingBottom = existingResultsBottom(page, columnX);
+  // 图标拆分按规格固定「合图页坐标 + 合图内坐标」：y 不因同列已有抠图结果而下移。
+  // 其它模式继续把结果列追加到旧结果下方，避免重试覆盖。
+  const existingBottom = mode === 'split' ? -Infinity : existingResultsBottom(page, columnX);
   const slotY = Number.isFinite(existingBottom) ? Math.max(minY, existingBottom) : minY;
 
   const token = ++runSequence;
@@ -626,6 +654,7 @@ function resultModeLabel(mode: UnmultMode, background?: 'black' | 'white'): stri
 async function applyResult(message: {
   token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
   background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string;
+  icons?: SplitIconPayload[];
 }): Promise<void> {
   const batch = activeBatch;
   if (!batch || message.token !== batch.token) {
@@ -652,6 +681,12 @@ async function applyResult(message: {
     recordFailure(batch, item, reason);
     await advanceBatch(batch);
   };
+
+  // 图标拆分的一项会回传多个图标，写回路径与单张抠图不同，先分流。
+  if (batch.mode === 'split') {
+    await applySplitResult(batch, item, message);
+    return;
+  }
 
   if (message.skipped) {
     // 智能抠图按原工具规则跳过（例如源图已有透明区域）：只说明原因，不建图层。
@@ -724,6 +759,101 @@ async function applyResult(message: {
     }
     recordFailure(batch, item, '生成抠图结果失败，未修改原图；请查看插件控制台。');
   }
+  await advanceBatch(batch);
+}
+
+type ValidSplitIcon = { x: number; y: number; width: number; height: number; bytes: Uint8Array };
+
+/**
+ * 校验一个图标散图：尺寸、合图内坐标与 PNG 字节都必须合法。
+ * 坐标是合图像素坐标，用来在结果区按原合图相对位置摆放，不能越出源图。
+ */
+function validSplitIcon(icon: SplitIconPayload, source: SourceInfo): ValidSplitIcon | undefined {
+  if (!icon || typeof icon !== 'object') return undefined;
+  const { x, y, width, height, bytes } = icon;
+  if (!isPositiveSize(width) || !isPositiveSize(height)) return undefined;
+  if (!Number.isInteger(x) || !Number.isInteger(y) || (x as number) < 0 || (y as number) < 0) {
+    return undefined;
+  }
+  if ((x as number) + width > source.imageWidth || (y as number) + height > source.imageHeight) {
+    return undefined;
+  }
+  if (!bytes || bytes.length === 0) return undefined;
+  return { x: x as number, y: y as number, width, height, bytes };
+}
+
+/**
+ * 图标拆分写回：每个图标在当前页新建独立图层，位置 = 本批结果列锚点 + 合图内相对坐标，
+ * 名称 `原合图名 001` 行优先三位补零，带 `myfigma.matting=icon` 私有标记。
+ * 任一项写入失败会清掉本项已建图层，避免留下半套图标。
+ */
+async function applySplitResult(
+  batch: Batch,
+  item: BatchItem,
+  message: { failed?: boolean; message?: string; icons?: SplitIconPayload[] }
+): Promise<void> {
+  const failItem = async (reason: string): Promise<void> => {
+    recordFailure(batch, item, reason);
+    await advanceBatch(batch);
+  };
+  if (message.failed) {
+    await failItem(message.message || '图标拆分失败，未生成图层；原合图未修改。');
+    return;
+  }
+  if (item.node.removed || !isOnPage(item.node, batch.page)) {
+    await failItem('原合图已被删除或移出当前页，未生成图层。');
+    return;
+  }
+  const payloads = Array.isArray(message.icons) ? message.icons : [];
+  if (payloads.length === 0) {
+    await failItem('没有收到拆出的图标数据，未生成图层；原合图未修改。');
+    return;
+  }
+  const icons: ValidSplitIcon[] = [];
+  for (const payload of payloads) {
+    const icon = validSplitIcon(payload, item.source);
+    if (!icon) {
+      await failItem('拆分结果无效（尺寸、坐标或图片数据不合法），未生成图层；原合图未修改。');
+      return;
+    }
+    icons.push(icon);
+  }
+
+  const layers: RectangleNode[] = [];
+  try {
+    for (let index = 0; index < icons.length; index += 1) {
+      const icon = icons[index];
+      const image = figma.createImage(icon.bytes);
+      const layer = figma.createRectangle();
+      layer.resize(icon.width, icon.height);
+      layer.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
+      layer.name = `${item.source.name} ${String(index + 1).padStart(3, '0')}`;
+      // 图标散图用独立标记值，既表明来源，也不参与抠图结果列的避让。
+      layer.setPluginData(RESULT_MARKER_KEY, ICON_MARKER_VALUE);
+      batch.page.appendChild(layer);
+      layer.x = batch.columnX + icon.x;
+      layer.y = batch.slotY + icon.y;
+      layers.push(layer);
+    }
+  } catch (error) {
+    console.error('生成图标散图失败', error);
+    for (const layer of layers) {
+      if (layer.removed) continue;
+      try { layer.remove(); } catch (removeError) { console.error('清理图标散图半成品失败', removeError); }
+    }
+    await failItem('生成图标散图失败，未修改原合图；请查看插件控制台。');
+    return;
+  }
+
+  batch.created.push(...layers);
+  batch.succeeded += 1;
+  try {
+    figma.notify(`✅ 已从「${item.source.name}」拆出 ${layers.length} 个图标，原合图未修改。`);
+  } catch (error) { console.error('提示图标拆分结果失败', error); }
+  postItemOutcome(batch, item, true,
+    `✅ 已从「${item.source.name}」拆出 ${layers.length} 个图标，位于合图右侧；原合图未修改。`, {
+      outcome: 'success', icons: layers.length, names: layers.map(layer => layer.name)
+    });
   await advanceBatch(batch);
 }
 

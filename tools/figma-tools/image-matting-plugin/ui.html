@@ -82,7 +82,7 @@
   #app-scroll::-webkit-scrollbar-track { background: transparent; }
   #panel-matting, #panel-split { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .subtitle { margin: 0; color: var(--text-muted); font-size: 11px; }
-  #hint {
+  #hint, #split-hint {
     background: var(--surface);
     border: 1px solid var(--border);
     border-left: 2px solid var(--accent);
@@ -92,7 +92,7 @@
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
-  #preview-wrap {
+  #preview-wrap, #split-preview-wrap {
     position: relative;
     height: 158px;
     border: 1px solid var(--border);
@@ -110,11 +110,11 @@
     justify-content: center;
     overflow: hidden;
   }
-  #preview-img { max-width: 100%; max-height: 100%; display: block; }
-  #source-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  #source-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #source-size { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
-  #batch-panel, #options, #white-bg-panel, #helper-panel {
+  #preview-img, #split-preview-img { max-width: 100%; max-height: 100%; display: block; }
+  #source-meta, #split-source { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  #source-name, #split-source-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #source-size, #split-source-size { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+  #batch-panel, #options, #white-bg-panel, #helper-panel, #split-options, #split-result {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -131,7 +131,15 @@
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
-  #run-white-bg { width: 100%; }
+  #run-white-bg, #run-split { width: 100%; }
+  #split-note, #split-summary-text {
+    margin: 0;
+    color: var(--text-faint);
+    font-size: 10px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  #split-summary-text { color: var(--text-muted); font-size: 11px; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .card-title { font-size: 12px; font-weight: 600; }
   .card-note { color: var(--text-faint); font-size: 10px; white-space: nowrap; }
@@ -290,25 +298,6 @@
   }
   h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
   .split-hero p { margin: 0; color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
-  .split-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    overflow: hidden;
-  }
-  .split-list li {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 10px 12px;
-    border-top: 1px solid var(--border);
-  }
-  .split-list li:first-child { border-top: 0; }
-  .split-title { font-weight: 600; font-size: 11px; }
-  .split-note { margin: 0; color: var(--text-faint); font-size: 10px; overflow-wrap: anywhere; }
   .panel-footer { margin: 0; color: var(--text-faint); font-size: 10px; overflow-wrap: anywhere; }
   #status {
     flex: none;
@@ -439,25 +428,40 @@
 
     <section id="panel-split" role="tabpanel" aria-labelledby="tab-split" hidden>
       <div class="split-hero">
-        <span class="split-badge">即将支持</span>
+        <span class="split-badge">单张合图</span>
         <h2>把图标合图拆成单个图标</h2>
-        <p>选中图标合图后，一次抠掉底色并按内容拆成多个独立图标图层，散图按原图中的相对位置排布，原合图保持不动。</p>
+        <p>选中一张纯白底的图标合图：插件先抠掉白底，再按内容与白色缝隙拆成独立图标；散图按原图相对位置排在合图右侧，原合图保持不动。</p>
       </div>
-      <ul class="split-list">
-        <li>
-          <span class="split-title">按内容拆分</span>
-          <span class="split-note">自动识别连通内容与白色缝隙，保留原始像素</span>
-        </li>
-        <li>
-          <span class="split-title">按原图排布</span>
-          <span class="split-note">散图按行优先编号，位置对应原合图</span>
-        </li>
-        <li>
-          <span class="split-title">批量与重试</span>
-          <span class="split-note">多张合图逐项处理，失败项单独说明</span>
-        </li>
-      </ul>
-      <p class="split-note">当前版本只展示说明：不会生成图层，也不会发起拆分任务。图标拆分将在后续版本开放。</p>
+
+      <div id="split-hint">请在画布中直接选中一张白底图标合图，再点「图标拆分」。</div>
+
+      <div id="split-preview-wrap" hidden>
+        <img id="split-preview-img" alt="所选图标合图预览">
+      </div>
+
+      <div id="split-source" hidden>
+        <span id="split-source-name"></span>
+        <span id="split-source-size"></span>
+      </div>
+
+      <section id="split-options" aria-label="图标拆分">
+        <div class="card-head">
+          <span class="card-title">图标拆分</span>
+          <span class="card-note">白底反解 · 按白缝拆</span>
+        </div>
+        <p id="split-note">只处理纯白底合图：非均匀白底或图标间白缝不足时会失败并说明原因，不输出任何图标。</p>
+        <button id="run-split" class="primary" type="button" disabled>图标拆分</button>
+      </section>
+
+      <section id="split-result" aria-label="拆分结果" hidden>
+        <div class="card-head">
+          <span class="card-title">拆分结果</span>
+          <span id="split-count" class="card-note"></span>
+        </div>
+        <p id="split-summary-text"></p>
+      </section>
+
+      <p class="panel-footer">散图按内容裁到原始像素、不作统一尺寸，名称从「原合图名 001」起行优先编号；原合图与已有结果不改动。</p>
     </section>
   </div>
 
@@ -493,6 +497,8 @@
       el('run-white').disabled = !enabled;
       el('run-effect').disabled = !enabled;
       el('run-white-bg').disabled = !enabled;
+      // 图标拆分只处理单张合图；多选时保持禁用，由提示说明原因。
+      el('run-split').disabled = !(enabled && state.sources.length === 1);
       syncSmartButton();
     }
     function setOptionsBusy(busy) {
@@ -523,7 +529,44 @@
       el('source-meta').hidden = true;
       el('source-name').textContent = '';
       el('source-size').textContent = '';
+      el('split-preview-img').removeAttribute('src');
+      el('split-preview-wrap').hidden = true;
+      el('split-source').hidden = true;
+      el('split-source-name').textContent = '';
+      el('split-source-size').textContent = '';
+      el('split-hint').textContent = '请在画布中直接选中一张白底图标合图，再点「图标拆分」。';
       setActions(false);
+    }
+
+    // ---- 图标拆分（#55）：单张合图的选区提示与结果卡片 ----
+    function renderSplitSelection(sources, skipped) {
+      if (sources.length === 1) {
+        var source = sources[0];
+        el('split-hint').textContent =
+          '已选中一张合图：点「图标拆分」会先按白底反解抠掉底色，再按内容与白缝拆成独立图标。';
+        el('split-source').hidden = false;
+        el('split-source-name').textContent = source.name;
+        el('split-source-name').title = source.name;
+        el('split-source-size').textContent =
+          '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
+          ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
+        if (state.previewUrl) {
+          el('split-preview-img').src = state.previewUrl;
+          el('split-preview-wrap').hidden = false;
+        }
+        return;
+      }
+      el('split-source').hidden = true;
+      el('split-preview-wrap').hidden = true;
+      if (sources.length > 1) {
+        el('split-hint').textContent =
+          '图标拆分一次只处理一张合图：当前选中 ' + sources.length + ' 张，请只保留一张后重试。';
+      } else if (skipped && skipped.length) {
+        el('split-hint').textContent = '选中的对象无法拆分：' +
+          skipped.map(function (entry) { return entry.name + '：' + entry.message; }).join('；');
+      } else {
+        el('split-hint').textContent = '请在画布中直接选中一张白底图标合图，再点「图标拆分」。';
+      }
     }
 
     // ---- 批量清单与进度（#51）----
@@ -629,6 +672,7 @@
       } else {
         el('hint').hidden = true;
       }
+      renderSplitSelection(sources, skipped);
       setActions(!state.busy && state.ready);
       if (state.busy) return;
       if (sources.length > 1) {
@@ -642,7 +686,13 @@
         return;
       }
       if (state.batch && !state.batch.running) clearBatch();
-      setStatus('已选中图片：选好背景模式后点「特效抠图」开始。');
+      if (el('tab-split').getAttribute('aria-selected') === 'true') {
+        setStatus(state.sources.length === 1
+          ? '已选中合图：点「图标拆分」开始。'
+          : '图标拆分一次只处理一张合图，请只保留一张。');
+      } else {
+        setStatus('已选中图片：选好背景模式后点「特效抠图」开始。');
+      }
     }
 
     function readStraightPixels(bitmap) {
@@ -730,7 +780,11 @@
       setOptionsBusy(true);
       setStatus(batch && batch.total > 1 && msg.source
         ? '正在处理「' + msg.source.name + '」的整张源图…'
-        : '正在处理整张源图…');
+        : (msg.mode === 'split' ? '正在准备图标合图…' : '正在处理整张源图…'));
+      if (msg.mode === 'split') {
+        await processSplit(msg);
+        return;
+      }
       if (msg.mode === 'smart') {
         // 智能抠图交给本机助手面板；失败或助手缺失都不影响特效抠图路径。
         setStatus('正在调用本机智能抠图助手…');
@@ -791,6 +845,62 @@
       }
     }
 
+    /**
+     * 图标拆分（#55）：先按白底反解抠掉底色，再按连通域与白缝拆图，最后逐个编码 PNG。
+     * 一项合图只回一条 result，用 icons 携带全部散图；任何失败都不输出图标。
+     */
+    async function processSplit(msg) {
+      var batch = state.batch;
+      setStatus('正在抠掉白底并拆分图标…');
+      try {
+        var sourceBytes = msg.bytes || state.bytes;
+        if (!sourceBytes || !sourceBytes.length) throw new Error('没有可处理的合图字节。');
+        if (typeof ImageMatting.isUniformWhiteBackground !== 'function'
+            || typeof ImageMatting.cutoutWhiteBackground !== 'function'
+            || typeof ImageMatting.segmentIconMontage !== 'function'
+            || typeof ImageMatting.cropIcon !== 'function') {
+          throw new Error('图标拆分算法未加载，请重新打开插件。');
+        }
+        var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
+        if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
+          throw new Error('解码后的合图尺寸与源图不一致，已停止处理。');
+        }
+        // 非均匀白底直接失败：泛洪会把残留的浅色区域当背景，拆出的图标边缘不可靠。
+        if (!ImageMatting.isUniformWhiteBackground(decoded.data, decoded.width, decoded.height)) {
+          throw new Error('不是均匀白底：请换一张纯白底图标合图（或先在抠图 Tab 处理）；未生成任何图标。');
+        }
+        setStatus('正在按白底反解抠掉合图底色…');
+        var cutout = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
+        setStatus('正在按连通域与白缝拆分图标…');
+        var boxes = ImageMatting.segmentIconMontage(cutout, decoded.width, decoded.height);
+        var minEdge = ImageMatting.ICON_SPLIT_MIN_EDGE || 300;
+        // 拆出 0 个，或只剩一个仍超过「疑似图标集」阈值的大块：都按白缝不足失败。
+        if (!boxes.length || (boxes.length === 1
+            && (boxes[0].width > minEdge || boxes[0].height > minEdge))) {
+          throw new Error('疑似白缝不足：图标之间没有足够的白色空隙，无法可靠拆开；未输出任何图标。请换图或先补白缝后重试。');
+        }
+        var icons = [];
+        for (var index = 0; index < boxes.length; index += 1) {
+          var box = boxes[index];
+          var cropped = ImageMatting.cropIcon(cutout, decoded.width, decoded.height, box);
+          var png = await encodePng(cropped.width, cropped.height, cropped.data);
+          icons.push({ x: box.x, y: box.y, width: cropped.width, height: cropped.height, bytes: png });
+          setStatus('正在编码第 ' + (index + 1) + ' / ' + boxes.length + ' 个图标…');
+        }
+        parent.postMessage({ pluginMessage: {
+          type: 'result', token: msg.token, itemToken: msg.itemToken, icons: icons
+        } }, '*');
+        setStatus('已拆出 ' + icons.length + ' 个图标，正在回贴到画布…');
+      } catch (error) {
+        console.error('图标拆分失败', error);
+        var text = (error && error.message ? error.message : '图标拆分失败') + '；原合图未修改。';
+        setStatus((error && error.message) || '图标拆分失败，未生成图层。', 'error');
+        if (!(batch && batch.total > 1)) endBusy();
+        parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, itemToken: msg.itemToken,
+          failed: true, message: text } }, '*');
+      }
+    }
+
     function finishLocalFailure(message) {
       var batch = state.batch;
       if (!(batch && batch.total > 1)) endBusy();
@@ -825,7 +935,9 @@
           var outcome = msg.skipped ? 'skipped' : (msg.ok ? 'success' : 'failed');
           entry.status = outcome;
           entry.message = outcome === 'success'
-            ? ('✓ ' + (msg.width || '') + ' × ' + (msg.height || ''))
+            ? (typeof msg.icons === 'number'
+              ? ('✓ 拆出 ' + msg.icons + ' 个图标')
+              : ('✓ ' + (msg.width || '') + ' × ' + (msg.height || '')))
             : (msg.message || (outcome === 'skipped' ? '已跳过' : '处理失败'));
           if (outcome === 'success') batch.succeeded += 1;
           else if (outcome === 'skipped') batch.skippedCount += 1;
@@ -834,6 +946,12 @@
           renderBatch();
           handled = true;
         }
+      }
+      if (msg.ok && typeof msg.icons === 'number') {
+        el('split-result').hidden = false;
+        el('split-count').textContent = msg.icons + ' 个图标';
+        el('split-summary-text').textContent = msg.message ||
+          ('已拆出 ' + msg.icons + ' 个图标，位于合图右侧；原合图未修改。');
       }
       if (handled && batch.total > 1) {
         setStatus(msg.message || (msg.ok ? '已完成一项。' : '该项未生成结果。'),
@@ -878,13 +996,18 @@
 
     function start(mode) {
       if (state.busy || !state.ready || !state.sources.length) return false;
+      if (mode === 'split' && state.sources.length !== 1) {
+        setStatus('图标拆分一次只处理一张合图：请只选中一张合图后再试。', 'error');
+        return false;
+      }
       var strength = parseFloat(el('defringe').value);
       if (!isFinite(strength)) strength = 0;
       strength = Math.min(1, Math.max(0, strength));
       state.busy = true;
       setActions(false);
       setOptionsBusy(true);
-      setStatus('正在准备整张源图…');
+      if (mode === 'split') el('split-result').hidden = true;
+      setStatus(mode === 'split' ? '正在准备图标合图…' : '正在准备整张源图…');
       var ids = state.sources.map(function (entry) { return entry.id; });
       var message = {
         type: 'start', sourceIds: ids, mode: mode,
@@ -913,6 +1036,7 @@
     el('run-white').addEventListener('click', function () { selectEffectMode('white'); });
     el('run-effect').addEventListener('click', function () { start(selectedEffectMode()); });
     el('run-white-bg').addEventListener('click', function () { start('white-bg'); });
+    el('run-split').addEventListener('click', function () { start('split'); });
     el('defringe').addEventListener('input', syncDefringe);
     syncDefringe();
 

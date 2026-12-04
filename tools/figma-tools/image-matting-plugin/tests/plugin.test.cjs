@@ -1040,6 +1040,164 @@ test('a page switch stops a 白底抠图 batch and rejects the late result', asy
   assert.match(late.message, /页面/);
 });
 
+// ---- 图标拆分（#55）：单张白底合图 → 多个独立图标图层 ----
+
+const ICON_BYTES_A = new Uint8Array([137, 80, 78, 71, 21, 22, 23, 24]);
+const ICON_BYTES_B = new Uint8Array([137, 80, 78, 71, 31, 32, 33, 34]);
+
+async function startSplit(env) {
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({ type: 'start', sourceId: preview.source.id, mode: 'split' });
+  await flush();
+  return { preview, process: latest(env, 'process') };
+}
+
+test('图标拆分 creates one page-level layer per icon at montage-relative positions', async () => {
+  const env = setup();
+  const { preview, process } = await startSplit(env);
+  assert.ok(process, '图标拆分 must hand the montage bytes to the UI');
+  assert.equal(process.mode, 'split');
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+
+  // 合图页坐标 x 120、宽 472 → 结果区起点 632；图标各自按合图内坐标偏移。
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [
+      { x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A },
+      { x: 70, y: 9, width: 20, height: 50, bytes: ICON_BYTES_B }
+    ]
+  });
+  await flush();
+
+  assert.equal(env.created.length, 2, 'one layer per split icon');
+  const [first, second] = env.created;
+  assert.equal(first.parent, env.page);
+  assert.equal(first.x, 637);
+  assert.equal(first.y, 87);
+  assert.equal(first.width, 40);
+  assert.equal(first.height, 30);
+  assert.equal(first.name, '按钮底图 001');
+  assert.equal(first.fills.length, 1);
+  assert.equal(first.fills[0].type, 'IMAGE');
+  assert.equal(first.fills[0].scaleMode, 'FILL');
+  assert.equal(first.fills[0].imageHash, 'created-image-1');
+  assert.equal(first.getPluginData('myfigma.matting'), 'icon');
+  assert.deepEqual(Array.from(env.images[0]), Array.from(ICON_BYTES_A));
+
+  assert.equal(second.x, 702);
+  assert.equal(second.y, 89);
+  assert.equal(second.width, 20);
+  assert.equal(second.height, 50);
+  assert.equal(second.name, '按钮底图 002');
+  assert.equal(second.fills[0].imageHash, 'created-image-2');
+  assert.equal(second.getPluginData('myfigma.matting'), 'icon');
+  assert.deepEqual(Array.from(env.images[1]), Array.from(ICON_BYTES_B));
+
+  // 行优先编号三位补零；命名只用原合图名，不带图标内坐标。
+  assert.deepEqual(Array.from(env.created.map(layer => layer.name)),
+    ['按钮底图 001', '按钮底图 002']);
+
+  // 原合图与其容器、选区、已有结果都不动；只把视口滚到首个散图。
+  assert.equal(env.source.removed, false);
+  assert.equal(env.source.parent, env.frame);
+  assert.equal(env.source.fills[0].imageHash, 'image-0');
+  assert.deepEqual(env.page.selection, [env.source]);
+  assert.equal(env.scrolled.length, 1);
+  assert.equal(env.scrolled[0], first);
+
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, true);
+  assert.equal(done.icons, 2);
+  assert.match(done.message, /2 个图标/);
+  assert.match(done.message, /原合图未修改/);
+});
+
+test('图标拆分 keeps the montage y offset even when the result column already has results', async () => {
+  // 同列已有一张抠图结果（x 与批次列对齐）。图标拆分仍按「合图页坐标 + 合图内坐标」
+  // 摆放，不因为已有结果把整组图标往下推。
+  const existing = withPluginData({
+    type: 'RECTANGLE', id: 'old-result', name: '旧抠图结果', width: 100, height: 100,
+    x: 632, y: 80, fills: [], removed: false,
+    absoluteBoundingBox: { x: 632, y: 80, width: 100, height: 100 },
+    remove() { this.removed = true; }
+  });
+  existing.setPluginData('myfigma.matting', 'result');
+
+  const env = setup({ pageChildren: [existing] });
+  const { process } = await startSplit(env);
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [{ x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A }]
+  });
+  await flush();
+
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].x, 637);
+  assert.equal(env.created[0].y, 87);
+  assert.equal(existing.removed, false);
+  assert.equal(existing.x, 632);
+  assert.equal(existing.y, 80);
+});
+
+test('图标拆分 白缝不足 fails the item and creates no layers', async () => {
+  const env = setup();
+  const { process } = await startSplit(env);
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    failed: true,
+    message: '疑似白缝不足：图标之间没有足够的白色空隙，未输出任何图标；原合图未修改。'
+  });
+  await flush();
+
+  assert.equal(env.created.length, 0);
+  assert.equal(env.images.length, 0);
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, false);
+  assert.equal(done.outcome, 'failed');
+  assert.match(done.message, /白缝不足/);
+  assert.equal(env.source.removed, false);
+});
+
+test('a page switch stops 图标拆分 and rejects the late icons', async () => {
+  const env = setup();
+  const { process } = await startSplit(env);
+
+  const otherPage = makePage('page-1');
+  env.figma.currentPage = otherPage;
+  env.events.currentpagechange();
+  await flush();
+  const stopped = latest(env, 'batch-done');
+  assert.equal(stopped.stopped, 'page');
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [{ x: 0, y: 0, width: 10, height: 10, bytes: ICON_BYTES_A }]
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.equal(env.images.length, 0);
+  const late = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(late.ok, false);
+  assert.match(late.message, /页面/);
+});
+
+test('图标拆分 with several selected montages is rejected without writing', async () => {
+  const first = imageNode('source-a', '图标A', 120, 80, 'image-a');
+  const second = imageNode('source-b', '图标B', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: preview.sources.map(source => source.id), mode: 'split'
+  });
+  await flush();
+
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, false);
+  assert.match(done.message, /一次只处理一张合图/);
+});
+
 test('the panel opens at 420 × 700 so both tabs fit without leaving the status area', async () => {
   const env = setup();
   // #53：面板从 360 宽的单页改为 420 × 700 的双 Tab 工作台；尺寸变化不改消息协议。
