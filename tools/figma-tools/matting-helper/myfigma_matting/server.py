@@ -5,7 +5,7 @@
 - ``POST /v1/matting``（``image/png`` / ``image/jpeg``，≤ 32 MiB）→ 200 ``image/png``；
   已是透明背景 → 200 JSON ``{"status":"skipped","reason":"existing-alpha","message":...}``；
 - ``POST /v1/claim`` → 200 ``{"token":"..."}``，仅限本机 Figma 桌面客户端：
-  回环地址、允许的 Host、Origin 缺省或 ``https://www.figma.com``、User-Agent 含 ``Figma/``；
+  回环地址、允许的 Host、Origin 缺省/null/``https://www.figma.com``、User-Agent 含 ``Figma/``；
   其余一律 403，且不改变业务接口的 Bearer 认证；
 - 错误 → ``{"error":{"code":...,"message":...}}``，码含 unauthorized / bad-request /
   too-large / unsupported-type / model-missing / processing-failed / forbidden。
@@ -60,7 +60,7 @@ _MESSAGES = {
     "forbidden": "连接来源被拒绝：助手只接受来自本机 localhost/127.0.0.1 的 Figma 插件请求。",
     "claim-forbidden": (
         "自动认领被拒绝：只有本机 Figma 桌面客户端可以认领令牌"
-        "（回环地址、允许的 Host、Origin 缺省或 https://www.figma.com，且 User-Agent 含 Figma/）。"
+        "（回环地址、允许的 Host、Origin 缺省/null/https://www.figma.com，且 User-Agent 含 Figma/）。"
     ),
     "method-not-allowed": "该接口不支持这个 HTTP 方法。",
     "not-found": "未知接口：可用 GET /v1/health、POST /v1/matting 与 POST /v1/claim。",
@@ -78,10 +78,12 @@ def source_allowed(client_host: str, host_header: str | None, origin: str | None
 
 def claim_allowed(client_host: str, host_header: str | None, origin: str | None,
                   user_agent: str | None, port: int) -> bool:
-    """认领比业务请求更严：不允许不透明来源，且必须带 Figma 桌面客户端标识。"""
+    """认领与业务来源规则一致（缺省/null/Figma），另要求 Figma 桌面客户端标识。
+
+    插件 iframe 是不透明来源，会发 ``Origin: null``；这里不能比 ``source_allowed`` 更严，
+    否则真实客户端会恒 403、自动认领永远失败。普通浏览器 UA 仍被拦下。
+    """
     if not source_allowed(client_host, host_header, origin, port):
-        return False
-    if origin is not None and origin != ALLOWED_FIGMA_ORIGIN:
         return False
     return bool(user_agent) and FIGMA_USER_AGENT_MARKER in user_agent.lower()
 

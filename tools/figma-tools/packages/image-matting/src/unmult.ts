@@ -8,6 +8,8 @@
  * 本模块不依赖 DOM、Canvas 或 Figma，插件 UI 只负责解码和编码。
  */
 
+import { validateImageSize, validateRgbaLength } from './validate.js';
+
 /** 与 ArtistToolkit 一致的 alpha 阈值：严格大于它才反解颜色。 */
 export const UNMULT_EPSILON = 1 / 255;
 
@@ -71,18 +73,6 @@ function quantize(value: number): number {
   return rounded < 0 ? 0 : rounded > 255 ? 255 : rounded;
 }
 
-function validateSize(width: number, height: number): void {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-    throw new RangeError('图片尺寸必须为正整数。');
-  }
-}
-
-function validateLength(data: Uint8Array | Uint8ClampedArray, width: number, height: number): void {
-  if (data.length !== width * height * 4) {
-    throw new RangeError('RGBA 数据长度与图片尺寸不匹配。');
-  }
-}
-
 function validateOptions(options: UnmultOptions): void {
   const mode = options?.mode;
   if (mode !== 'black' && mode !== 'white') throw new RangeError('未知模式：只支持黑底（black）或白底（white）。');
@@ -102,8 +92,8 @@ export function estimateBackground(
   width: number,
   height: number
 ): BackgroundEstimate {
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
 
   const rowBand = Math.min(5, height);
   const columnBand = Math.min(5, width);
@@ -201,8 +191,8 @@ export function unmultRGBA(
   options: UnmultOptions
 ): Uint8ClampedArray {
   validateOptions(options);
-  validateSize(width, height);
-  validateLength(data, width, height);
+  validateImageSize(width, height);
+  validateRgbaLength(data, width, height);
 
   const black = options.mode === 'black';
   const defringe = options.defringeStrength ?? 0;

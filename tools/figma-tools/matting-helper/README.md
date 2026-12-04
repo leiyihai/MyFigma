@@ -23,7 +23,9 @@ start-matting-helper.bat
 python -m myfigma_matting
 ```
 
-启动后窗口会打印 `LISTEN 38474`、模型状态和令牌文件位置；配对令牌只写入令牌文件，控制台不打印令牌本身。**关闭窗口或按 Ctrl+C 即退出**，不会写注册表 Run 键或安装系统服务；登录自启是单独的可选命令，见下一节。
+启动后窗口会打印 `LISTEN 38474`、模型状态和令牌文件位置；配对令牌只写入令牌文件，控制台不打印令牌本身。Windows 默认同时启动**托盘常驻**（菜单只有「退出」），退出托盘等同于退出助手：关闭端口并结束进程。**关闭窗口或按 Ctrl+C 也会退出**，不会写注册表 Run 键或安装系统服务；登录自启是单独的可选命令，见下一节。
+
+托盘只用标准库 `ctypes` 调用 `Shell_NotifyIconW`，图标是系统默认图标；没有可交互桌面时会自动降级为无托盘并打印提示，服务照常运行。`--no-tray` 可显式关闭托盘（测试与纯命令行使用）。托盘常驻时没有控制台输出可看；排查问题请用 `start-matting-helper.bat` 手动启动（仍带控制台，也带托盘）。
 
 常用参数：
 
@@ -33,6 +35,8 @@ python -m myfigma_matting
 | `--host` | 只允许 `127.0.0.1` / `localhost` | `127.0.0.1` |
 | `--data-dir` | 数据目录（令牌所在） | `%LOCALAPPDATA%\MyFigmaMatting` |
 | `--model` | ISNet ONNX 模型文件 | `~/.u2net/isnet-general-use.onnx` |
+| `--tray` | 启动系统托盘常驻（登录自启显式带此参数） | Windows 默认开启 |
+| `--no-tray` | 不创建托盘 | — |
 | `--install-startup` | 为当前 Windows 用户安装登录自启 | — |
 | `--uninstall-startup` | 卸载登录自启 | — |
 | `--startup-dir` | 启动文件夹（主要供测试注入） | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` |
@@ -42,10 +46,10 @@ python -m myfigma_matting
 
 ## 登录自启（可选）
 
-只覆盖 Windows 当前用户：在「启动」文件夹创建或删除**一个**快捷方式，指向**当前解释器** + `-m myfigma_matting`。
+只覆盖 Windows 当前用户：在「启动」文件夹创建或删除**一个**快捷方式，指向**无控制台窗口的 `pythonw.exe`** + `-m myfigma_matting --tray`。
 
 ```bat
-:: 启用：登录 Windows 后自动启动；重复执行幂等（覆盖同一个快捷方式）
+:: 启用：登录 Windows 后自动启动并静默进入托盘；重复执行幂等（覆盖同一个快捷方式）
 python -m myfigma_matting --install-startup
 
 :: 卸载：删除快捷方式，恢复为手动启动
@@ -54,6 +58,7 @@ python -m myfigma_matting --uninstall-startup
 
 - 快捷方式位置：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\MyFigma 智能抠图助手.lnk`。
 - 只写这一个 `.lnk`：不写注册表 Run 键、不建 Windows 服务、不安装任何依赖；卸载就是删除快捷方式。
+- 目标解释器优先同目录的 `pythonw.exe`（不弹控制台窗口）；找不到时才退回当前解释器。参数显式带 `--tray`，登录后静默常驻托盘。
 - 重复安装不会产生重复项，始终指向同一个解释器与模块入口。
 - 安装失败（例如找不到 PowerShell、权限不足）只影响自启，**不影响手动启动**；按提示直接运行 `python -m myfigma_matting` 即可。
 - `--startup-dir` 可指向其它启动文件夹；自动化测试只在临时目录验证快捷方式，不触碰真实启动文件夹。
@@ -88,7 +93,7 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 | 监听 | 仅 `127.0.0.1:38474`（可配端口），不对外网开放 |
 | 鉴权 | 业务接口要求 `Authorization: Bearer <64 位小写 hex>`；预检 `OPTIONS` 与 `POST /v1/claim` 免鉴权 |
 | 来源 | `Host` 必须为 `localhost:<port>` / `127.0.0.1:<port>`；`Origin` 允许缺省、`null`、`https://www.figma.com` |
-| 认领 | `POST /v1/claim` 额外要求 `Origin` 缺省或 `https://www.figma.com`（不接受 `null`），且 `User-Agent` 含 `Figma/` |
+| 认领 | `POST /v1/claim` 要求与业务接口相同的来源规则（`Origin` 缺省、`null` 或 `https://www.figma.com`），另要求 `User-Agent` 含 `Figma/` |
 | CORS | 回显精确 `Origin`，不返回 `*`，附 `Access-Control-Allow-Private-Network: true` |
 | 体积 | 请求体 ≤ 32 MiB |
 
@@ -114,8 +119,9 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 
 `POST /v1/claim`（免 `Authorization`，仅本机 Figma 桌面客户端）：
 
-- 仅当请求来自回环地址、`Host` 为 `localhost:<port>` / `127.0.0.1:<port>`、`Origin` 缺省或 `https://www.figma.com`、且 `User-Agent` 含 `Figma/`（大小写不敏感）时，返回 `200 {"token":"<当前令牌>"}`；
-- 其它情况（普通浏览器 UA、其它来源、`Origin: null`、非回环地址、错误 Host）一律 `403 forbidden`，响应体不含令牌；
+- 仅当请求来自回环地址、`Host` 为 `localhost:<port>` / `127.0.0.1:<port>`、`Origin` 缺省、`null` 或 `https://www.figma.com`、且 `User-Agent` 含 `Figma/`（大小写不敏感）时，返回 `200 {"token":"<当前令牌>"}`；
+- `null` 是 Figma 插件 iframe 这类不透明来源的浏览器行为；它与业务接口来源规则一致，否则真实客户端会恒 403；
+- 其它情况（普通浏览器 UA、其它来源、非回环地址、错误 Host）一律 `403 forbidden`，响应体不含令牌；
 - 认领只用于首次免手动配对；业务接口仍然只认 Bearer，认证与体积限制不变。
 - 防护强度有限：本机其它进程本就能读令牌文件，认领主要挡住普通网页的跨站调用，不能替代 Bearer 令牌。
 
@@ -140,6 +146,8 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 | 插件显示「模型缺失 409」 | 把 `isnet-general-use.onnx` 放到默认路径，或启动时 `--model` 指向实际文件；助手不会下载 |
 | 插件显示「依赖不可用」 | 缺少 rembg/pymatting/onnxruntime/scipy/numpy/Pillow；**先取得许可**再安装，或用已装好的 Python 启动助手 |
 | 请求超时 | 首次推理要加载模型；大图关掉精修会更慢/更久，重试或先缩小抠图原图。确认没有另一个助手占用端口 |
+| 托盘图标没有出现 | 无交互桌面（服务会话、远程断开）时 `Shell_NotifyIconW` 会失败，助手自动降级为无托盘并打印提示，HTTP 服务不受影响；需要托盘时在正常登录桌面启动，或检查是否传了 `--no-tray` |
+| 托盘退出后端口没释放 | 退出会先 `server.shutdown()` 再结束进程；若端口仍被占用，检查是否有另一个助手实例（`netstat -ano \| findstr 38474`） |
 | 403 连接来源被拒绝 | 只用 `http://localhost:38474` 配对；不要在浏览器里直接打开接口 |
 | 启动报 `无法监听` | 端口被占用：`netstat -ano | findstr 38474` 找到进程，或换端口 |
 
@@ -156,8 +164,10 @@ python -m unittest discover -s tests -v
 py -3 -m unittest discover -s tests -v
 ```
 
-- `tests/test_server.py`：鉴权、Host/Origin、CORS/预检、方法、体积、类型、跳过语义、模型缺失/不可用、错误映射；认领接口的回环/UA/Origin/Host 允许与拒绝，以及业务接口仍要求 Bearer；
-- `tests/test_startup.py`：在临时目录用 Windows Shell 创建真实快捷方式，验证目标解释器、`-m myfigma_matting` 参数、覆盖安装幂等与卸载删除；不触碰真实启动文件夹；
+- `tests/test_server.py`：鉴权、Host/Origin、CORS/预检、方法、体积、类型、跳过语义、模型缺失/不可用、错误映射；认领接口的回环/UA/Origin/Host 允许与拒绝（含 Figma 插件 iframe 的 `Origin: null`），以及业务接口仍要求 Bearer；
+- `tests/test_tray.py`：用注入的 Shell 接口假件验证托盘菜单只有「退出」、退出回调接线、未知命令忽略、重复启动、停止不触发退出，以及无交互桌面时降级为无托盘；不真正显示托盘；
+- `tests/test_main.py`：启动输出只提示令牌文件；`--tray`／`--no-tray`、托盘不可用降级、托盘退出关闭端口并让 `main` 正常返回、自启命令不启动服务；
+- `tests/test_startup.py`：在临时目录用 Windows Shell 创建真实快捷方式，验证目标解释器（优先 `pythonw.exe`）、`-m myfigma_matting --tray` 参数、覆盖安装幂等与卸载删除；不触碰真实启动文件夹；
 - `tests/test_engine.py`：引擎状态区分、惰性缓存、跳过先于推理、RGBA PNG 与原尺寸；
 - `tests/test_rules.py`：3M 精修阈值、透明跳过边界、收尾公式的固定期望值；
 - `tests/test_token.py`：令牌生成/复用/损坏恢复、配置默认值与覆盖。

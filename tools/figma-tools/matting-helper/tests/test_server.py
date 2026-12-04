@@ -321,9 +321,20 @@ class ClaimTests(ServerCase):
             self.assertEqual(error["code"], "forbidden")
             self.assertNotIn(TOKEN, body.decode("utf-8"))
 
-    def test_foreign_and_opaque_origins_are_rejected(self):
+    def test_the_figma_plugin_iframe_can_claim_with_an_opaque_null_origin(self):
+        # Figma 插件 iframe 是不透明来源，浏览器会发 `Origin: null`；
+        # 与业务接口的来源规则一致，允许它免配对认领当前令牌。
         self.start()
-        for origin in ("https://evil.example", "null", "http://localhost:3000"):
+        status, headers, body = self.claim(self.figma_headers({"Origin": "null"}))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.json_body(body), {"token": TOKEN})
+        self.assertEqual(headers["access-control-allow-origin"], "null")
+        self.assertNotEqual(headers["access-control-allow-origin"], "*")
+        self.assertEqual(headers["cache-control"], "no-store")
+
+    def test_foreign_origins_are_rejected(self):
+        self.start()
+        for origin in ("https://evil.example", "http://localhost:3000"):
             status, _headers, body = self.claim(self.figma_headers({"Origin": origin}))
             self.assertEqual(status, 403, origin)
             self.assertEqual(self.json_body(body)["error"]["code"], "forbidden")
@@ -342,10 +353,11 @@ class ClaimTests(ServerCase):
                 client_host,
             )
         for client_host in loopback:
-            self.assertTrue(
-                claim_allowed(client_host, "127.0.0.1:38474", None, self.FIGMA_UA, 38474),
-                client_host,
-            )
+            for origin in (None, "null", "https://www.figma.com"):
+                self.assertTrue(
+                    claim_allowed(client_host, "127.0.0.1:38474", origin, self.FIGMA_UA, 38474),
+                    f"{client_host} {origin}",
+                )
 
     def test_claim_only_accepts_post(self):
         self.start()

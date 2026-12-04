@@ -108,28 +108,6 @@ test('圆角蒙版：四角透明、中心不透明，圆角比例改变角的�
   assert.deepEqual(Array.from(half.data), Array.from(cropIconToSize(icon, 64, 'rounded', 0.9).data));
 });
 
-test('原比例：等比缩放到最长边，居中贴到透明正方形，不裁形状', () => {
-  const wide = blank(100, 50);
-  fill(wide, [30, 60, 90, 255]);
-  const wideTile = cropIconToSize(wide, 128, 'original');
-  assert.equal(wideTile.width, 128);
-  assert.equal(wideTile.height, 128);
-  // 100 × 50 等比缩到 128 × 64，垂直居中：y 32..95 有内容，上下留透明。
-  assert.equal(alphaAt(wideTile, 64, 31), 0);
-  assert.equal(alphaAt(wideTile, 64, 32), 255);
-  assert.equal(alphaAt(wideTile, 64, 95), 255);
-  assert.equal(alphaAt(wideTile, 64, 96), 0);
-  assert.equal(alphaAt(wideTile, 0, 64), 255);
-
-  const tall = blank(50, 100);
-  fill(tall, [30, 60, 90, 255]);
-  const tallTile = cropIconToSize(tall, 128, 'original');
-  assert.equal(alphaAt(tallTile, 31, 64), 0);
-  assert.equal(alphaAt(tallTile, 32, 64), 255);
-  assert.equal(alphaAt(tallTile, 95, 64), 255);
-  assert.equal(alphaAt(tallTile, 96, 64), 0);
-});
-
 test('统一尺寸参数边界：非法边长、未知形状与非法像素数据被拒绝', () => {
   const icon = blank(20, 20);
   fill(icon, [255, 255, 255, 255]);
@@ -137,6 +115,8 @@ test('统一尺寸参数边界：非法边长、未知形状与非法像素数�
   assert.throws(() => cropIconToSize(icon, -8), RangeError);
   assert.throws(() => cropIconToSize(icon, 12.5), RangeError);
   assert.throws(() => cropIconToSize(icon, 128, 'hexagon'), RangeError);
+  // 规格只要求方形／圆形／圆角；原比例（original）分支已从核心删除。
+  assert.throws(() => cropIconToSize(icon, 128, 'original'), RangeError);
   assert.throws(() => cropIconToSize({ width: 20, height: 20, data: new Uint8ClampedArray(8) }, 128), RangeError);
 });
 
@@ -183,6 +163,52 @@ test('副本块：整体放在散图块右侧，按原行列关系排成边长�
     { iconIndex: 2, row: 1, column: 0, x: 520, y: 50 + 128 + ICON_TILE_GAP, size: 128 },
     { iconIndex: 3, row: 1, column: 1, x: 520 + 128 + ICON_TILE_GAP, y: 50 + 128 + ICON_TILE_GAP, size: 128 }
   ]);
+});
+
+test('缩放图层：散图偏移与图层尺寸按 图层/源图 比例换算，副本块跟随缩放后的散图块', () => {
+  // 图层 472 × 606 显示的是别的像素尺寸的源图时，散图必须落在画布上合图的相对位置，
+  // 而不是按源图像素直接写页坐标。这里用 0.5 / 2 两个方向不同的比例验证。
+  const plan = planSplitLayout({
+    bounds: { x: 120, y: 80, width: 472, height: 606 },
+    icons: [box(5, 7, 40, 30), box(70, 9, 20, 50)]
+  }, { scaleX: 0.5, scaleY: 2, tileSize: 128 });
+
+  // 结果块仍紧贴图层右边；块宽高是缩放后的内容范围。
+  assert.deepEqual(plan.block, { x: 632, y: 80, width: 45, height: 118 });
+  assert.deepEqual(plan.scatter, [
+    { iconIndex: 0, x: 632 + 2.5, y: 80 + 14, width: 20, height: 60 },
+    { iconIndex: 1, x: 632 + 35, y: 80 + 18, width: 10, height: 100 }
+  ]);
+  // 副本块从缩放后的散图块右侧开始，顶部对齐首行图标（minY 也乘 scaleY）。
+  assert.deepEqual(plan.tileBlock, {
+    x: 632 + 45 + 40,
+    y: 80 + 7 * 2,
+    width: 2 * (128 + ICON_TILE_GAP) - ICON_TILE_GAP,
+    height: 128
+  });
+  // 排成网格的副本边长是用户设定的统一尺寸，不随图层缩放变化。
+  assert.equal(plan.tiles[0].size, 128);
+  assert.equal(plan.tiles[0].x, plan.tileBlock.x);
+  assert.equal(plan.tiles[0].y, plan.tileBlock.y);
+
+  // 缩放为 1（省略）时与既有行为逐字节一致。
+  const plain = planSplitLayout({
+    bounds: { x: 120, y: 80, width: 472, height: 606 },
+    icons: [box(5, 7, 40, 30), box(70, 9, 20, 50)]
+  }, { scaleX: 1, scaleY: 1 });
+  assert.deepEqual(plain.block, { x: 632, y: 80, width: 90, height: 59 });
+  assert.deepEqual(plain.scatter, [
+    { iconIndex: 0, x: 637, y: 87, width: 40, height: 30 },
+    { iconIndex: 1, x: 702, y: 89, width: 20, height: 50 }
+  ]);
+
+  for (const scaleX of [0, -0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => planSplitLayout({ bounds: { x: 0, y: 0, width: 100, height: 100 }, icons: [] }, { scaleX }),
+      RangeError,
+      String(scaleX)
+    );
+  }
 });
 
 test('结果块避让：与已占用的同批结果块重叠时整体下移，散图与副本保持对齐', () => {

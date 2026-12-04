@@ -25,6 +25,14 @@ function batchImages() {
   };
 }
 
+/** 图标拆分：源图与图层 472 × 606 同尺寸（缩放为 1），位置断言保持像素一一对应。 */
+function montageImages() {
+  return {
+    'image-a': { bytes: SOURCE_BYTES, size: { width: 472, height: 606 } },
+    'image-b': { bytes: SOURCE_BYTES, size: { width: 472, height: 606 } }
+  };
+}
+
 function makePage(id, children = [], options = {}) {
   return {
     type: 'PAGE', id, selection: [], children,
@@ -1072,7 +1080,7 @@ async function finishSplit(env, icons, extra = {}) {
 }
 
 test('图标拆分 creates one page-level layer per icon at montage-relative positions', async () => {
-  const env = setup();
+  const env = setup({ imageSize: { width: 472, height: 606 } });
   const { preview, process } = await startSplit(env);
   assert.ok(process, '图标拆分 must hand the montage bytes to the UI');
   assert.equal(process.mode, 'split');
@@ -1131,6 +1139,51 @@ test('图标拆分 creates one page-level layer per icon at montage-relative pos
   assert.match(done.message, /原合图未修改/);
 });
 
+test('图标拆分按图层缩放换算散图偏移与尺寸，副本块跟随缩放后的散图块', async () => {
+  // 图层 472 × 606 显示 944 × 1212 的源图：两个方向都是 0.5。
+  // 散图偏移与结果图层尺寸都乘 0.5，但图片字节仍是原始像素。
+  const env = setup({ imageSize: { width: 944, height: 1212 } });
+  const { process } = await startSplit(env, { tiles: { size: 128, shape: 'square', radiusRatio: 0.14 } });
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [
+      { x: 10, y: 14, width: 40, height: 30, bytes: ICON_BYTES_A, tile: TILE_BYTES_A },
+      { x: 140, y: 18, width: 20, height: 50, bytes: ICON_BYTES_B, tile: TILE_BYTES_B }
+    ]
+  });
+  await flush();
+
+  assert.equal(env.created.length, 4);
+  const [first, second, tileA, tileB] = env.created;
+  // 结果块 x = 120 + 472 + 40 = 632；偏移 (10, 14) × 0.5 → (5, 7)；尺寸 40×30 → 20×15。
+  assert.equal(first.x, 637);
+  assert.equal(first.y, 87);
+  assert.equal(first.width, 20);
+  assert.equal(first.height, 15);
+  // 第二个图标 (140, 18) × 0.5 → (70, 9)；20×50 → 10×25。
+  assert.equal(second.x, 702);
+  assert.equal(second.y, 89);
+  assert.equal(second.width, 10);
+  assert.equal(second.height, 25);
+  // 散图块宽 160×0.5 = 80、高 59×0.5 = 29.5；副本块从 632 + 80 + 40 = 752 开始，
+  // 顶部与首行图标对齐（80 + 14×0.5 = 87）；副本边长仍是用户设定的 128。
+  assert.equal(tileA.x, 752);
+  assert.equal(tileA.y, 87);
+  assert.equal(tileA.width, 128);
+  assert.equal(tileA.height, 128);
+  assert.equal(tileB.x, 752 + 128 + 8);
+  assert.equal(tileB.y, 87);
+  // 图片数据不缩放：回传的 PNG 字节原样写入 image。
+  assert.deepEqual(Array.from(env.images[0]), Array.from(ICON_BYTES_A));
+  assert.deepEqual(Array.from(env.images[1]), Array.from(ICON_BYTES_B));
+  assert.deepEqual(Array.from(env.images[2]), Array.from(TILE_BYTES_A));
+  assert.deepEqual(Array.from(env.images[3]), Array.from(TILE_BYTES_B));
+
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, true);
+  assert.equal(done.icons, 2);
+});
+
 test('图标拆分 keeps the montage y offset even when the result column already has results', async () => {
   // 同列已有一张抠图结果（x 与批次列对齐）。图标拆分仍按「合图页坐标 + 合图内坐标」
   // 摆放，不因为已有结果把整组图标往下推。
@@ -1142,7 +1195,7 @@ test('图标拆分 keeps the montage y offset even when the result column alread
   });
   existing.setPluginData('myfigma.matting', 'result');
 
-  const env = setup({ pageChildren: [existing] });
+  const env = setup({ pageChildren: [existing], imageSize: { width: 472, height: 606 } });
   const { process } = await startSplit(env);
   await env.figma.ui.onmessage({
     type: 'result', token: process.token, itemToken: process.itemToken,
@@ -1203,7 +1256,7 @@ test('a page switch stops 图标拆分 and rejects the late icons', async () => 
 test('多张合图一次批量拆分，每张各自在自己的右侧成块', async () => {
   const first = imageNode('source-a', '合图A', 120, 80, 'image-a');
   const second = imageNode('source-b', '合图B', 700, 300, 'image-b');
-  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  const env = setup({ nodes: [first, second], imageTable: montageImages() });
   const preview = await ready(env);
   await env.figma.ui.onmessage({
     type: 'start', sourceIds: preview.sources.map(source => source.id), mode: 'split'
@@ -1296,7 +1349,7 @@ test('非法抠图方式或副本参数在开始前被拒绝，不派发任何�
 });
 
 test('统一尺寸副本排在散图块右侧，保持行列关系并带尺寸后缀与独立标记', async () => {
-  const env = setup();
+  const env = setup({ imageSize: { width: 472, height: 606 } });
   const tiles = { size: 128, shape: 'circle', radiusRatio: 0.14 };
   const { process } = await startSplit(env, { tiles });
   await env.figma.ui.onmessage({
@@ -1427,7 +1480,7 @@ test('多张合图批量拆分时切页立即停止，晚到的图标不再回�
 });
 
 test('重跑图标拆分只追加新图层，不覆盖已有散图与副本', async () => {
-  const env = setup();
+  const env = setup({ imageSize: { width: 472, height: 606 } });
   const tiles = { size: 128, shape: 'square', radiusRatio: 0.14 };
   const first = await startSplit(env, { tiles });
   await env.figma.ui.onmessage({

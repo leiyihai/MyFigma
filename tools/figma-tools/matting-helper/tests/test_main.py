@@ -5,6 +5,8 @@ import io
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,8 +25,26 @@ class FakeServer:
     def serve_forever(self):
         return None
 
+    def shutdown(self):
+        return None
+
     def server_close(self):
         return None
+
+
+class BlockingServer(FakeServer):
+    """模拟真实服务：serve_forever 阻塞，直到托盘退出回调调用 shutdown。"""
+
+    def __init__(self):
+        self.stopped = threading.Event()
+        self.shutdown_calls = 0
+
+    def serve_forever(self):
+        self.stopped.wait(5)
+
+    def shutdown(self):
+        self.shutdown_calls += 1
+        self.stopped.set()
 
 
 class MainOutputTests(unittest.TestCase):
@@ -35,6 +55,8 @@ class MainOutputTests(unittest.TestCase):
                 "--data-dir", folder,
                 # 不存在的模型：状态只报 missing-model，不加载推理依赖。
                 "--model", str(Path(folder) / "missing.onnx"),
+                # 自动化不创建真实托盘：默认在 Windows 开启，统一显式关闭。
+                "--no-tray",
             ]
             with mock.patch.object(cli, "create_server", return_value=FakeServer()):
                 with contextlib.redirect_stdout(output):
@@ -52,6 +74,90 @@ class MainOutputTests(unittest.TestCase):
         self.assertIn("令牌文件", output)
         self.assertIn(str(token_path), output)
         self.assertIn("令牌只从令牌文件读取", output)
+
+
+class TrayWiringTests(unittest.TestCase):
+    """托盘默认启用、可显式关闭；退出回调关闭端口并让 main 正常返回。"""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="myfigma-tray-cli-"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.created = []
+
+    def argument(self):
+        return [
+            "--data-dir", str(self.folder),
+            "--model", str(self.folder / "missing.onnx"),
+        ]
+
+    def fake_tray(self, available=True):
+        created = self.created
+
+        class FakeTray:
+            def __init__(self, on_exit):
+                self.on_exit = on_exit
+                self.started = False
+                self.stopped = False
+                self.available = available
+                created.append(self)
+
+            def start(self):
+                self.started = True
+                return self.available
+
+            def stop(self):
+                self.stopped = True
+
+        return FakeTray
+
+    def test_tray_exit_shuts_the_server_down_and_main_returns(self):
+        server = BlockingServer()
+        output = io.StringIO()
+
+        def trigger_exit():
+            deadline = time.monotonic() + 5
+            while not self.created and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(self.created), 1, "main 必须创建托盘")
+            self.created[0].on_exit()
+
+        thread = threading.Thread(target=trigger_exit, daemon=True)
+        thread.start()
+        with mock.patch.object(cli, "create_server", return_value=server), \
+                mock.patch.object(cli, "Tray", self.fake_tray()), \
+                contextlib.redirect_stdout(output):
+            code = cli.main(self.argument() + ["--tray"])
+        thread.join(5)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(server.shutdown_calls, 1, "托盘退出必须关闭端口")
+        self.assertTrue(server.stopped.is_set())
+        self.assertTrue(self.created[0].started)
+        self.assertTrue(self.created[0].stopped)
+        self.assertIn("退出", output.getvalue())
+
+    def test_no_tray_flag_never_creates_a_tray(self):
+        with mock.patch.object(cli, "create_server", return_value=FakeServer()), \
+                mock.patch.object(cli, "Tray", self.fake_tray()):
+            code = cli.main(self.argument() + ["--no-tray"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.created, [], "--no-tray 不应创建托盘")
+
+    def test_a_tray_that_cannot_start_degrades_and_keeps_serving(self):
+        errors = io.StringIO()
+        with mock.patch.object(cli, "create_server", return_value=FakeServer()), \
+                mock.patch.object(cli, "Tray", self.fake_tray(available=False)), \
+                contextlib.redirect_stderr(errors):
+            code = cli.main(self.argument() + ["--tray"])
+        self.assertEqual(code, 0, "托盘不可用不能影响服务")
+        self.assertTrue(self.created[0].started)
+        self.assertIn("降级", errors.getvalue())
+
+    def test_both_tray_flags_are_rejected(self):
+        with mock.patch.object(cli, "create_server") as create_server:
+            code = cli.main(self.argument() + ["--tray", "--no-tray"])
+        self.assertEqual(code, 2)
+        create_server.assert_not_called()
 
 
 class StartupCommandTests(unittest.TestCase):

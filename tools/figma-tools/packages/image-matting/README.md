@@ -106,6 +106,8 @@ const icon = cropIcon(data, width, height, boxes[0]);
 
 `isUniformWhiteBackground` 与白底抠图共用最外 3px 环与「按亮度丢弃最暗 25%」的规则：剩余环像素逐通道均值都必须 `≥ 223/255`，且每个像素与均值的逐通道差都 `≤ 24`。灰底、彩色底与明暗不均的底返回 `false`；它只回答「像不像均匀白底」，不做抠图。
 
+统一尺寸副本由 `cropIconToSize(icon, size, shape, cornerRatio)` 提供：形状只有规格要求的 `square`／`circle`／`rounded`，`original`（原比例）分支已删除；边长由调用方（插件主线程）夹在 `16–2048`，属于防护性边界而不是规格要求的可选尺寸范围。图层缩放不改变副本边长，也不缩放图片数据。
+
 ## 构建与测试
 
 依赖安装在本包目录，首次安装需要联网；离线环境可在已有 npm 缓存时用 `npm ci --offline`。

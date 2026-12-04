@@ -649,7 +649,7 @@ test('图标拆分 turns one white montage into icon PNGs and reports the result
   await expect.poll(() => page.evaluate(() => window.startMessages))
     .toEqual([{ sourceId: 'montage', mode: 'split' }]);
 
-  // 两个图标按内容紧贴裁边：白底反解会收掉 1px 边缘，所以 80 × 80 的方块裁成 78 × 78。
+  // 两个图标按内容紧贴裁边：白底抠图会收掉 1px 边缘，所以 80 × 80 的方块裁成 78 × 78。
   await expect.poll(() => page.evaluate(() => window.splitResult && window.splitResult.length)).toBe(2);
   const icons = await page.evaluate(() => window.splitResult.map(icon => ({
     x: icon.x, y: icon.y, width: icon.width, height: icon.height,
@@ -730,12 +730,12 @@ test('图标拆分 支持多选批量，清单逐项处理且每张各自成块'
   expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
 });
 
-test('图标拆分 rejects a non-uniform white background in 白底反解 mode without outputting icons', async ({ page }) => {
+test('图标拆分 rejects a non-uniform white background in 白底抠图 mode without outputting icons', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
   await ui.getByRole('tab', { name: '图标拆分' }).click();
 
-  // 左半 255、右半 160 的底：有明显亮度差，不是均匀白底；显式选白底反解后不进入抠图与拆分。
+  // 左半 255、右半 160 的底：有明显亮度差，不是均匀白底；显式选白底抠图后不进入抠图与拆分。
   await page.evaluate(async () => {
     const width = 240;
     const height = 140;

@@ -1,8 +1,8 @@
 """Windows 当前用户的登录自启：在「启动」文件夹创建或删除助手快捷方式。
 
-只写一个 ``.lnk`` 快捷方式，指向**当前解释器** + ``-m myfigma_matting``；不写注册表
-Run 键、不建系统服务、不自动安装依赖，也不改动真实启动文件夹之外的任何位置。
-卸载就是删除该快捷方式。
+只写一个 ``.lnk`` 快捷方式，指向**无控制台窗口的 pythonw.exe** + ``-m myfigma_matting --tray``；
+不写注册表 Run 键、不建系统服务、不自动安装依赖，也不改动真实启动文件夹之外的任何位置。
+登录后助手静默进入托盘常驻；``--tray`` 显式说明运行方式。卸载就是删除该快捷方式。
 
 默认文件夹是 ``%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup``；可用
 ``--startup-dir``（或函数参数）指向临时目录，测试因此不会触碰真实启动文件夹。
@@ -17,10 +17,10 @@ import sys
 from pathlib import Path
 
 SHORTCUT_NAME = "MyFigma 智能抠图助手.lnk"
-MODULE_ARGUMENTS = "-m myfigma_matting"
+MODULE_ARGUMENTS = "-m myfigma_matting --tray"
 STARTUP_FOLDER = ("Microsoft", "Windows", "Start Menu", "Programs", "Startup")
 _POWERSHELL_CANDIDATES = ("powershell.exe", "pwsh.exe")
-_DESCRIPTION = "MyFigma 本机智能抠图助手（python -m myfigma_matting）"
+_DESCRIPTION = "MyFigma 本机智能抠图助手（pythonw -m myfigma_matting --tray）"
 _ENV_PREFIX = "MYFIGMA_STARTUP_"
 
 # 用 Windows Shell 创建 .lnk；路径全部经环境变量传入，避免引号与转义问题。
@@ -93,11 +93,24 @@ def _run(script: str, environment: dict[str, str]) -> None:
         raise OSError(f"PowerShell 创建快捷方式失败：{detail}")
 
 
+def windowed_interpreter(python_executable: str | Path | None = None) -> Path:
+    """登录自启用的解释器：优先同目录的 ``pythonw.exe``（不带控制台窗口）。
+
+    找不到 ``pythonw.exe`` 时退回给定／当前解释器，保证快捷方式仍能启动；
+    手动排障继续用带控制台的 ``start-matting-helper.bat``。
+    """
+    target = Path(python_executable if python_executable is not None else sys.executable)
+    if os.name != "nt":
+        return target
+    windowed = target.with_name("pythonw.exe")
+    return windowed if windowed.is_file() else target
+
+
 def install_startup(directory: Path | str | None = None,
                     python_executable: str | Path | None = None) -> Path:
     """创建（或覆盖）登录自启快捷方式，返回快捷方式路径；重复执行结果相同。"""
     _require_windows()
-    target = Path(python_executable if python_executable is not None else sys.executable)
+    target = windowed_interpreter(python_executable)
     if not target.is_file():
         raise OSError(f"当前解释器不存在：{target}")
     folder = default_startup_dir() if directory is None else Path(directory)
