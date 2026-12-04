@@ -22,6 +22,20 @@
 
 - [ ] **背景估计没有拟合低阶平面**（规格"算法决策"第 1 条要求，票 01 以"避免提前建造"为由跳过）。当前靠容差 24 吸收轻度渐变；更强渐变会被 `background-not-uniform` 拦下进 `_review`。需要在收尾时决定：补实现，还是把规格改成"v1 只处理均匀背景、渐变图降级"。
 
+## 规格欠账（票 08 合并时确认）
+
+- [ ] **手动参数只进不出**：`applyManual` 确实把参数存进了 `clientStorage`（`cutout.manual.params`），但自动模式从没读过——`plugin/code.ts` 的 `runAuto()` 调 `runAutoMode(host, bridge.codec)` 不传第三参，`auto.ts` 里 `options.cutout` 未定义就走核心默认值。规格与用户故事 8 要求"调好的参数记住，下次自动模式直接复用"。`AutoOptions.cutout` 这个缝已经存在且全仓无人使用，像是为此预留。接法：启动自动模式前 `storage.load()` → `normalizeManualParams` → `toCutoutOptions` → 作为 `cutout` 传入，读失败回落默认。需要入口级测试：先手动 erode 6 应用 → 切自动 → 断言写回结果等于 `core(源图, erode 6)`。
+- [ ] 票 08 的"偏离规格"小节写着"无功能性偏离"，与事实不符，需要补记这条欠账。
+
+## 测试薄弱点（票 08 合并时）
+
+- [ ] `test/plugin-manual-e2e.test.ts` 的 `expected` 是在 `applyManual` **之后**用同一个 `params` 对象算的。当前代码只做两次拷贝所以没问题，但若将来有人在 `applyManual` 里原地改 `params`，期望值会跟着变，断言会退化成"错的比错的"。应在调用前快照。
+- [ ] 同处 `assert.notEqual(appliedParams.erode, toCutoutOptions(...).erode * scale)` 是装饰性断言（6 ≠ 4.06 恒成立），真正承载判断的是上一行的逐像素 α 比对。
+
+## 待判断的耦合
+
+- [ ] `src/plugin/manual-run.ts` 从 `../batch/trim.ts` 引了 `trimTransparent`，形成 plugin → batch 的新边（此前 plugin 只依赖 core 与自身）。`trim.ts` 是纯函数、零 node 依赖，纯净度没问题，但分层上"插件依赖批处理模块"读起来别扭——考虑挪到 core 或一个中立的共享层。
+
 ## 已确认无问题的点（别再查一遍）
 
 - `src/core/` 是纯函数、零依赖、无随机性、无 fs/canvas（可在 Figma 插件里原样复用）。
