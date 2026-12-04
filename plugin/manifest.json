@@ -1,5 +1,5 @@
 {
-  "name": "Cutout · 自动去背景",
+  "name": "Cutout · 去背景",
   "api": "1.0.0",
   "main": "code.js",
   "ui": "ui.html",
