@@ -1,9 +1,14 @@
 import type { UnmultMode } from '../packages/image-matting/src/index';
 
 /**
- * 图片抠图：批量特效抠图（#48／#49／#51）与本机智能抠图（#50）。
+ * 图片抠图：批量特效抠图（#48／#49／#51）、本机智能抠图（#50）与白底抠图（#54）。
  * 面板在 #53 改为 420 × 700、顶部「抠图／图标拆分」两个 Tab：抠图 Tab 承载全部既有能力，
  * 图标拆分 Tab 本票只有说明占位，不参与消息协议。
+ *
+ * 白底抠图（#54）只处理「恰好一个可见图片填充」的图层，算法在 `packages/image-matting`
+ * 的 `cutoutWhiteBackground`：从边框泛洪判背景、距离场生成软边并反解颜色，被围住的
+ * 内部白色保留。它复用同一套批次、逐项失败、切页保护与结果列写回，只是模式与命名不同；
+ * 不读写特效抠图的去边／重建 Alpha 选项。
  *
  * 主线程只做字节搬运与图层写入：操作开始时快照当前页直接选中的图片填充图层，
  * 逐项读取图层引用的完整源图，把字节交给 UI；UI 解码、运行纯算法或调用本机助手
@@ -31,12 +36,13 @@ const RESULT_GAP = 40;
 const COLUMN_ALIGN_TOLERANCE = 0.5;
 const RESULT_SUFFIX = '特效抠图';
 const SMART_SUFFIX = '智能抠图';
+const WHITE_BG_SUFFIX = '白底抠图';
 /** 结果自身的私有标记键值；重试时只扫描带该标记的图层，不依赖图层名称。 */
 const RESULT_MARKER_KEY = 'myfigma.matting';
 const RESULT_MARKER_VALUE = 'result';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
 
-type MattingMode = UnmultMode | 'smart';
+type MattingMode = UnmultMode | 'smart' | 'white-bg';
 
 type Pairing = { schemaVersion: 1; address: string; token: string };
 
@@ -394,13 +400,13 @@ function containsSelection(nodes: readonly SceneNode[], requested: readonly stri
   return requested.every(id => current.has(id));
 }
 
-/** 用户点击自动判断/黑底/白底/智能抠图：快照当前选区，算出结果列锚点，开始一批处理。 */
+/** 用户点击自动判断/黑底/白底/白底抠图/智能抠图：快照当前选区，算出结果列锚点，开始一批处理。 */
 async function startRun(message: {
   sourceId?: string; sourceIds?: string[]; mode?: MattingMode; defringeStrength?: number; rebuildAlpha?: boolean;
 }): Promise<void> {
   const mode = message.mode;
-  if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart') {
-    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底或智能抠图。');
+  if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart' && mode !== 'white-bg') {
+    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图或智能抠图。');
     return;
   }
   const requestedDefringe = message.defringeStrength ?? 0;
@@ -690,9 +696,13 @@ async function applyResult(message: {
     created = figma.createRectangle();
     created.resize(width, height);
     created.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
-    created.name = batch.mode === 'smart'
-      ? `${item.source.name} ${SMART_SUFFIX}`
-      : `${item.source.name} ${RESULT_SUFFIX}（${resultModeLabel(batch.mode, message.background)}）`;
+    if (batch.mode === 'smart') {
+      created.name = `${item.source.name} ${SMART_SUFFIX}`;
+    } else if (batch.mode === 'white-bg') {
+      created.name = `${item.source.name} ${WHITE_BG_SUFFIX}`;
+    } else {
+      created.name = `${item.source.name} ${RESULT_SUFFIX}（${resultModeLabel(batch.mode, message.background)}）`;
+    }
     // 先写标记再上页：重试只认这个私有标记，名称变化或用户同名图层都不影响结果列。
     created.setPluginData(RESULT_MARKER_KEY, RESULT_MARKER_VALUE);
     batch.page.appendChild(created);

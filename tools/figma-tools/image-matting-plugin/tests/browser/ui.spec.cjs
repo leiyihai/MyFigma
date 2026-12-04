@@ -431,6 +431,50 @@ test('the panel opens on 抠图 at 420 × 700 with no horizontal scroll and an a
   expect(afterScroll).toBeGreaterThan(0);
 });
 
+// #54：白底抠图作为第三种抠图方式，与特效、智能并列，复用同一批次与写回。
+const PURE_WHITE_PIXELS = [
+  [255, 255, 255, 255], [255, 255, 255, 255],
+  [255, 255, 255, 255], [255, 255, 255, 255]
+];
+
+test('白底抠图 is disabled without a selection, then posts mode white-bg and returns a transparent PNG', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  const whiteBg = ui.getByRole('button', { name: '白底抠图', exact: true });
+
+  // 没有选区：入口可见但禁用，与特效、智能按钮一致。
+  await expect(whiteBg).toBeVisible();
+  await expect(whiteBg).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+
+  // 选中图片后启用；白底抠图不依赖本机助手。
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await expect(whiteBg).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+
+  // 点击后发出的请求模式必须是 white-bg，而不是特效的黑底/白底或智能。
+  await whiteBg.click();
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
+
+  // 真实跑通：2 × 2 纯白源图整张都判为背景，回传 PNG 的 alpha 全为 0、尺寸不变。
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels.map(pixel => pixel[3])))
+    .toEqual([0, 0, 0, 0]);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && [window.resultInfo.width, window.resultInfo.height]))
+    .toEqual([2, 2]);
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toEqual({ token: 1, failed: false, background: null });
+
+  // 回贴期间按钮保持禁用，主线程回传完成后恢复可用。
+  await expect(whiteBg).toBeDisabled();
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 1, ok: true,
+    message: '✅ 已生成「光效底图 白底抠图」，尺寸 2 × 2，位于原图右侧；原图未修改。'
+  }));
+  await expect(whiteBg).toBeEnabled();
+  await expect(ui.locator('#status')).toContainText('白底抠图');
+  await expect(ui.locator('#status')).toContainText('原图未修改');
+});
+
 test('图标拆分 only shows a placeholder, posts nothing, and switching back keeps matting usable', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   await postSelection(page);
