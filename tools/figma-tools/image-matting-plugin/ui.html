@@ -160,6 +160,44 @@
   .slider-field { display: grid; grid-template-columns: minmax(0, 1fr) 60px; align-items: center; gap: 8px; }
   #defringe { width: 100%; min-width: 0; accent-color: var(--accent); }
   #defringe-value { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  #split-advanced { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  #split-advanced-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+  }
+  #split-advanced-toggle::after { content: '▾'; color: var(--text-faint); }
+  #split-advanced-toggle[aria-expanded="false"]::after { content: '▸'; }
+  #split-advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    min-width: 0;
+  }
+  #split-tile-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-left: 17px;
+    min-width: 0;
+  }
+  .number-input {
+    width: 100%;
+    min-width: 0;
+    appearance: textfield;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: #1b1b1b;
+    color: var(--text);
+    font: inherit;
+    padding: 6px 9px;
+  }
+  .number-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .check-row {
     display: flex;
     align-items: flex-start;
@@ -344,6 +382,17 @@
   </div>
 
   <div id="app-scroll">
+    <!-- 批次清单由抠图与图标拆分共用：#56 起图标拆分也按项报告成功/跳过/失败。 -->
+    <section id="batch-panel" aria-label="批量处理" hidden>
+      <div class="batch-head">
+        <span class="card-title">批量处理</span>
+        <span id="batch-progress">已处理 0 / 0</span>
+      </div>
+      <div id="batch-counts">成功 0 · 跳过 0 · 失败 0</div>
+      <ol id="batch-list"></ol>
+      <div id="batch-summary" hidden></div>
+    </section>
+
     <section id="panel-matting" role="tabpanel" aria-labelledby="tab-matting">
       <p class="subtitle">批量抠图 · 默认自动判底 · 白底保洞 · 本机智能抠图</p>
 
@@ -357,16 +406,6 @@
         <span id="source-name"></span>
         <span id="source-size"></span>
       </div>
-
-      <section id="batch-panel" aria-label="批量处理" hidden>
-        <div class="batch-head">
-          <span class="card-title">批量处理</span>
-          <span id="batch-progress">已处理 0 / 0</span>
-        </div>
-        <div id="batch-counts">成功 0 · 跳过 0 · 失败 0</div>
-        <ol id="batch-list"></ol>
-        <div id="batch-summary" hidden></div>
-      </section>
 
       <section id="options" aria-label="特效抠图">
         <div class="card-head">
@@ -428,12 +467,12 @@
 
     <section id="panel-split" role="tabpanel" aria-labelledby="tab-split" hidden>
       <div class="split-hero">
-        <span class="split-badge">单张合图</span>
+        <span class="split-badge">批量合图</span>
         <h2>把图标合图拆成单个图标</h2>
-        <p>选中一张纯白底的图标合图：插件先抠掉白底，再按内容与白色缝隙拆成独立图标；散图按原图相对位置排在合图右侧，原合图保持不动。</p>
+        <p>选中一张或多张图标合图：插件按所选方式抠掉底色，再按内容与白色缝隙拆成独立图标；每张散图按原图相对位置排在各自合图右侧，原合图保持不动。高级选项可额外输出统一尺寸副本。</p>
       </div>
 
-      <div id="split-hint">请在画布中直接选中一张白底图标合图，再点「图标拆分」。</div>
+      <div id="split-hint">请在画布中直接选中一张或多张图标合图，再点「图标拆分」。</div>
 
       <div id="split-preview-wrap" hidden>
         <img id="split-preview-img" alt="所选图标合图预览">
@@ -447,9 +486,48 @@
       <section id="split-options" aria-label="图标拆分">
         <div class="card-head">
           <span class="card-title">图标拆分</span>
-          <span class="card-note">白底反解 · 按白缝拆</span>
+          <span class="card-note">按白缝拆 · 支持批量</span>
         </div>
-        <p id="split-note">只处理纯白底合图：非均匀白底或图标间白缝不足时会失败并说明原因，不输出任何图标。</p>
+        <div class="option-row">
+          <span class="option-label">抠图方式</span>
+          <div class="mode-buttons" role="group" aria-label="抠图方式">
+            <button id="split-mode-auto" class="mode" type="button" aria-pressed="true"
+              title="四边均匀白底用白底反解（不调用助手），其余调用本机智能模型">自动</button>
+            <button id="split-mode-white" class="mode" type="button" aria-pressed="false">白底反解</button>
+            <button id="split-mode-model" class="mode" type="button" aria-pressed="false">智能模型</button>
+          </div>
+        </div>
+        <p id="split-note">自动：四边均匀白底用白底反解，不调用助手；其余用本机智能模型。非白底且助手不可用时该项失败并提示启动助手，其余合图继续。</p>
+        <div id="split-advanced">
+          <button id="split-advanced-toggle" type="button" aria-expanded="false" aria-controls="split-advanced-body">
+            <span>高级选项</span>
+            <span class="card-note">统一尺寸副本</span>
+          </button>
+          <div id="split-advanced-body" hidden>
+            <label class="check-row" for="split-tile-enabled">
+              <input id="split-tile-enabled" type="checkbox">
+              <span>同时输出统一尺寸副本（默认 128、方形）</span>
+            </label>
+            <div id="split-tile-options" hidden>
+              <div class="option-row">
+                <label class="option-label" for="split-tile-size">尺寸</label>
+                <input id="split-tile-size" class="number-input" type="number" min="16" max="2048" step="1" value="128">
+              </div>
+              <div class="option-row">
+                <span class="option-label">形状</span>
+                <div class="mode-buttons" role="group" aria-label="副本形状">
+                  <button id="split-shape-square" class="mode" type="button" aria-pressed="true">方形</button>
+                  <button id="split-shape-circle" class="mode" type="button" aria-pressed="false">圆形</button>
+                  <button id="split-shape-rounded" class="mode" type="button" aria-pressed="false">圆角</button>
+                </div>
+              </div>
+              <div class="option-row" id="split-radius-row" hidden>
+                <label class="option-label" for="split-radius">圆角比例</label>
+                <input id="split-radius" class="number-input" type="number" min="0.01" max="0.5" step="0.01" value="0.14">
+              </div>
+            </div>
+          </div>
+        </div>
         <button id="run-split" class="primary" type="button" disabled>图标拆分</button>
       </section>
 
@@ -461,7 +539,7 @@
         <p id="split-summary-text"></p>
       </section>
 
-      <p class="panel-footer">散图按内容裁到原始像素、不作统一尺寸，名称从「原合图名 001」起行优先编号；原合图与已有结果不改动。</p>
+      <p class="panel-footer">散图按内容裁到原始像素、不作统一尺寸；名称从「原合图名 001」起行优先编号。勾选统一尺寸后副本排在散图块右侧、保持相同行列关系，名称带「· 尺寸」后缀。原合图与已有结果不改动。</p>
     </section>
   </div>
 
@@ -497,13 +575,19 @@
       el('run-white').disabled = !enabled;
       el('run-effect').disabled = !enabled;
       el('run-white-bg').disabled = !enabled;
-      // 图标拆分只处理单张合图；多选时保持禁用，由提示说明原因。
-      el('run-split').disabled = !(enabled && state.sources.length === 1);
+      // 图标拆分从 #56 起支持多选批量：有任意可处理合图即可开始。
+      el('run-split').disabled = !enabled;
       syncSmartButton();
     }
+    var SPLIT_CONTROL_IDS = [
+      'split-mode-auto', 'split-mode-white', 'split-mode-model', 'split-advanced-toggle',
+      'split-tile-enabled', 'split-tile-size', 'split-shape-square', 'split-shape-circle',
+      'split-shape-rounded', 'split-radius'
+    ];
     function setOptionsBusy(busy) {
       el('defringe').disabled = busy;
       el('rebuild-alpha').disabled = busy;
+      SPLIT_CONTROL_IDS.forEach(function (id) { el(id).disabled = busy; });
     }
     function defringeText(value) {
       return value < 0.005 ? '0（关闭）' : value.toFixed(2);
@@ -534,16 +618,22 @@
       el('split-source').hidden = true;
       el('split-source-name').textContent = '';
       el('split-source-size').textContent = '';
-      el('split-hint').textContent = '请在画布中直接选中一张白底图标合图，再点「图标拆分」。';
+      el('split-hint').textContent = '请在画布中直接选中一张或多张图标合图，再点「图标拆分」。';
       setActions(false);
     }
 
-    // ---- 图标拆分（#55）：单张合图的选区提示与结果卡片 ----
+    // ---- 图标拆分（#55／#56）：批量合图的选区提示、抠图方式与结果卡片 ----
+    function skippedSplitText(skipped) {
+      if (!skipped || !skipped.length) return '';
+      return '；' + skipped.length + ' 个对象跳过（' +
+        skipped.map(function (entry) { return entry.name + '：' + entry.message; }).join('；') + '）';
+    }
     function renderSplitSelection(sources, skipped) {
+      var skippedText = skippedSplitText(skipped);
       if (sources.length === 1) {
         var source = sources[0];
         el('split-hint').textContent =
-          '已选中一张合图：点「图标拆分」会先按白底反解抠掉底色，再按内容与白缝拆成独立图标。';
+          '已选中一张合图：点「图标拆分」会按所选方式抠掉底色，再按内容与白缝拆成独立图标。' + skippedText;
         el('split-source').hidden = false;
         el('split-source-name').textContent = source.name;
         el('split-source-name').title = source.name;
@@ -556,23 +646,32 @@
         }
         return;
       }
-      el('split-source').hidden = true;
       el('split-preview-wrap').hidden = true;
       if (sources.length > 1) {
+        el('split-source').hidden = false;
+        el('split-source-name').textContent = '已选中 ' + sources.length + ' 张合图';
+        el('split-source-name').title = sources.map(function (entry) { return entry.name; }).join('、');
+        el('split-source-size').textContent =
+          sources.slice(0, 3).map(function (entry) { return entry.name; }).join('、') +
+          (sources.length > 3 ? ' 等' : '');
         el('split-hint').textContent =
-          '图标拆分一次只处理一张合图：当前选中 ' + sources.length + ' 张，请只保留一张后重试。';
-      } else if (skipped && skipped.length) {
+          '已选中 ' + sources.length + ' 张合图：会逐张抠底并拆分，每张的结果各自排在该合图右侧。' +
+          skippedText;
+        return;
+      }
+      el('split-source').hidden = true;
+      if (skipped && skipped.length) {
         el('split-hint').textContent = '选中的对象无法拆分：' +
           skipped.map(function (entry) { return entry.name + '：' + entry.message; }).join('；');
       } else {
-        el('split-hint').textContent = '请在画布中直接选中一张白底图标合图，再点「图标拆分」。';
+        el('split-hint').textContent = '请在画布中直接选中一张或多张图标合图，再点「图标拆分」。';
       }
     }
 
     // ---- 批量清单与进度（#51）----
     function newBatch(token, total, items, skipped, running) {
       return {
-        token: token, total: total, running: running,
+        token: token, total: total, running: running, mode: null,
         succeeded: 0, skippedCount: skipped.length, failed: 0,
         processed: skipped.length,
         entries: items.map(function (item) {
@@ -688,8 +787,8 @@
       if (state.batch && !state.batch.running) clearBatch();
       if (el('tab-split').getAttribute('aria-selected') === 'true') {
         setStatus(state.sources.length === 1
-          ? '已选中合图：点「图标拆分」开始。'
-          : '图标拆分一次只处理一张合图，请只保留一张。');
+          ? '已选中合图：选好抠图方式后点「图标拆分」开始。'
+          : '已选中 ' + state.sources.length + ' 张合图：选好抠图方式后点「图标拆分」逐张处理。');
       } else {
         setStatus('已选中图片：选好背景模式后点「特效抠图」开始。');
       }
@@ -757,6 +856,7 @@
           items.push({ index: slot, name: slot === index ? name : '第 ' + (slot + 1) + ' 张图片' });
         }
         state.batch = newBatch(msg.token, total, items, [], true);
+        state.batch.mode = msg.mode;
         el('batch-summary').hidden = true;
         el('batch-summary').textContent = '';
       }
@@ -846,33 +946,95 @@
     }
 
     /**
-     * 图标拆分（#55）：先按白底反解抠掉底色，再按连通域与白缝拆图，最后逐个编码 PNG。
-     * 一项合图只回一条 result，用 icons 携带全部散图；任何失败都不输出图标。
+     * 图标拆分（#55／#56）：按抠图方式拿到已抠底的整张合图，再按连通域与白缝拆图，
+     * 最后逐个编码 PNG；勾选高级选项时再按统一尺寸裁切并编码副本。
+     * 一项合图只回一条 result，用 icons 携带全部散图（每项可带 tile 副本）；
+     * 任何失败都不输出图标。
      */
+    function splitModeLabel(mode) {
+      if (mode === 'white') return '白底反解';
+      if (mode === 'model') return '智能模型';
+      return '自动';
+    }
+
+    /** 调本机助手拿抠好的整张合图 PNG；失败时把「启动助手」写进该项原因。 */
+    async function matteMontageWithHelper(sourceBytes, decoded, autoMode) {
+      var smart = window.ImageMattingSmart;
+      if (!smart || typeof smart.matting !== 'function') {
+        throw new Error('智能模型客户端未加载，请重新打开插件；未生成任何图标。');
+      }
+      var result;
+      try {
+        result = await smart.matting(sourceBytes);
+      } catch (error) {
+        var reason = window.MattingHelper && typeof window.MattingHelper.describeHelperError === 'function'
+          ? window.MattingHelper.describeHelperError(error)
+          : (error && error.message ? error.message : '智能模型调用失败');
+        throw new Error((autoMode ? '该合图不是均匀白底，需要智能模型；' : '智能模型抠图失败：') + reason +
+          ' 请启动本机智能抠图助手后重试' + (autoMode ? '，或改选「白底反解」' : '') + '；未生成任何图标。');
+      }
+      if (result && result.status === 'skipped') {
+        throw new Error('智能模型跳过了这张合图：' + (result.message || '源图已满足跳过条件') +
+          '；请确认合图没有已有透明区域，未生成任何图标。');
+      }
+      var png = result && result.png;
+      if (!png || !png.length) throw new Error('智能模型没有返回图片数据，未生成任何图标。');
+      var matted = await decode(new Blob([png], { type: 'image/png' }));
+      if (matted.width !== decoded.width || matted.height !== decoded.height) {
+        throw new Error('智能模型返回的尺寸与合图不一致，已停止处理；未生成任何图标。');
+      }
+      return matted;
+    }
+
     async function processSplit(msg) {
       var batch = state.batch;
-      setStatus('正在抠掉白底并拆分图标…');
+      var splitMode = msg.splitMode === 'white' || msg.splitMode === 'model' ? msg.splitMode : 'auto';
+      var tiles = msg.tiles && typeof msg.tiles.size === 'number' ? msg.tiles : null;
+      setStatus('正在准备图标合图…');
       try {
         var sourceBytes = msg.bytes || state.bytes;
         if (!sourceBytes || !sourceBytes.length) throw new Error('没有可处理的合图字节。');
         if (typeof ImageMatting.isUniformWhiteBackground !== 'function'
             || typeof ImageMatting.cutoutWhiteBackground !== 'function'
             || typeof ImageMatting.segmentIconMontage !== 'function'
-            || typeof ImageMatting.cropIcon !== 'function') {
+            || typeof ImageMatting.cropIcon !== 'function'
+            || typeof ImageMatting.montageHasTransparency !== 'function') {
           throw new Error('图标拆分算法未加载，请重新打开插件。');
+        }
+        if (tiles && typeof ImageMatting.cropIconToSize !== 'function') {
+          throw new Error('统一尺寸裁切算法未加载，请重新打开插件。');
         }
         var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
         if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
           throw new Error('解码后的合图尺寸与源图不一致，已停止处理。');
         }
-        // 非均匀白底直接失败：泛洪会把残留的浅色区域当背景，拆出的图标边缘不可靠。
-        if (!ImageMatting.isUniformWhiteBackground(decoded.data, decoded.width, decoded.height)) {
-          throw new Error('不是均匀白底：请换一张纯白底图标合图（或先在抠图 Tab 处理）；未生成任何图标。');
+
+        var cutout;
+        var cutoutWidth = decoded.width;
+        var cutoutHeight = decoded.height;
+        if (ImageMatting.montageHasTransparency(decoded.data, decoded.width, decoded.height)) {
+          // 已有透明区域（alpha<10 占比 ≥5%）：跳过抠图直接拆分。
+          setStatus('合图已有透明背景，跳过抠图直接拆分…');
+          cutout = decoded.data;
+        } else if (splitMode === 'white' || (splitMode === 'auto'
+            && ImageMatting.isUniformWhiteBackground(decoded.data, decoded.width, decoded.height))) {
+          // 显式白底反解，或自动模式判出均匀白底：本地反解，不调用助手。
+          if (!ImageMatting.isUniformWhiteBackground(decoded.data, decoded.width, decoded.height)) {
+            throw new Error('不是均匀白底：请把抠图方式改为「智能模型」，或换一张纯白底图标合图；未生成任何图标。');
+          }
+          setStatus('正在按白底反解抠掉合图底色…');
+          cutout = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
+        } else {
+          // 自动模式判为非白底，或显式选择智能模型：调用本机助手（白底由助手自动走 chroma）。
+          setStatus('不是均匀白底，正在调用本机智能模型抠图…');
+          var matted = await matteMontageWithHelper(sourceBytes, decoded, splitMode === 'auto');
+          cutout = matted.data;
+          cutoutWidth = matted.width;
+          cutoutHeight = matted.height;
         }
-        setStatus('正在按白底反解抠掉合图底色…');
-        var cutout = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
+
         setStatus('正在按连通域与白缝拆分图标…');
-        var boxes = ImageMatting.segmentIconMontage(cutout, decoded.width, decoded.height);
+        var boxes = ImageMatting.segmentIconMontage(cutout, cutoutWidth, cutoutHeight);
         var minEdge = ImageMatting.ICON_SPLIT_MIN_EDGE || 300;
         // 拆出 0 个，或只剩一个仍超过「疑似图标集」阈值的大块：都按白缝不足失败。
         if (!boxes.length || (boxes.length === 1
@@ -882,15 +1044,24 @@
         var icons = [];
         for (var index = 0; index < boxes.length; index += 1) {
           var box = boxes[index];
-          var cropped = ImageMatting.cropIcon(cutout, decoded.width, decoded.height, box);
+          var cropped = ImageMatting.cropIcon(cutout, cutoutWidth, cutoutHeight, box);
           var png = await encodePng(cropped.width, cropped.height, cropped.data);
-          icons.push({ x: box.x, y: box.y, width: cropped.width, height: cropped.height, bytes: png });
-          setStatus('正在编码第 ' + (index + 1) + ' / ' + boxes.length + ' 个图标…');
+          var icon = { x: box.x, y: box.y, width: cropped.width, height: cropped.height, bytes: png };
+          if (tiles) {
+            var tile = ImageMatting.cropIconToSize(
+              cropped, tiles.size, tiles.shape, tiles.radiusRatio
+            );
+            icon.tile = await encodePng(tile.width, tile.height, tile.data);
+          }
+          icons.push(icon);
+          setStatus('正在编码第 ' + (index + 1) + ' / ' + boxes.length + ' 个图标' +
+            (tiles ? '与统一尺寸副本' : '') + '…');
         }
         parent.postMessage({ pluginMessage: {
           type: 'result', token: msg.token, itemToken: msg.itemToken, icons: icons
         } }, '*');
-        setStatus('已拆出 ' + icons.length + ' 个图标，正在回贴到画布…');
+        setStatus('已拆出 ' + icons.length + ' 个图标' + (tiles ? '与 ' + icons.length + ' 个副本' : '') +
+          '（' + splitModeLabel(splitMode) + '），正在回贴到画布…');
       } catch (error) {
         console.error('图标拆分失败', error);
         var text = (error && error.message ? error.message : '图标拆分失败') + '；原合图未修改。';
@@ -913,6 +1084,7 @@
       var skipped = msg.skipped || [];
       var items = (msg.items || []).map(function (item) { return { index: item.index, name: item.name }; });
       state.batch = newBatch(msg.token, msg.total, items, skipped, true);
+      state.batch.mode = msg.mode;
       el('batch-summary').hidden = true;
       el('batch-summary').textContent = '';
       state.busy = true;
@@ -936,7 +1108,7 @@
           entry.status = outcome;
           entry.message = outcome === 'success'
             ? (typeof msg.icons === 'number'
-              ? ('✓ 拆出 ' + msg.icons + ' 个图标')
+              ? ('✓ 拆出 ' + msg.icons + ' 个图标' + (msg.tiles ? ' · ' + msg.tiles + ' 个副本' : ''))
               : ('✓ ' + (msg.width || '') + ' × ' + (msg.height || '')))
             : (msg.message || (outcome === 'skipped' ? '已跳过' : '处理失败'));
           if (outcome === 'success') batch.succeeded += 1;
@@ -949,7 +1121,8 @@
       }
       if (msg.ok && typeof msg.icons === 'number') {
         el('split-result').hidden = false;
-        el('split-count').textContent = msg.icons + ' 个图标';
+        el('split-count').textContent = msg.icons + ' 个图标' +
+          (msg.tiles ? ' · ' + msg.tiles + ' 个副本' : '');
         el('split-summary-text').textContent = msg.message ||
           ('已拆出 ' + msg.icons + ' 个图标，位于合图右侧；原合图未修改。');
       }
@@ -986,6 +1159,13 @@
         renderBatch();
         el('batch-summary').hidden = false;
         el('batch-summary').textContent = msg.message || '';
+        // 图标拆分的批次汇总同时呈现在结果卡片上。
+        if (batch.mode === 'split' && (typeof msg.icons === 'number' || typeof msg.tiles === 'number')) {
+          el('split-result').hidden = false;
+          el('split-count').textContent = (msg.icons || 0) + ' 个图标' +
+            (msg.tiles ? ' · ' + msg.tiles + ' 个副本' : '');
+          el('split-summary-text').textContent = msg.message || '';
+        }
       }
       endBusy();
       if (msg.total > 1 || msg.stopped) {
@@ -994,12 +1174,44 @@
       }
     }
 
+    function selectedSplitMode() {
+      var modes = ['auto', 'white', 'model'];
+      for (var i = 0; i < modes.length; i++) {
+        if (el('split-mode-' + modes[i]).getAttribute('aria-pressed') === 'true') return modes[i];
+      }
+      return 'auto';
+    }
+    function selectSplitMode(mode) {
+      ['auto', 'white', 'model'].forEach(function (name) {
+        el('split-mode-' + name).setAttribute('aria-pressed', name === mode ? 'true' : 'false');
+      });
+    }
+    function selectedTileShape() {
+      var shapes = ['square', 'circle', 'rounded'];
+      for (var i = 0; i < shapes.length; i++) {
+        if (el('split-shape-' + shapes[i]).getAttribute('aria-pressed') === 'true') return shapes[i];
+      }
+      return 'square';
+    }
+    function selectTileShape(shape) {
+      ['square', 'circle', 'rounded'].forEach(function (name) {
+        el('split-shape-' + name).setAttribute('aria-pressed', name === shape ? 'true' : 'false');
+      });
+      el('split-radius-row').hidden = shape !== 'rounded';
+    }
+    /** 高级选项收起时不传副本参数；展开且勾选后才返回完整参数。 */
+    function splitTileOptions() {
+      if (el('split-advanced-toggle').getAttribute('aria-expanded') !== 'true') return null;
+      if (!el('split-tile-enabled').checked) return null;
+      var size = parseInt(el('split-tile-size').value, 10);
+      if (!isFinite(size)) size = 128;
+      var ratio = parseFloat(el('split-radius').value);
+      if (!isFinite(ratio)) ratio = 0.14;
+      return { size: size, shape: selectedTileShape(), radiusRatio: ratio };
+    }
+
     function start(mode) {
       if (state.busy || !state.ready || !state.sources.length) return false;
-      if (mode === 'split' && state.sources.length !== 1) {
-        setStatus('图标拆分一次只处理一张合图：请只选中一张合图后再试。', 'error');
-        return false;
-      }
       var strength = parseFloat(el('defringe').value);
       if (!isFinite(strength)) strength = 0;
       strength = Math.min(1, Math.max(0, strength));
@@ -1013,6 +1225,11 @@
         type: 'start', sourceIds: ids, mode: mode,
         defringeStrength: strength, rebuildAlpha: el('rebuild-alpha').checked
       };
+      if (mode === 'split') {
+        message.splitMode = selectedSplitMode();
+        var tiles = splitTileOptions();
+        if (tiles) message.tiles = tiles;
+      }
       if (ids.length === 1) message.sourceId = ids[0];
       parent.postMessage({ pluginMessage: message }, '*');
       return true;
@@ -1037,6 +1254,20 @@
     el('run-effect').addEventListener('click', function () { start(selectedEffectMode()); });
     el('run-white-bg').addEventListener('click', function () { start('white-bg'); });
     el('run-split').addEventListener('click', function () { start('split'); });
+    el('split-mode-auto').addEventListener('click', function () { selectSplitMode('auto'); });
+    el('split-mode-white').addEventListener('click', function () { selectSplitMode('white'); });
+    el('split-mode-model').addEventListener('click', function () { selectSplitMode('model'); });
+    el('split-advanced-toggle').addEventListener('click', function () {
+      var expanded = el('split-advanced-toggle').getAttribute('aria-expanded') === 'true';
+      el('split-advanced-toggle').setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      el('split-advanced-body').hidden = expanded;
+    });
+    el('split-tile-enabled').addEventListener('change', function () {
+      el('split-tile-options').hidden = !el('split-tile-enabled').checked;
+    });
+    el('split-shape-square').addEventListener('click', function () { selectTileShape('square'); });
+    el('split-shape-circle').addEventListener('click', function () { selectTileShape('circle'); });
+    el('split-shape-rounded').addEventListener('click', function () { selectTileShape('rounded'); });
     el('defringe').addEventListener('input', syncDefringe);
     syncDefringe();
 
@@ -1314,7 +1545,25 @@
       if (msg.type === 'done' || msg.type === 'batch-done') finishBusy();
     });
 
-    window.ImageMattingSmart = { run: run, connect: connect, refresh: refreshSmart };
+    /**
+     * 图标拆分的智能模型路径（#56）：等启动配对结束，再用同一个助手客户端把整张合图
+     * 交给 `/v1/matting`（白底会由助手自动走 chroma），返回抠好的整张 PNG。
+     * 不经过主线程；助手不可用或未配对时拒绝，由拆分项给出「启动助手」的失败原因。
+     */
+    function matteMontage(bytes) {
+      return pairingReady.then(function () {
+        if (!state.client) {
+          var error = new Error('本机智能抠图助手未连接：请在 tools/figma-tools/matting-helper 启动助手并完成配对后重试。');
+          error.code = 'offline';
+          throw error;
+        }
+        return state.client.matting(bytes);
+      });
+    }
+
+    window.ImageMattingSmart = {
+      run: run, connect: connect, refresh: refreshSmart, matting: matteMontage
+    };
 
     // 认领期间不锁住手动配对：主线程回包慢或认领失败时，使用者仍可立即粘贴令牌。
     // 失败只改智能抠图卡片内的状态，不覆盖底部操作状态（批量/抠图进度）。
@@ -1352,11 +1601,11 @@
       });
     }
 
-    startPairing();
+    var pairingReady = startPairing();
   })();
 </script>
 <script>
-  // 顶部两个 Tab（#53）：默认落在「抠图」；「图标拆分」本票只有说明占位。
+  // 顶部两个 Tab（#53）：默认落在「抠图」，图标拆分从 #55 起为可用能力、#56 起支持批量。
   // 切换只改面板可见性与 ARIA 状态，不发任何插件消息、不创建图层。
   (function () {
     var tabs = [document.getElementById('tab-matting'), document.getElementById('tab-split')];

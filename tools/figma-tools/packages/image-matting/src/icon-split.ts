@@ -33,6 +33,9 @@ export const ICON_GAP_PROMINENCE_RATIO = 0.1;
 /** 投影谷的最小宽度（行／列数），避免把 1 px 缝隙当分隔。 */
 export const ICON_GAP_MIN_WIDTH = 2;
 
+/** 已有透明背景的判定阈值：`alpha < 10` 的像素占比达到该比例即视为已抠过底。 */
+export const ICON_TRANSPARENT_RATIO = 0.05;
+
 /** 内容外接框，单位为源图像素；宽高为实际像素数（右下边界为开区间）。 */
 export type IconBox = {
   x: number;
@@ -371,6 +374,25 @@ function splitByGaps(
     }
   }
   return blocks;
+}
+
+/**
+ * 合图是否已经带透明背景：`alpha < {@link ICON_ALPHA_THRESHOLD}` 的像素占比
+ * 达到 {@link ICON_TRANSPARENT_RATIO} 时视为已有透明区域，拆分时跳过抠图直接拆。
+ */
+export function montageHasTransparency(
+  data: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number
+): boolean {
+  validateSize(width, height);
+  validateLength(data, width, height);
+  const total = width * height;
+  let transparent = 0;
+  for (let pixel = 0; pixel < total; pixel += 1) {
+    if (data[pixel * 4 + 3] < ICON_ALPHA_THRESHOLD) transparent += 1;
+  }
+  return transparent / total >= ICON_TRANSPARENT_RATIO;
 }
 
 /**
