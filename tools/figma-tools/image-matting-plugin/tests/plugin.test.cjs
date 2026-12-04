@@ -62,6 +62,7 @@ function setup(options = {}) {
   const images = [];
   const scrolled = [];
   const storage = new Map();
+  let uiOptions;
   const sources = options.nodes ?? [makeNode(options.source)];
   const source = sources[0];
   const frame = { type: 'FRAME', id: 'frame-0', layoutMode: 'NONE', children: [...sources],
@@ -75,7 +76,7 @@ function setup(options = {}) {
   const figma = {
     root: { type: 'DOCUMENT' },
     currentPage: page,
-    showUI() {},
+    showUI(_html, options) { uiOptions = options; },
     on(name, handler) { events[name] = handler; },
     ui: { postMessage(message) { messages.push(message); }, onmessage: null },
     notify(text) { notices.push(text); },
@@ -127,7 +128,10 @@ function setup(options = {}) {
   vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), {
     figma, __html__: '', console, setTimeout, clearTimeout
   });
-  return { figma, source, frame, page, messages, notices, created, rectangles, images, scrolled, events, storage };
+  return {
+    figma, source, frame, page, messages, notices, created, rectangles, images, scrolled, events, storage,
+    uiOptions: () => uiOptions
+  };
 }
 
 async function flush() {
@@ -920,4 +924,13 @@ test('pairing requests without a numeric request id are ignored', async () => {
   await flush();
   assert.equal(env.messages.filter(message => message.type === 'pairing').length, 0);
   assert.equal(env.storage.size, 0);
+});
+
+test('the panel opens at 420 × 700 so both tabs fit without leaving the status area', async () => {
+  const env = setup();
+  // #53：面板从 360 宽的单页改为 420 × 700 的双 Tab 工作台；尺寸变化不改消息协议。
+  const options = env.uiOptions();
+  assert.equal(options.width, 420);
+  assert.equal(options.height, 700);
+  assert.equal(options.themeColors, true);
 });

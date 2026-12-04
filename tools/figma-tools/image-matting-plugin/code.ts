@@ -2,6 +2,8 @@ import type { UnmultMode } from '../packages/image-matting/src/index';
 
 /**
  * 图片抠图：批量特效抠图（#48／#49／#51）与本机智能抠图（#50）。
+ * 面板在 #53 改为 420 × 700、顶部「抠图／图标拆分」两个 Tab：抠图 Tab 承载全部既有能力，
+ * 图标拆分 Tab 本票只有说明占位，不参与消息协议。
  *
  * 主线程只做字节搬运与图层写入：操作开始时快照当前页直接选中的图片填充图层，
  * 逐项读取图层引用的完整源图，把字节交给 UI；UI 解码、运行纯算法或调用本机助手
@@ -156,7 +158,7 @@ let activeBatch: Batch | undefined;
 /** 因切页而停止的批次：保留它，让晚到结果得到明确的切页说明。 */
 let lastStoppedBatch: Batch | undefined;
 
-figma.showUI(__html__, { width: 360, height: 700, themeColors: true });
+figma.showUI(__html__, { width: 420, height: 700, themeColors: true });
 
 function validPairing(value: unknown): value is Pairing {
   if (!value || typeof value !== 'object') return false;
