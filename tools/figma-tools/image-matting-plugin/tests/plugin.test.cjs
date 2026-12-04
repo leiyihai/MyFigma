@@ -1044,12 +1044,31 @@ test('a page switch stops a 白底抠图 batch and rejects the late result', asy
 
 const ICON_BYTES_A = new Uint8Array([137, 80, 78, 71, 21, 22, 23, 24]);
 const ICON_BYTES_B = new Uint8Array([137, 80, 78, 71, 31, 32, 33, 34]);
+const TILE_BYTES_A = new Uint8Array([137, 80, 78, 71, 41, 42, 43, 44]);
+const TILE_BYTES_B = new Uint8Array([137, 80, 78, 71, 51, 52, 53, 54]);
 
-async function startSplit(env) {
+async function startSplit(env, options = {}) {
   const preview = await ready(env);
-  await env.figma.ui.onmessage({ type: 'start', sourceId: preview.source.id, mode: 'split' });
+  const ids = options.sourceIds ?? [preview.source.id];
+  const message = {
+    type: 'start', mode: 'split',
+    ...(ids.length > 1 ? { sourceIds: ids } : { sourceId: ids[0], sourceIds: ids })
+  };
+  if (options.splitMode !== undefined) message.splitMode = options.splitMode;
+  if (options.tiles !== undefined) message.tiles = options.tiles;
+  await env.figma.ui.onmessage(message);
   await flush();
   return { preview, process: latest(env, 'process') };
+}
+
+async function finishSplit(env, icons, extra = {}) {
+  const process = latest(env, 'process');
+  assert.ok(process, 'the batch must hand the next montage to the UI');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken, icons, ...extra
+  });
+  await flush();
+  return process;
 }
 
 test('图标拆分 creates one page-level layer per icon at montage-relative positions', async () => {
@@ -1181,9 +1200,9 @@ test('a page switch stops 图标拆分 and rejects the late icons', async () => 
   assert.match(late.message, /页面/);
 });
 
-test('图标拆分 with several selected montages is rejected without writing', async () => {
-  const first = imageNode('source-a', '图标A', 120, 80, 'image-a');
-  const second = imageNode('source-b', '图标B', 700, 300, 'image-b');
+test('多张合图一次批量拆分，每张各自在自己的右侧成块', async () => {
+  const first = imageNode('source-a', '合图A', 120, 80, 'image-a');
+  const second = imageNode('source-b', '合图B', 700, 300, 'image-b');
   const env = setup({ nodes: [first, second], imageTable: batchImages() });
   const preview = await ready(env);
   await env.figma.ui.onmessage({
@@ -1191,11 +1210,252 @@ test('图标拆分 with several selected montages is rejected without writing', 
   });
   await flush();
 
+  const batch = latest(env, 'batch');
+  assert.equal(batch.total, 2, 'every selected montage becomes one batch item');
+  assert.deepEqual(Array.from(batch.items.map(item => item.name)), ['合图A', '合图B']);
+
+  const firstProcess = latest(env, 'process');
+  assert.equal(firstProcess.itemIndex, 0);
+  assert.equal(firstProcess.mode, 'split');
+  assert.equal(firstProcess.splitMode, 'auto', 'the matting mode defaults to 自动');
+  assert.equal(firstProcess.tiles, undefined, 'copies are off unless the advanced option sends them');
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: firstProcess.token, itemToken: firstProcess.itemToken,
+    icons: [{ x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A }]
+  });
+  await flush();
+
+  const secondProcess = latest(env, 'process');
+  assert.equal(secondProcess.itemIndex, 1);
+  assert.equal(secondProcess.source.id, 'source-b');
+  await env.figma.ui.onmessage({
+    type: 'result', token: secondProcess.token, itemToken: secondProcess.itemToken,
+    icons: [{ x: 10, y: 12, width: 20, height: 20, bytes: ICON_BYTES_B }]
+  });
+  await flush();
+
+  assert.equal(env.created.length, 2);
+  const [firstLayer, secondLayer] = env.created;
+  // 合图 A 页坐标 x120、宽 472 → 结果块 632；图标 5,7 → 637,87。
+  assert.equal(firstLayer.x, 637);
+  assert.equal(firstLayer.y, 87);
+  assert.equal(firstLayer.name, '合图A 001');
+  // 合图 B 在另一处，结果块紧贴它自己：700 + 472 + 40 = 1212，再偏移 10,12。
+  assert.equal(secondLayer.x, 1222);
+  assert.equal(secondLayer.y, 312);
+  assert.equal(secondLayer.name, '合图B 001');
+  assert.equal(firstLayer.getPluginData('myfigma.matting'), 'icon');
+  assert.equal(secondLayer.getPluginData('myfigma.matting'), 'icon');
+  assert.notEqual(firstLayer.x, secondLayer.x, '每张合图各自成块，不共用一列');
+
+  assert.equal(env.source.removed, false);
+  assert.equal(first.parent, env.frame);
+  assert.equal(second.parent, env.frame);
+  const summary = latest(env, 'batch-done');
+  assert.equal(summary.succeeded, 2);
+  assert.equal(summary.failedCount, 0);
+  assert.equal(summary.processed, 2);
+  assert.match(summary.message, /成功 2/);
+  assert.match(summary.message, /原合图与已有结果未修改/);
+});
+
+test('图标拆分把抠图方式与副本参数透传给 UI', async () => {
+  const env = setup();
+  const tiles = { size: 64, shape: 'rounded', radiusRatio: 0.2 };
+  const { process } = await startSplit(env, { splitMode: 'model', tiles });
+
+  assert.equal(process.mode, 'split');
+  assert.equal(process.splitMode, 'model');
+  assert.equal(process.tiles.size, 64);
+  assert.equal(process.tiles.shape, 'rounded');
+  assert.equal(process.tiles.radiusRatio, 0.2);});
+
+test('非法抠图方式或副本参数在开始前被拒绝，不派发任何一项', async () => {
+  const env = setup();
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: [preview.source.id], mode: 'split', splitMode: 'unknown'
+  });
+  await flush();
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  const modeFailure = latest(env, 'done');
+  assert.equal(modeFailure.ok, false);
+  assert.match(modeFailure.message, /抠图方式/);
+
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: [preview.source.id], mode: 'split', splitMode: 'auto',
+    tiles: { size: 0, shape: 'hexagon', radiusRatio: 2 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  const tilesFailure = latest(env, 'done');
+  assert.equal(tilesFailure.ok, false);
+  assert.match(tilesFailure.message, /统一尺寸/);
+  assert.equal(env.created.length, 0);
+});
+
+test('统一尺寸副本排在散图块右侧，保持行列关系并带尺寸后缀与独立标记', async () => {
+  const env = setup();
+  const tiles = { size: 128, shape: 'circle', radiusRatio: 0.14 };
+  const { process } = await startSplit(env, { tiles });
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [
+      { x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A, tile: TILE_BYTES_A },
+      { x: 70, y: 9, width: 20, height: 50, bytes: ICON_BYTES_B, tile: TILE_BYTES_B }
+    ]
+  });
+  await flush();
+
+  // 散图块 (632,80) 宽 90 高 59；副本块从 632 + 90 + 40 = 762 开始，
+  // 顶部与首行图标对齐（y = 80 + 7 = 87），两个图标同排两列。
+  assert.equal(env.created.length, 4);
+  const [scatterA, scatterB, tileA, tileB] = env.created;
+  assert.equal(scatterA.x, 637);
+  assert.equal(scatterA.y, 87);
+  assert.equal(scatterB.x, 702);
+  assert.equal(scatterB.y, 89);
+  assert.equal(tileA.x, 762);
+  assert.equal(tileA.y, 87);
+  assert.equal(tileB.x, 762 + 128 + 8);
+  assert.equal(tileB.y, 87);
+
+  for (const tile of [tileA, tileB]) {
+    assert.equal(tile.width, 128);
+    assert.equal(tile.height, 128);
+    assert.equal(tile.getPluginData('myfigma.matting'), 'icon-tile');
+    assert.equal(tile.fills[0].type, 'IMAGE');
+    assert.equal(tile.fills[0].scaleMode, 'FILL');
+  }
+  assert.equal(tileA.name, '按钮底图 001 · 128');
+  assert.equal(tileB.name, '按钮底图 002 · 128');
+  assert.equal(scatterA.getPluginData('myfigma.matting'), 'icon');
+  assert.equal(scatterB.getPluginData('myfigma.matting'), 'icon');
+  assert.deepEqual(Array.from(env.images[2]), Array.from(TILE_BYTES_A));
+  assert.deepEqual(Array.from(env.images[3]), Array.from(TILE_BYTES_B));
+
+  const done = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(done.ok, true);
+  assert.equal(done.icons, 2);
+  assert.equal(done.tiles, 2);
+  assert.match(done.message, /统一尺寸副本/);
+});
+
+test('要求副本却缺少副本数据时整项失败，不留下半套图层', async () => {
+  const env = setup();
+  const { process } = await startSplit(env, {
+    tiles: { size: 128, shape: 'square', radiusRatio: 0.14 }
+  });
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [{ x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A }]
+  });
+  await flush();
+
   assert.equal(env.created.length, 0);
   const done = env.messages.filter(message => message.type === 'done').at(-1);
   assert.equal(done.ok, false);
-  assert.match(done.message, /一次只处理一张合图/);
+  assert.equal(done.outcome, 'failed');
+  assert.match(done.message, /副本/);
+  assert.equal(env.source.removed, false);
+});
+
+test('一项非白底且助手离线只失败该项，白底那一项继续拆分', async () => {
+  const first = imageNode('source-a', '非白底合图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '白底合图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: preview.sources.map(source => source.id), mode: 'split'
+  });
+  await flush();
+
+  const firstProcess = latest(env, 'process');
+  await env.figma.ui.onmessage({
+    type: 'result', token: firstProcess.token, itemToken: firstProcess.itemToken, failed: true,
+    message: '该合图不是均匀白底，需要智能模型；智能抠图助手未连接：请启动本机智能抠图助手后重试；原合图未修改。'
+  });
+  await flush();
+
+  const failure = env.messages.filter(message => message.type === 'done').at(-1);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.outcome, 'failed');
+  assert.match(failure.message, /启动本机智能抠图助手/);
+
+  const secondProcess = latest(env, 'process');
+  assert.equal(secondProcess.itemIndex, 1);
+  await env.figma.ui.onmessage({
+    type: 'result', token: secondProcess.token, itemToken: secondProcess.itemToken,
+    icons: [{ x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A }]
+  });
+  await flush();
+
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].name, '白底合图 001');
+  const summary = latest(env, 'batch-done');
+  assert.equal(summary.succeeded, 1);
+  assert.equal(summary.failedCount, 1);
+  assert.match(summary.message, /失败 1/);
+});
+
+test('多张合图批量拆分时切页立即停止，晚到的图标不再回贴', async () => {
+  const first = imageNode('source-a', '合图A', 120, 80, 'image-a');
+  const second = imageNode('source-b', '合图B', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: preview.sources.map(source => source.id), mode: 'split'
+  });
+  await flush();
+  const process = latest(env, 'process');
+
+  const otherPage = makePage('page-1');
+  env.figma.currentPage = otherPage;
+  env.events.currentpagechange();
+  await flush();
+  assert.equal(latest(env, 'batch-done').stopped, 'page');
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 1);
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [{ x: 0, y: 0, width: 10, height: 10, bytes: ICON_BYTES_A }]
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.match(env.messages.filter(message => message.type === 'done').at(-1).message, /页面/);
+});
+
+test('重跑图标拆分只追加新图层，不覆盖已有散图与副本', async () => {
+  const env = setup();
+  const tiles = { size: 128, shape: 'square', radiusRatio: 0.14 };
+  const first = await startSplit(env, { tiles });
+  await env.figma.ui.onmessage({
+    type: 'result', token: first.process.token, itemToken: first.process.itemToken,
+    icons: [{ x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A, tile: TILE_BYTES_A }]
+  });
+  await flush();
+  assert.equal(env.created.length, 2);
+  const [oldScatter, oldTile] = env.created;
+
+  // 重新选中同一张合图再运行：新结果按同一锚点追加，旧图层保留不动。
+  const second = await startSplit(env, { tiles });
+  await env.figma.ui.onmessage({
+    type: 'result', token: second.process.token, itemToken: second.process.itemToken,
+    icons: [{ x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A, tile: TILE_BYTES_A }]
+  });
+  await flush();
+
+  assert.equal(env.created.length, 4);
+  assert.equal(oldScatter.removed, false);
+  assert.equal(oldTile.removed, false);
+  assert.equal(oldScatter.parent, env.page);
+  // 新块整体下移到旧散图与旧副本下方：旧结果保留，重试不覆盖。
+  assert.equal(env.created[2].x, oldScatter.x);
+  assert.equal(env.created[3].x, oldTile.x);
+  assert.ok(env.created[2].y >= oldScatter.y + oldScatter.height + 40);
+  assert.ok(env.created[3].y >= oldTile.y + oldTile.height + 40);
+  assert.equal(env.page.children.filter(node => node.type === 'RECTANGLE').length, 4);
 });
 
 test('the panel opens at 420 × 700 so both tabs fit without leaving the status area', async () => {

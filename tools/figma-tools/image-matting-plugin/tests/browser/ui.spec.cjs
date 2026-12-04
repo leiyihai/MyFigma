@@ -45,6 +45,13 @@ function hostBody(origin, options = {}) {
     'window.splitSource = null;' +
     'window.splitBytes = null;' +
     'window.splitResult = null;' +
+    'window.splitSources = null;' +
+    'window.splitStarts = [];' +
+    'window.splitRuns = [];' +
+    'window.splitBatchIndex = 0;' +
+    'window.splitBatchToken = 0;' +
+    'window.splitMode = null;' +
+    'window.splitTiles = null;' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makePng = async function (pixels) {' +
@@ -116,6 +123,31 @@ function hostBody(origin, options = {}) {
     '    source: { id: item.id, name: item.name, layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
     '    bytes: bytes });' +
     '};' +
+    // 图标拆分替身：按当前选中的合图清单逐项下发 process；收到 result 后记下散图/副本
+    // 再回 done，最后汇总整批。
+    'window.sendSplitItem = async function () {' +
+    '  var list = window.splitSources || [];' +
+    '  if (window.splitBatchIndex >= list.length) {' +
+    '    var icons = 0, tiles = 0;' +
+    '    window.splitRuns.forEach(function (run) {' +
+    '      icons += run.icons.length;' +
+    '      tiles += run.tiles.length;' +
+    '    });' +
+    '    window.postToUI({ type: "batch-done", token: window.splitBatchToken, total: list.length,' +
+    '      succeeded: list.length, skippedCount: 0, failedCount: 0, processed: list.length,' +
+    '      icons: icons, tiles: tiles,' +
+    '      message: "本批 " + list.length + " 个对象，已处理 " + list.length + " 个：成功 " + list.length +' +
+    '        " 张，共拆出 " + icons + " 个图标" + (tiles ? "、" + tiles + " 个统一尺寸副本" : "") +' +
+    '        "。原合图与已有结果未修改。" });' +
+    '    return;' +
+    '  }' +
+    '  var index = window.splitBatchIndex;' +
+    '  var entry = list[index];' +
+    '  window.splitBatchIndex += 1;' +
+    '  window.postToUI({ type: "process", token: window.splitBatchToken, itemToken: 200 + index,' +
+    '    itemIndex: index, total: list.length, mode: "split", splitMode: window.splitMode,' +
+    '    tiles: window.splitTiles || undefined, source: entry.source, bytes: entry.bytes });' +
+    '};' +
     'addEventListener("message", async function (event) {' +
     '  var msg = event.data && event.data.pluginMessage;' +
     '  if (!msg || event.source !== frames[0]) return;' +
@@ -125,6 +157,10 @@ function hostBody(origin, options = {}) {
     '    window.lastStartIds = msg.sourceIds || null;' +
     '    window.lastStartMessage = { sourceId: msg.sourceId, mode: msg.mode,' +
     '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha };' +
+    '    if (msg.mode === "split") {' +
+    '      window.splitStarts.push({ sourceId: msg.sourceId || null, sourceIds: msg.sourceIds || null,' +
+    '        splitMode: msg.splitMode || null, tiles: msg.tiles || null });' +
+    '    }' +
     '    if (window.batchPlan) {' +
     '      window.batchToken = window.startMessages.length;' +
     '      window.batchIndex = 0;' +
@@ -139,11 +175,18 @@ function hostBody(origin, options = {}) {
     '      return;' +
     '    }' +
     '    if (msg.mode === "split") {' +
-    '      window.postToUI({ type: "batch", token: window.startMessages.length, mode: "split", total: 1,' +
-    '        items: [{ index: 0, name: window.splitSource.name, imageWidth: window.splitSource.imageWidth,' +
-    '          imageHeight: window.splitSource.imageHeight }], skipped: [] });' +
-    '      window.postToUI({ type: "process", token: window.startMessages.length, itemToken: 200, itemIndex: 0,' +
-    '        total: 1, mode: "split", source: window.splitSource, bytes: window.splitBytes });' +
+    '      window.splitMode = msg.splitMode || "auto";' +
+    '      window.splitTiles = msg.tiles || null;' +
+    '      window.splitRuns = [];' +
+    '      window.splitBatchIndex = 0;' +
+    '      window.splitBatchToken = window.startMessages.length;' +
+    '      var list = window.splitSources || [];' +
+    '      window.postToUI({ type: "batch", token: window.splitBatchToken, mode: "split",' +
+    '        total: list.length,' +
+    '        items: list.map(function (entry, index) {' +
+    '          return { index: index, name: entry.source.name, imageWidth: entry.source.imageWidth,' +
+    '            imageHeight: entry.source.imageHeight }; }), skipped: [] });' +
+    '      await window.sendSplitItem();' +
     '      return;' +
     '    }' +
     '    window.postToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
@@ -152,14 +195,38 @@ function hostBody(origin, options = {}) {
     '      bytes: window.sourceBytes });' +
     '  }' +
     '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
-    '  if (msg.type === "result" && msg.icons) {' +
-    '    window.splitResult = [];' +
-    '    for (var iconIndex = 0; iconIndex < msg.icons.length; iconIndex += 1) {' +
-    '      var icon = msg.icons[iconIndex];' +
-    '      var decodedIcon = await window.decodePng(icon.bytes);' +
-    '      window.splitResult.push({ x: icon.x, y: icon.y, width: icon.width, height: icon.height,' +
-    '        pixels: decodedIcon.pixels });' +
+    '  if (msg.type === "result" && window.splitSources) {' +
+    '    if (msg.type === "result" && msg.failed) window.resultFailure = msg.message;' +
+    '    if (msg.icons) {' +
+    '      var icons = [];' +
+    '      var tiles = [];' +
+    '      for (var iconIndex = 0; iconIndex < msg.icons.length; iconIndex += 1) {' +
+    '        var icon = msg.icons[iconIndex];' +
+    '        var decodedIcon = await window.decodePng(icon.bytes);' +
+    '        icons.push({ x: icon.x, y: icon.y, width: icon.width, height: icon.height,' +
+    '          pixels: decodedIcon.pixels });' +
+    '        if (icon.tile) {' +
+    '          var decodedTile = await window.decodePng(icon.tile);' +
+    '          tiles.push({ width: decodedTile.width, height: decodedTile.height,' +
+    '            cornerAlpha: decodedTile.pixels[0][3], centerAlpha: decodedTile.pixels[Math.floor(decodedTile.pixels.length / 2)][3] });' +
+    '        }' +
+    '      }' +
+    '      window.splitResult = icons;' +
+    '      var runIndex = window.splitRuns.length;' +
+    '      window.splitRuns.push({ icons: icons, tiles: tiles });' +
+    '      window.postToUI({ type: "done", token: msg.token, itemToken: msg.itemToken, itemIndex: runIndex,' +
+    '        total: window.splitSources.length, ok: true, icons: icons.length, tiles: tiles.length,' +
+    '        message: "✅ 已从「" + window.splitSources[runIndex].source.name + "」拆出 " + icons.length +' +
+    '          " 个图标" + (tiles.length ? "、" + tiles.length + " 个统一尺寸副本" : "") + "，位于合图右侧；原合图未修改。" });' +
+    '      await window.sendSplitItem();' +
+    '    } else if (msg.failed) {' +
+    '      window.splitRuns.push({ icons: [], tiles: [] });' +
+    '      window.postToUI({ type: "done", token: msg.token, itemToken: msg.itemToken,' +
+    '        itemIndex: window.splitRuns.length - 1, total: window.splitSources.length,' +
+    '        ok: false, outcome: "failed", message: msg.message });' +
+    '      await window.sendSplitItem();' +
     '    }' +
+    '    return;' +
     '  }' +
     '  if (msg.type === "result" && msg.bytes) { window.resultInfo = await window.decodePng(msg.bytes);' +
     '    if (window.batchPlan) window.batchInfos.push(window.resultInfo); }' +
@@ -212,6 +279,7 @@ async function openPanel(page, origin, options = {}) {
 async function postSelection(page, pixels = SOURCE_PIXELS) {
   await page.evaluate(async imagePixels => {
     const bytes = await window.makePng(imagePixels);
+    window.splitSources = null;
     window.sourceBytes = bytes;
     window.postToUI({
       type: 'selection', state: 'ready',
@@ -223,12 +291,52 @@ async function postSelection(page, pixels = SOURCE_PIXELS) {
 
 async function postBatchSelection(page, sources, skipped) {
   await page.evaluate(payload => {
+    window.splitSources = null;
     window.postToUI({
       type: 'selection', state: 'ready',
       sources: payload.sources, skipped: payload.skipped,
       total: payload.sources.length + payload.skipped.length
     });
   }, { sources, skipped });
+}
+
+/** 选中一张或多张白底合图替身；每张合图自带 id / 名称 / 尺寸与矩形。 */
+async function postSplitMontages(page, montages) {
+  return page.evaluate(async list => {
+    const entries = [];
+    for (const montage of list) {
+      const bytes = await window.makeMontage(montage.width, montage.height, montage.rects);
+      entries.push({
+        source: {
+          id: montage.id, name: montage.name,
+          layerWidth: montage.width, layerHeight: montage.height,
+          imageWidth: montage.width, imageHeight: montage.height
+        },
+        bytes
+      });
+    }
+    window.splitSources = entries;
+    if (entries.length === 1) {
+      window.splitSource = entries[0].source;
+      window.splitBytes = entries[0].bytes;
+    }
+    const message = {
+      type: 'selection', state: 'ready',
+      sources: entries.map(entry => entry.source),
+      skipped: [], total: entries.length
+    };
+    if (entries.length === 1) {
+      message.source = entries[0].source;
+      message.bytes = entries[0].bytes;
+    }
+    window.postToUI(message);
+  }, montages);
+}
+
+async function postSplitMontage(page, width, height, rects) {
+  return postSplitMontages(page, [
+    { id: 'montage', name: '图标合图', width, height, rects }
+  ]);
 }
 
 test('nested Figma panel decodes the source, runs UnMult and returns a transparent PNG for both buttons', async ({ page }) => {
@@ -516,19 +624,6 @@ test('白底抠图 is disabled without a selection, then posts mode white-bg and
   await expect(ui.locator('#status')).toContainText('原图未修改');
 });
 
-async function postSplitMontage(page, width, height, rects) {
-  return page.evaluate(async payload => {
-    const bytes = await window.makeMontage(payload.width, payload.height, payload.rects);
-    window.splitBytes = bytes;
-    window.splitSource = {
-      id: 'montage', name: '图标合图',
-      layerWidth: payload.width, layerHeight: payload.height,
-      imageWidth: payload.width, imageHeight: payload.height
-    };
-    window.postToUI({ type: 'selection', state: 'ready', source: window.splitSource, bytes });
-  }, { width, height, rects });
-}
-
 // #55：图标拆分 Tab 从占位变成可用能力：单张白底合图 → 抠底 → 拆图 → 逐个编码回传。
 test('图标拆分 turns one white montage into icon PNGs and reports the result', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
@@ -539,7 +634,7 @@ test('图标拆分 turns one white montage into icon PNGs and reports the result
   await expect(splitButton).toBeDisabled();
   await expect(ui.locator('#panel-split')).toBeVisible();
   await expect(ui.locator('#panel-matting')).toBeHidden();
-  await expect(ui.locator('#split-hint')).toContainText('白底图标合图');
+  await expect(ui.locator('#split-hint')).toContainText('图标合图');
 
   await postSplitMontage(page, 240, 140, [
     { x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] },
@@ -579,16 +674,47 @@ test('图标拆分 turns one white montage into icon PNGs and reports the result
   await expect(splitButton).toBeEnabled();
 });
 
-test('图标拆分 asks for exactly one montage and disables the action for several', async ({ page }) => {
+// #56：图标拆分支持多选批量，每张合图各自处理并在批次清单里逐项报告。
+test('图标拆分 支持多选批量，清单逐项处理且每张各自成块', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
   await ui.getByRole('tab', { name: '图标拆分' }).click();
 
-  await postBatchSelection(page, BATCH_SOURCES, BATCH_SKIPPED);
-  await expect(splitButton).toBeDisabled();
-  await expect(ui.locator('#split-hint')).toContainText('一次只处理一张合图');
-  await expect(ui.locator('#split-hint')).toContainText('当前选中 2 张');
-  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  await postSplitMontages(page, [
+    {
+      id: 'montage-a', name: '合图A', width: 240, height: 140,
+      rects: [{ x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] }]
+    },
+    {
+      id: 'montage-b', name: '合图B', width: 240, height: 140,
+      rects: [{ x: 30, y: 30, w: 80, h: 80, rgba: [200, 50, 50, 255] }]
+    }
+  ]);
+  await expect(ui.locator('#split-source-name')).toHaveText('已选中 2 张合图');
+  await expect(ui.locator('#split-hint')).toContainText('已选中 2 张合图');
+  await expect(splitButton).toBeEnabled();
+
+  // 批次清单在两个 Tab 都可见，便于核对逐项结果。
+  await expect(ui.locator('#batch-panel')).toBeVisible();
+  await expect(ui.locator('#batch-list')).toContainText('合图A');
+  await expect(ui.locator('#batch-list')).toContainText('合图B');
+
+  await splitButton.click();
+  await expect.poll(() => page.evaluate(() => window.splitStarts)).toEqual([{
+    sourceId: null, sourceIds: ['montage-a', 'montage-b'], splitMode: 'auto', tiles: null
+  }]);
+
+  await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBe(2);
+  expect(await page.evaluate(() => window.splitRuns.map(run =>
+    run.icons.map(icon => [icon.width, icon.height])))).toEqual([[[78, 78]], [[78, 78]]]);
+  await expect(ui.locator('#batch-progress')).toHaveText('已处理 2 / 2');
+  await expect(ui.locator('#batch-counts')).toHaveText('成功 2 · 跳过 0 · 失败 0');
+  await expect(ui.locator('#batch-list .batch-row.success')).toHaveCount(2);
+  await expect(ui.locator('#batch-summary')).toContainText('成功 2 张');
+  await expect(ui.locator('#batch-summary')).toContainText('共拆出 2 个图标');
+  await expect(ui.locator('#batch-summary')).toContainText('原合图与已有结果未修改');
+  await expect(ui.locator('#split-count')).toHaveText('2 个图标');
+  await expect(splitButton).toBeEnabled();
 
   const metrics = await ui.locator('body').evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -596,20 +722,20 @@ test('图标拆分 asks for exactly one montage and disables the action for seve
   }));
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
 
-  // 切回抠图 Tab：选区仍在，特效抠图恢复可用；切换本身不发 start。
+  // 切回抠图 Tab：同一选区仍可做特效抠图；切换本身不发 start。
   await ui.getByRole('tab', { name: '抠图' }).click();
   await expect(ui.locator('#panel-matting')).toBeVisible();
   await expect(ui.locator('#panel-split')).toBeHidden();
   await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
-  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
 });
 
-test('图标拆分 rejects a non-uniform white background without outputting icons', async ({ page }) => {
+test('图标拆分 rejects a non-uniform white background in 白底反解 mode without outputting icons', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
   await ui.getByRole('tab', { name: '图标拆分' }).click();
 
-  // 左半 255、右半 160 的底：有明显亮度差，不是均匀白底；不进入抠图与拆分。
+  // 左半 255、右半 160 的底：有明显亮度差，不是均匀白底；显式选白底反解后不进入抠图与拆分。
   await page.evaluate(async () => {
     const width = 240;
     const height = 140;
@@ -620,15 +746,19 @@ test('图标拆分 rejects a non-uniform white background without outputting ico
       }
     }
     const bytes = await window.makePngSized(width, height, pixels);
-    window.splitBytes = bytes;
-    window.splitSource = {
+    const source = {
       id: 'montage', name: '不均白底合图', layerWidth: width, layerHeight: height,
       imageWidth: width, imageHeight: height
     };
-    window.postToUI({ type: 'selection', state: 'ready', source: window.splitSource, bytes });
+    window.splitSources = [{ source, bytes }];
+    window.postToUI({ type: 'selection', state: 'ready', sources: [source], source, bytes, total: 1 });
   });
   await expect(splitButton).toBeEnabled();
+  await ui.locator('#split-mode-white').click();
+  await expect(ui.locator('#split-mode-white')).toHaveAttribute('aria-pressed', 'true');
   await splitButton.click();
+  await expect.poll(() => page.evaluate(() => window.splitStarts.at(-1)))
+    .toMatchObject({ splitMode: 'white' });
 
   await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('不是均匀白底');
   await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
@@ -658,6 +788,150 @@ test('图标拆分 fails with 疑似白缝不足 and returns no icons when gaps 
     .toEqual({ token: 1, failed: true, background: null });
   expect(await page.evaluate(() => window.splitResult)).toBeNull();
   await expect(ui.locator('#status')).toContainText('疑似白缝不足');
+  await expect(splitButton).toBeEnabled();
+});
+
+// #56：高级选项默认收起；勾选后才传副本参数并输出统一尺寸副本。
+test('图标拆分 高级选项默认收起，勾选后才传副本参数并输出统一尺寸副本', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
+  await ui.getByRole('tab', { name: '图标拆分' }).click();
+
+  // 默认：自动、高级选项收起、不勾选统一尺寸。
+  await expect(ui.locator('#split-mode-auto')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#split-mode-white')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.locator('#split-mode-model')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.locator('#split-advanced-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(ui.locator('#split-advanced-body')).toBeHidden();
+  await expect(ui.locator('#split-tile-enabled')).not.toBeChecked();
+
+  await postSplitMontage(page, 240, 140, [
+    { x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] },
+    { x: 140, y: 30, w: 80, h: 80, rgba: [200, 50, 50, 255] }
+  ]);
+  await expect(splitButton).toBeEnabled();
+
+  // 收起时运行：start 消息里没有 tiles，结果不含副本。
+  await splitButton.click();
+  await expect.poll(() => page.evaluate(() => window.splitStarts.at(-1))).toEqual({
+    sourceId: 'montage', sourceIds: ['montage'], splitMode: 'auto', tiles: null
+  });
+  await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBe(1);
+  expect(await page.evaluate(() => window.splitRuns[0].tiles)).toEqual([]);
+  await expect(ui.locator('#split-count')).toHaveText('2 个图标');
+  await expect(splitButton).toBeEnabled();
+  // 展开高级选项，勾选统一尺寸，选圆角并改比例；形状按钮切换时圆角比例行才显示。
+  await ui.locator('#split-advanced-toggle').click();
+  await expect(ui.locator('#split-advanced-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(ui.locator('#split-advanced-body')).toBeVisible();
+  await ui.locator('#split-tile-enabled').check();
+  await expect(ui.locator('#split-tile-options')).toBeVisible();
+  await expect(ui.locator('#split-tile-size')).toHaveValue('128');
+  await expect(ui.locator('#split-shape-square')).toHaveAttribute('aria-pressed', 'true');
+  // 圆形 / 圆角都不显示圆角比例，只有圆角显示。
+  await ui.locator('#split-shape-circle').click();
+  await expect(ui.locator('#split-shape-circle')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#split-radius-row')).toBeHidden();
+  await ui.locator('#split-shape-rounded').click();
+  await expect(ui.locator('#split-radius-row')).toBeVisible();
+  await ui.locator('#split-radius').fill('0.2');
+
+  await splitButton.click();
+  await expect.poll(() => page.evaluate(() => window.splitStarts.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.splitStarts.at(-1))).toEqual({
+    sourceId: 'montage', sourceIds: ['montage'], splitMode: 'auto',
+    tiles: { size: 128, shape: 'rounded', radiusRatio: 0.2 }
+  });
+  await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBe(1);
+
+  const tiles = await page.evaluate(() => window.splitRuns.at(-1).tiles);
+  expect(tiles.map(tile => [tile.width, tile.height])).toEqual([[128, 128], [128, 128]]);
+  for (const tile of tiles) {
+    expect(tile.cornerAlpha).toBe(0);
+    expect(tile.centerAlpha).toBeGreaterThan(0);
+  }
+  await expect(ui.locator('#split-count')).toHaveText('2 个图标 · 2 个副本');
+  await expect(ui.locator('#batch-summary')).toContainText('2 个统一尺寸副本');
+  await expect(splitButton).toBeEnabled();
+});
+
+// #56：自动模式对白底合图不调用助手；非白底需要模型而助手离线时该项失败并提示启动助手。
+test('助手离线时自动模式的白底合图仍可拆分，非白底合图失败并提示启动助手', async ({ page }) => {
+  const helperPaths = [];
+  await page.route(HELPER + '/**', route => {
+    helperPaths.push(new URL(route.request().url()).pathname);
+    return route.abort('connectionrefused');
+  });
+  const ui = await openPanel(page, TRUSTED);
+  const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
+  await ui.getByRole('tab', { name: '图标拆分' }).click();
+
+  await postSplitMontage(page, 240, 140, [
+    { x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] },
+    { x: 140, y: 30, w: 80, h: 80, rgba: [200, 50, 50, 255] }
+  ]);
+  await expect(splitButton).toBeEnabled();
+  await splitButton.click();
+  await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBe(1);
+  expect(await page.evaluate(() => window.splitRuns[0].icons.length)).toBe(2);
+  expect(helperPaths.filter(path => path === '/v1/matting')).toHaveLength(0);
+
+  // 彩色底：自动模式判为非白底，需要智能模型；助手离线时该项失败并提示启动助手。
+  await page.evaluate(async () => {
+    const width = 240;
+    const height = 140;
+    const pixels = [];
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        pixels.push([40 + (x % 180), 90, 160, 255]);
+      }
+    }
+    const bytes = await window.makePngSized(width, height, pixels);
+    const source = {
+      id: 'color-montage', name: '彩色底合图', layerWidth: width, layerHeight: height,
+      imageWidth: width, imageHeight: height
+    };
+    window.splitSources = [{ source, bytes }];
+    window.postToUI({ type: 'selection', state: 'ready', sources: [source], source, bytes, total: 1 });
+  });
+  await expect(splitButton).toBeEnabled();
+  await splitButton.click();
+
+  await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('智能模型');
+  await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('启动本机智能抠图助手');
+  await expect.poll(() => page.evaluate(() => window.splitStarts.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBe(1);
+  expect(await page.evaluate(() => window.splitRuns.at(-1).icons)).toEqual([]);
+  await expect(ui.locator('#status')).toContainText('启动本机智能抠图助手');
+  await expect(splitButton).toBeEnabled();
+});
+
+// #56：抠图方式可选；显式选智能模型时即使白底也走助手，离线时提示启动助手。
+test('图标拆分 可选智能模型，显式选择后按模型路径请求并在离线时提示启动助手', async ({ page }) => {
+  await page.route(HELPER + '/**', route => route.abort('connectionrefused'));
+  const ui = await openPanel(page, TRUSTED);
+  const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
+  await ui.getByRole('tab', { name: '图标拆分' }).click();
+
+  await expect(ui.locator('#split-mode-auto')).toHaveAttribute('aria-pressed', 'true');
+  await ui.locator('#split-mode-model').click();
+  await expect(ui.locator('#split-mode-model')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#split-mode-auto')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.locator('#split-mode-white')).toHaveAttribute('aria-pressed', 'false');
+
+  await postSplitMontage(page, 240, 140, [
+    { x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] },
+    { x: 140, y: 30, w: 80, h: 80, rgba: [200, 50, 50, 255] }
+  ]);
+  await expect(splitButton).toBeEnabled();
+  await splitButton.click();
+
+  await expect.poll(() => page.evaluate(() => window.splitStarts.at(-1)))
+    .toMatchObject({ splitMode: 'model' });
+  await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('智能模型抠图失败');
+  await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('启动本机智能抠图助手');
+  expect(await page.evaluate(() => window.splitResult)).toBeNull();
+  await expect(ui.locator('#status')).toContainText('启动本机智能抠图助手');
   await expect(splitButton).toBeEnabled();
 });
 
