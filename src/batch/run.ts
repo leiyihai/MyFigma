@@ -228,8 +228,9 @@ async function processSource(
       };
     }
 
-    // 调试图画在**已经裁过边**的同一张图上，两者尺寸一致，可以叠着看。
-    const debugImage = renderDebugImage(delivered, report.background);
+    // 调试图始终画在**未裁边**的图上：它要能直接叠回源图看（spec 的"叠在原图上"），
+    // 也避免裁边后红色标记贴着图框、看不出问题在主体哪一侧。
+    const debugImage = renderDebugImage(image, report.background);
     await writePng(path.resolve(outputRoot, placement.relativeDebug), debugImage);
     return {
       status: 'review',

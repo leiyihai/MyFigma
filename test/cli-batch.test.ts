@@ -137,6 +137,7 @@ test('批量：低置信度与不支持的图落 _review/（__lowconf + __debug�
     const { red, total } = await countRed(debug);
     assert.ok(red > 0, `${name} 的调试图必须标出东西`);
     assert.ok(red < total, `${name} 的调试图不能整张全红`);
+    assert.deepEqual(await imageSize(debug), { width: 80, height: 80 }, '调试图不裁边，要能叠回源图看');
   }
 
   assert.match(run.stdout, /成功 1 张/);
@@ -238,6 +239,21 @@ test('批量：输入目录与输出目录相同也不覆盖输入，产物加�
 
   assert.deepEqual(await readFile(source), bytesBefore, '输入字节必须不变');
   assert.equal((await stat(source)).mtimeMs, mtimeBefore, '输入修改时间必须不变');
+});
+
+test('单文件精确输出：保持旧契约不裁边，显式 --trim 才裁', async (t) => {
+  const workdir = await withWorkdir(t);
+  const source = path.join(workdir, 'in', 'single.png');
+  const plain = path.join(workdir, 'plain.png');
+  const trimmed = path.join(workdir, 'trimmed.png');
+  await writeIcon(source, [255, 255, 255], [225, 225, 225]);
+
+  assert.equal(runCli([source, plain]).status, 0);
+  assert.equal(runCli([source, trimmed, '--trim']).status, 0);
+
+  assert.deepEqual(await imageSize(plain), { width: 80, height: 80 });
+  const size = await imageSize(trimmed);
+  assert.ok(size.width < 80 && size.height < 80, `--trim 应裁边：${size.width}×${size.height}`);
 });
 
 test('批量 --json：stdout 只有一个可解析的文档，含逐条结果与汇总', async (t) => {
