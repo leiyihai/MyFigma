@@ -67,7 +67,7 @@ test('报告：含置信度、估计背景色、前景占比、告警列表，�
   const source = solid(20, 20, [255, 255, 255]);
   paintRect(source, 8, 8, 4, 4, [0, 0, 0]);
 
-  const { report } = core(source);
+  const { report } = core(source, { erode: 0 });
 
   assert.deepEqual(Object.keys(report).sort(), REPORT_FIELDS, '报告字段就是这些，不多不少');
   assert.deepEqual(Object.keys(report.background).sort(), ['b', 'g', 'r'], '背景色是 RGB 三元组');

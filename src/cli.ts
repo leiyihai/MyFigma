@@ -13,6 +13,7 @@ import type {
   RgbaImage,
 } from './core/types.ts';
 import {
+  DEFAULT_ERODE,
   ERODE_MAX,
   ERODE_MIN,
   ERODE_STEP,
@@ -21,7 +22,7 @@ import {
 
 const USAGE = [
   '用法：cutout <输入图> <输出.png> [--erode <0–32，0.5 步进>] [--softness <像素>] [--no-decontaminate] [--json]',
-  `  --erode            收边：把蒙版向内切掉多少源图像素（${ERODE_MIN}–${ERODE_MAX}，${ERODE_STEP} 步进），默认 0`,
+  `  --erode            收边：把蒙版向内切掉多少源图像素（${ERODE_MIN}–${ERODE_MAX}，${ERODE_STEP} 步进），默认 ${DEFAULT_ERODE}`,
   '  --softness         软边宽度：α 从 0 到 1 的过渡长度（像素），默认 1.2',
   '  --no-decontaminate 关掉去污染（默认开；只用于对照实验）',
   '  --json             把完整报告打成一个 JSON 文档（stdout），供批量与插件消费',

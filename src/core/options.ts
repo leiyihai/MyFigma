@@ -12,8 +12,13 @@ export const ERODE_MIN = 0;
 export const ERODE_MAX = 32;
 /** 收边步进（像素）：滑杆与命令行都按这个粒度取值。 */
 export const ERODE_STEP = 0.5;
-/** 收边默认值：不往里切。 */
-export const DEFAULT_ERODE = 0;
+/**
+ * 收边默认值（像素）：往里切 1px。
+ *
+ * 用户的手工流程本来就是"收缩 1px"；实测「正常图」的不透明边界普遍比 erode 0
+ * 的蒙版内收约 1px，取 1 时边界带的可见色距从 0.25–0.93 降到 0.00–0.12。
+ */
+export const DEFAULT_ERODE = 1;
 /** 软边宽度默认值（像素）：α 从 0 到 1 的过渡长度。 */
 export const DEFAULT_SOFTNESS = 1.2;
 
@@ -31,7 +36,7 @@ export const DEFAULT_DECONTAMINATE = true;
  * 自动处理的置信度门槛（0–1）。
  *
  * 低于它就不再无人干预地出成品：命令行归入 `_review`，插件跳过该图层
- * （见 spec「置信度与降级」与调研里的 90% 门槛）。7 张黄金语料的实测值都在 0.98 以上。
+ * （见 spec「置信度与降级」与调研里的 90% 门槛）。7 张黄金语料的实测值都在 0.97 以上。
  */
 export const MIN_AUTO_CONFIDENCE = 0.9;
 
