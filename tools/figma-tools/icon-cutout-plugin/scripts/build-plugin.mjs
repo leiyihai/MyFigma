@@ -4,13 +4,13 @@
  *
  * - dist/code.js：主线程入口（含核心算法与 Figma 适配层），`__html__` 在打包时内联。
  * - dist/ui.html：UI iframe，`ui.ts` 打包后内联进模板。
- * - dist/manifest.json：原样复制，保证发布目录自包含。
+ * - 清单在插件根（manifest.json），指向 dist 下的两个产物；构建不再复制清单。
  *
- * 用法：npm run build:plugin
+ * 用法：npm run build（别名 npm run build:plugin）
  */
 
 import { build } from 'esbuild';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -59,16 +59,15 @@ await build({
   },
 });
 
-await copyFile(path.join(root, 'plugin', 'manifest.json'), path.join(dist, 'manifest.json'));
-
+const manifestBytes = Buffer.byteLength(await readFile(path.join(root, 'manifest.json')));
 const code = await readFile(path.join(dist, 'code.js'));
 const sizes = [
   ['dist/code.js', code.byteLength],
   ['dist/ui.html', Buffer.byteLength(uiHtml)],
-  ['dist/manifest.json', Buffer.byteLength(await readFile(path.join(dist, 'manifest.json')))],
+  ['manifest.json', manifestBytes],
 ];
 
 for (const [name, bytes] of sizes) {
   console.log(`${name}  ${(bytes / 1024).toFixed(1)} KB`);
 }
-console.log('插件构建完成：在 Figma 里导入 dist/manifest.json 即可。');
+console.log('插件构建完成：在 Figma 里导入根目录 manifest.json 即可。');

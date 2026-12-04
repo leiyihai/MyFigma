@@ -51,10 +51,10 @@ Figma 插件的**自动模式与手动模式**都已可构建（见下节），�
 ## Figma 插件：自动 / 手动两种模式
 
 ```sh
-npm run build:plugin   # → dist/code.js + dist/ui.html + dist/manifest.json
+npm run build          # → dist/code.js + dist/ui.html（清单就在插件根，不复制）
 ```
 
-Figma 桌面版 → `Plugins` → `Development` → `Import plugin from manifest…` → 选 `dist/manifest.json`。
+Figma 桌面版 → `Plugins` → `Development` → `Import plugin from manifest…` → 选插件根目录的 `manifest.json`。
 模式由选区决定：**恰好一个图层**默认进手动模式，多选或空选默认进自动模式；面板顶部的
 「自动 / 手动」可以随时切换（单选也能自动处理）。
 
@@ -102,10 +102,10 @@ manifest 声明 `networkAccess.allowedDomains: ["none"]`，图片不出本机。
 ## 目录
 
 - `GLOSSARY.md` —— 领域术语。读任何东西之前先读这个。
-- `.scratch/background-removal/spec.md` —— 当前规格（待确认：测试缝隙与深色背景的取舍）。
+- `docs/spec.md` —— 本插件的规格；`docs/tickets/` —— 实现它时的八张票；`docs/review-backlog.md` —— 复核结论与遗留。
 - `src/core/` —— 零依赖算法核心；`src/plugin/` —— 插件的纯逻辑与两个注入缝；
   `plugin/` —— Figma 入口、UI 模板与 `VERIFY.md` 手工验收清单；`scripts/build-plugin.mjs` —— esbuild 构建。
-- `docs/agents/` —— 工程技能读取的配置：issue tracker、triage 标签、领域文档消费规则。
+- `manifest.json` —— Figma 开发插件的导入入口（与 `figma-tools` 下其他插件一致，放在插件根）。
 - `research/` —— 前期调研与实测，不是成品代码：
   - `bgremove-research.md`：经典像素算法 vs 离线 ML 模型的实测对比（含"白标签被挖掉"的复现）。
   - `evidence/`：benchmark 脚本与三路线对照图。

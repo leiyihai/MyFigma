@@ -12,11 +12,11 @@
 
 ```sh
 npm install
-npm run build:plugin     # 产出 dist/code.js、dist/ui.html、dist/manifest.json
+npm run build          # 产出 dist/code.js、dist/ui.html（清单在插件根）
 ```
 
 Figma 桌面版 → 菜单 `Plugins` → `Development` → `Import plugin from manifest…` →
-选 `dist/manifest.json`。之后在 `Plugins` → `Development` 里能看到「Cutout · 去背景」。
+选插件根目录的 `manifest.json`。之后在 `Plugins` → `Development` 里能看到「Cutout · 去背景」。
 
 > manifest 里没有写 `id`：本地 import 不需要，发布到 Community 时由 Figma 分配。
 > 如果你的 Figma 版本坚持要一个 id，用「New Plugin」生成的 id 填进去即可。

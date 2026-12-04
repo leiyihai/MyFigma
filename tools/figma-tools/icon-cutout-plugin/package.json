@@ -8,6 +8,7 @@
     "cutout": "src/cli.ts"
   },
   "scripts": {
+    "build": "node scripts/build-plugin.mjs",
     "test": "node --test \"test/**/*.test.ts\"",
     "golden": "node src/gate.ts",
     "cutout": "node src/cli.ts",
