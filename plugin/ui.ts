@@ -12,7 +12,7 @@ import { serveCodec } from '../src/plugin/bridge.ts';
 import type { BridgeRequest } from '../src/plugin/bridge.ts';
 import { createCanvasCodec } from '../src/plugin/browser-codec.ts';
 import type { PanelModel } from '../src/plugin/plan.ts';
-import type { ManualParams, ManualPanelModel, ManualView } from '../src/plugin/manual.ts';
+import type { ManualParams, ManualPanelModel } from '../src/plugin/manual.ts';
 import type { RgbaImage } from '../src/core/types.ts';
 
 type ReportMessage = {
@@ -212,10 +212,14 @@ function renderManual(panel: ManualPanelModel, image?: RgbaImage): void {
 }
 
 modeAuto.addEventListener('click', () => {
+  renderMode('auto');
+  setStatus('正在处理选中的图层…');
   parent.postMessage({ pluginMessage: { type: 'mode/switch', mode: 'auto' } }, '*');
 });
 
 modeManual.addEventListener('click', () => {
+  renderMode('manual');
+  setStatus('正在打开手动模式…');
   parent.postMessage({ pluginMessage: { type: 'mode/switch', mode: 'manual' } }, '*');
 });
 
@@ -287,11 +291,17 @@ window.onmessage = (event: MessageEvent) => {
 
   if (message.type === 'manual/blocked' || message.type === 'manual/error') {
     renderMode('manual');
-    manualSection.hidden = false;
     manualStatus.textContent = String((message as { message?: string }).message ?? '未知错误');
     manualStatus.classList.toggle('error', true);
-    applyButton.disabled = true;
-    restoreManualButton.disabled = true;
+    if (message.type === 'manual/blocked') {
+      // 选区不对：没有可调的目标，按钮都得关掉。
+      applyButton.disabled = true;
+      restoreManualButton.disabled = true;
+    } else {
+      // 写回/还原失败：保留按钮，让用户能重试。
+      applyButton.disabled = false;
+      restoreManualButton.disabled = false;
+    }
     return;
   }
 

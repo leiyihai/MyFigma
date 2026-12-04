@@ -17,7 +17,6 @@ import type { Codec, Host } from './contract.ts';
 import { MAX_IMAGE_DIMENSION, oversizeDetail } from './plan.ts';
 import type { ManualBlockReason, ManualParams, ManualState } from './manual.ts';
 import {
-  MANUAL_PARAMS_STORAGE_KEY,
   PREVIEW_MAX_EDGE,
   decideManualTarget,
   initialManualState,
@@ -208,6 +207,3 @@ export async function restoreManual(host: Host, session: ManualSession): Promise
 
   return { ...session, state: manualRestoreDone(session.state) };
 }
-
-/** 测试与 UI 共用的存储键（真实键在 `manual.ts`，这里只做转出）。 */
-export { MANUAL_PARAMS_STORAGE_KEY };
