@@ -43,15 +43,46 @@ npm run golden   # 黄金语料回归闸门：7 张图全跑一遍，任一项�
 置信度 = 边框一致性 × (1 − 边缘异常度)，低于 0.9 视为需要人工复核（退出码 1）。
 
 当前进度：源图 → 软蒙版（1–2px 过渡）→ 收边（默认 1px）→ 去污染 → 8-bit RGBA PNG；
-单文件与目录批量都已跑通，批量带 `_review/` 归置、调试图、裁边默认值与清单。
+单文件与目录批量都已跑通，批量带 `_review/` 归置、调试图、裁边默认值与清单；
+Figma 插件的**自动模式**已可构建（见下节），算法核心原样复用于插件。
 `npm run golden` 是改算法后判断"改好了还是改坏了"的唯一依据：它按
 `fixtures/corpus/expected-options.json` 里每张图自己的选项跑，先校验
 `fixtures/corpus/manifest.sha256`，语料缺失或被改动就直接拒绝运行。
+
+## Figma 插件：自动模式
+
+```sh
+npm run build:plugin   # → dist/code.js + dist/ui.html + dist/manifest.json
+```
+
+Figma 桌面版 → `Plugins` → `Development` → `Import plugin from manifest…` → 选 `dist/manifest.json`。
+多选几个含图片填充的图层运行插件：每个图层原地替换 image fill，尺寸、坐标、圆角、效果、顺序都不动；
+非图片图层跳过并计数，低置信度图层保持原样并列在面板里。一次插件运行是一个撤销步，`Ctrl+Z` 整体退回。
+manifest 声明 `networkAccess.allowedDomains: ["none"]`，图片不出本机。
+
+架构（为什么它能在没有 Figma 的地方被测试）：
+
+- **核心零依赖不动**：`src/core/` 只认 RGBA 字节与选项，插件直接复用它，没有第二份算法。
+- **编解码可注入**（`src/plugin/contract.ts` 的 `Codec`）：浏览器实现用 canvas（`browser-codec.ts`），
+  测试实现用 sharp；核心不知道这个接口存在。
+- **宿主可注入**（同文件的 `Host`）：读选中、`getBytesAsync`、`createImage`、写 fills 收在
+  `figma-host.ts`；测试用内存假宿主。
+- **纯逻辑单独成模块**（`src/plugin/plan.ts`）：哪些图层该处理、4096 上限、低置信度跳过、
+  面板列什么，全部纯函数、纯单测。
+- **主线程 ↔ UI 消息桥**（`src/plugin/bridge.ts`）：主线程没有 canvas，像素工作按 id 发到 UI iframe
+  再回传；协议本身有单测。
+- **端到端**（`test/plugin-e2e.test.ts`）：真语料 + 假宿主 + sharp 编解码，跑完整"读到写"。
+
+**没有在 Figma 里验证过**：真实渲染、撤销分组、canvas 编解码的像素精度。手工验收清单见
+`plugin/VERIFY.md`——请在 Figma 里走一遍，不要把它当成已验收。
+
 
 ## 目录
 
 - `GLOSSARY.md` —— 领域术语。读任何东西之前先读这个。
 - `.scratch/background-removal/spec.md` —— 当前规格（待确认：测试缝隙与深色背景的取舍）。
+- `src/core/` —— 零依赖算法核心；`src/plugin/` —— 插件的纯逻辑与两个注入缝；
+  `plugin/` —— Figma 入口、UI 模板与 `VERIFY.md` 手工验收清单；`scripts/build-plugin.mjs` —— esbuild 构建。
 - `docs/agents/` —— 工程技能读取的配置：issue tracker、triage 标签、领域文档消费规则。
 - `research/` —— 前期调研与实测，不是成品代码：
   - `bgremove-research.md`：经典像素算法 vs 离线 ML 模型的实测对比（含"白标签被挖掉"的复现）。
