@@ -1,0 +1,22 @@
+{
+  "name": "图片抠图",
+  "api": "1.0.0",
+  "main": "dist/code-v1.js",
+  "capabilities": [],
+  "enableProposedApi": false,
+  "documentAccess": "dynamic-page",
+  "editorType": [
+    "figma"
+  ],
+  "ui": "dist/ui-v1.html",
+  "networkAccess": {
+    "allowedDomains": [
+      "none"
+    ],
+    "devAllowedDomains": [
+      "http://localhost:38474"
+    ],
+    "reasoning": "仅开发模式连接本机智能抠图助手：手动启动、手动配对令牌，图片只走本机回环，不访问远端。"
+  },
+  "id": "figma-project-assets-image-matting"
+}

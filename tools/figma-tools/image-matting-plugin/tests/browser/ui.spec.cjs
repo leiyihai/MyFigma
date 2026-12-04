@@ -1,0 +1,373 @@
+const { test, expect } = require('@playwright/test');
+const { readFile } = require('node:fs/promises');
+const { builtPath } = require('../built-plugin.cjs');
+
+const TRUSTED = 'https://www.figma.com';
+const UNTRUSTED = 'https://untrusted.example';
+const HELPER = 'http://localhost:38474';
+
+const SOURCE_PIXELS = [[0, 0, 0, 255], [255, 51, 51, 255], [128, 0, 0, 255], [10, 20, 30, 255]];
+const BLACK_RESULT = [[0, 0, 0, 0], [255, 51, 51, 255], [255, 0, 0, 128], [85, 170, 255, 30]];
+const WHITE_RESULT = [[0, 0, 0, 255], [255, 0, 0, 204], [128, 0, 0, 255], [0, 10, 21, 245]];
+// A 2 × 2 sample whose every pixel is a dark edge pixel, so auto detection
+// finds a black background. Expected RGBA comes from ArtistToolkit unmult_rgba.
+const DARK_PIXELS = [[0, 0, 0, 255], [16, 16, 16, 255], [8, 8, 8, 255], [4, 4, 4, 255]];
+const DARK_OUTPUT = [[0, 0, 0, 0], [255, 255, 255, 16], [255, 255, 255, 8], [255, 255, 255, 4]];
+// A mid-tone sample cannot be classified as black or white.
+const MID_PIXELS = [[128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255]];
+const MID_BLACK_OUTPUT = [[255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128]];
+
+// 特效抠图分两步：先选背景模式，再点「特效抠图」按钮运行。
+async function runEffect(ui, modeName) {
+  await ui.getByRole('button', { name: modeName }).click();
+  await ui.getByRole('button', { name: '特效抠图', exact: true }).click();
+}
+
+function hostBody(origin, options = {}) {
+  const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
+  return '<iframe title="bridge" src="' + origin + '/image-matting-bridge.html" ' +
+    'style="width:360px;height:620px;border:0"></iframe>' +
+    '<script>' +
+    'window.pluginMessages = [];' +
+    'window.startMessages = [];' +
+    'window.lastStartMessage = null;' +
+    'window.lastStartIds = null;' +
+    'window.batchPlan = ' + batchPlan + ';' +
+    'window.batchToken = 0;' +
+    'window.batchIndex = 0;' +
+    'window.resultCount = 0;' +
+    'window.batchInfos = [];' +
+    'window.resultInfo = null;' +
+    'window.resultFailure = null;' +
+    'window.resultMessages = [];' +
+    'window.sourceBytes = null;' +
+    'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
+    'window.makePng = async function (pixels) {' +
+    '  var canvas = document.createElement("canvas");' +
+    '  canvas.width = 2; canvas.height = 2;' +
+    '  var context = canvas.getContext("2d");' +
+    '  var image = context.createImageData(2, 2);' +
+    '  image.data.set(pixels.flat());' +
+    '  context.putImageData(image, 0, 0);' +
+    '  var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });' +
+    '  return new Uint8Array(await blob.arrayBuffer());' +
+    '};' +
+    'window.makeSourcePng = function () { return window.makePng(' + JSON.stringify(SOURCE_PIXELS) + '); };' +
+    'window.decodePng = async function (bytes) {' +
+    '  var bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }), { premultiplyAlpha: "none" });' +
+    '  var canvas = document.createElement("canvas");' +
+    '  var gl = canvas.getContext("webgl", { antialias: false });' +
+    '  var texture = gl.createTexture();' +
+    '  var framebuffer = gl.createFramebuffer();' +
+    '  gl.bindTexture(gl.TEXTURE_2D, texture);' +
+    '  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);' +
+    '  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);' +
+    '  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);' +
+    '  var data = new Uint8Array(bitmap.width * bitmap.height * 4);' +
+    '  gl.readPixels(0, 0, bitmap.width, bitmap.height, gl.RGBA, gl.UNSIGNED_BYTE, data);' +
+    '  var pixels = [];' +
+    '  for (var i = 0; i < data.length; i += 4) pixels.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);' +
+    '  return { width: bitmap.width, height: bitmap.height, pixels: pixels };' +
+    '};' +
+    // 批量替身：按批次清单逐项下发 process，收到 result 后回 done 再派发下一项。
+    'window.sendNextItem = async function () {' +
+    '  var plan = window.batchPlan;' +
+    '  if (!plan) return;' +
+    '  if (window.batchIndex >= plan.items.length) {' +
+    '    window.postToUI({ type: "batch-done", token: window.batchToken, total: plan.total,' +
+    '      succeeded: plan.items.length, skippedCount: plan.skipped.length, failedCount: 0,' +
+    '      processed: plan.total,' +
+    '      message: "本批 " + plan.total + " 个对象，已处理 " + plan.total + " 个：成功 " + plan.items.length + " 张" +' +
+    '        (plan.skipped.length ? "，跳过 " + plan.skipped.length + " 张" : "") + "。原图与已有结果未修改。" });' +
+    '    return;' +
+    '  }' +
+    '  var index = window.batchIndex;' +
+    '  var item = plan.items[index];' +
+    '  var bytes = await window.makePng(item.pixels);' +
+    '  window.batchIndex += 1;' +
+    '  window.postToUI({ type: "process", token: window.batchToken, itemToken: 100 + index, itemIndex: index,' +
+    '    total: plan.total, mode: plan.mode, defringeStrength: plan.defringeStrength || 0, rebuildAlpha: false,' +
+    '    source: { id: item.id, name: item.name, layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
+    '    bytes: bytes });' +
+    '};' +
+    'addEventListener("message", async function (event) {' +
+    '  var msg = event.data && event.data.pluginMessage;' +
+    '  if (!msg || event.source !== frames[0]) return;' +
+    '  window.pluginMessages.push({ type: msg.type, mode: msg.mode || null, token: msg.token || 0 });' +
+    '  if (msg.type === "start") {' +
+    '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
+    '    window.lastStartIds = msg.sourceIds || null;' +
+    '    window.lastStartMessage = { sourceId: msg.sourceId, mode: msg.mode,' +
+    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha };' +
+    '    if (window.batchPlan) {' +
+    '      window.batchToken = window.startMessages.length;' +
+    '      window.batchIndex = 0;' +
+    '      window.resultCount = 0;' +
+    '      window.batchInfos = [];' +
+    '      window.postToUI({ type: "batch", token: window.batchToken, mode: msg.mode,' +
+    '        total: window.batchPlan.total,' +
+    '        items: window.batchPlan.items.map(function (item, index) {' +
+    '          return { index: index, name: item.name, imageWidth: 2, imageHeight: 2 }; }),' +
+    '        skipped: window.batchPlan.skipped });' +
+    '      await window.sendNextItem();' +
+    '      return;' +
+    '    }' +
+    '    window.postToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
+    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha,' +
+    '      source: { id: "panel-art", name: "光效底图", layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
+    '      bytes: window.sourceBytes });' +
+    '  }' +
+    '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
+    '  if (msg.type === "result" && msg.bytes) { window.resultInfo = await window.decodePng(msg.bytes);' +
+    '    if (window.batchPlan) window.batchInfos.push(window.resultInfo); }' +
+    '  if (msg.type === "result" && msg.failed) window.resultFailure = msg.message;' +
+    '  if (msg.type === "result" && window.batchPlan) {' +
+    '    var index = window.resultCount;' +
+    '    window.resultCount += 1;' +
+    '    var item = window.batchPlan.items[index];' +
+    '    window.postToUI({ type: "done", token: msg.token, itemToken: msg.itemToken, itemIndex: index,' +
+    '      total: window.batchPlan.total, outcome: "success", ok: true, width: msg.width || 0, height: msg.height || 0,' +
+    '      message: "✅ 已生成「" + item.name + (window.batchPlan.mode === "smart" ? " 智能抠图" : " 特效抠图（黑底）") +' +
+    '        "」，尺寸 2 × 2，位于原图右侧；原图未修改。" });' +
+    '    await window.sendNextItem();' +
+    '  }' +
+    '});' +
+    '</script>';
+}
+
+async function openPanel(page, origin, options = {}) {
+  const uiUrl = origin + '/image-matting-ui.html';
+  const bridgeUrl = origin + '/image-matting-bridge.html';
+  const hostUrl = origin + '/image-matting-acceptance';
+  await page.route(uiUrl, async route => route.fulfill({
+    contentType: 'text/html; charset=utf-8', body: await readFile(builtPath('ui'), 'utf8')
+  }));
+  await page.route(bridgeUrl, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
+      'style="width:360px;height:620px;border:0"></iframe>' +
+      '<script>addEventListener("message", function (event) {' +
+      '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
+      '});</script>'
+  }));
+  await page.route(hostUrl, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8', body: hostBody(origin, options)
+  }));
+  await page.goto(hostUrl);
+  return page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+}
+
+async function postSelection(page, pixels = SOURCE_PIXELS) {
+  await page.evaluate(async imagePixels => {
+    const bytes = await window.makePng(imagePixels);
+    window.sourceBytes = bytes;
+    window.postToUI({
+      type: 'selection', state: 'ready',
+      source: { id: 'panel-art', name: '光效底图', layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },
+      bytes
+    });
+  }, pixels);
+}
+
+async function postBatchSelection(page, sources, skipped) {
+  await page.evaluate(payload => {
+    window.postToUI({
+      type: 'selection', state: 'ready',
+      sources: payload.sources, skipped: payload.skipped,
+      total: payload.sources.length + payload.skipped.length
+    });
+  }, { sources, skipped });
+}
+
+test('nested Figma panel decodes the source, runs UnMult and returns a transparent PNG for both buttons', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+
+  await expect(ui.locator('#preview-wrap')).toBeHidden();
+  await expect(ui.locator('#hint')).toContainText('请在画布中直接选中');
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+
+  await postSelection(page);
+  await expect(ui.locator('#preview-wrap')).toBeVisible();
+  await expect(ui.locator('#source-name')).toHaveText('光效底图');
+  await expect(ui.locator('#source-size')).toHaveText('源图 2 × 2 · 图层 472 × 606');
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+
+  await runEffect(ui, '去黑底');
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(BLACK_RESULT);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && [window.resultInfo.width, window.resultInfo.height]))
+    .toEqual([2, 2]);
+  await expect(ui.locator('#status')).toContainText('正在回贴到画布');
+
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 1, ok: true,
+    message: '✅ 已生成「光效底图 特效抠图（黑底）」，尺寸 2 × 2，位于原图右侧；原图未修改。'
+  }));
+  await expect(ui.locator('#status')).toContainText('已生成');
+  await expect(ui.locator('#status')).toContainText('原图未修改');
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+
+  await runEffect(ui, '去白底');
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([
+    { sourceId: 'panel-art', mode: 'black' },
+    { sourceId: 'panel-art', mode: 'white' }
+  ]);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(WHITE_RESULT);
+
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 2, ok: true,
+    message: '✅ 已生成「光效底图 特效抠图（白底）」，尺寸 2 × 2，位于原图右侧；原图未修改。'
+  }));
+  await expect(ui.locator('#status')).toContainText('白底');
+});
+
+test('nested panel ignores selection messages from an untrusted ancestor', async ({ page }) => {
+  const ui = await openPanel(page, UNTRUSTED);
+
+  await postSelection(page);
+  await expect(ui.locator('#preview-wrap')).toBeHidden();
+  await expect(ui.locator('#hint')).toContainText('请在画布中直接选中');
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+});
+
+test('an unsupported selection shows the reason and disables every action', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  const message = '请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。';
+  await page.evaluate(text => window.postToUI({
+    type: 'selection', state: 'unsupported', reason: 'container', message: text
+  }), message);
+  await expect(ui.locator('#hint')).toHaveText(message);
+  await expect(ui.locator('#preview-wrap')).toBeHidden();
+  await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+});
+
+test('effect controls default to auto, 0 and off, and send the chosen options with the run', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+
+  await expect(ui.locator('.subtitle')).toContainText('默认自动');
+  await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#run-auto')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.locator('#defringe')).toHaveValue('0');
+  await expect(ui.locator('#defringe-value')).toHaveText('0（关闭）');
+  await expect(ui.locator('#rebuild-alpha')).not.toBeChecked();
+
+  await postSelection(page, DARK_PIXELS);
+  await expect(ui.getByRole('button', { name: '自动判断' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeEnabled();
+
+  await ui.locator('#defringe').evaluate(input => {
+    input.value = '0.5';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(ui.locator('#defringe-value')).toHaveText('0.50');
+  await ui.locator('#rebuild-alpha').check();
+
+  await runEffect(ui, '自动判断');
+  await expect.poll(() => page.evaluate(() => window.lastStartMessage)).toEqual({
+    sourceId: 'panel-art', mode: 'auto', defringeStrength: 0.5, rebuildAlpha: true
+  });
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toEqual({ token: 1, failed: false, background: 'black' });
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(DARK_OUTPUT);
+  await expect(ui.locator('#status')).toContainText('正在回贴到画布');
+});
+
+test('an unknown auto background asks for a manual choice and a manual retry still produces a result', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page, MID_PIXELS);
+  await page.evaluate(() => {
+    window.resultInfo = null;
+    window.resultFailure = null;
+    window.resultMessages = [];
+  });
+
+  await runEffect(ui, '自动判断');
+  await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('改选黑底或白底');
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toEqual({ token: 1, failed: true, background: null });
+  await expect.poll(() => page.evaluate(() => window.resultInfo)).toBeNull();
+  await expect(ui.locator('#status')).toContainText('改选黑底或白底');
+
+  // The designer picks a manual background and retries the same selection.
+  await runEffect(ui, '去黑底');
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toEqual({ token: 2, failed: false, background: 'black' });
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(MID_BLACK_OUTPUT);
+  await expect(ui.locator('#status')).toContainText('正在回贴到画布');
+});
+
+const BATCH_SOURCES = [
+  { id: 'panel-art', name: '光效底图', layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },
+  { id: 'btn-art', name: '按钮底图', layerWidth: 320, layerHeight: 120, imageWidth: 2, imageHeight: 2 }
+];
+const BATCH_SKIPPED = [{ name: '标题文字', message: '没有图片填充，已跳过。' }];
+const BLACK_BATCH_PLAN = {
+  mode: 'black',
+  total: 3,
+  items: [
+    { id: 'panel-art', name: '光效底图', pixels: SOURCE_PIXELS },
+    { id: 'btn-art', name: '按钮底图', pixels: DARK_PIXELS }
+  ],
+  skipped: BATCH_SKIPPED
+};
+
+test('a batch shows the checklist and per-item progress, then effect-mats every image', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { batchPlan: BLACK_BATCH_PLAN });
+  await postBatchSelection(page, BATCH_SOURCES, BATCH_SKIPPED);
+
+  // 开始前就有清单：两张待处理 + 一个跳过项，进度把跳过项算作已处理。
+  await expect(ui.locator('#source-name')).toHaveText('已选中 2 张图片');
+  await expect(ui.locator('#hint')).toContainText('1 个对象跳过');
+  await expect(ui.locator('#batch-panel')).toBeVisible();
+  await expect(ui.locator('#batch-progress')).toHaveText('已处理 1 / 3');
+  await expect(ui.locator('#batch-list')).toContainText('光效底图');
+  await expect(ui.locator('#batch-list')).toContainText('按钮底图');
+  await expect(ui.locator('#batch-list')).toContainText('标题文字');
+  await expect(ui.locator('#batch-list .batch-row.skipped')).toContainText('跳过');
+
+  await runEffect(ui, '去黑底');
+  await expect.poll(() => page.evaluate(() => window.lastStartIds))
+    .toEqual(['panel-art', 'btn-art']);
+  await expect.poll(() => page.evaluate(() => window.batchInfos.length)).toBe(2);
+  // 每张都真的走了一次解码 → UnMult → 编码。
+  await expect.poll(() => page.evaluate(() => window.batchInfos.map(info => info.pixels)))
+    .toEqual([BLACK_RESULT, DARK_OUTPUT]);
+  await expect.poll(() => page.evaluate(() => window.batchInfos.map(info => [info.width, info.height])))
+    .toEqual([[2, 2], [2, 2]]);
+
+  await expect(ui.locator('#batch-progress')).toHaveText('已处理 3 / 3');
+  await expect(ui.locator('#batch-counts')).toHaveText('成功 2 · 跳过 1 · 失败 0');
+  await expect(ui.locator('#batch-list .batch-row.success')).toHaveCount(2);
+  await expect(ui.locator('#batch-summary')).toContainText('本批 3 个对象');
+  await expect(ui.locator('#batch-summary')).toContainText('成功 2 张');
+  await expect(ui.locator('#status')).toContainText('成功 2 张');
+  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+});
+
+test('an offline helper still leaves the effect batch fully usable', async ({ page }) => {
+  await page.route(HELPER + '/**', route => route.abort('connectionrefused'));
+  const ui = await openPanel(page, TRUSTED, { batchPlan: BLACK_BATCH_PLAN });
+  await postBatchSelection(page, BATCH_SOURCES, BATCH_SKIPPED);
+  await ui.locator('#helper-token').fill('a'.repeat(64));
+  await ui.getByRole('button', { name: '配对并连接' }).click();
+  await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
+
+  await runEffect(ui, '去黑底');
+  await expect.poll(() => page.evaluate(() => window.batchInfos.length)).toBe(2);
+  await expect(ui.locator('#batch-counts')).toHaveText('成功 2 · 跳过 1 · 失败 0');
+  await expect(ui.locator('#batch-progress')).toHaveText('已处理 3 / 3');
+  await expect(ui.locator('#batch-summary')).toContainText('原图与已有结果未修改');
+});
+
+

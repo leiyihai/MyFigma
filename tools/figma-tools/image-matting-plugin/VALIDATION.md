@@ -1,0 +1,123 @@
+# 图片抠图插件：验证记录
+
+本文件只记录**本机实际执行过**的命令与结果，供 #47–#51 的评审修复追溯。没有执行过的项目列在文末「未验证项」，不写成通过。
+
+## 范围与基线
+
+- 基线提交：`fe061e3`（`merge: #51 批量回贴、失败重试与切页保护`），即本次修复前的集成分支。
+- 修复分支：`fix/review-47`（工作树 `.agents/worktrees/fix-review-47`）。
+- 环境：Windows；Node.js v24.15.0；npm 11.12.1；本机 Python 3.14（智能抠图依赖 rembg / pymatting / onnxruntime / scipy / numpy / Pillow 已存在）。
+- ISNet 模型：`%USERPROFILE%\.u2net\isnet-general-use.onnx` 已存在（约 170 MiB），因此智能助手的真实推理测试在本机默认测试中实际执行，没有被跳过。
+
+## 修复前基线（fe061e3）
+
+以下结果在本次修改前运行，用于确认修复起点；命令与下方修复后相同。
+
+| 范围 | 通过数 | 失败 | 说明 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 12 | 0 | `node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node | 46 | 0 | `node --test tests/*.test.cjs`（含主线程、助手客户端、manifest） |
+| `image-matting-plugin` 浏览器 | 14 | 0 | `playwright test` |
+| `matting-helper` Python | 54 | 0 | `python -m unittest discover -s tests -v` |
+| `nine-slice-plugin` Node | 78 | 0 | `node --test tests/*.test.cjs` |
+
+## 修复后（fix/review-47 工作树）
+
+按验收命令逐项执行；数字为本机当次实际输出。
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 12 | 0 | `node ../../node_modules/typescript/bin/tsc --noEmit`、`tsc`、`node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node | 49 | 0 | `node build.mjs`、`node ../node_modules/typescript/bin/tsc --noEmit`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 14 | 0 | `node ../node_modules/playwright/cli.js test` |
+| `matting-helper` Python | 55 | 0 | `python -m unittest discover -s tests -v` |
+| `nine-slice-plugin` Node | 78 | 0 | `node ../node_modules/typescript/bin/tsc --noEmit`、`node --test tests/*.test.cjs` |
+
+本插件 Node 用例从 46 增至 49：新增「结果写入 `myfigma.matting=result` 标记」「同名用户图层不影响结果列」「只认带标记且左边缘对齐的结果」「页面加载失败给出可操作提示」；原有单张／批量用例改为断言**不修改页面选区**、只把视口滚到首个结果。助手用例从 54 增至 55：新增命令行入口测试，断言控制台只打印令牌文件路径、不打印令牌本身。核心与九宫格用例数不变，仍全部通过。
+
+修复合并进集成分支后（合并提交 `e9d5ed4`），在集成分支工作树按同一组命令重跑，结果与上表一致：核心 12、插件 49、浏览器 14、助手 55、九宫格 78，失败 0。
+
+完整命令（与验收单一致，均在本机实际执行）：
+
+```sh
+cd tools/figma-tools/packages/image-matting
+node ../../node_modules/typescript/bin/tsc --noEmit
+node ../../node_modules/typescript/bin/tsc
+node --test tests/*.test.mjs
+
+cd tools/figma-tools/image-matting-plugin
+node build.mjs
+node ../node_modules/typescript/bin/tsc --noEmit
+node --test tests/*.test.cjs
+node ../node_modules/playwright/cli.js test
+
+cd tools/figma-tools/matting-helper
+python -m unittest discover -s tests -v
+
+cd tools/figma-tools/nine-slice-plugin
+node ../node_modules/typescript/bin/tsc --noEmit
+node --test tests/*.test.cjs
+```
+
+## 真实推理证据
+
+`matting-helper/tests/test_real_inference.py` 在本机实际执行了 3 个用例并通过（`Ran 3 tests ... OK`）：
+
+- 本机模型状态为 `ready`；
+- 64 × 64 不透明小样返回 RGBA PNG、尺寸不变、alpha 同时存在高值与低值；
+- 全透明小样在推理前按 `existing-alpha` 跳过。
+
+另用同一模型路径单独执行了一次推理探针，读取会话实际的执行提供器，输出为 `['DmlExecutionProvider', 'CPUExecutionProvider']`，即本机走 **DirectML**、CPU 兜底。触发条件：`%USERPROFILE%\.u2net\isnet-general-use.onnx` 存在且推理依赖可导入；模型或依赖缺失时这些用例会跳过，不能据此声称真实推理已验证。
+
+## 依赖锁文件校验
+
+新增的 `package-lock.json` 从仓库内已有锁文件派生（未联网 `npm install`）：
+
+- `image-matting-plugin/package-lock.json`：复制 `nine-slice-plugin/package-lock.json`，只改插件名；devDependencies 版本与 `package.json` 相同。
+- `packages/image-matting/package-lock.json`：从 `packages/nine-slice/package-lock.json` 派生，只保留本包需要的 `typescript@5.9.3`。
+
+用 `npm ci --dry-run --offline` 在临时目录实际校验通过：插件 7 个包、核心 1 个包，退出码 0。未在真实空目录执行完整 `npm ci`；首次安装仍需联网获取 tarball。
+
+## 真实客户端验收（2026-12-04）
+
+- 客户端：Figma 126.10.7（Electron 43.7.9，Chromium 150），Windows 桌面端，`--remote-debugging-port=9222`。
+- 文件：`起床战争`（`r498eKqeeyHdYelUsoGMCJ`），页面「测试页面」，使用其中预备的 7 张测试图（`Image 342 1` 等）。
+- 操作方式：Playwright 经 CDP 连接真实客户端，点击图层列表与插件面板控件；开发插件从集成分支工作树导入。验收结束后删除本次生成的 9 个结果图层，7 张抠图原图保持原位。
+
+| 场景 | 实际结果 |
+| --- | --- |
+| 单张自动判底 | `Image 342 1`（源图 1024×1024，白底）→ 生成 `Image 342 1 特效抠图（自动判断·白底）`，1024×1024，位置 `(-1144, -1)`，即原图右缘 `-1184` + 40。 |
+| 单张智能抠图 | 启动真实助手并配对后，对同一原图执行 → `Image 342 1 智能抠图`，1024×1024，位置 `(-1144, 1063)`，紧接上一个结果下方（+40）。 |
+| 透明结果验证 | 对生成结果再次执行智能抠图，返回「源图已有透明区域（alpha<10 的像素占比 ≥5%）」并按规则跳过，证明回贴图片确有 Alpha，不是不透明副本。 |
+| 批量特效 | 选中 `Image 345 1`、`Image 331 1`、`Image 323 1` 一次运行自动判底 → 汇总「成功 3 · 跳过 0 · 失败 0」；三张结果同列 `x=2008`，尺寸分别为 1536×1024、2048×2048、1024×1024，纵向槽位互不重叠。 |
+| 切页保护 | 三张智能批量运行中切到「精粹通行证」再切回「测试页面」：只回贴 2 张，进行中的一张被拒绝，面板提示「已切换页面，本批结果不再回贴；原图未修改。」 |
+| 手动白底 + 去边 + 重建 Alpha | 对 `Image 331 1`（2048×2048）选「去白底」、去边强度 0.5、勾选重建 Alpha → 生成 `Image 331 1 特效抠图（白底）`，2048×2048，位于 `x=2008`（原图右缘 1968 + 40）。 |
+| 原图未修改 | 验收前后 7 张测试图数量、名称与位置尺寸不变。 |
+
+验收中发现、但**不属于本规格要求**的问题：
+
+- **单张结果会与目标位置上的其它图层重叠**：`Image 342 1` 右侧 40px 正好是 `Image 345 1` 的左边缘，结果覆盖了后者；批量列只按整批包围盒计算，也不回避无关图层。若需要更稳妥的落位，应另开任务加障碍物避让。
+- **复制为 PNG 不能用于透明度断言**：从真实客户端复制出的位图 Alpha 全为 255（Windows 剪贴板路径），因此改用「对结果再跑一次智能抠图会按已有透明跳过」作为透明度证据；导出面板的保存对话框未走通，未做像素级导出比对。
+- 助手控制台在 GBK 代码页下中文显示乱码（不影响端口、令牌与推理）。
+
+## 智能抠图策略调整（2026-12-04）
+
+真实客户端试用发现 ISNet 对白底卡通图标效果差：细黑描边被吃掉、右下出现深色残留；2048×2048 的图标合图超过 300 万像素不精修，问题更明显。核对确认助手输出与 ArtistToolkit 原版 `matting()` 逐字节一致（RGBA 最大差 0），不是移植错误。
+
+调整为：助手先看四边 4px 窄带，若均匀且为白底（均值 ≥ 223/255）或黑底（≤ 32/255），改走底色反解（与特效抠图同源，`X-Matting-Strategy: chroma`）；否则仍走 ISNet（`isnet`）。只认白/黑底，彩色背景仍交给模型，避免把同色系内容当背景去掉。
+
+| 样本 | 旧（ISNet） | 新（chroma） |
+| --- | --- | --- |
+| `Image 342 1`（1024×1024 白底拳头） | 描边缺损、右下深色残留 | 边缘干净、无残留 |
+| `Image 331 1`（2048×2048，4×4 图标合图） | 多个图标残缺、白底斑驳 | 16 个图标全部干净切出 |
+
+自动化：助手 66 项 unittest（新增 11 项：白/黑底检测、彩色/灰底不误判、部分透明不参与、白/黑底反解、把 8 位半透明像素、纯色底不创建推理会话、非纯色底仍走模型）；插件 49 + 14 项不变。真实客户端再次运行 `Image 342 1` 的智能抠图，回贴结果无残留。
+
+## 未验证项
+
+- **真实 Windows Figma 桌面端**：2026-12-04 已完成一次桌面端验收（见上一节）；未覆盖切页瞬间正在写入的极端时序、超大批次与真实选区顺序差异。
+- **插件 UI 与真实助手的故障态**：已连通真实助手跑通智能抠图；助手异常退出、模型损坏、端口被占用等故障态的面板表现未实测。
+- **旧版本结果不参与避让**：本次改为只认 `myfigma.matting=result` 私有标记；修复前生成、没有标记的抠图结果不会被识别，重试时可能与其重叠。真实客户端中标记写入／读取未实测。
+- **批量规模、真实选区顺序、`currentpagechange` 时机、大图传输内存峰值**均未在真实客户端实测。
+- **未运行 ArtistToolkit Rust 的 291 条录制用例**，不能声称与 Rust 内核全量位级一致。
+- 未验证浏览器 ICC/sRGB 色彩转换对抠图原图字节的影响。
