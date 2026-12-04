@@ -17,6 +17,12 @@ const DARK_OUTPUT = [[0, 0, 0, 0], [255, 255, 255, 16], [255, 255, 255, 8], [255
 const MID_PIXELS = [[128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255]];
 const MID_BLACK_OUTPUT = [[255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128]];
 
+// 特效抠图分两步：先选背景模式，再点「特效抠图」按钮运行。
+async function runEffect(ui, modeName) {
+  await ui.getByRole('button', { name: modeName }).click();
+  await ui.getByRole('button', { name: '特效抠图', exact: true }).click();
+}
+
 function hostBody(origin, options = {}) {
   const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
   return '<iframe title="bridge" src="' + origin + '/image-matting-bridge.html" ' +
@@ -188,7 +194,7 @@ test('nested Figma panel decodes the source, runs UnMult and returns a transpare
   await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
   await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
 
-  await ui.getByRole('button', { name: '去黑底' }).click();
+  await runEffect(ui, '去黑底');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
   await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(BLACK_RESULT);
   await expect.poll(() => page.evaluate(() => window.resultInfo && [window.resultInfo.width, window.resultInfo.height]))
@@ -203,7 +209,7 @@ test('nested Figma panel decodes the source, runs UnMult and returns a transpare
   await expect(ui.locator('#status')).toContainText('原图未修改');
   await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
 
-  await ui.getByRole('button', { name: '去白底' }).click();
+  await runEffect(ui, '去白底');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([
     { sourceId: 'panel-art', mode: 'black' },
     { sourceId: 'panel-art', mode: 'white' }
@@ -239,6 +245,7 @@ test('an unsupported selection shows the reason and disables every action', asyn
   await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
   await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
   await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
 });
 
 test('effect controls default to auto, 0 and off, and send the chosen options with the run', async ({ page }) => {
@@ -246,6 +253,9 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
 
   await expect(ui.locator('.subtitle')).toContainText('默认自动');
   await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
+  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#run-auto')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'false');
   await expect(ui.locator('#defringe')).toHaveValue('0');
   await expect(ui.locator('#defringe-value')).toHaveText('0（关闭）');
   await expect(ui.locator('#rebuild-alpha')).not.toBeChecked();
@@ -254,6 +264,7 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   await expect(ui.getByRole('button', { name: '自动判断' })).toBeEnabled();
   await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
   await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeEnabled();
 
   await ui.locator('#defringe').evaluate(input => {
     input.value = '0.5';
@@ -262,7 +273,7 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   await expect(ui.locator('#defringe-value')).toHaveText('0.50');
   await ui.locator('#rebuild-alpha').check();
 
-  await ui.getByRole('button', { name: '自动判断' }).click();
+  await runEffect(ui, '自动判断');
   await expect.poll(() => page.evaluate(() => window.lastStartMessage)).toEqual({
     sourceId: 'panel-art', mode: 'auto', defringeStrength: 0.5, rebuildAlpha: true
   });
@@ -281,7 +292,7 @@ test('an unknown auto background asks for a manual choice and a manual retry sti
     window.resultMessages = [];
   });
 
-  await ui.getByRole('button', { name: '自动判断' }).click();
+  await runEffect(ui, '自动判断');
   await expect.poll(() => page.evaluate(() => window.resultFailure)).toContain('改选黑底或白底');
   await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
     .toEqual({ token: 1, failed: true, background: null });
@@ -289,7 +300,7 @@ test('an unknown auto background asks for a manual choice and a manual retry sti
   await expect(ui.locator('#status')).toContainText('改选黑底或白底');
 
   // The designer picks a manual background and retries the same selection.
-  await ui.getByRole('button', { name: '去黑底' }).click();
+  await runEffect(ui, '去黑底');
   await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
     .toEqual({ token: 2, failed: false, background: 'black' });
   await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(MID_BLACK_OUTPUT);
@@ -325,7 +336,7 @@ test('a batch shows the checklist and per-item progress, then effect-mats every 
   await expect(ui.locator('#batch-list')).toContainText('标题文字');
   await expect(ui.locator('#batch-list .batch-row.skipped')).toContainText('跳过');
 
-  await ui.getByRole('button', { name: '去黑底' }).click();
+  await runEffect(ui, '去黑底');
   await expect.poll(() => page.evaluate(() => window.lastStartIds))
     .toEqual(['panel-art', 'btn-art']);
   await expect.poll(() => page.evaluate(() => window.batchInfos.length)).toBe(2);
@@ -352,9 +363,11 @@ test('an offline helper still leaves the effect batch fully usable', async ({ pa
   await ui.getByRole('button', { name: '配对并连接' }).click();
   await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
 
-  await ui.getByRole('button', { name: '去黑底' }).click();
+  await runEffect(ui, '去黑底');
   await expect.poll(() => page.evaluate(() => window.batchInfos.length)).toBe(2);
   await expect(ui.locator('#batch-counts')).toHaveText('成功 2 · 跳过 1 · 失败 0');
   await expect(ui.locator('#batch-progress')).toHaveText('已处理 3 / 3');
   await expect(ui.locator('#batch-summary')).toContainText('原图与已有结果未修改');
 });
+
+

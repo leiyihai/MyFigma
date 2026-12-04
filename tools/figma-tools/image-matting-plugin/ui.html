@@ -82,6 +82,7 @@
   .option-label { flex: none; width: 56px; color: var(--muted); }
   .mode-buttons { display: flex; flex: 1; gap: 6px; }
   .mode-buttons button { padding: 6px 4px; font-size: 11px; }
+  .mode-buttons button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   #defringe { flex: 1; min-width: 0; accent-color: var(--accent); }
   #defringe-value { flex: none; width: 58px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
   .checkbox-row { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
@@ -229,14 +230,17 @@
     <div id="batch-summary" hidden></div>
   </section>
 
-  <div id="options">
+  <section id="options" aria-label="特效抠图">
+    <div class="helper-head">
+      <span class="helper-title">特效抠图</span>
+    </div>
     <div class="option-row">
       <span class="option-label">背景模式</span>
       <div class="mode-buttons" role="group" aria-label="背景模式">
-        <button id="run-auto" class="primary" type="button" disabled
+        <button id="run-auto" class="mode" type="button" aria-pressed="true" disabled
           title="默认：按四边亮度自动判断黑底或白底">自动判断</button>
-        <button id="run-black" type="button" disabled>去黑底</button>
-        <button id="run-white" type="button" disabled>去白底</button>
+        <button id="run-black" class="mode" type="button" aria-pressed="false" disabled>去黑底</button>
+        <button id="run-white" class="mode" type="button" aria-pressed="false" disabled>去白底</button>
       </div>
     </div>
     <div class="option-row">
@@ -248,7 +252,8 @@
       <input id="rebuild-alpha" type="checkbox">
       <span>重建 Alpha（忽略输入自带 Alpha，重新计算）</span>
     </label>
-  </div>
+    <button id="run-effect" class="primary" type="button" disabled>特效抠图</button>
+  </section>
 
   <section id="helper-panel" aria-label="智能抠图助手">
     <div class="helper-head">
@@ -299,6 +304,7 @@
       el('run-auto').disabled = !enabled;
       el('run-black').disabled = !enabled;
       el('run-white').disabled = !enabled;
+      el('run-effect').disabled = !enabled;
       syncSmartButton();
     }
     function setOptionsBusy(busy) {
@@ -690,9 +696,23 @@
       return true;
     }
 
-    el('run-auto').addEventListener('click', function () { start('auto'); });
-    el('run-black').addEventListener('click', function () { start('black'); });
-    el('run-white').addEventListener('click', function () { start('white'); });
+    var EFFECT_MODES = ['auto', 'black', 'white'];
+    function selectedEffectMode() {
+      for (var i = 0; i < EFFECT_MODES.length; i++) {
+        if (el('run-' + EFFECT_MODES[i]).getAttribute('aria-pressed') === 'true') return EFFECT_MODES[i];
+      }
+      return 'auto';
+    }
+    function selectEffectMode(mode) {
+      EFFECT_MODES.forEach(function (name) {
+        el('run-' + name).setAttribute('aria-pressed', name === mode ? 'true' : 'false');
+      });
+    }
+
+    el('run-auto').addEventListener('click', function () { selectEffectMode('auto'); });
+    el('run-black').addEventListener('click', function () { selectEffectMode('black'); });
+    el('run-white').addEventListener('click', function () { selectEffectMode('white'); });
+    el('run-effect').addEventListener('click', function () { start(selectedEffectMode()); });
     el('defringe').addEventListener('input', syncDefringe);
     syncDefringe();
 
