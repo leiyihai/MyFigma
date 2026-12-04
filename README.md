@@ -9,12 +9,16 @@ npm install
 node src/cli.ts fixtures/corpus/原图/内部有白色填充.png out/内部有白色填充.png
 node src/cli.ts "fixtures/corpus/原图/不想要描边、需要往里切掉黑边的.png" out/balls.png --erode 12
 npm test
+npm run golden   # 黄金语料回归闸门：7 张图全跑一遍，任一项不达标就非零退出
 ```
 
-参数：`--erode <0–32，0.5 步进>`（收边，默认 0）、`--softness <像素>`（软边宽度，默认 1.2）。
+参数：`--erode <0–32，0.5 步进>`（收边，默认 1）、`--softness <像素>`（软边宽度，默认 1.2）。
 两者单位都是**源图像素**，与任何预览缩放无关。
 
-当前进度：单张图 → 软蒙版（1–2px 过渡）→ 8-bit RGBA PNG，边缘可收边可调软。去污染属于后续票。
+当前进度：源图 → 软蒙版（1–2px 过渡）→ 收边（默认 1px）→ 去污染 → 8-bit RGBA PNG。
+`npm run golden` 是改算法后判断"改好了还是改坏了"的唯一依据：它按
+`fixtures/corpus/expected-options.json` 里每张图自己的选项跑，先校验
+`fixtures/corpus/manifest.sha256`，语料缺失或被改动就直接拒绝运行。
 
 ## 目录
 
