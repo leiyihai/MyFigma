@@ -78,6 +78,29 @@ test('命令行：同一收边值跑两次，输出字节一致（确定性）',
   assert.deepEqual(await readFile(second), await readFile(first));
 });
 
+test('命令行：--no-decontaminate 被接受，且输出与默认不同（对照实验用）', async (t) => {
+  const workdir = await withWorkdir(t);
+  const plain = path.join(workdir, 'plain.png');
+  const off = path.join(workdir, 'off.png');
+
+  assert.equal(runCli([SOURCE, plain]).status, 0);
+  const run = runCli([SOURCE, off, '--no-decontaminate']);
+  assert.equal(run.status, 0, `应退出 0，实际 ${run.status}：${run.stderr}`);
+
+  assert.notDeepEqual(await readFile(off), await readFile(plain), '关掉去污染应改变输出像素');
+});
+
+test('命令行：--no-decontaminate 跑两次输出字节一致（确定性）', async (t) => {
+  const workdir = await withWorkdir(t);
+  const first = path.join(workdir, 'first.png');
+  const second = path.join(workdir, 'second.png');
+
+  assert.equal(runCli([SOURCE, first, '--no-decontaminate']).status, 0);
+  assert.equal(runCli([SOURCE, second, '--no-decontaminate']).status, 0);
+
+  assert.deepEqual(await readFile(second), await readFile(first));
+});
+
 const INVALID_CASES: Array<{ args: string[]; expect: string; why: string }> = [
   { args: ['--erode', '-1'], expect: '收边', why: '负数' },
   { args: ['--erode', '33'], expect: '收边', why: '超过上限 32' },

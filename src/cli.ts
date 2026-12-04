@@ -14,9 +14,10 @@ import {
 } from './core/options.ts';
 
 const USAGE = [
-  '用法：cutout <输入图> <输出.png> [--erode <0–32，0.5 步进>] [--softness <像素>]',
-  `  --erode     收边：把蒙版向内切掉多少源图像素（${ERODE_MIN}–${ERODE_MAX}，${ERODE_STEP} 步进），默认 0`,
-  '  --softness  软边宽度：α 从 0 到 1 的过渡长度（像素），默认 1.2',
+  '用法：cutout <输入图> <输出.png> [--erode <0–32，0.5 步进>] [--softness <像素>] [--no-decontaminate]',
+  `  --erode            收边：把蒙版向内切掉多少源图像素（${ERODE_MIN}–${ERODE_MAX}，${ERODE_STEP} 步进），默认 0`,
+  '  --softness         软边宽度：α 从 0 到 1 的过渡长度（像素），默认 1.2',
+  '  --no-decontaminate 关掉去污染（默认开；只用于对照实验）',
 ].join('\n');
 
 /** 参数错误：原样打到 stderr，进程以退出码 2 结束。 */
@@ -72,6 +73,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
         throw new UsageError(`参数错误：--softness（软边）必须大于 0，收到 ${value}`);
       }
       options.softness = value;
+    } else if (arg === '--no-decontaminate') {
+      options.decontaminate = false;
     } else if (arg.startsWith('--')) {
       throw new UsageError(`参数错误：未知参数 ${arg}`);
     } else {
@@ -115,7 +118,13 @@ export async function cutoutFile(
   await writeFile(outputPath, png);
 
   const confidence = Math.round(report.confidence * 100);
-  const knobs = options.erode ? `  收边 ${options.erode}px` : '';
+  const knobs = [
+    options.erode ? `收边 ${options.erode}px` : '',
+    options.decontaminate === false ? '去污染关' : '',
+  ]
+    .filter(Boolean)
+    .map((knob) => `  ${knob}`)
+    .join('');
   console.log(
     `${path.basename(inputPath)} → ${path.basename(outputPath)}  前景 ${(
       report.foregroundRatio * 100

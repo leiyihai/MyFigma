@@ -20,9 +20,12 @@ export const DEFAULT_SOFTNESS = 1.2;
 /**
  * 覆盖度下限：α 低于这个值的像素直接压到 0。
  *
- * 这是下一票去污染的接口——去污染要除以 α，α 很小时会把噪声放大成彩色噪点。
+ * 这是去污染的接口——去污染要除以 α，α 很小时会把噪声放大成彩色噪点。
  */
 export const ALPHA_FLOOR = 0.15;
+
+/** 去污染默认开：白边是用户回 PS 手动抹边的直接原因，默认就该修掉。 */
+export const DEFAULT_DECONTAMINATE = true;
 
 /** 收边量是否落在 0.5 的整数倍上（浮点容差内）。 */
 export function isErodeStepAligned(value: number): boolean {
