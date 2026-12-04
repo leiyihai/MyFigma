@@ -1,9 +1,7 @@
-import sharp from 'sharp';
-
 import type { RgbaImage } from '../../src/core/types.ts';
+import { readRgbaFile } from '../../src/io/image.ts';
 
-/** 解码任意输入格式 → RGBA8 字节。测试专用的解码口径。 */
+/** 解码任意输入格式 → RGBA8 字节。与命令行、批量、闸门共用 `src/io/image.ts` 的实现。 */
 export async function readRgba(path: string): Promise<RgbaImage> {
-  const { data, info } = await sharp(path).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  return { data: new Uint8Array(data), width: info.width, height: info.height };
+  return readRgbaFile(path);
 }

@@ -75,12 +75,10 @@ test('可自动交付 = supported 且 autoProcessable；两者缺一都进 _revi
   assert.equal(isAutoDeliverable(UNSUPPORTED), false);
 });
 
-test('退出码：全部成功 0；有低置信度或跳过 1；参数/IO 致命错误 2', () => {
+test('退出码：全部成功 0；有低置信度或跳过 1（致命错误由命令行直接映射成 2）', () => {
   assert.equal(batchExitCode({ succeeded: 7, review: 0, skipped: 0 }), 0);
   assert.equal(batchExitCode({ succeeded: 6, review: 1, skipped: 0 }), 1);
   assert.equal(batchExitCode({ succeeded: 6, review: 0, skipped: 1 }), 1);
   assert.equal(batchExitCode({ succeeded: 5, review: 1, skipped: 1 }), 1);
   assert.equal(batchExitCode({ succeeded: 0, review: 0, skipped: 0 }), 0, '空目录不算失败');
-  assert.equal(batchExitCode({ succeeded: 6, review: 0, skipped: 1 }, true), 2, '致命错误压过其它');
-  assert.equal(batchExitCode({ succeeded: 0, review: 0, skipped: 0 }, true), 2);
 });

@@ -12,7 +12,8 @@ import { serveCodec } from '../src/plugin/bridge.ts';
 import type { BridgeRequest } from '../src/plugin/bridge.ts';
 import { createCanvasCodec } from '../src/plugin/browser-codec.ts';
 import type { PanelModel } from '../src/plugin/plan.ts';
-import type { ManualParams, ManualPanelModel } from '../src/plugin/manual.ts';
+import { MANUAL_RANGES } from '../src/plugin/manual.ts';
+import type { ManualParams, ManualPanelModel, SliderRange } from '../src/plugin/manual.ts';
 import type { RgbaImage } from '../src/core/types.ts';
 
 type ReportMessage = {
@@ -76,6 +77,24 @@ const restoreManualButton = byId<HTMLButtonElement>('restore-manual');
 const server = serveCodec(createCanvasCodec(), (response) => {
   parent.postMessage({ pluginMessage: response }, '*');
 });
+
+/**
+ * 滑杆量程只有一份：`src/plugin/manual.ts` 的 `MANUAL_RANGES`。
+ *
+ * UI 模板里不写 min/max/step/初值——改常量时忘改面板会让滑杆静默拖到越界区间，
+ * 而越界值最后会被 `normalizeManualParams` 夹掉，用户看到的是"拖了没反应"。
+ */
+function applyRange(input: HTMLInputElement, output: HTMLOutputElement, range: SliderRange): void {
+  input.min = String(range.min);
+  input.max = String(range.max);
+  input.step = String(range.step);
+  input.value = String(range.value);
+  output.textContent = String(range.value);
+}
+
+applyRange(blackInput, blackValue, MANUAL_RANGES.black);
+applyRange(whiteInput, whiteValue, MANUAL_RANGES.white);
+applyRange(erodeInput, erodeValue, MANUAL_RANGES.erode);
 
 function setStatus(text: string, isError = false): void {
   status.textContent = text;

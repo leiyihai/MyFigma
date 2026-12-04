@@ -87,12 +87,11 @@ export type BatchTally = {
 };
 
 /**
- * 整批的退出码：全部成功 0；存在待复核或跳过 1；参数/IO 致命错误 2。
+ * 整批的退出码：全部成功 0；存在待复核或跳过 1。
  *
- * `fatal` 表示"整批没跑起来"（输入路径不存在、输出目录建不出来这类），
- * 它压过其它计数——这种情况下不该用 1 假装只是一两张图有问题。
+ * 参数/IO 致命错误（输入路径不存在、输出目录建不出来）由命令行直接映射成 2，
+ * 不经过这里——那种情况下整批根本没跑起来，没有 tally 可算。
  */
-export function batchExitCode(tally: BatchTally, fatal = false): 0 | 1 | 2 {
-  if (fatal) return 2;
+export function batchExitCode(tally: BatchTally): 0 | 1 {
   return tally.review > 0 || tally.skipped > 0 ? 1 : 0;
 }

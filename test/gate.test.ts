@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { EXPECTATIONS_FILE } from '../src/gate/corpus.ts';
+import { EXPECTATIONS_FILE, EXPECTED_CORPUS_SIZE } from '../src/gate/corpus.ts';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const GATE = path.join(ROOT, 'src/gate.ts');
 const CORPUS = path.join(ROOT, 'fixtures/corpus');
@@ -35,6 +35,11 @@ test('闸门：整份黄金语料跑完，退出 0，表里有 7 张图', async 
   const run = runGate();
 
   assert.equal(run.status, 0, `闸门应退出 0：\n${run.stdout}\n${run.stderr}`);
+  assert.match(
+    run.stdout,
+    new RegExp(`黄金语料闸门 · ${EXPECTED_CORPUS_SIZE} 张原图`),
+    '表头张数应与语料契约常量一致',
+  );
   for (const file of files) {
     assert.ok(run.stdout.includes(file), `输出表里应有 ${file}：\n${run.stdout}`);
   }

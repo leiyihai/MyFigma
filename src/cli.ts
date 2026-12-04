@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
-
-import sharp from 'sharp';
 
 import { core } from './core/index.ts';
 import type {
@@ -23,6 +21,8 @@ import { trimTransparent } from './batch/trim.ts';
 import { batchExitCode } from './batch/layout.ts';
 import type { BatchResult } from './batch/run.ts';
 import { collectSources, runBatch } from './batch/run.ts';
+import { message } from './errors.ts';
+import { readRgbaFile, writePngFile } from './io/image.ts';
 import { isSameFile } from './io/paths.ts';
 
 const USAGE = [
@@ -167,11 +167,14 @@ export type CutoutOutcome = {
   report: CutoutReport;
 };
 
-export function toJson(outcome: CutoutOutcome): CutoutJsonReport {
-  const { report, inputPath, outputPath } = outcome;
+/**
+ * 核心报告在 JSON 里的展开字段。单文件与批量共用这一份映射：
+ * 报告加字段时只有这里要改，两个文档形状不会悄悄漂移。
+ */
+type ReportFields = Omit<CutoutJsonReport, 'input' | 'output'>;
+
+function reportFields(report: CutoutReport): ReportFields {
   return {
-    input: inputPath,
-    output: outputPath,
     supported: report.supported,
     autoProcessable: report.autoProcessable,
     confidence: report.confidence,
@@ -182,6 +185,11 @@ export function toJson(outcome: CutoutOutcome): CutoutJsonReport {
     reason: report.reason,
     warnings: report.warnings,
   };
+}
+
+export function toJson(outcome: CutoutOutcome): CutoutJsonReport {
+  const { report, inputPath, outputPath } = outcome;
+  return { input: inputPath, output: outputPath, ...reportFields(report) };
 }
 
 /** 批量 `--json` 的文档形状：逐条结果 + 汇总计数。 */
@@ -222,15 +230,10 @@ export function toBatchJson(result: BatchResult): CutoutBatchJson {
         status: entry.status,
         output: entry.output,
         debug: entry.debug,
+        // 批量的 reason 是壳给的（"置信度 71% 低于 90%"），比报告里的 null 更有用，
+        // 所以展开报告字段之后再用 entry.reason 覆盖。
+        ...reportFields(report),
         reason: entry.reason,
-        supported: report.supported,
-        autoProcessable: report.autoProcessable,
-        confidence: report.confidence,
-        backgroundConsistency: report.backgroundConsistency,
-        edgeAnomaly: report.edgeAnomaly,
-        background: report.background,
-        foregroundRatio: report.foregroundRatio,
-        warnings: report.warnings,
       };
     }),
     summary: result.tally,
@@ -253,16 +256,7 @@ export async function cutoutFile(
     );
   }
 
-  const inputBytes = await readFile(inputPath);
-  const decoded = await sharp(inputBytes, { failOn: 'error' })
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const source: RgbaImage = {
-    data: new Uint8Array(decoded.data),
-    width: decoded.info.width,
-    height: decoded.info.height,
-  };
+  const source: RgbaImage = await readRgbaFile(inputPath);
 
   const { image, report } = core(source, options);
 
@@ -272,14 +266,7 @@ export async function cutoutFile(
   }
 
   const delivered = trim ? trimTransparent(image) : image;
-  const png = await sharp(delivered.data, {
-    raw: { width: delivered.width, height: delivered.height, channels: 4 },
-  })
-    .png({ compressionLevel: 9 })
-    .toBuffer();
-
-  await mkdir(path.dirname(path.resolve(outputPath)), { recursive: true });
-  await writeFile(outputPath, png);
+  await writePngFile(outputPath, delivered);
 
   return { inputPath, outputPath, report };
 }
@@ -296,7 +283,8 @@ function printHuman(outcome: CutoutOutcome, options: CutoutOptions): void {
 
   const confidence = Math.round(report.confidence * 100);
   const knobs = [
-    options.erode ? `收边 ${options.erode}px` : '',
+    // `!== undefined`：--erode 0 是合法值，不能被当成"没传"藏起来。
+    options.erode !== undefined ? `收边 ${options.erode}px` : '',
     options.decontaminate === false ? '去污染关' : '',
   ]
     .filter(Boolean)
@@ -399,7 +387,7 @@ export async function main(argv: string[]): Promise<number> {
     // 不支持（深色背景）与低置信度都算"没把握"：成品可能有（低置信度）也可能没有。
     return outcome.report.autoProcessable ? 0 : 1;
   } catch (error) {
-    console.error(`cutout 失败：${error instanceof Error ? error.message : String(error)}`);
+    console.error(`cutout 失败：${message(error)}`);
     return 2;
   }
 }

@@ -1,5 +1,3 @@
-import type { CutoutOptions } from '../core/types.ts';
-
 /**
  * 闸门判据。阈值直接来自 spec「Testing Decisions」，一个都不许在这里松动：
  * 为了让闸门变绿而调阈值，等于把"改坏了"重新定义成"没坏"。
@@ -105,9 +103,3 @@ export function evaluateCase(file: string, metrics: CaseMetrics): MetricFailure[
 
   return failures;
 }
-
-/** 一张图跑闸门需要的输入。选项来自语料的期望表，闸门不自己发明参数。 */
-export type GateCase = {
-  file: string;
-  options: CutoutOptions;
-};

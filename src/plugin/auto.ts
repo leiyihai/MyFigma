@@ -11,6 +11,7 @@
 
 import { core } from '../core/index.ts';
 import type { CutoutOptions, RgbaImage } from '../core/types.ts';
+import { message } from '../errors.ts';
 import type { Codec, Host } from './contract.ts';
 import {
   MAX_IMAGE_DIMENSION,
@@ -24,10 +25,6 @@ export type AutoOptions = {
   /** 透传给核心的算法选项。插件自动模式用默认值（含默认收边 1）。 */
   cutout?: CutoutOptions;
 };
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * 跑一次自动模式。

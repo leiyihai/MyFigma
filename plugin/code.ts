@@ -14,6 +14,7 @@
 import { runAutoMode, restoreApplied } from '../src/plugin/auto.ts';
 import { createBridgeCodec } from '../src/plugin/bridge.ts';
 import type { BridgeResponse } from '../src/plugin/bridge.ts';
+import { message } from '../src/errors.ts';
 import { createFigmaHost } from '../src/plugin/figma-host.ts';
 import type { FigmaApi } from '../src/plugin/figma-host.ts';
 import { buildPanelModel } from '../src/plugin/plan.ts';
@@ -68,10 +69,6 @@ let markUiReady: (() => void) | null = null;
 const uiReady = new Promise<void>((resolve) => {
   markUiReady = resolve;
 });
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * 把当前会话推给面板。
