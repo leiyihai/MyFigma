@@ -102,3 +102,17 @@ test('桥：收到不认识的响应 id 直接忽略，不抛错也不影响未�
   const image = await client.codec.decode(new Uint8Array([1, 2, 3]));
   assert.equal(image.width, 1);
 });
+
+test('桥：响应类型与请求错位时 reject，不让 Promise 永远悬着', async () => {
+  const sent: BridgeMessage[] = [];
+  const client = createBridgeCodec((message) => sent.push(message));
+
+  const pending = client.codec.decode(new Uint8Array([1]));
+  assert.equal(client.pendingCount(), 1);
+
+  // 解码请求收到了编码响应：这是两端协议 bug，必须变成可捕获的错误。
+  client.receive({ type: 'codec/encoded', id: 1, bytes: new Uint8Array([9]) });
+
+  await assert.rejects(pending, /类型不匹配/);
+  assert.equal(client.pendingCount(), 0);
+});

@@ -5,6 +5,7 @@ import {
   DEFAULT_RING_WIDTH,
   DEFAULT_TOLERANCE,
   estimateBackground,
+  ringPixelIndices,
 } from './background.ts';
 import { ALPHA_FLOOR, DEFAULT_ERODE, DEFAULT_SOFTNESS } from './options.ts';
 
@@ -113,10 +114,15 @@ export function softAlpha(distance: number, erode: number, softness: number): nu
 }
 
 /**
- * 认背景：最外 1px 边框上通过背景检验的像素作种子，4 连通泛洪。
+ * 认背景：采样环上通过背景检验的像素作种子，4 连通泛洪。
  *
  * "与画布边框连通"是背景的充分必要条件，因此主体内部与背景同色的区域
  * （白填充、白标签、白高光）不会被挖掉——保洞是这一步的副产品。
+ *
+ * 种子取自**整个采样环**（默认最外 3 像素），而不只是最外 1 像素：源图若有一圈
+ * 略暗的边框，最外 1 像素可能一个都过不了背景检验，泛洪就整片不启动，
+ * 整张图会被当成前景（foregroundRatio = 1）。环内的像素仍是"与画布边框连通"的，
+ * 从它们起步不改变判据，只是让泛洪有起点。
  *
  * 蒙版在泛洪结果上做距离变换，再按软边公式生成 0–1 覆盖度；收边就是公式里的减法项。
  */
@@ -149,13 +155,10 @@ export function buildMask(source: RgbaImage, options: CutoutOptions = {}): MaskR
     tail += 1;
   };
 
-  for (let x = 0; x < width; x += 1) {
-    trySeed(x, 0);
-    trySeed(x, height - 1);
-  }
-  for (let y = 0; y < height; y += 1) {
-    trySeed(0, y);
-    trySeed(width - 1, y);
+  // 种子取自整个采样环，而不只是最外 1 像素。用 ringPixelIndices 而不是自己写一圈，
+  // 保证"背景估计用的环"与"泛洪播种的环"永远是同一个范围。
+  for (const pixel of ringPixelIndices(width, height, ringWidth)) {
+    trySeed(pixel % width, (pixel - (pixel % width)) / width);
   }
 
   while (head < tail) {

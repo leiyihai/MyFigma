@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  MAX_IMAGE_DIMENSION,
   buildPanelModel,
   decideOutcome,
   describeSkip,
@@ -113,22 +112,17 @@ test('计划：图片填充的 imageHash 为空时跳过并说明原因', () => 
   assert.equal(plan.skipped[0].detail, '图片填充没有 imageHash');
 });
 
-test('计划：4096 是上限本身，允许；任一方向 4097 就明确拒绝，不缩小', () => {
+test('计划：按图层 bbox 判 4096 是错的——1000px 图放大到 8000px 图层是正常用法', () => {
+  // Figma 的限制约束的是**图片资源像素尺寸**，不是图层在画布上的 bbox。
+  // 计划阶段只看到 bbox，所以这里不拒绝；真正的硬性限制在解码后按 source.width/height 做。
+  const enlarged = planSelection([imageLayer({ name: '放大的图标', width: 8000, height: 8000 })]);
+
+  assert.equal(enlarged.tasks.length, 1, '图层再大也要把任务交出去');
+  assert.equal(enlarged.skipped.length, 0);
+  assert.equal(enlarged.tasks[0].imageHash, 'hash-a');
+
   const boundary = planSelection([imageLayer({ width: 4096, height: 4096 })]);
   assert.equal(boundary.tasks.length, 1);
-  assert.equal(boundary.skipped.length, 0);
-
-  const wide = planSelection([imageLayer({ name: '超宽', width: 4097, height: 1024 })]);
-  assert.equal(wide.tasks.length, 0);
-  assert.equal(wide.skipped[0].reason, 'too-large');
-  assert.equal(
-    wide.skipped[0].detail,
-    `尺寸 4097×1024 超过 Figma 图片上限 ${MAX_IMAGE_DIMENSION}×${MAX_IMAGE_DIMENSION}`,
-  );
-
-  const tall = planSelection([imageLayer({ name: '超高', width: 1024, height: 5000 })]);
-  assert.equal(tall.skipped[0].reason, 'too-large');
-  assert.match(tall.skipped[0].detail, /1024×5000/);
 });
 
 test('计划：非图片图层即使超大，原因仍然是没有图片填充（先判是不是图片）', () => {

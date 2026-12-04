@@ -187,13 +187,15 @@ test('端到端：3 个图片图层原地换 fill，尺寸坐标圆角不变；�
   }
 });
 
-test('端到端：超过 4096 的图层明确拒绝（图层尺寸与图片像素尺寸两层都挡），不静默缩小', async () => {
-  const oversizedNode = imageLayer({
+test('端到端：只按图片像素尺寸挡 4096；图层 bbox 再大也照常处理，不静默缩小', async () => {
+  // 图层 5000×5000 但图片本身是 1024²：Figma 的限制约束图片资源，不是图层 bbox。
+  const { bytes: smallPng, image: smallImage } = await readSource('内部有白色填充.png');
+  const enlargedNode = imageLayer({
     id: '3:1',
-    name: '超大图层',
+    name: '放大展示的图标',
     width: 5000,
     height: 5000,
-    fills: [{ type: 'IMAGE', visible: true, imageHash: 'unused:1' }],
+    fills: [{ type: 'IMAGE', visible: true, imageHash: 'small:1' }],
   });
 
   // 图层很小，但图片本身 4097×8 —— 只有解码后才知道，也必须挡住。
@@ -208,29 +210,31 @@ test('端到端：超过 4096 的图层明确拒绝（图层尺寸与图片像�
   });
 
   const host = createFakeHost(
-    [oversizedNode, wideImageLayer],
+    [enlargedNode, wideImageLayer],
     new Map([
-      ['unused:1', new Uint8Array([1, 2, 3])],
+      ['small:1', smallPng],
       ['wide:1', widePng],
     ]),
   );
 
   const result = await runAutoMode(host, sharpCodec);
 
-  assert.equal(result.applied.length, 0);
-  assert.equal(host.created.length, 0, '超限时不许缩小后再写回');
-  assert.deepEqual(host.reads, ['wide:1'], '图层尺寸超限的连字节都不该读');
+  // 1) 图层 bbox 超限但图片本身没问题：照常换 fill，且输出仍是图片原尺寸（没被缩小）。
+  assert.deepEqual(
+    result.applied.map((entry) => entry.layerId),
+    ['3:1'],
+  );
+  assert.notEqual(enlargedNode.fills[0].imageHash, 'small:1');
+  const written = await sharpCodec.decode(host.created[0].bytes);
+  assert.equal(written.width, smallImage.width, '输出必须保持图片像素尺寸');
+  assert.equal(written.height, smallImage.height);
 
-  const oversized = result.skipped.find((entry) => entry.layerId === '3:1')!;
-  assert.equal(oversized.reason, 'too-large');
-  assert.equal(oversized.detail, '尺寸 5000×5000 超过 Figma 图片上限 4096×4096');
-
+  // 2) 图片本身超限：解码后明确拒绝，不缩小、不写回。
   const wide = result.skipped.find((entry) => entry.layerId === '3:2')!;
   assert.equal(wide.reason, 'too-large');
   assert.equal(wide.detail, '尺寸 4097×8 超过 Figma 图片上限 4096×4096');
-
-  assert.equal(oversizedNode.fills[0].imageHash, 'unused:1');
   assert.equal(wideImageLayer.fills[0].imageHash, 'wide:1');
+  assert.equal(host.created.length, 1);
 });
 
 test('端到端：语料里的图核心确实判为可自动处理（否则上面那条测试的"换掉"没有意义）', async () => {

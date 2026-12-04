@@ -2,11 +2,11 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import sharp from 'sharp';
-
 import { core } from './core/index.ts';
 import type { CutoutOptions, RgbaImage } from './core/types.ts';
 import { DEFAULT_ERODE } from './core/options.ts';
+import { message } from './errors.ts';
+import { readRgbaFile } from './io/image.ts';
 import {
   evaluateCase,
   decontaminationLift,
@@ -17,6 +17,7 @@ import {
 import { alphaMae, bandStats, binaryIoU, boundaryBand } from './gate/metrics.ts';
 import {
   buildManifest,
+  EXPECTED_CORPUS_SIZE,
   formatManifest,
   loadCorpusContract,
   MANIFEST_FILE,
@@ -26,7 +27,7 @@ import {
 } from './gate/corpus.ts';
 
 /**
- * 黄金集回归闸门：一条命令跑完 7 张原图，打印每张图的指标，任一项不达标就非零退出。
+ * 黄金集回归闸门：一条命令跑完语料里的全部原图，打印每张图的指标，任一项不达标就非零退出。
  *
  * 闸门只做三件事：校验语料契约（期望表 + sha256 清单）、按期望选项跑核心、按 spec
  * 判据判红绿。它**不**改核心、不改阈值，也不因为"差一点点"而放行。
@@ -69,11 +70,6 @@ function parseArgs(argv: string[]): ParsedArgs {
   }
 
   return { corpusDir, printManifest };
-}
-
-async function readRgba(file: string): Promise<RgbaImage> {
-  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  return { data: new Uint8Array(data), width: info.width, height: info.height };
 }
 
 /** 量一张图：绝对判据对照「正常图」，差分判据对照"同一张图关掉去污染"。 */
@@ -180,7 +176,7 @@ export async function main(argv: string[]): Promise<number> {
     try {
       return await printManifest(args.corpusDir);
     } catch (error) {
-      console.error(`读取语料失败：${error instanceof Error ? error.message : String(error)}`);
+      console.error(`读取语料失败：${message(error)}`);
       return 2;
     }
   }
@@ -191,7 +187,7 @@ export async function main(argv: string[]): Promise<number> {
   try {
     contract = await loadCorpusContract(args.corpusDir);
   } catch (error) {
-    console.error(`✖ ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`✖ ${message(error)}`);
     console.error('语料契约有问题，闸门拒绝运行。');
     return 1;
   }
@@ -212,12 +208,12 @@ export async function main(argv: string[]): Promise<number> {
     let metrics: CaseMetrics;
     try {
       const [source, normal] = await Promise.all([
-        readRgba(path.join(args.corpusDir, SOURCE_SUBDIR, file)),
-        readRgba(path.join(args.corpusDir, NORMAL_SUBDIR, file)),
+        readRgbaFile(path.join(args.corpusDir, SOURCE_SUBDIR, file)),
+        readRgbaFile(path.join(args.corpusDir, NORMAL_SUBDIR, file)),
       ]);
       metrics = measure(source, normal, options);
     } catch (error) {
-      console.error(`✖ ${file}：读图失败（${error instanceof Error ? error.message : String(error)}）`);
+      console.error(`✖ ${file}：读图失败（${message(error)}）`);
       return 2;
     }
 
@@ -234,7 +230,7 @@ export async function main(argv: string[]): Promise<number> {
     failures.push(...evaluateCase(file, metrics));
   }
 
-  console.log('黄金语料闸门 · 7 张原图');
+  console.log(`黄金语料闸门 · ${EXPECTED_CORPUS_SIZE} 张原图`);
   console.log(
     `判据：αMAE ≤ ${THRESHOLDS.alphaMae.toFixed(4)} · IoU ≥ ${THRESHOLDS.iou.toFixed(4)} · ` +
       `亮像素占比 ≤ 「正常图」× ${THRESHOLDS.brightRatioMultiple} · ` +

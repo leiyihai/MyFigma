@@ -6,14 +6,14 @@
  * 命名与归置的规则在 `layout.ts`（纯函数，有单测）；本文件只做文件系统那一半。
  */
 
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-
-import sharp from 'sharp';
 
 import { core } from '../core/index.ts';
 import { MIN_AUTO_CONFIDENCE } from '../core/options.ts';
 import type { CutoutOptions, CutoutReport, RgbaImage } from '../core/types.ts';
+import { message } from '../errors.ts';
+import { decodeRgba, writePngFile } from '../io/image.ts';
 import { renderDebugImage } from './debug.ts';
 import {
   DEBUG_SUFFIX,
@@ -24,6 +24,7 @@ import {
 } from './layout.ts';
 import type { BatchTally } from './layout.ts';
 import { trimTransparent } from './trim.ts';
+import { isSameFile } from '../io/paths.ts';
 
 /** 批量选项。裁边默认值由壳决定：命令行批量默认裁，插件不裁。 */
 export type BatchOptions = {
@@ -59,10 +60,11 @@ export type BatchEntry =
       report: CutoutReport;
     }
   | {
+      /** 没有成品：解码失败、路径冲突，或核心判不支持（此时 debug 有值）。 */
       status: 'skipped';
       input: string;
       output: null;
-      debug: null;
+      debug: string | null;
       reason: string;
       report: null;
     };
@@ -78,10 +80,6 @@ const GENERATED_SUFFIXES = [PRODUCT_SUFFIX, REVIEW_SUFFIX, DEBUG_SUFFIX];
 function isGeneratedArtifact(name: string): boolean {
   const stem = name.replace(/\.[^.]+$/, '');
   return GENERATED_SUFFIXES.some((suffix) => stem.endsWith(suffix));
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -135,16 +133,6 @@ export async function collectSources(inputRoot: string, recursive: boolean): Pro
   return sources;
 }
 
-async function writePng(target: string, image: RgbaImage): Promise<void> {
-  const png = await sharp(image.data, {
-    raw: { width: image.width, height: image.height, channels: 4 },
-  })
-    .png({ compressionLevel: 9 })
-    .toBuffer();
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, png);
-}
-
 /** 待复核的人话原因：不支持写核心给的原因，低置信度写清分数与门槛。 */
 function reviewReason(report: CutoutReport): string {
   if (!report.supported) return report.reason ?? '背景不是浅色，无法自动处理';
@@ -165,73 +153,74 @@ async function processSource(
   options: BatchOptions,
   taken: Set<string>,
 ): Promise<BatchEntry> {
+  const skippedEntry = (reason: string): BatchEntry => ({
+    status: 'skipped',
+    input: source.relative,
+    output: null,
+    debug: null,
+    reason,
+    report: null,
+  });
+
   let sourceImage: RgbaImage;
   try {
-    const inputBytes = await readFile(source.absolute);
-    const decoded = await sharp(inputBytes, { failOn: 'error' })
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    sourceImage = {
-      data: new Uint8Array(decoded.data),
-      width: decoded.info.width,
-      height: decoded.info.height,
-    };
+    sourceImage = await decodeRgba(await readFile(source.absolute));
   } catch (error) {
-    return {
-      status: 'skipped',
-      input: source.relative,
-      output: null,
-      debug: null,
-      reason: `无法解码（不是可读图片）：${message(error)}`,
-      report: null,
-    };
+    return skippedEntry(`无法解码（不是可读图片）：${message(error)}`);
   }
 
   const { image, report } = core(sourceImage, options.cutout);
   const placement = planPlacement(source.relative, report);
-  const delivered = options.trim ? trimTransparent(image) : image;
+  const outputAbsolute =
+    placement.relativeOutput === null ? null : path.resolve(outputRoot, placement.relativeOutput);
+  const debugAbsolute =
+    placement.relativeDebug === null ? null : path.resolve(outputRoot, placement.relativeDebug);
 
-  const targetAbsolute = path.resolve(outputRoot, placement.relativeOutput);
-  if (targetAbsolute === path.resolve(source.absolute)) {
-    return {
-      status: 'skipped',
-      input: source.relative,
-      output: null,
-      debug: null,
-      reason: '输出与输入是同一个文件，拒绝覆盖',
-      report: null,
-    };
+  if (outputAbsolute !== null) {
+    if (await isSameFile(outputAbsolute, source.absolute)) {
+      return skippedEntry('输出与输入是同一个文件，拒绝覆盖');
+    }
+    if (taken.has(outputAbsolute)) {
+      return skippedEntry('与本批另一张图的输出路径冲突，已跳过');
+    }
+    taken.add(outputAbsolute);
   }
-  if (taken.has(targetAbsolute)) {
-    return {
-      status: 'skipped',
-      input: source.relative,
-      output: null,
-      debug: null,
-      reason: '与本批另一张图的输出路径冲突，已跳过',
-      report: null,
-    };
+  if (debugAbsolute !== null) {
+    if (taken.has(debugAbsolute)) {
+      return skippedEntry('与本批另一张图的调试图路径冲突，已跳过');
+    }
+    taken.add(debugAbsolute);
   }
-  taken.add(targetAbsolute);
 
   try {
-    await writePng(targetAbsolute, delivered);
-    if (placement.relativeDebug === null) {
-      return {
-        status: 'product',
-        input: source.relative,
-        output: placement.relativeOutput,
-        debug: null,
-        reason: null,
-        report,
-      };
+    if (outputAbsolute !== null) {
+      const delivered = options.trim ? trimTransparent(image) : image;
+      await writePngFile(outputAbsolute, delivered);
     }
+    if (debugAbsolute !== null) {
+      // 调试图始终画在**未裁边**的图上：它要能直接叠回源图看（spec 的"叠在原图上"），
+      // 也避免裁边后红色标记贴着图框、看不出问题在主体哪一侧。
+      await writePngFile(debugAbsolute, renderDebugImage(image, report.background));
+    }
+  } catch (error) {
+    throw new Error(
+      `写输出失败（${placement.relativeOutput ?? placement.relativeDebug}）：${message(error)}`,
+    );
+  }
 
-    // 调试图始终画在**未裁边**的图上：它要能直接叠回源图看（spec 的"叠在原图上"），
-    // 也避免裁边后红色标记贴着图框、看不出问题在主体哪一侧。
-    const debugImage = renderDebugImage(image, report.background);
-    await writePng(path.resolve(outputRoot, placement.relativeDebug), debugImage);
+  if (placement.kind === 'product') {
+    return {
+      status: 'product',
+      input: source.relative,
+      output: placement.relativeOutput,
+      debug: null,
+      reason: null,
+      report,
+    };
+  }
+
+  // 低置信度与不支持都进清单，但只有低置信度有成品：不支持连 __lowconf 都不产出。
+  if (placement.kind === 'review') {
     return {
       status: 'review',
       input: source.relative,
@@ -240,9 +229,16 @@ async function processSource(
       reason: reviewReason(report),
       report,
     };
-  } catch (error) {
-    throw new Error(`写输出失败（${placement.relativeOutput}）：${message(error)}`);
   }
+
+  return {
+    status: 'skipped',
+    input: source.relative,
+    output: null,
+    debug: placement.relativeDebug,
+    reason: reviewReason(report),
+    report: null,
+  };
 }
 
 /** 跑一批：建输出根目录，逐张处理，返回逐条结果与计数。 */

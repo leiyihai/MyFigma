@@ -13,6 +13,7 @@
 import { core } from '../core/index.ts';
 import type { CutoutOptions, CutoutReport, RgbaImage } from '../core/types.ts';
 import { trimTransparent } from '../batch/trim.ts';
+import { message } from '../errors.ts';
 import type { Codec, Host } from './contract.ts';
 import { MAX_IMAGE_DIMENSION, oversizeDetail } from './plan.ts';
 import type { ManualBlockReason, ManualParams, ManualState } from './manual.ts';
@@ -29,10 +30,6 @@ import {
   updateManualParams,
 } from './manual.ts';
 import { buildProbeView, downscale } from './preview.ts';
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** 一次预览的全部产物：两张图、报告，以及真正喂给核心的那组选项（测试与诊断都看它）。 */
 export type ManualPreview = {

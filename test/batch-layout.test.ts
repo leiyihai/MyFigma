@@ -33,12 +33,14 @@ test('归置：低置信度的图落 _review/，命名 <原名>__lowconf.png 并
   });
 });
 
-test('归置：不支持的图（深色背景）同样落 _review/，不假装是成品', () => {
+test('归置：不支持的图（深色背景）不产出成品，只留一张 __debug.png 进 _review/', () => {
   const placement = planPlacement('dark.png', UNSUPPORTED);
 
-  assert.equal(placement.kind, 'review');
-  assert.equal(placement.relativeOutput, path.join('_review', 'dark__lowconf.png'));
-  assert.equal(placement.relativeDebug, path.join('_review', 'dark__debug.png'));
+  assert.deepEqual(placement, {
+    kind: 'skipped',
+    relativeOutput: null,
+    relativeDebug: path.join('_review', 'dark__debug.png'),
+  });
 });
 
 test('归置：递归时保留子目录结构，_review/ 跟着源文件所在目录走', () => {
@@ -48,6 +50,11 @@ test('归置：递归时保留子目录结构，_review/ 跟着源文件所在�
   const review = planPlacement(path.join('icons', 'rpg', 'shield.png'), LOWCONF);
   assert.equal(review.relativeOutput, path.join('icons', 'rpg', '_review', 'shield__lowconf.png'));
   assert.equal(review.relativeDebug, path.join('icons', 'rpg', '_review', 'shield__debug.png'));
+
+  const unsupported = planPlacement(path.join('icons', 'rpg', 'dark.png'), UNSUPPORTED);
+  assert.equal(unsupported.kind, 'skipped');
+  assert.equal(unsupported.relativeOutput, null);
+  assert.equal(unsupported.relativeDebug, path.join('icons', 'rpg', '_review', 'dark__debug.png'));
 });
 
 test('归置：只去掉最后一个扩展名，名字里的点保留', () => {
@@ -68,12 +75,10 @@ test('可自动交付 = supported 且 autoProcessable；两者缺一都进 _revi
   assert.equal(isAutoDeliverable(UNSUPPORTED), false);
 });
 
-test('退出码：全部成功 0；有低置信度或跳过 1；参数/IO 致命错误 2', () => {
+test('退出码：全部成功 0；有低置信度或跳过 1（致命错误由命令行直接映射成 2）', () => {
   assert.equal(batchExitCode({ succeeded: 7, review: 0, skipped: 0 }), 0);
   assert.equal(batchExitCode({ succeeded: 6, review: 1, skipped: 0 }), 1);
   assert.equal(batchExitCode({ succeeded: 6, review: 0, skipped: 1 }), 1);
   assert.equal(batchExitCode({ succeeded: 5, review: 1, skipped: 1 }), 1);
   assert.equal(batchExitCode({ succeeded: 0, review: 0, skipped: 0 }), 0, '空目录不算失败');
-  assert.equal(batchExitCode({ succeeded: 6, review: 0, skipped: 1 }, true), 2, '致命错误压过其它');
-  assert.equal(batchExitCode({ succeeded: 0, review: 0, skipped: 0 }, true), 2);
 });

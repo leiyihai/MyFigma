@@ -173,6 +173,27 @@ test('默认参数：不传选项等价于 erode 1 + softness 1.2，erode 0 会�
   assert.notDeepEqual(core(source, { erode: 0 }).image.data, base);
 });
 
+test('泛洪种子取自整个采样环：最外一圈略暗的边框仍能抠出背景，不会整图不透明', () => {
+  // 白底，但整圈最外 1 像素是 220 灰：比纯白暗 35 级，超出容差 24。
+  // 种子只取最外 1 像素时一个都过不了检验，泛洪整片不启动，foregroundRatio 会是 1.0。
+  const source = solid(40, 40, [255, 255, 255]);
+  paintRect(source, 0, 0, 40, 1, [220, 220, 220]);
+  paintRect(source, 0, 39, 40, 1, [220, 220, 220]);
+  paintRect(source, 0, 0, 1, 40, [220, 220, 220]);
+  paintRect(source, 39, 0, 1, 40, [220, 220, 220]);
+  paintRect(source, 18, 18, 4, 4, [0, 0, 0]);
+
+  const { image, report } = core(source, { erode: 0 });
+
+  assert.equal(report.supported, true, '220 灰的边框仍是浅色背景');
+  assert.equal(alphaAt(image, 5, 5), 0, '边框以内的白底必须被认成背景（透明）');
+  assert.equal(alphaAt(image, 20, 20), 255, '中央主体必须不透明');
+  assert.ok(
+    report.foregroundRatio < 0.2,
+    `背景应被整片抠掉，foregroundRatio 不该接近 1：实际 ${report.foregroundRatio}`,
+  );
+});
+
 test('黑描边围出的内部白色填充：保持不透明（保洞）', () => {
   const source = solid(24, 24, [255, 255, 255]);
   // 2px 厚的黑描边围出一个 8×8 的内部白色区域，它与画布边框不连通。

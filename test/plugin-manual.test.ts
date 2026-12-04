@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 
+import { ERODE_MAX, ERODE_MIN, ERODE_STEP } from '../src/core/options.ts';
 import {
   DEFAULT_MANUAL_PARAMS,
+  MANUAL_RANGES,
   PREVIEW_MAX_EDGE,
   canApply,
   canRestore,
@@ -344,4 +348,27 @@ test('预览图：缩放比例 ≥ 1 时原样返回，不做无谓的重采样'
 
 test('模式选择：单个非图片图层仍然走自动模式（自动模式会把它列进跳过并说明原因）', () => {
   assert.equal(chooseMode([imageLayer({ fills: [{ type: 'SOLID', visible: true }] })]), 'auto');
+});
+
+test('滑杆量程只有一份：UI 模板不写死 min/max/step，量程由 MANUAL_RANGES 下发', async () => {
+  const html = await readFile(path.resolve(import.meta.dirname, '../plugin/ui.html'), 'utf8');
+
+  for (const id of ['black', 'white', 'erode']) {
+    const tag = new RegExp(`<input id="${id}"[^>]*>`).exec(html)?.[0] ?? '';
+    assert.ok(tag !== '', `UI 模板里应有 #${id} 滑杆`);
+    assert.doesNotMatch(
+      tag,
+      /min=|max=|step=|value=/,
+      `#${id} 的量程必须来自 MANUAL_RANGES，不能在模板里抄第二份`,
+    );
+  }
+
+  assert.deepEqual(MANUAL_RANGES.erode, {
+    min: ERODE_MIN,
+    max: ERODE_MAX,
+    step: ERODE_STEP,
+    value: DEFAULT_MANUAL_PARAMS.erode,
+  });
+  assert.equal(MANUAL_RANGES.black.value, DEFAULT_MANUAL_PARAMS.black);
+  assert.equal(MANUAL_RANGES.white.value, DEFAULT_MANUAL_PARAMS.white);
 });

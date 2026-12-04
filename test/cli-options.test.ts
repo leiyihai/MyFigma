@@ -44,7 +44,7 @@ test('命令行：--erode 12 被接受，且输出与默认不同', async (t) =>
   assert.notDeepEqual(erodedBytes, plainBytes, '收边 12 应改变输出蒙版');
 });
 
-test('命令行：不传参数等价于 --erode 1（默认收边 1px，复刻手工收缩 1px）', async (t) => {
+test('命令行：不传参数等价于 --erode 1（默认收边 1px，复刻手工收边 1px）', async (t) => {
   const workdir = await withWorkdir(t);
   const plain = path.join(workdir, 'plain.png');
   const one = path.join(workdir, 'one.png');
@@ -60,6 +60,16 @@ test('命令行：不传参数等价于 --erode 1（默认收边 1px，复刻手
     await readFile(plain),
     '默认收边是 1，--erode 0 应产出不同的蒙版',
   );
+});
+
+test('命令行：--erode 0 在人读摘要里也要显示（0 是合法值，不是"没传"）', async (t) => {
+  const workdir = await withWorkdir(t);
+  const output = path.join(workdir, 'zero.png');
+
+  const run = runCli([SOURCE, output, '--erode', '0']);
+
+  assert.equal(run.status, 0, `应退出 0，实际 ${run.status}：${run.stderr}`);
+  assert.match(run.stdout, /收边 0px/, `摘要要写明收边 0：${run.stdout}`);
 });
 
 test('命令行：用法文案里的收边默认值与实际默认值一致', () => {

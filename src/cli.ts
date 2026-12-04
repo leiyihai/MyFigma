@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
-
-import sharp from 'sharp';
 
 import { core } from './core/index.ts';
 import type {
@@ -23,11 +21,14 @@ import { trimTransparent } from './batch/trim.ts';
 import { batchExitCode } from './batch/layout.ts';
 import type { BatchResult } from './batch/run.ts';
 import { collectSources, runBatch } from './batch/run.ts';
+import { message } from './errors.ts';
+import { readRgbaFile, writePngFile } from './io/image.ts';
+import { isSameFile } from './io/paths.ts';
 
 const USAGE = [
   '用法：cutout <输入目录或文件> <输出目录或输出.png> [--erode <0–32，0.5 步进>] [--softness <像素>] [--tolerance <色差>] [--recursive] [--trim|--no-trim] [--no-decontaminate] [--json]',
   '  输入目录          批量交付：产物 <原名>__cutout.png；低置信度/不支持进 _review/（附 __debug.png）',
-  '  输出.png          单文件兼容用法：输出就是这一张，默认不裁边',
+  '  输出.png          单文件精确输出：输出就是这一张，默认裁边（--no-trim 保留原画布）',
   '  --erode           收边：把蒙版向内切掉多少源图像素（0–32，0.5 步进），默认 ' + DEFAULT_ERODE,
   '  --softness        软边宽度：α 从 0 到 1 的过渡长度（像素），默认 1.2',
   '  --tolerance       容差：逐通道色差不超过它仍算背景，默认 24',
@@ -166,11 +167,14 @@ export type CutoutOutcome = {
   report: CutoutReport;
 };
 
-export function toJson(outcome: CutoutOutcome): CutoutJsonReport {
-  const { report, inputPath, outputPath } = outcome;
+/**
+ * 核心报告在 JSON 里的展开字段。单文件与批量共用这一份映射：
+ * 报告加字段时只有这里要改，两个文档形状不会悄悄漂移。
+ */
+type ReportFields = Omit<CutoutJsonReport, 'input' | 'output'>;
+
+function reportFields(report: CutoutReport): ReportFields {
   return {
-    input: inputPath,
-    output: outputPath,
     supported: report.supported,
     autoProcessable: report.autoProcessable,
     confidence: report.confidence,
@@ -181,6 +185,11 @@ export function toJson(outcome: CutoutOutcome): CutoutJsonReport {
     reason: report.reason,
     warnings: report.warnings,
   };
+}
+
+export function toJson(outcome: CutoutOutcome): CutoutJsonReport {
+  const { report, inputPath, outputPath } = outcome;
+  return { input: inputPath, output: outputPath, ...reportFields(report) };
 }
 
 /** 批量 `--json` 的文档形状：逐条结果 + 汇总计数。 */
@@ -211,7 +220,7 @@ export function toBatchJson(result: BatchResult): CutoutBatchJson {
           input: entry.input,
           status: entry.status,
           output: null,
-          debug: null,
+          debug: entry.debug,
           reason: entry.reason,
         };
       }
@@ -221,15 +230,10 @@ export function toBatchJson(result: BatchResult): CutoutBatchJson {
         status: entry.status,
         output: entry.output,
         debug: entry.debug,
+        // 批量的 reason 是壳给的（"置信度 71% 低于 90%"），比报告里的 null 更有用，
+        // 所以展开报告字段之后再用 entry.reason 覆盖。
+        ...reportFields(report),
         reason: entry.reason,
-        supported: report.supported,
-        autoProcessable: report.autoProcessable,
-        confidence: report.confidence,
-        backgroundConsistency: report.backgroundConsistency,
-        edgeAnomaly: report.edgeAnomaly,
-        background: report.background,
-        foregroundRatio: report.foregroundRatio,
-        warnings: report.warnings,
       };
     }),
     summary: result.tally,
@@ -241,18 +245,18 @@ export async function cutoutFile(
   inputPath: string,
   outputPath: string,
   options: CutoutOptions = {},
-  trim = false,
+  trim = true,
 ): Promise<CutoutOutcome> {
-  const inputBytes = await readFile(inputPath);
-  const decoded = await sharp(inputBytes, { failOn: 'error' })
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const source: RgbaImage = {
-    data: new Uint8Array(decoded.data),
-    width: decoded.info.width,
-    height: decoded.info.height,
-  };
+  // 单文件精确输出的成品路径就是用户给的路径：与输入是同一个文件时必须拒绝。
+  // 这一步在解码之前做，图再大也不会先白读一遍。
+  if (await isSameFile(inputPath, outputPath)) {
+    throw new Error(
+      `输出与输入是同一个文件（${outputPath}）：拒绝覆盖输入；` +
+        '请另选输出路径（例如 <原名>__cutout.png），或把输出写进一个目录',
+    );
+  }
+
+  const source: RgbaImage = await readRgbaFile(inputPath);
 
   const { image, report } = core(source, options);
 
@@ -262,14 +266,7 @@ export async function cutoutFile(
   }
 
   const delivered = trim ? trimTransparent(image) : image;
-  const png = await sharp(delivered.data, {
-    raw: { width: delivered.width, height: delivered.height, channels: 4 },
-  })
-    .png({ compressionLevel: 9 })
-    .toBuffer();
-
-  await mkdir(path.dirname(path.resolve(outputPath)), { recursive: true });
-  await writeFile(outputPath, png);
+  await writePngFile(outputPath, delivered);
 
   return { inputPath, outputPath, report };
 }
@@ -286,7 +283,8 @@ function printHuman(outcome: CutoutOutcome, options: CutoutOptions): void {
 
   const confidence = Math.round(report.confidence * 100);
   const knobs = [
-    options.erode ? `收边 ${options.erode}px` : '',
+    // `!== undefined`：--erode 0 是合法值，不能被当成"没传"藏起来。
+    options.erode !== undefined ? `收边 ${options.erode}px` : '',
     options.decontaminate === false ? '去污染关' : '',
   ]
     .filter(Boolean)
@@ -323,8 +321,11 @@ function printBatch(result: BatchResult): void {
 
   const skipped = entries.filter((entry) => entry.status === 'skipped');
   if (skipped.length > 0) {
-    console.log('跳过：');
-    for (const entry of skipped) console.log(`  ${entry.input} — ${entry.reason}`);
+    console.log('跳过（未产出成品）：');
+    for (const entry of skipped) {
+      const debug = entry.debug === null ? '' : `  调试图：${entry.debug}`;
+      console.log(`  ${entry.input} — ${entry.reason}${debug}`);
+    }
   }
 }
 
@@ -332,7 +333,7 @@ function printBatch(result: BatchResult): void {
  * 输出位置是不是"目录"：批量交付走目录，单文件精确路径用带 `.png` 的文件名。
  *
  * 这是唯一的模式判定口：输入是目录 → 一定是批量；输入是文件时，输出以 `.png`
- * 结尾就按旧契约当成精确输出文件（不裁边），否则当成目录（一张的批量、默认裁边）。
+ * 结尾就按单文件精确输出（同样是命令行默认裁边），否则当成目录（一张的批量、默认裁边）。
  */
 async function isDirectoryOutput(outputPath: string): Promise<boolean> {
   if (/[\\/]$/.test(outputPath)) return true;
@@ -386,7 +387,7 @@ export async function main(argv: string[]): Promise<number> {
     // 不支持（深色背景）与低置信度都算"没把握"：成品可能有（低置信度）也可能没有。
     return outcome.report.autoProcessable ? 0 : 1;
   } catch (error) {
-    console.error(`cutout 失败：${error instanceof Error ? error.message : String(error)}`);
+    console.error(`cutout 失败：${message(error)}`);
     return 2;
   }
 }

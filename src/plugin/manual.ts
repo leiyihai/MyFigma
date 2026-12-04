@@ -134,6 +134,41 @@ export const DEFAULT_MANUAL_PARAMS: ManualParams = {
   trim: false,
 };
 
+/** 一个滑杆的量程与初值。 */
+export type SliderRange = {
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+};
+
+/**
+ * 三个滑杆的量程：**唯一一份**。
+ *
+ * 面板（`plugin/ui.ts`）在首屏时按这里的值设置 min/max/step/初值，
+ * 不在 `ui.html` 里另抄一遍——否则改常量必忘 UI，滑杆会静默拖到越界区间。
+ */
+export const MANUAL_RANGES: { black: SliderRange; white: SliderRange; erode: SliderRange } = {
+  black: {
+    min: BLACK_MIN,
+    max: BLACK_MAX,
+    step: BLACK_STEP,
+    value: DEFAULT_MANUAL_PARAMS.black,
+  },
+  white: {
+    min: WHITE_MIN,
+    max: WHITE_MAX,
+    step: WHITE_STEP,
+    value: DEFAULT_MANUAL_PARAMS.white,
+  },
+  erode: {
+    min: ERODE_MIN,
+    max: ERODE_MAX,
+    step: ERODE_STEP,
+    value: DEFAULT_MANUAL_PARAMS.erode,
+  },
+};
+
 function clamp(value: number, low: number, high: number): number {
   if (!Number.isFinite(value)) return low;
   return value < low ? low : value > high ? high : value;
@@ -152,7 +187,32 @@ function snapErode(value: number): number {
 }
 
 /**
- * 滑杆取值 → 核心选项。
+ * 两个端点里与分辨率无关的部分：色差量（黑场 → tolerance）与去污染开关。
+ * 预览与应用必须完全一样，只有像素量才跟着缩放走。
+ */
+function colorOptions(params: ManualParams): Pick<CutoutOptions, 'tolerance' | 'decontaminate'> {
+  return {
+    tolerance: clamp(params.black, BLACK_MIN, BLACK_MAX),
+    decontaminate: params.decontaminate,
+  };
+}
+
+/**
+ * 像素量按缩放系数换算（预览用 scale，应用用 1）。
+ *
+ * `erode_preview = erode_source × scale` 是规格里写死的一条：收边以源图像素为单位，
+ * 预览降采样后必须同比例缩小，否则会出现"预览里调好、应用后只切了一半"。
+ * 软边同样是像素量，同理换算；下限 {@link MIN_PREVIEW_SOFTNESS} 防止核心拒收 ≤0 的软边。
+ */
+function pixelOptions(params: ManualParams, scale: number): Pick<CutoutOptions, 'softness' | 'erode'> {
+  return {
+    softness: Math.max(clamp(params.white, WHITE_MIN, WHITE_MAX) * scale, MIN_PREVIEW_SOFTNESS),
+    erode: snapErode(params.erode) * scale,
+  };
+}
+
+/**
+ * 滑杆取值 → 核心选项（源图分辨率）。
  *
  * 核心无法表达"按亮度拉伸的色阶"，所以两个端点在这里做映射：
  * - 黑场 → `tolerance`（多大色差以内仍算背景；调大就切得更深，等价于拉黑场）
@@ -160,12 +220,7 @@ function snapErode(value: number): number {
  * 收边与去污染各自落到核心同名选项，不做任何再解释。
  */
 export function toCutoutOptions(params: ManualParams): CutoutOptions {
-  return {
-    tolerance: clamp(params.black, BLACK_MIN, BLACK_MAX),
-    softness: clamp(params.white, WHITE_MIN, WHITE_MAX),
-    erode: snapErode(params.erode),
-    decontaminate: params.decontaminate,
-  };
+  return { ...colorOptions(params), ...pixelOptions(params, 1) };
 }
 
 /**
@@ -182,21 +237,11 @@ export function previewScale(width: number, height: number, maxLongEdge: number 
 /**
  * 预览用的核心选项：像素量按缩放比例换算，色差量不换算。
  *
- * `erode_preview = erode_source × scale` 是规格里写死的一条：收边以源图像素为单位，
- * 预览降采样后必须同比例缩小，否则会出现"预览里调好、应用后只切了一半"。
- * 软边同样是像素量，同理换算；容差是 0–255 的颜色距离，与分辨率无关。
+ * 缩放比例非法（≥1、≤0、NaN）时按 1 处理：预览只是"看形状"，不该造出坏选项。
  */
 export function toPreviewOptions(params: ManualParams, scale: number): CutoutOptions {
   const factor = Number.isFinite(scale) && scale > 0 && scale < 1 ? scale : 1;
-  return {
-    tolerance: clamp(params.black, BLACK_MIN, BLACK_MAX),
-    softness: Math.max(
-      clamp(params.white, WHITE_MIN, WHITE_MAX) * factor,
-      MIN_PREVIEW_SOFTNESS,
-    ),
-    erode: snapErode(params.erode) * factor,
-    decontaminate: params.decontaminate,
-  };
+  return { ...colorOptions(params), ...pixelOptions(params, factor) };
 }
 
 /** 合法的数字就用，否则回落；NaN / Infinity / 字符串一律不认。 */

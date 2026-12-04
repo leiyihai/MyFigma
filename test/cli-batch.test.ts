@@ -113,7 +113,7 @@ test('批量：7 张图目录 → 7 个 __cutout.png，输入字节与修改时�
   assert.match(run.stdout, /跳过 0 张/);
 });
 
-test('批量：低置信度与不支持的图落 _review/（__lowconf + __debug），成品只留可信的', async (t) => {
+test('批量：低置信度落 _review/（__lowconf + __debug）；不支持的只留调试图与清单，不产出成品', async (t) => {
   const workdir = await withWorkdir(t);
   const input = path.join(workdir, 'in');
   const output = path.join(workdir, 'out');
@@ -123,17 +123,26 @@ test('批量：低置信度与不支持的图落 _review/（__lowconf + __debug�
   await writeIcon(path.join(input, 'dark.png'), [40, 40, 40], [0, 0, 0]);
 
   const run = runCli([input, output]);
-  assert.equal(run.status, 1, `存在低置信度应退出 1，实际 ${run.status}：${run.stderr}`);
+  assert.equal(run.status, 1, `存在低置信度或跳过应退出 1，实际 ${run.status}：${run.stderr}`);
 
   assert.ok(existsSync(path.join(output, 'good__cutout.png')), '可信的图应进成品目录');
   assert.equal(existsSync(path.join(output, 'faint__cutout.png')), false, '低置信度不得混进成品');
   assert.equal(existsSync(path.join(output, 'dark__cutout.png')), false, '不支持的图不得进成品');
 
+  // 低置信度：它是真抠图，只是要人工确认 → 产出 __lowconf + __debug。
+  const faintLowconf = path.join(output, '_review', 'faint__lowconf.png');
+  const faintDebug = path.join(output, '_review', 'faint__debug.png');
+  assert.ok(existsSync(faintLowconf), `缺待复核产物：${faintLowconf}`);
+  assert.ok(existsSync(faintDebug), `缺调试图：${faintDebug}`);
+
+  // 不支持：连成品都不算 → 不产出 __lowconf，只留调试图，交给清单说明。
+  const darkLowconf = path.join(output, '_review', 'dark__lowconf.png');
+  const darkDebug = path.join(output, '_review', 'dark__debug.png');
+  assert.equal(existsSync(darkLowconf), false, '不支持的图不该有 __lowconf 成品');
+  assert.ok(existsSync(darkDebug), `不支持的图仍要附调试图：${darkDebug}`);
+
   for (const name of ['faint', 'dark']) {
-    const lowconf = path.join(output, '_review', `${name}__lowconf.png`);
     const debug = path.join(output, '_review', `${name}__debug.png`);
-    assert.ok(existsSync(lowconf), `缺待复核产物：${lowconf}`);
-    assert.ok(existsSync(debug), `缺调试图：${debug}`);
     const { red, total } = await countRed(debug);
     assert.ok(red > 0, `${name} 的调试图必须标出东西`);
     assert.ok(red < total, `${name} 的调试图不能整张全红`);
@@ -141,9 +150,12 @@ test('批量：低置信度与不支持的图落 _review/（__lowconf + __debug�
   }
 
   assert.match(run.stdout, /成功 1 张/);
-  assert.match(run.stdout, /低置信度 2 张/);
+  assert.match(run.stdout, /低置信度 1 张/);
+  assert.match(run.stdout, /跳过 1 张/);
   assert.match(run.stdout, /faint\.png/, '清单要列出低置信度的文件名');
-  assert.match(run.stdout, /可信度|置信度/, '清单要写清原因');
+  assert.match(run.stdout, /dark\.png/, '不支持的图要列进清单');
+  assert.match(run.stdout, /置信度/, '清单要写清原因');
+  assert.match(run.stdout, /背景不是浅色/, '不支持的原因要写清是背景的问题');
 });
 
 test('批量：一个损坏文件不打断整批，其余照常产出、退出 1、列进清单', async (t) => {

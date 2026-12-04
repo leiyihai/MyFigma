@@ -10,6 +10,7 @@
  */
 
 import type { RgbaImage } from '../core/types.ts';
+import { asError, message } from '../errors.ts';
 import type { Codec } from './contract.ts';
 
 export type BridgeRequest =
@@ -23,10 +24,6 @@ export type BridgeResponse =
 
 export type BridgeMessage = BridgeRequest | BridgeResponse;
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export type BridgeCodec = {
   codec: Codec;
   /** 把 UI 端发回来的响应交给桥（主线程 onmessage 里调用）。 */
@@ -35,54 +32,73 @@ export type BridgeCodec = {
   pendingCount(): number;
 };
 
+/**
+ * 未决请求的槽位。
+ *
+ * 用"请求种类 + 各自类型的 resolve"而不是 `resolve(value: never)`：后者要靠
+ * `as never` 把 RGBA 和字节塞进同一个签名，类型系统完全帮不上忙。
+ * 现在 decode 的 Promise 只能被 `codec/decoded` 兑现、encode 的只能被 `codec/encoded` 兑现，
+ * 响应错位会在编译期与运行期都被挡住。
+ */
+type PendingRequest =
+  | { kind: 'decode'; resolve: (image: RgbaImage) => void; reject: (error: Error) => void }
+  | { kind: 'encode'; resolve: (bytes: Uint8Array) => void; reject: (error: Error) => void };
+
 /** 主线程端：把异步请求编号、发出去，等 UI 端按 id 回话。 */
 export function createBridgeCodec(send: (request: BridgeRequest) => void): BridgeCodec {
   let nextId = 1;
-  const pending = new Map<
-    number,
-    {
-      resolve: (value: never) => void;
-      reject: (error: Error) => void;
-    }
-  >();
+  const pending = new Map<number, PendingRequest>();
 
-  function request<T>(build: (id: number) => BridgeRequest): Promise<T> {
+  function decode(bytes: Uint8Array): Promise<RgbaImage> {
     const id = nextId;
     nextId += 1;
-    return new Promise<T>((resolve, reject) => {
-      pending.set(id, { resolve: resolve as (value: never) => void, reject });
+    return new Promise<RgbaImage>((resolve, reject) => {
+      pending.set(id, { kind: 'decode', resolve, reject });
       try {
-        send(build(id));
+        send({ type: 'codec/decode', id, bytes });
       } catch (error) {
         pending.delete(id);
-        reject(error instanceof Error ? error : new Error(String(error)));
+        reject(asError(error));
+      }
+    });
+  }
+
+  function encodePng(image: RgbaImage): Promise<Uint8Array> {
+    const id = nextId;
+    nextId += 1;
+    return new Promise<Uint8Array>((resolve, reject) => {
+      pending.set(id, { kind: 'encode', resolve, reject });
+      try {
+        send({ type: 'codec/encode', id, image });
+      } catch (error) {
+        pending.delete(id);
+        reject(asError(error));
       }
     });
   }
 
   return {
-    codec: {
-      decode(bytes) {
-        return request<RgbaImage>((id) => ({ type: 'codec/decode', id, bytes }));
-      },
-      encodePng(image) {
-        return request<Uint8Array>((id) => ({ type: 'codec/encode', id, image }));
-      },
-    },
+    codec: { decode, encodePng },
     receive(response) {
       const slot = pending.get(response.id);
       // 认不出的 id 可能是上一轮取消掉的请求：丢掉即可，不能把整个插件搞挂。
       if (!slot) return;
       pending.delete(response.id);
+
       if (response.type === 'codec/error') {
         slot.reject(new Error(response.message));
         return;
       }
-      if (response.type === 'codec/decoded') {
-        slot.resolve(response.image as never);
+      if (slot.kind === 'decode' && response.type === 'codec/decoded') {
+        slot.resolve(response.image);
         return;
       }
-      slot.resolve(response.bytes as never);
+      if (slot.kind === 'encode' && response.type === 'codec/encoded') {
+        slot.resolve(response.bytes);
+        return;
+      }
+      // 走到这里说明两端协议错位：把 Promise reject 掉，别让它永远悬着。
+      slot.reject(new Error(`编解码响应类型不匹配：请求 ${slot.kind}，收到 ${response.type}`));
     },
     pendingCount() {
       return pending.size;
