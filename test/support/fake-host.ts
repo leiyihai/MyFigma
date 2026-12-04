@@ -6,6 +6,7 @@
  */
 
 import type { Host, LayerSnapshot, PaintSnapshot } from '../../src/plugin/contract.ts';
+import { MANUAL_PARAMS_STORAGE_KEY } from '../../src/plugin/manual.ts';
 
 export type FakeLayer = {
   id: string;
@@ -47,18 +48,22 @@ export type FakeHost = Host & {
   created: Array<{ hash: string; bytes: Uint8Array }>;
   replaced: Array<{ layerId: string; paintIndex: number; imageHash: string }>;
   reads: string[];
+  /** 与 `figma.clientStorage` 对应：在同一个 Map 上"关掉再打开"就能验持久化。 */
+  stored: Map<string, unknown>;
 };
 
 /**
  * 建一个假宿主。
  *
  * `selection` 默认是全部图层；想模拟"部分选中"就传 `selectionIds`。
+ * `stored` 是参数持久化的内存替身：多个宿主共用同一个 Map 就等于"关掉插件再打开"。
  * 所有写操作只改 `fills` 里的 `imageHash`，绝不碰几何量——与真实适配层的承诺一致。
  */
 export function createFakeHost(
   layers: FakeLayer[],
   images: Map<string, Uint8Array>,
   selectionIds?: string[],
+  stored: Map<string, unknown> = new Map(),
 ): FakeHost {
   const created: Array<{ hash: string; bytes: Uint8Array }> = [];
   const replaced: Array<{ layerId: string; paintIndex: number; imageHash: string }> = [];
@@ -71,6 +76,7 @@ export function createFakeHost(
     created,
     replaced,
     reads,
+    stored,
     getSelection(): LayerSnapshot[] {
       return layers
         .filter((layer) => (selectionIds ?? layers.map((candidate) => candidate.id)).includes(layer.id))
@@ -102,6 +108,15 @@ export function createFakeHost(
       if (!paint) throw new Error(`填充不存在：${paintIndex}`);
       paint.imageHash = imageHash;
       replaced.push({ layerId, paintIndex, imageHash });
+    },
+    storage: {
+      async load() {
+        return stored.get(MANUAL_PARAMS_STORAGE_KEY);
+      },
+      async save(value) {
+        // clientStorage 会做一次序列化：这里也克隆，避免测试共享引用掩盖问题。
+        stored.set(MANUAL_PARAMS_STORAGE_KEY, JSON.parse(JSON.stringify(value)));
+      },
     },
   };
 }

@@ -2,21 +2,31 @@
  * UI iframe 的脚本：承担两件事。
  *
  * 1. 编解码服务端：主线程把字节发过来，这里用 canvas 解成 RGBA / 把 RGBA 编成 PNG。
- * 2. 面板：把主线程给的 PanelModel 画成三段清单。
+ * 2. 面板：自动模式画三段清单；手动模式画预览、滑杆与按钮。
  *
- * 判断逻辑一行都不在这里：哪些图层该处理、低置信度怎么办、面板写什么，
- * 全在 `src/plugin/plan.ts`（有纯单测）。UI 只负责画。
+ * 判断逻辑一行都不在这里：该处理谁、低置信度怎么办、参数怎么映射、面板写什么，
+ * 全在 `src/plugin/plan.ts` 与 `src/plugin/manual.ts`（都有纯单测）。UI 只负责画。
  */
 
 import { serveCodec } from '../src/plugin/bridge.ts';
 import type { BridgeRequest } from '../src/plugin/bridge.ts';
 import { createCanvasCodec } from '../src/plugin/browser-codec.ts';
 import type { PanelModel } from '../src/plugin/plan.ts';
+import type { ManualParams, ManualPanelModel } from '../src/plugin/manual.ts';
+import type { RgbaImage } from '../src/core/types.ts';
 
 type ReportMessage = {
   type: 'report';
   model: PanelModel;
   canRestore: boolean;
+};
+
+type ManualUpdate = {
+  type: 'manual/update';
+  panel: ManualPanelModel;
+  params: ManualParams;
+  scale: number;
+  image?: RgbaImage;
 };
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -26,6 +36,10 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 const status = byId<HTMLParagraphElement>('status');
+const autoSection = byId<HTMLElement>('auto-section');
+const manualSection = byId<HTMLElement>('manual-section');
+
+// 自动模式的三段清单。
 const summary = byId<HTMLDivElement>('summary');
 const countApplied = byId<HTMLSpanElement>('count-applied');
 const countKept = byId<HTMLSpanElement>('count-kept');
@@ -37,6 +51,27 @@ const keptList = byId<HTMLUListElement>('kept-list');
 const skippedSection = byId<HTMLElement>('skipped-section');
 const skippedList = byId<HTMLUListElement>('skipped-list');
 const restoreButton = byId<HTMLButtonElement>('restore');
+
+// 模式开关。
+const modeAuto = byId<HTMLButtonElement>('mode-auto');
+const modeManual = byId<HTMLButtonElement>('mode-manual');
+
+// 手动模式面板。
+const previewCanvas = byId<HTMLCanvasElement>('preview-canvas');
+const previewLabel = byId<HTMLParagraphElement>('preview-label');
+const manualStatus = byId<HTMLParagraphElement>('manual-status');
+const viewProbe = byId<HTMLButtonElement>('view-probe');
+const viewResult = byId<HTMLButtonElement>('view-result');
+const blackInput = byId<HTMLInputElement>('black');
+const whiteInput = byId<HTMLInputElement>('white');
+const erodeInput = byId<HTMLInputElement>('erode');
+const blackValue = byId<HTMLOutputElement>('black-value');
+const whiteValue = byId<HTMLOutputElement>('white-value');
+const erodeValue = byId<HTMLOutputElement>('erode-value');
+const decontaminateInput = byId<HTMLInputElement>('decontaminate');
+const trimInput = byId<HTMLInputElement>('trim');
+const applyButton = byId<HTMLButtonElement>('apply');
+const restoreManualButton = byId<HTMLButtonElement>('restore-manual');
 
 const server = serveCodec(createCanvasCodec(), (response) => {
   parent.postMessage({ pluginMessage: response }, '*');
@@ -102,6 +137,125 @@ function renderReport(model: PanelModel, canRestore: boolean): void {
   }
 }
 
+/** 模式开关的高亮与面板切换。 */
+function renderMode(mode: 'auto' | 'manual'): void {
+  modeAuto.classList.toggle('active', mode === 'auto');
+  modeManual.classList.toggle('active', mode === 'manual');
+  autoSection.hidden = mode !== 'auto';
+  manualSection.hidden = mode !== 'manual';
+}
+
+/** 把主线程给的参数写回控件（打开时可能是上次存的参数，不只是用户刚拖的）。 */
+function syncInputs(params: ManualParams): void {
+  blackInput.value = String(params.black);
+  whiteInput.value = String(params.white);
+  erodeInput.value = String(params.erode);
+  decontaminateInput.checked = params.decontaminate;
+  trimInput.checked = params.trim;
+  blackValue.textContent = String(params.black);
+  whiteValue.textContent = params.white.toFixed(1);
+  erodeValue.textContent = params.erode.toFixed(1);
+}
+
+/** 把预览的 RGBA 画到 canvas 上；α 直接透出 CSS 背景（棋盘格或纯色）。 */
+function drawPreview(image: RgbaImage): void {
+  previewCanvas.width = image.width;
+  previewCanvas.height = image.height;
+  const context = previewCanvas.getContext('2d');
+  if (!context) return;
+  context.putImageData(
+    new ImageData(new Uint8ClampedArray(image.data), image.width, image.height),
+    0,
+    0,
+  );
+}
+
+function currentParams(): ManualParams {
+  return {
+    black: Number(blackInput.value),
+    white: Number(whiteInput.value),
+    erode: Number(erodeInput.value),
+    decontaminate: decontaminateInput.checked,
+    trim: trimInput.checked,
+  };
+}
+
+/** 拖滑杆时节流：每 60ms 最多发一次，主线程仍按顺序重算。 */
+let pendingParams: ManualParams | null = null;
+let paramsTimer: number | null = null;
+
+function sendParams(): void {
+  pendingParams = currentParams();
+  if (paramsTimer !== null) return;
+  paramsTimer = window.setTimeout(() => {
+    paramsTimer = null;
+    if (!pendingParams) return;
+    parent.postMessage({ pluginMessage: { type: 'manual/params', params: pendingParams } }, '*');
+    pendingParams = null;
+  }, 60);
+}
+
+function renderManual(panel: ManualPanelModel, image?: RgbaImage): void {
+  renderMode('manual');
+  manualStatus.textContent = panel.status;
+  manualStatus.classList.toggle('error', false);
+  previewLabel.textContent = panel.previewLabel;
+
+  viewProbe.classList.toggle('active', panel.view === 'probe');
+  viewResult.classList.toggle('active', panel.view === 'result');
+  previewCanvas.classList.toggle('checkerboard', panel.view === 'result');
+
+  applyButton.disabled = !panel.canApply;
+  restoreManualButton.disabled = !panel.canRestore;
+
+  if (image) drawPreview(image);
+}
+
+modeAuto.addEventListener('click', () => {
+  renderMode('auto');
+  setStatus('正在处理选中的图层…');
+  parent.postMessage({ pluginMessage: { type: 'mode/switch', mode: 'auto' } }, '*');
+});
+
+modeManual.addEventListener('click', () => {
+  renderMode('manual');
+  setStatus('正在打开手动模式…');
+  parent.postMessage({ pluginMessage: { type: 'mode/switch', mode: 'manual' } }, '*');
+});
+
+viewProbe.addEventListener('click', () => {
+  parent.postMessage({ pluginMessage: { type: 'manual/view', view: 'probe' } }, '*');
+});
+
+viewResult.addEventListener('click', () => {
+  parent.postMessage({ pluginMessage: { type: 'manual/view', view: 'result' } }, '*');
+});
+
+for (const input of [blackInput, whiteInput, erodeInput]) {
+  input.addEventListener('input', () => {
+    blackValue.textContent = blackInput.value;
+    whiteValue.textContent = Number(whiteInput.value).toFixed(1);
+    erodeValue.textContent = Number(erodeInput.value).toFixed(1);
+    sendParams();
+  });
+}
+
+for (const input of [decontaminateInput, trimInput]) {
+  input.addEventListener('change', () => {
+    sendParams();
+  });
+}
+
+applyButton.addEventListener('click', () => {
+  applyButton.disabled = true;
+  parent.postMessage({ pluginMessage: { type: 'manual/apply' } }, '*');
+});
+
+restoreManualButton.addEventListener('click', () => {
+  restoreManualButton.disabled = true;
+  parent.postMessage({ pluginMessage: { type: 'manual/restore' } }, '*');
+});
+
 restoreButton.addEventListener('click', () => {
   restoreButton.disabled = true;
   parent.postMessage({ pluginMessage: { type: 'restore' } }, '*');
@@ -118,8 +272,42 @@ window.onmessage = (event: MessageEvent) => {
     return;
   }
 
+  if (message.type === 'mode') {
+    renderMode((message as { mode?: 'auto' | 'manual' }).mode === 'manual' ? 'manual' : 'auto');
+    if (message.mode === 'manual') {
+      setStatus('正在打开手动模式…');
+    } else {
+      setStatus('正在处理选中的图层…');
+    }
+    return;
+  }
+
+  if (message.type === 'manual/update') {
+    const update = message as ManualUpdate;
+    syncInputs(update.params);
+    renderManual(update.panel, update.image);
+    return;
+  }
+
+  if (message.type === 'manual/blocked' || message.type === 'manual/error') {
+    renderMode('manual');
+    manualStatus.textContent = String((message as { message?: string }).message ?? '未知错误');
+    manualStatus.classList.toggle('error', true);
+    if (message.type === 'manual/blocked') {
+      // 选区不对：没有可调的目标，按钮都得关掉。
+      applyButton.disabled = true;
+      restoreManualButton.disabled = true;
+    } else {
+      // 写回/还原失败：保留按钮，让用户能重试。
+      applyButton.disabled = false;
+      restoreManualButton.disabled = false;
+    }
+    return;
+  }
+
   if (message.type === 'report') {
     const report = message as ReportMessage;
+    renderMode('auto');
     renderReport(report.model, report.canRestore);
     return;
   }
@@ -144,3 +332,5 @@ window.onmessage = (event: MessageEvent) => {
 
 // onmessage 已装好：告诉主线程可以开始发编解码请求了（早于这条的消息可能丢）。
 parent.postMessage({ pluginMessage: { type: 'ready' } }, '*');
+
+export {};
