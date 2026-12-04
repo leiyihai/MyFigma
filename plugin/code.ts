@@ -35,12 +35,23 @@ const bridge = createBridgeCodec((message) => figma.ui.postMessage(message));
 
 let lastResult: AutoResult | null = null;
 
+/**
+ * UI iframe 是异步加载的：在它把 onmessage 装好之前发过去的 postMessage 可能丢失。
+ * 所以 UI 脚本加载完会先发一条 `ready`，自动模式等这条消息再开始。
+ */
+let markUiReady: (() => void) | null = null;
+const uiReady = new Promise<void>((resolve) => {
+  markUiReady = resolve;
+});
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 async function run(): Promise<void> {
   try {
+    // 没有 UI 就没法解码：等它就绪再开始。
+    await uiReady;
     const result = await runAutoMode(host, bridge.codec);
     lastResult = result;
     figma.ui.postMessage({
@@ -68,6 +79,12 @@ async function restore(): Promise<void> {
 figma.ui.onmessage = (raw: unknown) => {
   const incoming = raw as { type?: unknown } | null;
   if (!incoming || typeof incoming.type !== 'string') return;
+
+  if (incoming.type === 'ready') {
+    markUiReady?.();
+    markUiReady = null;
+    return;
+  }
 
   // 编解码响应：交回桥，让对应的 await 继续。
   if (incoming.type.startsWith('codec/')) {

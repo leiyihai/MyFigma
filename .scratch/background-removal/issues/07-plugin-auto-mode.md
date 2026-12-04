@@ -33,12 +33,13 @@
   - 非图片图层（纯色、文字、矢量、空填充）→ `no-image-fill`，跳过并计数；`figma.mixed` → `fills-unavailable`；隐藏的图片填充不处理。
   - 4096：计划阶段查**图层尺寸**（`width/height > 4096` 直接拒，连字节都不读），解码后再查**图片像素尺寸**（只有解码后才知道）。两处都给明确原因，绝不缩小。
   - 低置信度：核心报告 `supported && autoProcessable` 才写回；否则保持原 fill 不动，`kept` 里带名字、置信度与人话原因（不支持用核心 `reason`，低置信度写「置信度 X% 低于 90%」）。
-- **构建**：`npm run build:plugin`（esbuild，devDependency）→ `dist/code.js`（约 35KB，`__html__` 打包时内联）、`dist/ui.html`（约 11KB，脚本内联）、`dist/manifest.json`（`networkAccess.allowedDomains: ["none"]`、`editorType: ["figma"]`）。体积远低于 15MB 上限。
-- **测试**（33 条新增，全仓 130 条 + golden 全绿）：
+- **构建**：`npm run build:plugin`（esbuild，devDependency）→ `dist/code.js`（约 37KB，`__html__` 打包时内联）、`dist/ui.html`（约 12KB，脚本内联）、`dist/manifest.json`（`networkAccess.allowedDomains: ["none"]`、`editorType: ["figma"]`、新插件必需的 `documentAccess: "dynamic-page"`；不写 `id`，那由 Figma 发布时分配，本地 import 不需要）。体积远低于 15MB 上限。
+- **测试**（35 条新增，全仓 132 条 + golden 全绿）：
   - `test/plugin-plan.test.ts`：图片填充识别、mixed、多图片填充、隐藏 fill、空 hash、4096 边界与超限、判定与面板模型。
   - `test/plugin-auto.test.ts`：成功换 fill、读/解码/写回失败隔离、解码后超限、低置信度保持原样、还原。
   - `test/plugin-bridge.test.ts`：编解码消息往返、错误传播、并发乱序、未知 id 忽略。
   - `test/plugin-e2e.test.ts`：三张真语料 + 两个非图片图层 + 一个深色图层，断言 fill 被换、几何量不变、输出四角 α=0 且主体不透明、跳过计数、低置信度原样并在报告里；另一条覆盖两种 4096 拒绝。
-  - `test/plugin-boundary.test.ts`：`src/core/` 不许引用 sharp/figma/Node 内建/插件层；插件层不许引用 sharp/Node 内建。`test/plugin-manifest.test.ts`：manifest 字段与断网声明。
+  - `test/plugin-entry.test.ts`：用假 Figma + 真实消息桥跑 `plugin/code.ts`——等 UI ready、解码/编码往返、写回、面板报告、还原回执，验证入口接线（不含真实渲染）。
+  - `test/plugin-boundary.test.ts`：`src/core/` 不许引用 sharp/figma/Node 内建/插件层；插件层不许引用 sharp/Node 内建。`test/plugin-manifest.test.ts`：manifest 字段、dynamic-page 与断网声明。
 - **无法在此环境验证**：Figma 真实渲染、撤销分组、canvas 像素精度。`plugin/VERIFY.md` 是给用户的手工清单；不要把它们当成已验收。
 - **偏离规格**：无（自动模式未做手动模式的面板与探针；那是票 08）。额外做了面板上的「还原本次」按钮：规格要求保存原 `imageHash` 用于一次性还原，成本很低。单文件命令行"默认不裁边"的旧契约保持不动。

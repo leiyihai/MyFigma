@@ -14,6 +14,9 @@ npm run build:plugin     # 产出 dist/code.js、dist/ui.html、dist/manifest.js
 Figma 桌面版 → 菜单 `Plugins` → `Development` → `Import plugin from manifest…` →
 选 `dist/manifest.json`。之后在 `Plugins` → `Development` 里能看到「Cutout · 自动去背景」。
 
+> manifest 里没有写 `id`：本地 import 不需要，发布到 Community 时由 Figma 分配。
+> 如果你的 Figma 版本坚持要一个 id，用「New Plugin」生成的 id 填进去即可。
+
 ## 1. 三个含图片图层：原地换 fill，尺寸与坐标不变
 
 1. 新建文件，画 3 个矩形（例如 300×300），分别给它们加**图片填充**（`Fill` → `Image`，

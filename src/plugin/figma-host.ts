@@ -38,7 +38,6 @@ export type FigmaApi = {
   currentPage: { readonly selection: readonly FigmaNode[] };
   getImageByHash(hash: string): FigmaImage | null;
   createImage(bytes: Uint8Array): FigmaImage;
-  getNodeById?(id: string): FigmaNode | null;
   ui: {
     postMessage(message: unknown): void;
     onmessage: ((message: unknown) => void) | null;
@@ -55,8 +54,14 @@ function snapshotPaint(paint: FigmaPaint): PaintSnapshot {
 }
 
 function snapshot(node: FigmaNode): LayerSnapshot {
-  // `figma.mixed` 不是数组：读不出统一填充时传 null，让纯逻辑把它当"读不出来"跳过。
-  const fills = Array.isArray(node.fills) ? (node.fills as FigmaPaint[]).map(snapshotPaint) : null;
+  // `figma.mixed` 不是数组（也不是 undefined）：读不出统一填充时传 null，让纯逻辑跳过。
+  // 没有 fills 属性的节点（分组、画板容器等）按"没有填充"处理。
+  const fills =
+    node.fills === undefined || node.fills === null
+      ? []
+      : Array.isArray(node.fills)
+        ? (node.fills as FigmaPaint[]).map(snapshotPaint)
+        : null;
   return {
     id: node.id,
     name: node.name,
@@ -70,14 +75,15 @@ function snapshot(node: FigmaNode): LayerSnapshot {
 /**
  * 建一个 Figma 宿主。
  *
- * `getSelection` 时缓存节点引用：写回只需要这些节点，不必再按 id 反查；
- * 缓存不到时退回 `figma.getNodeById`（同步 API，插件没开 dynamic-page 访问模式）。
+ * `getSelection` 时缓存节点引用：写回只需要这些节点，不必再按 id 反查——
+ * 在 `documentAccess: "dynamic-page"` 下同步的 `getNodeById` 本来也不可用，
+ * 而选区里的节点一定已经加载。
  */
 export function createFigmaHost(figma: FigmaApi): Host {
   const nodes = new Map<string, FigmaNode>();
 
   function nodeById(id: string): FigmaNode {
-    const node = nodes.get(id) ?? figma.getNodeById?.(id) ?? null;
+    const node = nodes.get(id);
     if (!node) throw new Error(`找不到图层：${id}`);
     return node;
   }

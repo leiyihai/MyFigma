@@ -41,6 +41,7 @@ test('端到端：3 个图片图层原地换 fill，尺寸坐标圆角不变；�
   const sources = await Promise.all(CORPUS_FILES.map((name) => readSource(name)));
   const images = new Map<string, Uint8Array>();
   const layers: FakeLayer[] = [];
+  const sourceByLayer = new Map<string, { bytes: Uint8Array; image: RgbaImage }>();
 
   const geometryBefore = new Map<string, { x: number; y: number; width: number; height: number; cornerRadius: number }>();
 
@@ -58,6 +59,7 @@ test('端到端：3 个图片图层原地换 fill，尺寸坐标圆角不变；�
       fills: [{ type: 'IMAGE', visible: true, imageHash: hash }],
     });
     layers.push(layer);
+    sourceByLayer.set(layer.id, source);
     geometryBefore.set(layer.id, {
       x: layer.x,
       y: layer.y,
@@ -145,7 +147,7 @@ test('端到端：3 个图片图层原地换 fill，尺寸坐标圆角不变；�
 
   // 3) 输出 PNG 与原图同尺寸；四角真的透明（垫在下面的图层能透出来），主体仍然不透明。
   for (const entry of result.applied) {
-    const source = sources.find((candidate) => candidate.image.width === layers.find((l) => l.id === entry.layerId)!.width)!;
+    const source = sourceByLayer.get(entry.layerId)!;
     const created = host.created.find((item) => item.hash === entry.newImageHash)!;
     const decoded = await sharpCodec.decode(created.bytes);
 

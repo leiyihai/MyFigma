@@ -141,3 +141,6 @@ window.onmessage = (event: MessageEvent) => {
     setStatus(`处理失败：${text}`, true);
   }
 };
+
+// onmessage 已装好：告诉主线程可以开始发编解码请求了（早于这条的消息可能丢）。
+parent.postMessage({ pluginMessage: { type: 'ready' } }, '*');

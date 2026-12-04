@@ -71,6 +71,8 @@ manifest 声明 `networkAccess.allowedDomains: ["none"]`，图片不出本机。
 - **主线程 ↔ UI 消息桥**（`src/plugin/bridge.ts`）：主线程没有 canvas，像素工作按 id 发到 UI iframe
   再回传；协议本身有单测。
 - **端到端**（`test/plugin-e2e.test.ts`）：真语料 + 假宿主 + sharp 编解码，跑完整"读到写"。
+- **入口接线**（`test/plugin-entry.test.ts`）：假 Figma + 真实消息桥跑 `plugin/code.ts`，
+  含 UI ready 握手、写回与还原回执。
 
 **没有在 Figma 里验证过**：真实渲染、撤销分组、canvas 编解码的像素精度。手工验收清单见
 `plugin/VERIFY.md`——请在 Figma 里走一遍，不要把它当成已验收。

@@ -36,12 +36,60 @@ function canvasFor(width: number, height: number): {
   return { canvas, context };
 }
 
+type LoadedImage = {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  release(): void;
+};
+
+/**
+ * 把 Blob 变成可绘制的图。
+ *
+ * 优先 `createImageBitmap`（快、不占 DOM）；某些 Figma 版本或格式会失败，
+ * 退回 `<img>` + blob URL。两条路的像素都经 canvas 读回，对上层的 Codec 无差别。
+ */
+async function loadImage(blob: Blob): Promise<LoadedImage> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        release: () => bitmap.close(),
+      };
+    } catch {
+      // 走下面的 <img> 回退。
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    const element = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('浏览器无法解码这张图片'));
+      image.src = url;
+    });
+    return {
+      source: element,
+      width: element.naturalWidth,
+      height: element.naturalHeight,
+      release: () => URL.revokeObjectURL(url),
+    };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
 async function decode(bytes: Uint8Array): Promise<RgbaImage> {
   const blob = new Blob([bytes], { type: mimeOf(bytes) });
-  const bitmap = await createImageBitmap(blob);
+  const loaded = await loadImage(blob);
   try {
-    const { canvas, context } = canvasFor(bitmap.width, bitmap.height);
-    context.drawImage(bitmap, 0, 0);
+    const { canvas, context } = canvasFor(loaded.width, loaded.height);
+    context.drawImage(loaded.source, 0, 0);
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
     return {
       data: new Uint8Array(pixels),
@@ -49,7 +97,7 @@ async function decode(bytes: Uint8Array): Promise<RgbaImage> {
       height: canvas.height,
     };
   } finally {
-    bitmap.close();
+    loaded.release();
   }
 }
 
