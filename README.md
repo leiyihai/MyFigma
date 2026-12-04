@@ -2,6 +2,16 @@
 
 AI 生成图标的背景去除：一套零依赖算法核心 + Figma 插件（自动 / 手动两种模式）+ Node CLI。
 
+## 跑起来
+
+```sh
+npm install
+node src/cli.ts fixtures/corpus/原图/内部有白色填充.png out/内部有白色填充.png
+npm test
+```
+
+当前进度：单张图 → 二值蒙版 → 8-bit RGBA PNG。软边、收边、去污染属于后续票。
+
 ## 目录
 
 - `GLOSSARY.md` —— 领域术语。读任何东西之前先读这个。
