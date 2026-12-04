@@ -114,7 +114,7 @@
   #source-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   #source-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #source-size { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
-  #batch-panel, #options, #helper-panel {
+  #batch-panel, #options, #white-bg-panel, #helper-panel {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -124,6 +124,14 @@
     gap: 10px;
     min-width: 0;
   }
+  #white-bg-note {
+    margin: 0;
+    color: var(--text-faint);
+    font-size: 10px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  #run-white-bg { width: 100%; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .card-title { font-size: 12px; font-weight: 600; }
   .card-note { color: var(--text-faint); font-size: 10px; white-space: nowrap; }
@@ -348,7 +356,7 @@
 
   <div id="app-scroll">
     <section id="panel-matting" role="tabpanel" aria-labelledby="tab-matting">
-      <p class="subtitle">批量特效抠图 · 默认自动判底 · 本机智能抠图</p>
+      <p class="subtitle">批量抠图 · 默认自动判底 · 白底保洞 · 本机智能抠图</p>
 
       <div id="hint">请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。</div>
 
@@ -397,6 +405,15 @@
           <span>重建 Alpha（忽略输入自带 Alpha，重新计算）</span>
         </label>
         <button id="run-effect" class="primary" type="button" disabled>特效抠图</button>
+      </section>
+
+      <section id="white-bg-panel" aria-label="白底抠图">
+        <div class="card-head">
+          <span class="card-title">白底抠图</span>
+          <span class="card-note">泛洪保洞 · 软边</span>
+        </div>
+        <p id="white-bg-note">从图片边框向内泛洪判定白底，边缘自动软化并按背景色反解；被围住的内部白色保留，不依赖本机助手。</p>
+        <button id="run-white-bg" class="primary" type="button" disabled>白底抠图</button>
       </section>
 
       <section id="helper-panel" aria-label="智能抠图">
@@ -475,6 +492,7 @@
       el('run-black').disabled = !enabled;
       el('run-white').disabled = !enabled;
       el('run-effect').disabled = !enabled;
+      el('run-white-bg').disabled = !enabled;
       syncSmartButton();
     }
     function setOptionsBusy(busy) {
@@ -729,25 +747,36 @@
         // reselection cannot swap the image that this run started with.
         var sourceBytes = msg.bytes || state.bytes;
         if (!sourceBytes || !sourceBytes.length) throw new Error('没有可处理的图片字节。');
-        if (msg.mode !== 'auto' && msg.mode !== 'black' && msg.mode !== 'white') {
-          throw new Error('未知的抠图方式，请重新选择自动判断、黑底或白底。');
+        if (msg.mode !== 'auto' && msg.mode !== 'black' && msg.mode !== 'white' && msg.mode !== 'white-bg') {
+          throw new Error('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图或智能抠图。');
         }
         var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
         if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
           throw new Error('解码后的图片尺寸与源图不一致，已停止处理。');
         }
-        var background = msg.mode;
-        if (background === 'auto') {
-          background = ImageMatting.estimateBackground(decoded.data, decoded.width, decoded.height);
-          if (background === 'unknown') {
-            throw new Error('无法自动判断背景颜色，请改选黑底或白底后重试。');
+        var output;
+        var background;
+        if (msg.mode === 'white-bg') {
+          // 白底抠图只有自动模式：从边框泛洪判背景、保洞、软边并反解颜色。
+          // 与特效抠图共用同一段解码、编码与回贴，只是没有底色、去边和重建 Alpha 选项。
+          if (typeof ImageMatting.cutoutWhiteBackground !== 'function') {
+            throw new Error('白底抠图算法未加载，请重新打开插件。');
           }
+          output = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
+        } else {
+          background = msg.mode;
+          if (background === 'auto') {
+            background = ImageMatting.estimateBackground(decoded.data, decoded.width, decoded.height);
+            if (background === 'unknown') {
+              throw new Error('无法自动判断背景颜色，请改选黑底或白底后重试。');
+            }
+          }
+          output = ImageMatting.unmultRGBA(decoded.data, decoded.width, decoded.height, {
+            mode: background,
+            defringeStrength: msg.defringeStrength == null ? 0 : msg.defringeStrength,
+            rebuildAlpha: msg.rebuildAlpha === true
+          });
         }
-        var output = ImageMatting.unmultRGBA(decoded.data, decoded.width, decoded.height, {
-          mode: background,
-          defringeStrength: msg.defringeStrength == null ? 0 : msg.defringeStrength,
-          rebuildAlpha: msg.rebuildAlpha === true
-        });
         var png = await encodePng(decoded.width, decoded.height, output);
         parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, itemToken: msg.itemToken,
           width: decoded.width, height: decoded.height, bytes: png, background: background } }, '*');
@@ -883,6 +912,7 @@
     el('run-black').addEventListener('click', function () { selectEffectMode('black'); });
     el('run-white').addEventListener('click', function () { selectEffectMode('white'); });
     el('run-effect').addEventListener('click', function () { start(selectedEffectMode()); });
+    el('run-white-bg').addEventListener('click', function () { start('white-bg'); });
     el('defringe').addEventListener('input', syncDefringe);
     syncDefringe();
 
