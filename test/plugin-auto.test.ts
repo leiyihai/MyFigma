@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { runAutoMode, restoreApplied } from '../src/plugin/auto.ts';
-import type { Codec, LayerSnapshot } from '../src/plugin/contract.ts';
+import type { Codec } from '../src/plugin/contract.ts';
 import type { RgbaImage } from '../src/core/types.ts';
+import { createFakeHost, wireImages } from './support/fake-host.ts';
+import type { FakeLayer } from './support/fake-host.ts';
+
 
 /** 白底 + 中央黑方块：核心会判为可自动处理。 */
 function iconImage(size = 40, block = 10): RgbaImage {
@@ -54,15 +57,7 @@ function tableCodec(images: Map<string, RgbaImage>): Codec & { encoded: RgbaImag
   };
 }
 
-type FakeLayer = {
-  id: string;
-  name: string;
-  type: string;
-  width: number;
-  height: number;
-  fills: Array<{ type: string; visible?: boolean; imageHash?: string | null }>;
-};
-
+/** 单元测试用的小图层：40px 见方，几何量的默认值便于断言"没被改过"。 */
 function imageLayer(overrides: Partial<FakeLayer> = {}): FakeLayer {
   return {
     id: '1:1',
@@ -70,63 +65,18 @@ function imageLayer(overrides: Partial<FakeLayer> = {}): FakeLayer {
     type: 'RECTANGLE',
     width: 40,
     height: 40,
+    x: 0,
+    y: 0,
+    cornerRadius: 0,
     fills: [{ type: 'IMAGE', visible: true, imageHash: 'hash-a' }],
     ...overrides,
   };
 }
 
-/** 假宿主：记录每次读字节与写 fill，图层几何量原样保存供断言。 */
-function fakeHost(layers: FakeLayer[], images: Map<string, Uint8Array>) {
-  const created: Array<{ hash: string; bytes: Uint8Array }> = [];
-  const replaced: Array<{ layerId: string; paintIndex: number; imageHash: string }> = [];
-  let counter = 0;
-  const host = {
-    created,
-    replaced,
-    layers,
-    selection: layers.map((layer) => layer.id),
-    getSelection(): LayerSnapshot[] {
-      return layers.map((layer) => ({
-        id: layer.id,
-        name: layer.name,
-        type: layer.type,
-        width: layer.width,
-        height: layer.height,
-        fills: layer.fills,
-      }));
-    },
-    async readImageBytes(imageHash: string): Promise<Uint8Array> {
-      const bytes = images.get(imageHash);
-      if (!bytes) throw new Error(`图片已失效：${imageHash}`);
-      return bytes;
-    },
-    async createImage(bytes: Uint8Array): Promise<string> {
-      counter += 1;
-      const hash = `created:${counter}`;
-      created.push({ hash, bytes });
-      return hash;
-    },
-    async replaceImageFill(layerId: string, paintIndex: number, imageHash: string): Promise<void> {
-      const layer = layers.find((candidate) => candidate.id === layerId);
-      if (!layer) throw new Error(`图层不存在：${layerId}`);
-      const paint = layer.fills[paintIndex];
-      if (!paint) throw new Error(`填充不存在：${paintIndex}`);
-      paint.imageHash = imageHash;
-      replaced.push({ layerId, paintIndex, imageHash });
-    },
-  };
-  return host;
-}
-
-/** 把图层按 imageHash 挂上编码后的字节（"hash-a" → 字节 "hash-a"）。 */
-function wireImages(hashes: string[]): Map<string, Uint8Array> {
-  return new Map(hashes.map((hash) => [hash, new TextEncoder().encode(hash)]));
-}
-
 test('自动模式：图片图层原地换成新 image fill，几何量一个都不动', async () => {
   const images = new Map([['hash-a', iconImage()]]);
   const layers = [imageLayer()];
-  const host = fakeHost(layers, wireImages(['hash-a']));
+  const host = createFakeHost(layers, wireImages(['hash-a']));
   const codec = tableCodec(images);
 
   const result = await runAutoMode(host, codec);
@@ -147,7 +97,7 @@ test('自动模式：读不到字节的图层只跳过它自己，后续图层�
     imageLayer({ id: '1:1', name: '坏图层', fills: [{ type: 'IMAGE', imageHash: 'gone' }] }),
     imageLayer({ id: '1:2', name: '好图层', fills: [{ type: 'IMAGE', imageHash: 'hash-b' }] }),
   ];
-  const host = fakeHost(layers, wireImages(['hash-b']));
+  const host = createFakeHost(layers, wireImages(['hash-b']));
   const codec = tableCodec(new Map([['hash-b', iconImage()]]));
 
   const result = await runAutoMode(host, codec);
@@ -161,7 +111,7 @@ test('自动模式：读不到字节的图层只跳过它自己，后续图层�
 
 test('自动模式：解码失败跳过该图层，不碰它的 fill', async () => {
   const layers = [imageLayer({ fills: [{ type: 'IMAGE', imageHash: 'bad-bytes' }] })];
-  const host = fakeHost(layers, wireImages(['bad-bytes']));
+  const host = createFakeHost(layers, wireImages(['bad-bytes']));
   const codec: Codec = {
     async decode() {
       throw new Error('不是可读图片');
@@ -183,7 +133,7 @@ test('自动模式：解码后图片超过 4096 的图层被明确拒绝，不�
   const layers = [
     imageLayer({ width: 100, height: 100, fills: [{ type: 'IMAGE', imageHash: 'hash-big' }] }),
   ];
-  const host = fakeHost(layers, wireImages(['hash-big']));
+  const host = createFakeHost(layers, wireImages(['hash-big']));
   let encoded = 0;
   const codec: Codec = {
     async decode() {
@@ -206,7 +156,7 @@ test('自动模式：解码后图片超过 4096 的图层被明确拒绝，不�
 
 test('自动模式：低置信度图层保持原样，并进入面板的低置信度清单', async () => {
   const layers = [imageLayer({ name: '深色图标', fills: [{ type: 'IMAGE', imageHash: 'hash-dark' }] })];
-  const host = fakeHost(layers, wireImages(['hash-dark']));
+  const host = createFakeHost(layers, wireImages(['hash-dark']));
   const codec = tableCodec(new Map([['hash-dark', darkImage()]]));
 
   const result = await runAutoMode(host, codec);
@@ -224,7 +174,7 @@ test('自动模式：写回失败记为 apply-failed，不影响其它图层', a
     imageLayer({ id: '1:1', name: '排版炸了', fills: [{ type: 'IMAGE', imageHash: 'hash-a' }] }),
     imageLayer({ id: '1:2', name: '正常图层', fills: [{ type: 'IMAGE', imageHash: 'hash-b' }] }),
   ];
-  const host = fakeHost(layers, wireImages(['hash-a', 'hash-b']));
+  const host = createFakeHost(layers, wireImages(['hash-a', 'hash-b']));
   const original = host.replaceImageFill.bind(host);
   let calls = 0;
   host.replaceImageFill = async (layerId, paintIndex, imageHash) => {
@@ -255,7 +205,7 @@ test('还原：把本次换过的 fill 全部换回原 imageHash', async () => {
     imageLayer({ id: '1:1', fills: [{ type: 'IMAGE', imageHash: 'old-1' }] }),
     imageLayer({ id: '1:2', fills: [{ type: 'IMAGE', imageHash: 'old-2' }] }),
   ];
-  const host = fakeHost(layers, wireImages(['old-1', 'old-2']));
+  const host = createFakeHost(layers, wireImages(['old-1', 'old-2']));
   const codec = tableCodec(
     new Map([
       ['old-1', iconImage()],
