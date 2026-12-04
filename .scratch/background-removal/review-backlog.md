@@ -8,7 +8,7 @@
 
 ## 测试覆盖缺口
 
-- [ ] **低置信度但 `supported=true` 的分支零覆盖**：`main()` 里 `autoProcessable ? 0 : 1` 这条"可支持但不能自动处理 → 退出码 1"的路径没有任何测试走到（7 张语料全部 autoProcessable，两个合成用例一个不支持、一个贴边）。票 06 会实现 `_review/` 归置，应在这条路径上补端到端断言。
+- [x] **低置信度但 `supported=true` 的分支零覆盖**：`main()` 里 `autoProcessable ? 0 : 1` 这条"可支持但不能自动处理 → 退出码 1"的路径没有任何测试走到（7 张语料全部 autoProcessable，两个合成用例一个不支持、一个贴边）。票 06 会实现 `_review/` 归置，应在这条路径上补端到端断言。**票 06 已补**：`test/cli-batch.test.ts` 用白底 + 230 灰方块的合成图（supported=true、confidence=0）走到批量 `_review/` 归置与退出码 1。
 - [ ] **`--json` 值域未断言**：只钉了类型（`typeof === 'number'`），没有断言 `0 ≤ confidence/backgroundConsistency/edgeAnomaly/foregroundRatio ≤ 1`、`background` 各通道是 0–255 整数、`input` 等于实际入参。把 0.98 写成 98 仍然通过。
 - [ ] **告警词表只钉了 3 个里的 2 个**：`background-not-uniform` 在 CLI JSON 断言里从未出现，改名不会有测试变红。
 
