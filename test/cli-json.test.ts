@@ -139,6 +139,29 @@ test('命令行 --json：可被直接 JSON.parse，字段名与嵌套形状稳�
   assert.equal(typeof json.backgroundConsistency, 'number');
   assert.equal(typeof json.edgeAnomaly, 'number');
   assert.equal(typeof json.foregroundRatio, 'number');
+
+  // 值域也是契约的一部分：只钉类型的话，把 0.98 写成 98 照样通过。
+  for (const key of ['confidence', 'backgroundConsistency', 'edgeAnomaly', 'foregroundRatio'] as const) {
+    const value = json[key];
+    assert.ok(
+      typeof value === 'number' && value >= 0 && value <= 1,
+      `${key} 应落在 0–1，实际 ${String(value)}`,
+    );
+  }
+  const background = json.background as { r: number; g: number; b: number };
+  for (const channel of ['r', 'g', 'b'] as const) {
+    const value = background[channel];
+    assert.ok(
+      Number.isInteger(value) && value >= 0 && value <= 255,
+      `background.${channel} 应是 0–255 的整数，实际 ${String(value)}`,
+    );
+  }
+  // 告警词表：只允许已知的三个，改名或多出一个都必须让这里红。
+  const WARNING_VOCAB = ['background-not-uniform', 'background-too-dark', 'subject-touches-border'];
+  for (const warning of json.warnings as string[]) {
+    assert.ok(WARNING_VOCAB.includes(warning), `未登记的告警词：${warning}`);
+  }
+
   assert.ok(existsSync(output), '支持时仍应产出成品');
 });
 
