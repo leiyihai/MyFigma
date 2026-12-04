@@ -1,0 +1,11 @@
+{
+  "name": "Cutout · 自动去背景",
+  "id": "cutout-auto-mode",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": ["none"]
+  }
+}
