@@ -16,7 +16,7 @@
 
 - 本票：`ticket-67-review-fixes`，工作树 `.agents/worktrees/t67-review-fixes`；基线 `f9dc8f4`（集成分支 `selection-html-export`，已含 #60／#62／#63／#64／#65／#66）。
 - 依赖安装：插件目录执行 `npm ci`（`added 14 packages, and audited 15 packages in 2s`，0 漏洞）。
-- 基线复跑（修改前，同一份代码）：`npm run typecheck` 通过；`npm test` 为 **Node 114 / 0、浏览器 23 / 0**，与上一票记录一致。
+- 基线数字（Node 114 / 0、浏览器 23 / 0）来自上一票 #66 的验证记录与任务说明；本轮**没有在改动前单独复跑基线**，红绿证据是下文「先写测试 + 临时改回旧行为」的实测输出，最终数字是改动后的实际复跑结果。
 - 改动分区：新增 `src/paint.ts`（填充分类与混合模式谓词）、`src/css.ts`（数字格式与圆角 CSS）、`tests/fixtures.cjs`（Node 夹具）、`tests/browser/panel.cjs`（面板夹具）；`assets.ts`／`flat.ts`／`fonts.ts`／`font-runtime.ts`／`code.ts`／`generator.ts`／`ui.html`／`build.mjs` 按评审条目收敛；README 与本文档同步。生成器仍是纯函数，没有新增运行时依赖。
 
 ### TDD 过程（实际观察到的失败）
@@ -66,7 +66,10 @@
 
 ### 合并集成分支记录
 
-（本节在功能提交后补写：合并命令、是否有新提交与合并后的复跑结果。）
+- 功能与文档提交为 `dc7456e`（`refactor(export): 收敛重复判定与报告构建，修正 #dom 粒度、字体缺项口径与贴图背景（评审修复）`）。
+- 在该提交之后执行 `git merge selection-html-export`，输出 `Already up to date.`：集成分支仍为 `f9dc8f4`（#66 的合并提交），本轮没有新提交，因此没有发生内容合并与冲突。
+- 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 为 **Node 126 / 0、浏览器 24 / 0**，全绿（构建产物 0.90 MB，未内嵌字体）。
+- 本记录补写在功能提交之后的文档提交里，没有改动任何代码或测试。
 
 ## #63 图片素材（已合并到集成分支）
 
@@ -349,6 +352,6 @@ Running 17 tests using 1 worker
 - **#66 真实客户端验收**：未执行。导入插件、真实选区导出、打开导出稿核对三步只写在 README，没有在 Figma 桌面端跑过；不能把 Playwright 面板用例当作客户端验收。
 - **#66 复制提示词的真实剪贴板**：浏览器测试接管了 `navigator.clipboard.writeText` 来断言复制内容，未验证 Figma 插件 iframe 里 Clipboard API 是否可用；退回隐藏 textarea + `document.execCommand('copy')` 的分支没有在真实客户端触发过。「内容与文件一致」已被证明，「写进系统剪贴板」未证明。
 - **#66 报告口径边界**：「跳过图层」只覆盖可见空容器（可见 Frame／Group，无子层且无填充／描边／效果／图片／文本）；零面积图层、被隐藏父级遮住的层、`#dom` 覆盖等情形没有进 `skippedLayers`。降采样按「内容齐全、只是分辨率受限」不计入缺项；这个口径没有经过真实使用者确认。面板在缺项／隐藏／跳过清单都很长时的折行、内部滚动与 `title` 悬停观感没有在真实 Figma 面板里核对。
-- **#67 评审修复遗留**：`#dom` 祖先的贴图粒度、boundary 自身底色、近似底色原因、角度渐变降级、未匹配字族口径都有单测与 Chromium 断言，但没有在真实 Figma 稿上核对；`useAbsoluteBounds:true` 是否真的把界外阴影／外扩描边完整带进位图、`contentsOnly:false` 的实际合成范围、渐变 boundary 的近似色与真实渐变的色差均未验证。`#dom` 取消自身触发时被忽略的原因仍只留在判定结果 `skipped` 里、没有进面板报告；`degradedPaints` 只在 `#dom` 覆盖角度／菱形渐变时产生，真实稿里是否还有其它必须记录的降级（例如渐变描边）没有覆盖。实施层面的去重（`src/paint.ts`／`src/css.ts`／统一组装）由全量回归守着，但没有做代码审阅之外的架构复核。
+- **#67 评审修复遗留**：`#dom` 祖先的贴图粒度、boundary 自身底色、近似底色原因、角度渐变降级、未匹配字族口径都有单测与 Chromium 断言，但没有在真实 Figma 稿上核对；`useAbsoluteBounds:true` 是否真的把界外阴影／外扩描边完整带进位图、**绝对边界变大后位图仍按节点宽高显示是否导致缩放或裁切**、`contentsOnly:false` 的实际合成范围、渐变 boundary 的近似色与真实渐变的色差均未验证。`#dom` 取消自身触发时被忽略的原因仍只留在判定结果 `skipped` 里、没有进面板报告；`degradedPaints` 只在 `#dom` 覆盖角度／菱形渐变时产生，真实稿里是否还有其它必须记录的降级（例如渐变描边）没有覆盖。实施层面的去重（`src/paint.ts`／`src/css.ts`／统一组装）由全量回归守着，但没有做代码审阅之外的架构复核。
 
 
