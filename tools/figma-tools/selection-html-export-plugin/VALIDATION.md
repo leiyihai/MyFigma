@@ -70,6 +70,11 @@ Running 7 tests using 1 worker
 - **只读画布**：主线程测试给图层属性（`name／x／y／width／height／visible／fills`）装了记录用的 setter，并记录 `setPluginData／appendChild／remove／resize`；一次导出后这些记录全为空，`figma.currentPage.selection` 也未变化。
 - **转义**：生成器测试用图层名 `主界面 <script>alert(1)</script>` 与 `按钮 <img src=x onerror="alert(2)"> & '引号'`，断言它们只以 `&lt;`／`&quot;`／`&amp;`／`&#39;` 形式出现在 `data-layer` 里，产出 HTML 中不出现 `<img src=x` 与可执行的 `<script>alert(1)</script>`。
 
+## 合并集成分支（完成前最后一步）
+
+- `git merge selection-html-export` → `Already up to date.`：集成分支停在 `73e747b`，与本票基线同一个提交，因此没有新内容可合、也没有冲突。
+- 合并后按同一组命令重跑：`npm run typecheck` 通过；`npm test` 仍是 Node 13 / 0、浏览器 7 / 0，全绿。
+
 ## 未验证项
 
 - **未在真实 Figma 客户端验收（本轮全部结论都来自构建产物与替身）**：没有在 Figma 桌面端导入并打开面板，未核对 360 × 620 面板实际观感、真实选区下 Frame／Group／组件实例的 `type` 判定、真实 Frame 子树遍历（auto-layout、实例展开、嵌套 Group）、下载按钮在 Figma iframe 里弹出的保存对话框。
