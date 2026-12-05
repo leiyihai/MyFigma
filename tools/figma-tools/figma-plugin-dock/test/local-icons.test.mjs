@@ -9,6 +9,8 @@ import { bluePng, localRegistration, pngUrl, redPng, writeSettings } from "./hel
 const { readLocalIcons } = localIcons;
 const urlFor = (snapshot, key, value) => snapshot.urls[snapshot[key][value]];
 
+const settingsFile = (dir) => path.join(dir, "settings.json");
+
 function profile(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fpd-local-icons-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -32,7 +34,7 @@ test("本地图标只匹配已登记 manifest 的稳定 ID 或唯一名称", (t)
   fs.writeFileSync(path.join(dir, "nested", "assets", "icon.png"), bluePng);
   localRegistration(dir, "unregistered", "100007", "Unregistered", redPng);
 
-  const icons = readLocalIcons(dir);
+  const icons = readLocalIcons(settingsFile(dir));
   assert.equal(urlFor(icons, "byId", "100001"), pngUrl(redPng));
   assert.equal(urlFor(icons, "byName", "single name"), pngUrl(redPng));
   assert.equal(urlFor(icons, "byId", "100002"), pngUrl(bluePng));
@@ -61,20 +63,33 @@ test("损坏、过大、不可解码或非普通文件不会成为本地图标",
   ];
   fs.mkdirSync(path.join(dir, "directory", "icon.png"));
   writeSettings(dir, records);
-  const icons = readLocalIcons(dir, (bytes) => ({ isEmpty: () => bytes.equals(bluePng) }));
+  const icons = readLocalIcons(settingsFile(dir), (bytes) => ({ isEmpty: () => bytes.equals(bluePng) }));
   assert.deepEqual(Object.keys(icons.byId), ["g"]);
   assert.equal(urlFor(icons, "byId", "g"), pngUrl(redPng));
   fs.writeFileSync(path.join(dir, "settings.json"), "not JSON");
-  assert.deepEqual(readLocalIcons(dir).urls, []);
+  assert.deepEqual(readLocalIcons(settingsFile(dir)).urls, []);
+});
+
+test("按候选顺序取第一个带登记记录的 settings.json", (t) => {
+  const dir = profile(t);
+  writeSettings(dir, [localRegistration(dir, "plugin", "200001", "Local", redPng)]);
+  const missing = path.join(dir, "nope", "settings.json");
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "fpd-empty-"));
+  t.after(() => fs.rmSync(emptyDir, { recursive: true, force: true }));
+  writeSettings(emptyDir, []);
+
+  assert.equal(urlFor(readLocalIcons([missing, path.join(emptyDir, "settings.json"), settingsFile(dir)]), "byId", "200001"), pngUrl(redPng));
+  assert.deepEqual(readLocalIcons([missing, path.join(emptyDir, "settings.json")]).urls, []);
+  assert.deepEqual(readLocalIcons([], undefined).urls, []);
 });
 
 test("图标快照不会保留被替换或删除的图片", (t) => {
   const dir = profile(t);
   writeSettings(dir, [localRegistration(dir, "plugin", "100001", "Local", redPng)]);
   const iconFile = path.join(dir, "plugin", "icon.png");
-  assert.equal(urlFor(readLocalIcons(dir), "byId", "100001"), pngUrl(redPng));
+  assert.equal(urlFor(readLocalIcons(settingsFile(dir)), "byId", "100001"), pngUrl(redPng));
   fs.writeFileSync(iconFile, bluePng);
-  assert.equal(urlFor(readLocalIcons(dir), "byId", "100001"), pngUrl(bluePng));
+  assert.equal(urlFor(readLocalIcons(settingsFile(dir)), "byId", "100001"), pngUrl(bluePng));
   fs.unlinkSync(iconFile);
-  assert.equal(urlFor(readLocalIcons(dir), "byId", "100001"), undefined);
+  assert.equal(urlFor(readLocalIcons(settingsFile(dir)), "byId", "100001"), undefined);
 });

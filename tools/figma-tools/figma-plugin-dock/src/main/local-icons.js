@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 
 const MAX_SETTINGS_BYTES = 4 * 1024 * 1024;
+const MAX_SETTINGS_CANDIDATES = 4;
 const MAX_ICON_BYTES = 256 * 1024;
 const MAX_TOTAL_ICON_BYTES = 2 * 1024 * 1024;
 const MAX_ICON_DIMENSION = 2048;
@@ -63,18 +64,32 @@ function addUnique(index, key, value) {
   if (key) index.set(key, index.has(key) ? null : value);
 }
 
-/** Only Figma's local registry supplies paths. The renderer receives in-memory image URLs, never paths. */
-function readLocalIcons(userData, decodeImage) {
-  const snapshot = { urls: [], byId: Object.create(null), byName: Object.create(null) };
-  if (typeof userData !== "string" || !path.isAbsolute(userData)) return snapshot;
-  const bytes = readRegularFile(path.join(userData, "settings.json"), MAX_SETTINGS_BYTES);
-  if (!bytes) return snapshot;
-  let records;
-  try {
-    records = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""))?.localFileExtensions;
-  } catch {
-    return snapshot;
+/**
+ * Figma overrides Electron's userData with a profile directory, while its own
+ * settings.json stays in the per-user Figma folder. Try the candidates in order
+ * and keep the first file that actually carries registrations.
+ */
+function firstRegistrations(candidates) {
+  for (const filePath of candidates) {
+    const bytes = readRegularFile(filePath, MAX_SETTINGS_BYTES);
+    if (!bytes) continue;
+    try {
+      const records = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""))?.localFileExtensions;
+      if (Array.isArray(records) && records.length) return records;
+    } catch {
+      // A damaged or unrelated settings file just moves on to the next candidate.
+    }
   }
+  return null;
+}
+
+/** Only Figma's local registry supplies paths. The renderer receives in-memory image URLs, never paths. */
+function readLocalIcons(settingsPaths, decodeImage) {
+  const snapshot = { urls: [], byId: Object.create(null), byName: Object.create(null) };
+  const candidates = (Array.isArray(settingsPaths) ? settingsPaths : [settingsPaths])
+    .filter((candidate) => typeof candidate === "string" && path.isAbsolute(candidate))
+    .slice(0, MAX_SETTINGS_CANDIDATES);
+  const records = firstRegistrations(candidates);
   if (!Array.isArray(records) || records.length > MAX_REGISTRATIONS) return snapshot;
 
   const byId = new Map();

@@ -74,7 +74,7 @@ npm run test:ui    # Playwright：固定、搜索、菜单、本地图标优先�
 
 `npm run test:ui` 依赖本机 Python Playwright 与 Chromium；截图输出到 `test/ui/screenshots/`（本地生成，不入库）。
 
-本地图标更新：18 项 Node 测试及 Chromium 界面回归通过。未安装至真实 Figma，也未进行本功能的实机界面验收。
+本地图标与图标刷新：19 项 Node 测试及 Chromium 界面回归通过；已在真实客户端通过 9222 调试端口核对，固定栏五个入口全部显示图标，无一首字兜底。
 
 v0.1 首版验证记录：
 
@@ -94,7 +94,7 @@ v0.1 首版验证记录：
 本机已安装，可直接使用。修改源码后复验：
 
 1. 双击 `构建.bat`，生成 `installer/payload`。
-2. 保存并完全退出 Figma，双击 `installer\安装.bat`；已打钩子时只更新程序文件并保留清单。
+2. 保存并完全退出 Figma；已打钩子时把 `installer\payload\runtime` 里的文件复制到 `%LOCALAPPDATA%\figma-plugin-dock` 即可，不必重跑安装器，也不改动 `app.asar`。
 3. 重新打开设计文件，确认右侧启动栏、`+` 读取目录、固定和启动正常。
 4. 搜索一个没有 Figma 图标的本地插件（如 Power-Slice），对照搜索结果和已固定入口。替换或临时移走本地 PNG 后点击「刷新」，确认图标更新或回退首字，且固定项没有移除或重排。最后恢复该 PNG 并刷新。
 5. 检查卸载时运行 `installer\卸载.bat`，确认钩子移除且 `store.json` 保留。

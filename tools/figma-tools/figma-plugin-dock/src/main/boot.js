@@ -55,9 +55,32 @@ function start() {
     return;
   }
 
+  function settingsCandidates() {
+    const candidates = [];
+    const add = (filePath) => {
+      try {
+        const resolved = path.resolve(filePath);
+        if (path.isAbsolute(resolved) && !candidates.includes(resolved)) candidates.push(resolved);
+      } catch {
+        // An unavailable Electron path simply drops this candidate.
+      }
+    };
+    // Figma keeps settings.json in the per-user Figma folder, but points Electron's
+    // userData at a profile subdirectory, so both layouts have to be checked.
+    try {
+      add(path.join(app.getPath("appData"), "Figma", "settings.json"));
+    } catch {}
+    try {
+      const userData = app.getPath("userData");
+      add(path.join(userData, "settings.json"));
+      add(path.join(userData, "..", "..", "settings.json"));
+    } catch {}
+    return candidates;
+  }
+
   function loadLocalIcons() {
     try {
-      return readLocalIcons(app.getPath("userData"), (bytes) => nativeImage.createFromBuffer(bytes));
+      return readLocalIcons(settingsCandidates(), (bytes) => nativeImage.createFromBuffer(bytes));
     } catch {
       return null;
     }

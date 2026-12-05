@@ -46,7 +46,16 @@ try {
 
 仅监听回环地址，不加任意来源放行，不设置系统级环境变量。调试端口具有高权限，即便仅本机也应尽量缩短开放时间。
 
+本机可直接双击 [启动Figma调试.bat](../启动Figma调试.bat)：它会自提权（客户端可能以管理员身份运行，普通权限无法结束进程）、备份式结束 Figma、用 9222 端口重启，并把主进程日志写到 `%LOCALAPPDATA%\figma-plugin-dock\figma-debug.log`。脚本只在找不到 `C:\Program Files\Figma*EX\Figma.exe` 或端口未监听时报错，其余情况打印端口状态后退出。
+
 确认 `/json/version` 可访问，并检查监听地址及进程归属；只记录版本，不传播完整调试目标、会话信息或个人数据。环境／客户端不支持时如实报告阻塞，不擅自更换编辑器或安装新工具。
+
+### 定位不显示或显示错乱的界面
+
+界面已注入但内容不对时，先分清「代码没跑」和「数据没到」：在目标页读 `window.__FPD_BOOT__` 与 Shadow DOM 里的实际节点，不要只看截图。本机遇到过的两个陷阱：
+
+- 客户端把 Electron 的 `userData` 指到 `%APPDATA%\Figma\DesktopProfile\v<版本>`，而 Figma 自己的 `settings.json`（含本地插件登记）在 `%APPDATA%\Figma`；按 `userData` 找设置文件会永远读到空结果。
+- 同一客户端有多个编辑器标签时，只有可见窗口的 `window.innerWidth > 0`；非可见目标的视口是 0×0，`loading="lazy"` 的图片永远不会加载，`naturalWidth` 恒为 0，据此判断「图片坏了」是误判。
 
 ### 选择正确页面
 

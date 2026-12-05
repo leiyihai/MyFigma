@@ -20,14 +20,17 @@ test("主进程运行时：清单同步、启动时装载图标及显式刷新",
     for (const name of ["boot.js", "constants.js", "local-icons.js", "renderer.js", "store.js", "version.json"]) {
       fs.copyFileSync(path.join(payloadRuntime, name), path.join(tempRuntime, name));
     }
-    const profile = path.join(tempRuntime, "figma-user-data");
-    writeSettings(profile, [localRegistration(profile, "local-plugin", "123456789", "本地插件", redPng)]);
-    const iconFile = path.join(profile, "local-plugin", "icon.png");
+    const appData = path.join(tempRuntime, "roaming");
+    // Figma points Electron's userData at a profile subfolder, not the folder holding settings.json.
+    const profile = path.join(appData, "Figma", "DesktopProfile", "v43");
+    fs.mkdirSync(profile, { recursive: true });
+    writeSettings(path.join(appData, "Figma"), [localRegistration(path.join(appData, "Figma"), "local-plugin", "123456789", "本地插件", redPng)]);
+    const iconFile = path.join(appData, "Figma", "local-plugin", "icon.png");
 
     const Module = require("node:module");
     const originalLoad = Module._load;
     const app = new EventEmitter();
-    app.getPath = (name) => (name === "userData" ? profile : undefined);
+    app.getPath = (name) => (name === "userData" ? profile : name === "appData" ? appData : undefined);
     const webContents = new EventEmitter();
     const secondWebContents = new EventEmitter();
     let takeValue = null;
