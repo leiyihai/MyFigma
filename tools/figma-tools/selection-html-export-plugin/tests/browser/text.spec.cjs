@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { generateExport } = require('../../dist/generator.cjs');
 const { prepareExportFonts } = require('../../dist/font-runtime.cjs');
 const { builtPath } = require('../built-plugin.cjs');
+const { openPanelWithFontPack } = require('./panel.cjs');
 
 const META = {
   sourceName: '示例文件',
@@ -180,14 +181,8 @@ test.describe('面板', () => {
   test.use({ viewport: { width: 360, height: 620 } });
 
   test('字体目录为空时面板说明未放置字体，并列出未匹配字族', async ({ page }) => {
-    await page.addInitScript(() => {
-      window.pluginMessages = [];
-      window.addEventListener('message', event => {
-        const message = event.data && event.data.pluginMessage;
-        if (message) window.pluginMessages.push(message);
-      });
-    });
-    await page.goto(pathToFileURL(builtPath('ui')).href);
+    // 固定用空字体包：构建产物里的字体包跟着使用者本机 fonts/ 变。
+    await openPanelWithFontPack(page);
 
     await page.evaluate(() => {
       window.postMessage({ pluginMessage: { type: 'selection', state: 'ready', frame: { id: '3:1', name: '文本页', width: 640, height: 360 } } }, '*');

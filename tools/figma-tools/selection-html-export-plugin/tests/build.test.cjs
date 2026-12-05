@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'manifest.json'), 'utf8'));
 const ARIAL = 'C:\\Windows\\Fonts\\arial.ttf';
 
 function tempDir(prefix) {
@@ -53,7 +54,10 @@ test('字体目录为空时构建仍成功，产物里没有字体但保留运�
   const html = readUi(distDir);
   assert.deepEqual(fontPackJson(html), { faces: [], blobs: {} });
   assert.match(html, /SelectionHtmlFontRuntime/, 'UI 里要注入字体运行时');
-  assert.ok(fs.existsSync(path.join(distDir, 'ui-v1.html')), '缓存破坏副本也要生成');
+  assert.ok(
+    fs.existsSync(path.join(distDir, path.basename(manifest.ui))),
+    '缓存破坏副本也要生成（文件名取自 manifest.ui）'
+  );
 });
 
 test('构建期读出字体 family 与体积，并把字体字节打进 UI 产物', { skip: fs.existsSync(ARIAL) ? false : `本机没有 ${ARIAL}` }, () => {

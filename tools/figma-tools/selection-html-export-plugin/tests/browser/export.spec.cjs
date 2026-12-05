@@ -4,6 +4,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { builtPath } = require('../built-plugin.cjs');
+const { EMPTY_FONT_PACK, panelPathWithFontPack } = require('./panel.cjs');
 const { sampleExport, sampleRoot, featureRoot, META } = require('../sample-export.cjs');
 
 const DESIGN = { width: 800, height: 600 };
@@ -263,7 +264,8 @@ test('保真样式在 Chromium 里生效：渐变、圆角、投影、旋转、�
 test.describe('面板', () => {
   test.use({ viewport: { width: 360, height: 620 } });
 
-  async function openPanel(page) {
+  // 面板用例固定用空字体包：构建产物里的字体包跟着使用者本机 fonts/ 变，不能当断言前提。
+  async function openPanel(page, fontPack = EMPTY_FONT_PACK) {
     await page.addInitScript(() => {
       window.pluginMessages = [];
       window.addEventListener('message', event => {
@@ -271,7 +273,7 @@ test.describe('面板', () => {
         if (message) window.pluginMessages.push(message);
       });
     });
-    await page.goto(pathToFileURL(builtPath('ui')).href);
+    await page.goto(pathToFileURL(panelPathWithFontPack(fontPack)).href);
   }
 
   function sentMessages(page, type) {

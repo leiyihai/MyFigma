@@ -65,12 +65,23 @@ type AssetEntry = {
 /** 报告里的一条缺项：只有名字与原因，种类由所属清单位置表达。 */
 export type MissingEntry = { name: string; reason: string };
 
+/**
+ * 单个 CSS 声明值的字节上限。Chromium 在 2MB 与 3MB 之间丢弃整个声明
+ * （实测 2,000,000 字符仍生效、3,000,000 字符被静默丢弃），留足余量。
+ */
+export const MAX_CSS_DECLARATION_CHARS = 1_500_000;
+
+/** 超出 CSS 声明上限的素材：改由运行时用 Blob URL 注入，避免整张图被浏览器丢掉。 */
+export type PayloadAsset = { variable: string; mime: string; base64: string };
+
 /** 一次导出里真正内嵌的素材表。 */
 export type AssetTable = {
   /** 图片 hash → 素材条目；只有内嵌成功的图片才在这里。 */
   entries: Map<string, AssetEntry>;
   /** 样式表顶部的变量声明，已带缩进与分号。 */
   declarations: string[];
+  /** 太大、不能写进 CSS 声明的素材；由导出稿里的运行时拼成 Blob URL 再注入变量。 */
+  payload: PayloadAsset[];
   /** 真正内嵌的图片张数（去重后）。 */
   count: number;
   downscaled: { name: string; from: string; to: string }[];
@@ -188,6 +199,7 @@ export function buildAssetTable(
   const table: AssetTable = {
     entries: new Map(),
     declarations: [],
+    payload: [],
     count: 0,
     downscaled: [],
     missingAssets: [],
@@ -219,7 +231,14 @@ export function buildAssetTable(
       sourceHeight: positive(asset.sourceHeight) || height
     };
     table.entries.set(usage.hash, entry);
-    table.declarations.push(`    ${entry.variable}: url("data:${mime};base64,${asset.base64}");`);
+    const declaration = `    ${entry.variable}: url("data:${mime};base64,${asset.base64}");`;
+    // 超过单个 CSS 声明上限的素材写进样式表会被浏览器静默丢弃，整张图变透明；
+    // 这类素材改存 JSON，由导出稿里的运行时拼成 Blob URL 再注入变量。
+    if (declaration.length > MAX_CSS_DECLARATION_CHARS) {
+      table.payload.push({ variable: entry.variable, mime, base64: asset.base64 });
+    } else {
+      table.declarations.push(declaration);
+    }
     table.count += 1;
     if (
       entry.width > 0 && entry.height > 0 &&

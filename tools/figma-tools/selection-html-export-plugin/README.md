@@ -64,6 +64,8 @@ Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest
 - **图片填充（#63）**：图片按来源 hash 去重——同一张图在同一份导出稿里只内嵌一次，只声明一个 `--asset-NN` 变量，多处引用共用同一个变量。
   - 字节来源是主线程的 `figma.getImageByHash(hash).getBytesAsync()`：主线程按遍历顺序去重，把 `Uint8Array` 连同像素尺寸分批（每批不超过 2MB 或 16 张）发给 UI，单张取字节失败只记缺项。
   - UI 收到字节后嗅探格式、转成 base64，作为 data URI 写进样式表顶部的 `:root`；图层只写 `background-image:var(--asset-NN)`，行内样式里不会出现 base64。小图按原始字节内嵌（PNG 仍是 PNG），不做任何有损压缩或重编码。
+  - **超过单个 CSS 声明上限的素材**：Chromium 会静默丢弃约 2MB 以上的单个 CSS 声明值（实测 2,000,000 字符仍生效、3,000,000 字符被丢弃），此时 `--asset-NN: url("data:...")` 整条失效，那张图在浏览器里就是透明的。因此 base64 长度超过 1,500,000 的素材不进样式表，改存进 `<script type="application/json" id="asset-payload">`，由导出稿内置的一小段运行时代码拼成 Blob URL 后注入同一个变量；其余素材仍走样式表变量。Blob URL 属于文档自身，不产生任何外部请求。
+  - 图片填充层必须铺满所属图层（`.fill-image { position: absolute; inset: 0 }`）：图层本身是行内绝对定位，填充层没有尺寸就会整张不可见。
   - 缩放模式按设计稿语义换算：`FILL` → `background-size: cover` 居中；`FIT` → `contain` 居中；`CROP` → 按 `imageTransform`（图层归一化坐标 → 图片归一化坐标）反算 `background-size` 与 `background-position`，遇到矩阵里的旋转／镜像／剪切改用被裁切的内层元素 + `transform:matrix()` 精确还原；`TILE` → 按原始像素 × `scalingFactor`（缺省 1）平铺。
   - 图片旋转（`FILL`／`FIT`／`TILE`，90 的倍数）用内层元素绕中心旋转，内层保持图片原始宽高比，等比缩放因此不拉伸。
   - 图片填充元素带与图层一致的圆角，父级 `clipsContent` 的裁剪照常生效；图片层在纯色／渐变背景之上、子图层之下。

@@ -995,6 +995,9 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   }
   /* 隐藏图层保留结构、默认不显示；移除 data-hidden 即可重新显示。 */
   [data-hidden="1"] { display: none; }
+  /* 图片填充层铺满所属图层：图层靠行内绝对定位，填充层没有尺寸就会整张不可见。
+     旋转或矩阵填充的内层元素自带行内定位，这里只管外层。 */
+  .fill-image { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
   /* 右下角工具条：只负责「适应窗口」与「1:1」，不生成任何业务交互。 */
   .toolbar {
     position: fixed; right: 16px; bottom: 16px; display: flex; gap: 6px;
@@ -1099,6 +1102,36 @@ const SCRIPT = `
 })();
 `.trim();
 
+/**
+ * 超大素材的运行时：Chromium 会丢弃超过约 2MB 的单个 CSS 声明值，
+ * 这类素材不进样式表，而是放在 JSON 里，由这段脚本拼成 Blob URL 注入变量。
+ * Blob URL 属于本文档自身，不产生任何外部请求。
+ */
+const ASSET_RUNTIME = `
+(function () {
+  var node = document.getElementById('asset-payload');
+  if (!node) return;
+  var items = JSON.parse(node.textContent || '[]');
+  for (var i = 0; i < items.length; i += 1) {
+    var item = items[i];
+    var binary = atob(item.base64);
+    var bytes = new Uint8Array(binary.length);
+    for (var j = 0; j < binary.length; j += 1) bytes[j] = binary.charCodeAt(j);
+    var url = URL.createObjectURL(new Blob([bytes], { type: item.mime }));
+    document.documentElement.style.setProperty(item.variable, 'url("' + url + '")');
+  }
+})();
+`.trim();
+
+/** 超大素材的 JSON 载荷；`<` 转义，避免出现 `</script>` 提前结束标签。 */
+function renderAssetPayload(payload: { variable: string; mime: string; base64: string }[]): string[] {
+  const json = JSON.stringify(payload).replace(/</g, '\\u003c');
+  return [
+    `  <script type="application/json" id="asset-payload">${json}</script>`,
+    `  <script>\n${ASSET_RUNTIME}\n  </script>`
+  ];
+}
+
 export function generateExport(input: GenerateInput): GeneratedExport {
   const { root, meta } = input;
   const fontPlan = planFonts(root, input.fonts ?? []);
@@ -1152,6 +1185,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     `<title>${escapeHtml(root.name)} · 选区导出 HTML</title>`,
     renderPromptComment(version),
     `<style>\n${style}\n</style>`,
+    ...(assets.payload.length > 0 ? renderAssetPayload(assets.payload) : []),
     '</head>',
     '<body>',
     '  <main class="viewport" id="viewport">',

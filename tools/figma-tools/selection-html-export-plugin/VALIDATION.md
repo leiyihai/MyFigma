@@ -352,6 +352,50 @@ Running 17 tests using 1 worker
 - **#66 真实客户端验收**：未执行。导入插件、真实选区导出、打开导出稿核对三步只写在 README，没有在 Figma 桌面端跑过；不能把 Playwright 面板用例当作客户端验收。
 - **#66 复制提示词的真实剪贴板**：浏览器测试接管了 `navigator.clipboard.writeText` 来断言复制内容，未验证 Figma 插件 iframe 里 Clipboard API 是否可用；退回隐藏 textarea + `document.execCommand('copy')` 的分支没有在真实客户端触发过。「内容与文件一致」已被证明，「写进系统剪贴板」未证明。
 - **#66 报告口径边界**：「跳过图层」只覆盖可见空容器（可见 Frame／Group，无子层且无填充／描边／效果／图片／文本）；零面积图层、被隐藏父级遮住的层、`#dom` 覆盖等情形没有进 `skippedLayers`。降采样按「内容齐全、只是分辨率受限」不计入缺项；这个口径没有经过真实使用者确认。面板在缺项／隐藏／跳过清单都很长时的折行、内部滚动与 `title` 悬停观感没有在真实 Figma 面板里核对。
-- **#67 评审修复遗留**：`#dom` 祖先的贴图粒度、boundary 自身底色、近似底色原因、角度渐变降级、未匹配字族口径都有单测与 Chromium 断言，但没有在真实 Figma 稿上核对；`useAbsoluteBounds:true` 是否真的把界外阴影／外扩描边完整带进位图、**绝对边界变大后位图仍按节点宽高显示是否导致缩放或裁切**、`contentsOnly:false` 的实际合成范围、渐变 boundary 的近似色与真实渐变的色差均未验证。`#dom` 取消自身触发时被忽略的原因仍只留在判定结果 `skipped` 里、没有进面板报告；`degradedPaints` 只在 `#dom` 覆盖角度／菱形渐变时产生，真实稿里是否还有其它必须记录的降级（例如渐变描边）没有覆盖。实施层面的去重（`src/paint.ts`／`src/css.ts`／统一组装）由全量回归守着，但没有做代码审阅之外的架构复核。
+- **两轴评审修复遗留（无独立 Issue）**：`#dom` 祖先的贴图粒度、boundary 自身底色、近似底色原因、角度渐变降级、未匹配字族口径都有单测与 Chromium 断言，但没有在真实 Figma 稿上核对；`useAbsoluteBounds:true` 是否真的把界外阴影／外扩描边完整带进位图、**绝对边界变大后位图仍按节点宽高显示是否导致缩放或裁切**、`contentsOnly:false` 的实际合成范围、渐变 boundary 的近似色与真实渐变的色差均未验证。`#dom` 取消自身触发时被忽略的原因仍只留在判定结果 `skipped` 里、没有进面板报告；`degradedPaints` 只在 `#dom` 覆盖角度／菱形渐变时产生，真实稿里是否还有其它必须记录的降级（例如渐变描边）没有覆盖。实施层面的去重（`src/paint.ts`／`src/css.ts`／统一组装）由全量回归守着，但没有做代码审阅之外的架构复核。
 
 
+
+## 真实导出反馈修复（#67）
+
+使用者在真实 Figma 客户端导出 `圣诞礼物 · 活动主界面`（1280×720）后发现**图片全部不可见**，文字与布局正常。用真实导出稿定位到两个独立原因，都已在产物上复现并修复。
+
+### 原因一：图片填充层没有尺寸
+
+`<div class="fill-image">` 只带行内 `background-image` 等声明，样式表里**没有** `.fill-image` 规则。图层本身靠行内绝对定位，而填充层是普通块级元素，高度为 0，89 个填充元素全部不可见。
+
+- 红：在 `tests/browser/assets.spec.cjs` 增加「填充层包围盒必须等于所属图层包围盒」的断言，实跑得到 `Expected: 204.8000030517578 / Received: 0`。
+- 绿：`src/generator.ts` 的样式表补 `.fill-image { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }`，其余断言全部通过。
+
+### 原因二：单个 CSS 声明超过约 2MB 被浏览器静默丢弃
+
+补上规则后大部分图片恢复，剩下的整屏背景仍不显示。探针确认 `getComputedStyle(document.documentElement).getPropertyValue('--asset-01')` 返回空串，而 `--asset-02` 正常；该声明本身语法完整，base64 长 7,519,299 字符（2560×1440 PNG）。
+
+实测上限（Chromium，同一个自定义属性，样式表与行内两种写法结果一致）：
+
+| 值长度 | 解析结果 |
+| --- | --- |
+| 1,000,000 / 1,500,000 / 2,000,000 | 生效 |
+| 3,000,000 / 4,000,000 / 5,000,000 / 7,500,000 | 整条丢弃，解析为空 |
+
+因此「一张图写一条 CSS 变量」对大图不成立。
+
+- 修复：`src/assets.ts` 里 base64 长度超过 `MAX_CSS_DECLARATION_CHARS = 1,500,000` 的素材不进样式表，改存 `<script type="application/json" id="asset-payload">`，由生成器内置的运行时用 `atob` → `Blob` → `URL.createObjectURL` 注入同一个 `--asset-NN` 变量。Blob URL 属于文档自身，导出稿仍然没有任何外部请求。
+- 回归：`tests/assets.test.cjs` 增两条（超限走载荷、未超限仍走变量）；`tests/browser/assets.spec.cjs` 增一条，用插了大 `tEXt` chunk 的合法 PNG 把 base64 撑到 1.6MB，断言变量解析成 `blob:`、解码回 64×32、填充层有真实尺寸。
+
+### 附带修复：面板用例不再依赖本机字体
+
+使用者把 `NotoSansSC-Black.ttf` 放进 `fonts/` 后，两条断言「字体目录为空」的浏览器用例转红（面板文案变成「内嵌 0 个字面」）。测试不应跟着本机字体变：
+
+- `tests/browser/panel.cjs` 新增 `panelPathWithFontPack()` / `openPanelWithFontPack()`，把构建产物里的字体包替换成指定包写到临时文件。
+- `export.spec.cjs` 的面板用例统一用空字体包；`text.spec.cjs` 的「字体目录为空」用例显式用空包。
+
+### 复跑结果
+
+`npm run typecheck` 通过；`node --test` **128 通过 / 0 失败**；Playwright **25 通过 / 0 失败**。
+
+### 仍未验证
+
+- 修复后的插件尚未在真实 Figma 客户端重新导出一次；上面两条原因都是在**已有的导出稿**上复现与验证的，Blob 注入路径只在 Chromium 里验证过。
+- Blob 注入发生在 `<head>`，理论上早于首帧绘制；慢机器上是否会出现一帧空白未实测。
+- 真实稿里是否还有 `--asset-*` 之外的大声明（如超长字体 base64）会撞同一条上限，未排查；字体 data URI 目前走 `@font-face src`，单字面 base64 也受同一限制，尚未加同样保护。

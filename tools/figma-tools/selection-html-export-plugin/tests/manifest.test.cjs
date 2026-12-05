@@ -19,6 +19,6 @@ test('canonical manifest points at cache-busted built main and UI files', () => 
     assert.ok(target.startsWith(pluginRoot + path.sep), field + ' must stay inside the plugin');
     assert.ok(existsSync(target), field + ' target does not exist; run node build.mjs first: ' + manifest[field]);
   }
-  assert.equal(manifest.main, 'dist/code-v1.js');
-  assert.equal(manifest.ui, 'dist/ui-v1.html');
+  assert.match(manifest.main, /^dist\/code-v\d+\.js$/, 'main 指向带缓存破坏后缀的产物');
+  assert.match(manifest.ui, /^dist\/ui-v\d+\.html$/, 'ui 指向带缓存破坏后缀的产物');
 });

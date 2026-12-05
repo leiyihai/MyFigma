@@ -152,6 +152,15 @@ test('图片填充的导出稿仍是单文件：data URI 只在样式表里，�
     expect(bounds).not.toBeNull();
     expect(bounds.width / bounds.height).toBeCloseTo(100 / 80, 2);
   }
+
+  // 图片填充层必须铺满所属图层：图层是行内绝对定位，填充层若没有尺寸就会整张不可见。
+  for (const id of ['3:1', '3:2', '3:3', '3:4']) {
+    const layerBox = await page.locator(`[data-node-id="${id}"]`).boundingBox();
+    const fillBox = await page.locator(`[data-node-id="${id}"] .fill-image`).boundingBox();
+    expect(fillBox).not.toBeNull();
+    expect(fillBox.width).toBeCloseTo(layerBox.width, 1);
+    expect(fillBox.height).toBeCloseTo(layerBox.height, 1);
+  }
 });
 
 function imageSnapshot(hash = 'photo-a', name = '背景图') {
@@ -338,4 +347,97 @@ test.describe('面板素材', () => {
     expect(saved).not.toMatch(/--asset-/);
     expect(saved).not.toMatch(/data:image/);
   });
+});
+
+// ---- 超过单个 CSS 声明上限的素材（Chromium 会静默丢弃这类声明）----
+
+/** 标准 CRC-32；PNG 的每个 chunk 都要带。 */
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** 在 IHDR 之后插一个超大的 tEXt chunk：PNG 仍然合法，但 base64 会超过 CSS 声明上限。 */
+function withBigTextChunk(buffer, payloadLength) {
+  const type = Buffer.from('tEXt');
+  const payload = Buffer.alloc(payloadLength, 0x41);
+  const chunk = Buffer.alloc(12 + payload.length);
+  chunk.writeUInt32BE(payload.length, 0);
+  type.copy(chunk, 4);
+  payload.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(Buffer.concat([type, payload])), 8 + payload.length);
+  const afterIhdr = 8 + 4 + 4 + 13 + 4;
+  return Buffer.concat([buffer.subarray(0, afterIhdr), chunk, buffer.subarray(afterIhdr)]);
+}
+
+test('超过单个 CSS 声明上限的素材改走 Blob 运行时，在 Chromium 里仍然渲染出来', async ({ page }) => {
+  // PHOTO_B 只有几十字节；塞 1.2MB 的 tEXt 后 base64 超过 1.5MB 阈值，但仍是合法的 64×32 PNG。
+  const big = withBigTextChunk(PHOTO_B, 1_200_000);
+  const root = {
+    id: '9:0',
+    name: '大素材演示',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 200,
+    h: 160,
+    visible: true,
+    fill: { type: 'SOLID', color: { r: 0.04, g: 0.04, b: 0.06 } },
+    children: [
+      {
+        id: '9:1',
+        name: '大图',
+        kind: 'IMAGE',
+        x: 20,
+        y: 20,
+        w: 160,
+        h: 120,
+        visible: true,
+        fill: null,
+        imageHash: 'photo-big',
+        imageScaleMode: 'FILL',
+        children: []
+      }
+    ]
+  };
+  const html = generateExport({
+    root,
+    meta: META,
+    assets: [assetInput('photo-big', big)]
+  }).html;
+
+  // 变量不进样式表（会被丢弃），改由 JSON 载荷 + Blob 注入。
+  expect(html).toContain('id="asset-payload"');
+  expect(html).not.toMatch(/--asset-01: url\("data:image\/png;base64,A{100}/);
+
+  const file = path.join(directory, '大素材演示-导出稿.html');
+  await writeFile(file, html, 'utf8');
+  await page.goto(pathToFileURL(file).href);
+
+  const fill = page.locator('[data-node-id="9:1"] .fill-image');
+  const value = await fill.evaluate(node => getComputedStyle(node).backgroundImage);
+  expect(value.startsWith('url("blob:')).toBe(true);
+
+  // Blob URL 真的能解码成原始 64×32 图片。
+  const size = await fill.evaluate(async node => {
+    const url = getComputedStyle(node).backgroundImage.slice(5).replace(/["')]/g, '');
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+      image.onerror = () => reject(new Error('Blob URL 解不出来'));
+      image.src = url;
+    });
+  });
+  expect(size).toEqual({ width: 64, height: 32 });
+
+  // 填充层有真实尺寸，图不是零面积。
+  const box = await fill.boundingBox();
+  expect(box.width).toBeGreaterThan(0);
+  expect(box.height).toBeGreaterThan(0);
 });

@@ -368,3 +368,35 @@ test('素材助手：降采样目标尺寸、MIME 嗅探与 base64 编码', () =
   assert.equal(bytesToBase64(Uint8Array.from([0x66, 0x6f, 0x6f, 0x62, 0x61, 0x72])), 'Zm9vYmFy');
   assert.equal(bytesToBase64(png), Buffer.from(png).toString('base64'), '与 Node 的 base64 编码一致');
 });
+
+
+test('超过 CSS 声明上限的素材改走 JSON + Blob 运行时，样式表里不留会被浏览器丢弃的声明', () => {
+  // Chromium 在 2MB 与 3MB 之间丢弃整个声明；这里用 1.6MB base64 触发分道。
+  const huge = 'A'.repeat(1_600_000);
+  const { html, report } = exportWith({
+    children: [imageNode({ id: '1:3', name: '大背景', x: 0, y: 0, w: 400, h: 300 })],
+    assets: [pngAsset({ hash: 'img-a', base64: huge })]
+  });
+
+  // 变量不再写进样式表，但元素仍然引用它。
+  assert.doesNotMatch(html, /--asset-01: url\("data:image\/png;base64,A{100}/);
+  assert.match(html, /var\(--asset-01\)/);
+
+  // 改由 JSON 载荷 + 运行时拼 Blob URL 注入。
+  assert.match(html, /<script type="application\/json" id="asset-payload">/);
+  assert.match(html, /createObjectURL/);
+  assert.match(html, /setProperty\(item\.variable/);
+
+  // 素材照样算内嵌成功，报告计数不受影响。
+  assert.equal(report.assets, 1);
+  assert.equal(report.complete, true);
+});
+
+test('小于 CSS 声明上限的素材仍走样式表变量，不产生运行时载荷', () => {
+  const { html } = exportWith({
+    children: [imageNode({ id: '1:3', name: '小图', x: 0, y: 0, w: 200, h: 100 })],
+    assets: [pngAsset()]
+  });
+  assert.match(html, /--asset-01: url\("data:image\/png;base64,/);
+  assert.doesNotMatch(html, /id="asset-payload"/);
+});
