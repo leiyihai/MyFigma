@@ -69,7 +69,7 @@ test('三层嵌套 Frame 的坐标逐级相对，不出现叠加位移', () => {
               visible: true,
               fill: null,
               children: [
-                { id: '1:12', name: '内层', kind: 'FRAME', x: 5, y: 7, w: 40, h: 20, visible: true, fill: null, children: [] }
+                { id: '1:12', name: '内层', kind: 'FRAME', x: 5, y: 7, w: 40, h: 20, visible: true, fill: { type: 'SOLID', color: { r: 0.2, g: 0.4, b: 0.6 } }, children: [] }
               ]
             }
           ]
@@ -615,10 +615,16 @@ test('顶部固化提示词 v1 分七段，页面内说明浮层默认折叠', (
   // HTML 注释的正文里不能出现两个连续连字符，也不能以连字符开头或结尾，否则注释会被提前截断。
   const commentBody = head.slice(head.indexOf('<!--'));
   const bodies = [...commentBody.matchAll(/<!--([\s\S]*?)-->/g)].map(match => match[1]);
-  assert.ok(bodies.length >= PROMPT_TITLES.length * 2, '七段说明都要写进顶部注释');
+  assert.ok(bodies.length >= 3, '顶部注释至少要包含开始标记、提示词正文与结束标记');
   for (const body of bodies) {
     assert.doesNotMatch(body, /--/, '注释正文里不能有连续连字符：' + body.trim().slice(0, 20));
     assert.doesNotMatch(body, /^-|-$/, '注释正文不能以连字符开头或结尾');
+  }
+  // 七段说明整段写进同一个注释块，面板「复制提示词」复用的就是这段纯文本。
+  const promptBlock = bodies.find(body => body.includes('【1. 这是什么】'));
+  assert.ok(promptBlock, '顶部注释里要有固化提示词正文');
+  for (const title of PROMPT_TITLES) {
+    assert.ok(promptBlock.includes(`【${title}】`), `顶部注释缺少「${title}」`);
   }
 
   const toggle = html.match(/<button [^>]*id="prompt-toggle"[^>]*>/)[0];

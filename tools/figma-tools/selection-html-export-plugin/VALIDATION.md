@@ -213,8 +213,60 @@ Running 17 tests using 1 worker
 
 - **判定**：混合模式命中「最近的不透明 Frame」而不是问题层本身；没有不透明 Frame 时退到根；旋转 Frame 与半透明 Frame 不作边界；蒙版／布尔组合、噪点／纹理／玻璃、图案／视频／角度渐变／图片滤镜／填充混合模式／图片与其它填充叠加／多张图片各自触发；普通模糊不触发，模糊叠加混合模式／蒙版与渐进模糊触发；`#flat` 目标为自身、`#dom` 取消自身触发、`#dom` 祖先把目标压回问题层；401 节点实例整块而含自己 400 个节点不触发；同一祖先合并原因并去重；祖先目标吸收后代条目；隐藏图层不触发。
 - **主线程**：`#flat`／`#dom` 后缀分别进入快照与保持 DOM；401 节点实例的快照 `children` 为空；`exportAsync` 收到 `{format:'PNG', constraint:{type:'SCALE',value:1}, contentsOnly:false}`；整块素材带 `flat:true` 与父级填充色 `#336699`；导出失败只写 `assets-done.missing`（`整块贴图导出失败：boom`），快照照常。
-- **生成器**：位图层是 `div.layer-flat`，带 `data-flat="1"` 与转义后的 `data-flat-reason`，子层节点不再出现；`--asset-01` 只声明一次、两处引用共用；没有触发时无 `data-flat`／无 `--asset-`；根帧整块时 stage 带 `stage-flat`，图层数为 1；缺位图时图层与 `flatLayers` 仍保留，缺项进 `missingAssets`；元数据 `flatLayers` 与报告一致。
+- **生成器**：位图层是 `div.layer-flat`，带 `data-flat="1"` 与转义后的 `data-flat-reason`，子层节点不再出现；`--asset-01` 只声明一次、两处引用共用；没有触发时无 `data-flat`／无 `--asset-`；根帧整块时 stage 带 `stage-flat`，图层数为 1；缺位图时图层与 `flatLayers` 仍保留，缺项进 `missingAssets`（#66 起真实主线程会带 `kind: 'node'`，进 `nodeExportFailures`；旧夹具不带 kind 时按素材缺项兼容）；元数据 `flatLayers` 与报告一致。
 - **浏览器**：整块位图层保持 100×60 设计尺寸、data URI 只在样式表、元数据可解析；面板收到全透明 RGBA PNG 后内嵌的是重编码 PNG，逐像素最小 alpha 为 255、左上角为 `[51,102,153,255]`（父级底色），报告显示「1 个 · 叠加面板」；未触发时报告行隐藏。
+
+## #66 导出报告、面板交付与文档
+
+### 范围与改动分区
+
+- 本票：`ticket-66-delivery`，工作树 `.agents/worktrees/t66-delivery`；基线 `d2389fe`（集成分支 `selection-html-export`，已含 #60／#62／#63／#64／#65）。
+- `src/generator.ts`：`ExportReport` 新增 `complete` 与 `issues`（缺项分素材、节点导出、字体三类）、`nodeExportFailures`；末尾元数据同步写 `complete`／`hiddenLayers`／`skippedLayers`；可见空容器图层跳过渲染并记入 `skippedLayers`，图层数不再计它；缺项按 `assets.missing` 的 `kind` 分流。
+- `src/assets.ts`：`MissingAsset` 增加 `kind: 'asset' | 'node'`（缺省按 asset 兼容旧消息），缺项表按 hash 保留种类。
+- `src/prompt.ts`：新增 `promptText(version)`——七段提示词的唯一纯文本源；HTML 顶部注释改成整段原文的单个注释块，「复制提示词」与它同源。
+- `code.ts`：图片取字节失败标 `kind: 'asset'`，整块贴图位图导出失败标 `kind: 'node'`；导出流程不变（单项失败仍继续）。
+- `ui.html`：新增屏数、完整性、缺项清单、隐藏图层、跳过图层报告行；新增「复制提示词」按钮（Clipboard API，失败退回隐藏 textarea + `execCommand`）；字体子集化失败以 `fontFailures` 传给生成器。
+- 文档：插件 README（构建／导入／使用／能力边界／验证／未验证项＋真实客户端三步清单）、本文件、`tools/figma-tools/README.md`、`tools/figma-tools/AGENTS.md`、根 `GLOSSARY.md`。
+- 测试：新增 `tests/report.test.cjs`（12 项）；`tests/generator.test.cjs` 的提示词注释结构断言与一处空容器夹具按新行为调整；`tests/plugin.test.cjs` 补 `kind` 断言；`tests/browser/export.spec.cjs` 新增 2 项面板用例；`tests/browser/assets.spec.cjs` 新增 1 项面板解码失败用例。
+
+### TDD 过程（实际观察到的失败）
+
+| 切片 | 实测的失败信息（原文摘要） | 最终结果 |
+| --- | --- | --- |
+| 报告完整性（先写测试） | `report.test.cjs` 首跑 11 项全红；首条 `actual: undefined, expected: true`（`report.complete` 尚不存在），后续缺 `issues`／`nodeExportFailures`／`skippedLayers` 内容 | `report.test.cjs` 12 项通过 |
+| 提示词单一来源 | 顶部注释改成单个正文块后，`generator.test.cjs` 报「七段说明都要写进顶部注释」（旧断言要求 ≥14 个注释体，实际 3 个）；`report.test.cjs` 的注释提取拿到完整正文 | `generator.test.cjs` 16 项通过 |
+| 跳过空容器 | `generator.test.cjs` 报「找不到节点 1:12 的图层元素」：夹具里的内层 Frame 无子层、无填充，按新规则被跳过；给夹具补填充色后测试语义仍成立 | 16 项通过 |
+| 缺项分类（主线程） | `plugin.test.cjs` 3 项失败：`actual: undefined, expected: 'asset'`（图片取字节失败 ×2）、`expected: 'node'`（整块贴图导出失败） | `plugin.test.cjs` 21 项通过 |
+| 字体缺项文案 | 首次断言写成 `/字体子集化失败：坏字体/`，实现输出是「字体子集化失败，已降级为系统字体：坏字体」；按实现口径修正断言，并补「同一字族不重复记两条」用例 | 通过 |
+| 面板与复制提示词 | 面板用例在 UI 实现完成后新增，首跑即通过（本次红灯只出现在前四条接缝）；未观察到 UI 侧失败 | `export.spec.cjs` 10 项、`assets.spec.cjs` 5 项通过 |
+
+### #66 最终验收
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm install`（插件目录） | 通过，added 14 packages，0 漏洞 |
+| `npm run typecheck` | 通过，无输出 |
+| `npm run build`（空 `fonts/`） | 通过；插件产物 0.90 MB（code 0.03 + ui 0.87），上限 40.00 MB，未内嵌字体 |
+| `node --test tests/*.test.cjs` | 114 项通过，0 失败，0 skip |
+| `npx playwright test` | 23 项通过，0 失败 |
+| `npm test` | 全部通过：Node 114 / 0，浏览器 23 / 0 |
+| `git merge selection-html-export`（功能提交之后） | `Already up to date.`——集成分支仍为 `d2389fe`，没有新提交；合并后复跑 `npm test` 仍为 Node 114 / 0、浏览器 23 / 0 |
+
+用例分布：`generator.test.cjs` 16、`assets.test.cjs` 12、`plugin.test.cjs` 21、`text.test.cjs` 7、`fonts.test.cjs` 7、`subset.test.cjs` 5、`font-runtime.test.cjs` 4、`build.test.cjs` 4、`manifest.test.cjs` 2、`flat.test.cjs` 18、`flat-export.test.cjs` 6、`report.test.cjs` 12，合计 114；浏览器 `export.spec.cjs` 10、`assets.spec.cjs` 5、`flat.spec.cjs` 3、`text.spec.cjs` 5，合计 23。
+
+### #66 关键断言与证据
+
+- **完整性**：完整导出 `complete: true`、`issues` 为空；素材缺项／节点缺项／字体缺项各自 `complete: false`，`issues.kind` 分别为 `asset`／`node`／`font`；同一字族的子集化失败只记一条（`missingFonts` 仍保留 usedBy 供面板单列）。
+- **单项失败不中断**：素材缺项时其余图层照常产出（`data-layer="正常块"`），缺图图层保留结构但没有 `--asset-`；节点位图失败时 `data-flat` 与 `flatLayers` 仍在，缺项进 `nodeExportFailures`；面板解码失败时好图照常内嵌（`--asset-01`），坏图图层保留结构。
+- **各清单真实反映输入**：一个夹具同时含整块贴图、8192×4096 大图、未匹配字族、隐藏层与空容器，报告分别给出 `flatLayers`／`downscaled`／`missingFonts`／`hiddenLayers`／`skippedLayers`，`layers` 为 5（跳过层不计、隐藏层计入）。
+- **跳过图层口径**：可见空容器不进 DOM、进 `skippedLayers`；隐藏空容器保留结构、进 `hiddenLayers`、不进 `skippedLayers`；跳过不算缺项（`complete: true`）。
+- **复制提示词与文件一致**：Node 侧从导出稿注释块提取的正文 `=== promptText('v1')`；浏览器侧从真实下载稿提取同一段正文，点「复制提示词」后捕获的剪贴板文本与它逐字相等，且包含七段标题。
+- **面板**：完整导出显示「完整导出」，缺项／隐藏／跳过行隐藏；有缺项时显示「有缺项导出 · 2 项」、`warn` 样式，缺项清单含素材名与字族名，隐藏与跳过行分别显示，状态栏同时出现「素材缺失」「字体缺项」。
+- **元数据**：`complete`／`hiddenLayers`／`skippedLayers` 与报告一致；有缺项时元数据也是 `complete: false`。
+
+### 真实客户端验收
+
+真实 Figma 桌面端验收：**未执行**（本票无法操作真实客户端）。README 的「真实客户端验收（三步）」给出可复现的人工步骤（导入插件 → 选中一个 Frame 导出 → 打开导出稿核对），完成前不能把 Node／Playwright 结果当作真实客户端验收结论。
 
 ## fontkit 最终跑在哪里
 
@@ -224,7 +276,7 @@ Running 17 tests using 1 worker
 
 ## 未验证项
 
-- **未在真实 Figma 客户端验收（两票结论都来自构建产物与替身）**：没有在 Figma 桌面端导入并打开面板，未核对 360 × 620 面板实际观感、真实选区下 Frame／Group／组件实例的 `type` 判定、真实 Frame 子树遍历（auto-layout、实例展开、嵌套 Group）、真实 `TextNode` 的 `fontName`／混合样式行为、下载按钮在 Figma iframe 里弹出的保存对话框，以及真实沙箱里注入 13MB+ 字体包 UI 的加载耗时。
+- **未在真实 Figma 客户端验收（各票结论都来自构建产物与替身）**：没有在 Figma 桌面端导入并打开面板，未核对 360 × 620 面板实际观感、真实选区下 Frame／Group／组件实例的 `type` 判定、真实 Frame 子树遍历（auto-layout、实例展开、嵌套 Group）、真实 `TextNode` 的 `fontName`／混合样式行为、下载按钮在 Figma iframe 里弹出的保存对话框，以及真实沙箱里注入 13MB+ 字体包 UI 的加载耗时。#66 的真实客户端三步清单已写进 README，但**没有执行**。
 - **与真实设计稿的视觉一致度**：渐变、圆角、投影、旋转、虚线、图片缩放与文本排版都只有数值断言和 Chromium 对照，没有与 Figma 导出图逐像素比对。
 - **文本排版**：自动换行、字符间距/字偶距微调、垂直基线与 CSS 的差异未核对；混合字体/混合字号只取第一段样式；删除线、下划线、链接、列表不还原。
 - **字重与斜体**：字体包只有 Regular 时 Bold 由浏览器合成，未与 Figma 真实 Bold 字面比对；同一 family 多套 style 的选择只做了单测。
@@ -234,7 +286,10 @@ Running 17 tests using 1 worker
 - **字体授权**：内嵌字体子集等于对外分发字体文件，商用字体可能有授权限制；插件不拦截。
 - **clone 后无字体**：`fonts/` 不入库，clone 后必须自备字体才能导出带字体的 HTML；空目录降级路径已验证。
 - **#63 图片遗留**：CROP 矩阵方向、图片旋转方向、TILE 平铺原点与 `scalingFactor` 缺省值、图片 `filters`／填充不透明度／混合模式、降采样画质、整屏大图的体积与 UI 内存峰值，均未在真实客户端核对。
-- **#65 整块贴图遗留**：`contentsOnly:false` 在真实 Figma 里是否只并入父级背景、会不会带上同区域上层兄弟，未核对；界外阴影／外扩描边是否需要 `useAbsoluteBounds`、旋转节点被强制 `#flat` 时位图朝向、遮罩图层导出结果、导出 PNG 的实际 alpha 分布、位图尺寸与快照宽高是否始终一致，均未核对。蒙版只按 `isMask`／布尔组合识别，更多「填充组合」可能漏判。大位图在 UI 线程解码／合成／重编码的耗时与内存峰值、整帧贴图后的 HTML 体积没有压测；`#dom` 覆盖与被忽略的触发条件没有写进报告，`skippedLayers` 仍为空。
+- **#65 整块贴图遗留**：`contentsOnly:false` 在真实 Figma 里是否只并入父级背景、会不会带上同区域上层兄弟，未核对；界外阴影／外扩描边是否需要 `useAbsoluteBounds`、旋转节点被强制 `#flat` 时位图朝向、遮罩图层导出结果、导出 PNG 的实际 alpha 分布、位图尺寸与快照宽高是否始终一致，均未核对。蒙版只按 `isMask`／布尔组合识别，更多「填充组合」可能漏判。大位图在 UI 线程解码／合成／重编码的耗时与内存峰值、整帧贴图后的 HTML 体积没有压测；`#dom` 覆盖与被忽略的触发条件没有写进报告（`skippedLayers` 已在 #66 补齐为空容器口径，见上）。
 - **其余 #62 遗留**：auto-layout 坐标、旋转稿 `relativeTransform`、渐变/描边边界、模糊效果、上万个节点的规模（#65 的实例阈值只按节点数截断，未在真实大实例上验证性能）。
+- **#66 真实客户端验收**：未执行。导入插件、真实选区导出、打开导出稿核对三步只写在 README，没有在 Figma 桌面端跑过；不能把 Playwright 面板用例当作客户端验收。
+- **#66 复制提示词的真实剪贴板**：浏览器测试接管了 `navigator.clipboard.writeText` 来断言复制内容，未验证 Figma 插件 iframe 里 Clipboard API 是否可用；退回隐藏 textarea + `document.execCommand('copy')` 的分支没有在真实客户端触发过。「内容与文件一致」已被证明，「写进系统剪贴板」未证明。
+- **#66 报告口径边界**：「跳过图层」只覆盖可见空容器（可见 Frame／Group，无子层且无填充／描边／效果／图片／文本）；零面积图层、被隐藏父级遮住的层、`#dom` 覆盖等情形没有进 `skippedLayers`。降采样按「内容齐全、只是分辨率受限」不计入缺项；这个口径没有经过真实使用者确认。面板在缺项／隐藏／跳过清单都很长时的折行、内部滚动与 `title` 悬停观感没有在真实 Figma 面板里核对。
 
 

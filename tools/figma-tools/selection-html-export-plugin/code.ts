@@ -71,7 +71,16 @@ type AssetMessageItem = {
 /** 一次整块贴图导出任务：目标节点、假 hash 与合成底色（#65）。 */
 type FlatAssetTask = { hash: string; node: SceneNode; background: string };
 
-type MissingAssetMessage = { hash: string; name: string; reason: string };
+/**
+ * 缺项消息（#66）：素材取字节失败与节点位图导出失败分开标，
+ * 让面板与报告能说清「缺的是一张图」还是「这个节点没导出成功」。
+ */
+type MissingAssetMessage = {
+  hash: string;
+  name: string;
+  reason: string;
+  kind: 'asset' | 'node';
+};
 
 /** 单个素材批次的上限：超大的设计稿也不会把几兆字节塞进一条消息。 */
 const ASSET_BATCH_BYTES = 2 * 1024 * 1024;
@@ -637,7 +646,7 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
           contentsOnly: false
         });
         if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength === 0) {
-          missing.push({ hash: usage.hash, name: usage.name, reason: '整块贴图导出结果为空' });
+          missing.push({ hash: usage.hash, name: usage.name, reason: '整块贴图导出结果为空', kind: 'node' });
           continue;
         }
         enqueue({
@@ -653,7 +662,8 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
         missing.push({
           hash: usage.hash,
           name: usage.name,
-          reason: `整块贴图导出失败：${errorMessage(error)}`
+          reason: `整块贴图导出失败：${errorMessage(error)}`,
+          kind: 'node'
         });
       }
       continue;
@@ -662,13 +672,13 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
     try {
       const image = figma.getImageByHash(usage.hash);
       if (!image) {
-        missing.push({ hash: usage.hash, name: usage.name, reason: 'Figma 里找不到这张图片' });
+        missing.push({ hash: usage.hash, name: usage.name, reason: 'Figma 里找不到这张图片', kind: 'asset' });
         continue;
       }
       const bytes = await image.getBytesAsync();
       // 消息里只允许 Uint8Array／纯对象；字节为空按缺项处理，避免产出空 data URI。
       if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength === 0) {
-        missing.push({ hash: usage.hash, name: usage.name, reason: '图片字节为空' });
+        missing.push({ hash: usage.hash, name: usage.name, reason: '图片字节为空', kind: 'asset' });
         continue;
       }
       let width = 0;
@@ -683,7 +693,7 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
       enqueue({ hash: usage.hash, name: usage.name, width, height, bytes });
     } catch (error) {
       const reason = errorMessage(error);
-      missing.push({ hash: usage.hash, name: usage.name, reason: `取图片字节失败：${reason}` });
+      missing.push({ hash: usage.hash, name: usage.name, reason: `取图片字节失败：${reason}`, kind: 'asset' });
     }
   }
   flush();

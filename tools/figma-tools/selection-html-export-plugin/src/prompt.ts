@@ -9,6 +9,20 @@ export type PromptSection = { title: string; lines: string[] };
 
 export const PROMPT_VERSION = 'v1';
 
+/**
+ * 固化提示词的纯文本形态：面板「复制提示词」与导出稿顶部注释都直接用它，
+ * 因此复制出来的内容与文件里固化的那段说明逐字一致，不需要在两处各写一份文案。
+ * 七段标题与正文都来自 `PROMPT_SECTIONS`，改文案仍然只改一处。
+ */
+export function promptText(version: string = PROMPT_VERSION): string {
+  const lines = [`固化提示词 ${version}`];
+  for (const section of PROMPT_SECTIONS) {
+    lines.push('', `【${section.title}】`);
+    lines.push(...section.lines);
+  }
+  return lines.join('\n');
+}
+
 export const PROMPT_SECTIONS: readonly PromptSection[] = [
   {
     title: '1. 这是什么',

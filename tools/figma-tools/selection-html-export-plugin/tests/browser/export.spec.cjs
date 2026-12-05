@@ -41,6 +41,15 @@ function stageDesignSize(page) {
   return page.locator('.stage').evaluate(node => ({ width: node.offsetWidth, height: node.offsetHeight }));
 }
 
+/** 从导出稿顶部注释里取出固化提示词正文：面板「复制提示词」必须与它逐字一致。 */
+function promptFromHtml(html) {
+  const match = html.match(
+    /固化提示词 v\d+ 开始 =+ -->\s*<!--\n([\s\S]*?)\n-->\s*<!-- =+ 固化提示词 v\d+ 结束/
+  );
+  expect(match).not.toBeNull();
+  return match[1];
+}
+
 test('产物双击可打开：无外部请求，单屏结构、图层名与节点 ID 齐全', async ({ page }) => {
   const requests = [];
   page.on('request', request => requests.push(request.url()));
@@ -348,6 +357,110 @@ test.describe('面板', () => {
     await postToUI(page, { type: 'selection', state: 'invalid', reason: 'empty', message: '请只选一个 Frame。当前没有选中任何对象。' });
     await expect(page.locator('#result')).toBeHidden();
     await expect(runButton).toBeDisabled();
+  });
+
+  test('面板报告一眼可判断完整性，复制提示词与文件内固化提示词完全一致', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.pluginMessages = [];
+      window.copiedPrompts = [];
+      window.addEventListener('message', event => {
+        const message = event.data && event.data.pluginMessage;
+        if (message) window.pluginMessages.push(message);
+      });
+      // 面板在 Figma iframe 里可能拿不到真实剪贴板；这里接管写入，只断言复制出去的内容。
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async text => { window.copiedPrompts.push(text); }
+        }
+      });
+    });
+    await page.goto(pathToFileURL(builtPath('ui')).href);
+
+    await postToUI(page, {
+      type: 'selection',
+      state: 'ready',
+      frame: { id: '1:2', name: '主界面', width: DESIGN.width, height: DESIGN.height }
+    });
+    await page.locator('#run-export').click();
+    await postToUI(page, {
+      type: 'snapshot',
+      root: sampleRoot(),
+      meta: { ...META, exportedAt: '2026-12-05T08:00:00.000Z', promptVersion: 'v1' }
+    });
+    await postToUI(page, { type: 'assets-done', missing: [] });
+
+    // 完整导出：屏数、图层数、完整性一眼可读，缺项与隐藏／跳过行不占位。
+    await expect(page.locator('#result')).toBeVisible();
+    await expect(page.locator('#report-screens')).toHaveText('1');
+    await expect(page.locator('#report-layers')).toHaveText(String(LAYERS));
+    await expect(page.locator('#report-completeness')).toHaveText('完整导出');
+    await expect(page.locator('#report-completeness')).toHaveClass(/\bok\b/);
+    await expect(page.locator('#report-missing-row')).toBeHidden();
+    await expect(page.locator('#report-hidden-row')).toBeHidden();
+    await expect(page.locator('#report-skipped-row')).toBeHidden();
+    await expect(page.locator('#status')).toContainText('导出完成（完整）');
+
+    const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
+    const saved = await readFile(await file.path(), 'utf8');
+    const expectedPrompt = promptFromHtml(saved);
+
+    await page.locator('#copy-prompt').click();
+    await expect.poll(async () => page.evaluate(() => window.copiedPrompts.length)).toBe(1);
+    const copied = await page.evaluate(() => window.copiedPrompts[0]);
+    expect(copied).toBe(expectedPrompt);
+    expect(copied).toContain('【3. 结构怎么读】');
+    await expect(page.locator('#status')).toContainText('已复制固化提示词');
+  });
+
+  test('有缺项时面板标出有缺项导出、缺项清单与隐藏／跳过图层', async ({ page }) => {
+    await openPanel(page);
+    await postToUI(page, {
+      type: 'selection',
+      state: 'ready',
+      frame: { id: '1:2', name: '主界面', width: DESIGN.width, height: DESIGN.height }
+    });
+    await page.locator('#run-export').click();
+
+    const root = sampleRoot();
+    root.children.push(
+      { id: '1:8', name: '隐藏角标', kind: 'VECTOR', x: 8, y: 8, w: 16, h: 16, visible: false, fill: { type: 'SOLID', color: { r: 1, g: 0, b: 0 } }, children: [] },
+      { id: '1:9', name: '空占位帧', kind: 'FRAME', x: 0, y: 0, w: 100, h: 100, visible: true, fill: null, children: [] },
+      { id: '1:10', name: '背景图', kind: 'IMAGE', x: 500, y: 80, w: 200, h: 120, visible: true, fill: null, imageHash: 'photo-x', imageScaleMode: 'FILL', children: [] },
+      {
+        id: '1:11', name: '标题文本', kind: 'TEXT', x: 24, y: 16, w: 320, h: 48, visible: true, fill: null, children: [],
+        text: { characters: '你好', fontFamily: 'Microsoft YaHei', fontStyle: 'Regular', fontWeight: 400, fontSize: 24 }
+      }
+    );
+    await postToUI(page, {
+      type: 'snapshot',
+      root,
+      meta: { ...META, exportedAt: '2026-12-05T08:00:00.000Z', promptVersion: 'v1' }
+    });
+    await postToUI(page, {
+      type: 'assets-done',
+      missing: [{ hash: 'photo-x', name: '背景图', reason: '取图片字节失败：boom', kind: 'asset' }]
+    });
+
+    // 素材缺项 + 未匹配字族 = 2 项，面板直接说清是有缺项导出。
+    await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 2 项');
+    await expect(page.locator('#report-completeness')).toHaveClass(/\bwarn\b/);
+    await expect(page.locator('#report-missing-row')).toBeVisible();
+    await expect(page.locator('#report-missing')).toContainText('背景图');
+    await expect(page.locator('#report-missing')).toContainText('Microsoft YaHei');
+    await expect(page.locator('#report-hidden-row')).toBeVisible();
+    await expect(page.locator('#report-hidden')).toHaveText('隐藏角标');
+    await expect(page.locator('#report-skipped-row')).toBeVisible();
+    await expect(page.locator('#report-skipped')).toContainText('空占位帧');
+    await expect(page.locator('#status')).toContainText('素材缺失');
+    await expect(page.locator('#status')).toContainText('字体缺项');
+
+    // 有缺项也照常产出下载稿：跳过层不写进文件，隐藏层保留结构。
+    const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
+    const saved = await readFile(await file.path(), 'utf8');
+    expect(saved).not.toContain('data-layer="空占位帧"');
+    expect(saved).toContain('data-layer="隐藏角标"');
+    expect(saved).toContain('data-layer="背景图"');
   });
 
   test('主线程拒绝导出时，面板显示原因且不提供下载', async ({ page }) => {
