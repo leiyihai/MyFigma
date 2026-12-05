@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { readFile } = require('node:fs/promises');
-const { builtPath } = require('../built-plugin.cjs');
+const { builtPath, panelFrameStyle } = require('../built-plugin.cjs');
 
 const TRUSTED = 'https://www.figma.com';
 const HELPER = 'http://localhost:38474';
@@ -18,7 +18,7 @@ function hostBody(origin, options = {}) {
   const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
   const storedPairing = options.storedPairing ? JSON.stringify(options.storedPairing) : 'null';
   return '<iframe title="bridge" src="' + origin + '/matting-smart-bridge.html" ' +
-    'style="width:420px;height:700px;border:0"></iframe>' +
+    'style="' + panelFrameStyle + '"></iframe>' +
     '<script>' +
     'window.startMessages = [];' +
     'window.results = [];' +
@@ -118,7 +118,7 @@ async function openPanel(page, origin, options = {}) {
   await page.route(bridgeUrl, route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
     body: '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
-      'style="width:420px;height:700px;border:0"></iframe>' +
+      'style="' + panelFrameStyle + '"></iframe>' +
       '<script>addEventListener("message", function (event) {' +
       '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
       '});</script>'
@@ -212,6 +212,9 @@ async function postBatchSelection(page, sources) {
 }
 
 async function pair(ui, token = TOKEN) {
+  if (await ui.locator('#helper-token').isHidden()) {
+    await ui.locator('#helper-panel > summary').click();
+  }
   await ui.locator('#helper-token').fill(token);
   await ui.getByRole('button', { name: '配对并连接' }).click();
 }
@@ -432,6 +435,9 @@ test('a rejected claim falls back to manual pairing without dialogs or uncaught 
   const ui = await openPanel(page, TRUSTED);
 
   await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
+  await expect(ui.locator('#helper-token')).toBeHidden();
+  await ui.locator('#helper-panel > summary').click();
+  await expect(ui.locator('#helper-token')).toBeVisible();
   await expect(ui.locator('#helper-message')).toContainText('自动认领未成功');
   await expect(ui.locator('#helper-message')).toContainText('手动配对');
   await expect(ui.locator('#helper-token')).toBeEnabled();

@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const { builtPath } = require('./built-plugin.cjs');
+const { builtPath, PANEL_SIZE } = require('./built-plugin.cjs');
 
 const SOURCE_BYTES = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]);
 const RESULT_BYTES = new Uint8Array([137, 80, 78, 71, 9, 8, 7, 6]);
@@ -1511,11 +1511,9 @@ test('重跑图标拆分只追加新图层，不覆盖已有散图与副本', as
   assert.equal(env.page.children.filter(node => node.type === 'RECTANGLE').length, 4);
 });
 
-test('the panel opens at 420 × 700 so both tabs fit without leaving the status area', async () => {
-  const env = setup();
-  // #53：面板从 360 宽的单页改为 420 × 700 的双 Tab 工作台；尺寸变化不改消息协议。
-  const options = env.uiOptions();
-  assert.equal(options.width, 420);
-  assert.equal(options.height, 700);
+test('the panel opens at the fixed dimensions used by the browser checks and follows Figma themes', () => {
+  const options = setup().uiOptions();
+  assert.equal(options.width, PANEL_SIZE.width);
+  assert.equal(options.height, PANEL_SIZE.height);
   assert.equal(options.themeColors, true);
 });

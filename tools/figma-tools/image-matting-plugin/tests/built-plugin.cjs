@@ -6,4 +6,7 @@ const pluginRoot = path.resolve(__dirname, '..');
 const builtPath = field => path.resolve(pluginRoot, manifest[field]);
 const openBuiltPreview = page => page.goto(pathToFileURL(builtPath('ui')).href);
 
-module.exports = { manifest, pluginRoot, builtPath, openBuiltPreview };
+const PANEL_SIZE = { width: 400, height: 732 };
+const panelFrameStyle = `width:${PANEL_SIZE.width}px;height:${PANEL_SIZE.height}px;border:0`;
+
+module.exports = { manifest, pluginRoot, builtPath, openBuiltPreview, PANEL_SIZE, panelFrameStyle };

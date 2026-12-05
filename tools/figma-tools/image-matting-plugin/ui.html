@@ -2,528 +2,314 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>图片抠图</title>
 <style>
   :root {
-    --bg: #1b1b1b;
-    --surface: #232323;
-    --surface-raised: #2c2c2c;
-    --surface-hover: #343434;
-    --border: #3a3a3a;
-    --border-strong: #4b4b4b;
-    --text: #f2f2f2;
-    --text-muted: #a8a8a8;
-    --text-faint: #7d7d7d;
-    --accent: #0d99ff;
-    --accent-strong: #0b87e0;
-    --danger: #ff7b72;
-    --ok: #7ee787;
-    --warn: #d1a000;
-    --radius: 10px;
-    --radius-sm: 7px;
+    color-scheme: light dark;
+    /* Figma 在运行时更新这些 token；独立预览没有宿主注入时跟随系统。 */
+    --bg: var(--figma-color-bg, light-dark(#fff, #2c2c2c));
+    --surface: var(--figma-color-bg-secondary, light-dark(#f5f5f5, #383838));
+    --surface-hover: var(--figma-color-bg-hover, light-dark(#ededed, #444));
+    --line: var(--figma-color-border, light-dark(#dedede, #505050));
+    --ink: var(--figma-color-text, light-dark(#222, #f5f5f5));
+    --muted: var(--figma-color-text-secondary, light-dark(#595959, #c2c2c2));
+    --accent: var(--figma-color-border-selected-strong, light-dark(#007be5, #80caff));
+    --action: var(--figma-color-bg-brand-secondary, #0768cf);
+    --action-hover: color-mix(in srgb, var(--action), black 12%);
+    --on-action: var(--figma-color-text-onbrand, #fff);
+    --selected: var(--figma-color-bg-selected, light-dark(#e5f4ff, #203d53));
+    --selected-hover: var(--figma-color-bg-selected-hover, light-dark(#cce9ff, #294d68));
+    --selected-ink: var(--figma-color-text-onselected, var(--ink));
+    --ok: var(--figma-color-text-success, light-dark(#008043, #98d5af));
+    --danger: var(--figma-color-text-danger, light-dark(#bd2915, #ffaaa4));
+    --warn: var(--figma-color-text-warning, light-dark(#8d5100, #e3c078));
+    --checker: var(--figma-color-bg-tertiary, light-dark(#e6e6e6, #444));
+    --gutter: 14px;
+    --radius: 6px;
   }
+  :root.figma-light { color-scheme: light; }
+  :root.figma-dark { color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    width: 100%;
-    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--bg);
-    color: var(--text);
-    font: 12px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    -webkit-font-smoothing: antialiased;
+    color: var(--ink);
+    font: 13px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
   }
-  .panel-head { flex: none; padding: 15px 16px 10px; }
-  h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
+  button, input, summary { font: inherit; }
+  :is(button, input, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button, .field {
+    min-width: 0;
+    min-height: 34px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    padding: 4px 8px;
+  }
+  button, summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  button:hover:not(:disabled), summary:hover { background: var(--surface-hover); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button.primary:not(:disabled) { background: var(--action); border-color: var(--action); color: var(--on-action); }
+  button.primary:hover:not(:disabled) { background: var(--action-hover); }
   .tabs {
+    display: flex;
+    gap: 16px;
     flex: none;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 3px;
-    margin: 0 16px 12px;
-    padding: 3px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 9px;
+    padding: 0 var(--gutter);
+    border-bottom: 1px solid var(--line);
   }
-  .tab {
-    appearance: none;
-    min-width: 0;
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+  button.tab {
+    min-height: 42px;
+    border: 0;
+    border-radius: 0;
     background: transparent;
-    color: var(--text-muted);
-    font: inherit;
-    font-weight: 600;
-    padding: 7px 8px;
-    cursor: pointer;
+    color: var(--muted);
+    padding-inline: 8px;
   }
-  .tab:hover:not([aria-selected="true"]) { color: var(--text); background: var(--surface-hover); }
-  .tab[aria-selected="true"] {
-    color: var(--text);
-    background: var(--surface-raised);
-    border-color: var(--border-strong);
-    box-shadow: inset 0 -2px 0 var(--accent);
-  }
-  .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.tab[aria-selected="true"] { box-shadow: inset 0 -2px var(--accent); color: var(--ink); font-weight: 650; }
+  button.tab:focus-visible { outline-offset: -3px; }
   #app-scroll {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding: 0 16px 14px;
+    overflow: auto;
+    padding: 8px var(--gutter);
     scrollbar-width: thin;
-    scrollbar-color: #4d4d4d transparent;
   }
-  #app-scroll::-webkit-scrollbar { width: 10px; }
-  #app-scroll::-webkit-scrollbar-thumb { background: #4d4d4d; border-radius: 5px; border: 2px solid var(--bg); }
-  #app-scroll::-webkit-scrollbar-track { background: transparent; }
-  #panel-matting, #panel-split { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .subtitle { margin: 0; color: var(--text-muted); font-size: 11px; }
-  #hint, #split-hint {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-left: 2px solid var(--accent);
-    border-radius: var(--radius-sm);
-    padding: 9px 11px;
-    color: var(--text-muted);
-    line-height: 1.5;
+  #panel-matting, #panel-split, .control-stack { display: grid; gap: 12px; min-width: 0; }
+  .selection-stage, .disclosure-body, .control-stack.compact { display: grid; gap: 8px; min-width: 0; }
+  #split-options, #split-advanced-body { gap: 6px; }
+  .selection-notice, .help, .source-size, #batch-counts, #batch-progress, #batch-summary {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
     overflow-wrap: anywhere;
   }
-  #preview-wrap, #split-preview-wrap {
-    position: relative;
-    height: 158px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background-color: #171717;
-    background-image:
-      linear-gradient(45deg, #242424 25%, transparent 25%),
-      linear-gradient(-45deg, #242424 25%, transparent 25%),
-      linear-gradient(45deg, transparent 75%, #242424 75%),
-      linear-gradient(-45deg, transparent 75%, #242424 75%);
-    background-size: 16px 16px;
-    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+  .preview {
+    display: grid;
+    place-items: center;
+    height: 136px;
     overflow: hidden;
-  }
-  #preview-img, #split-preview-img { max-width: 100%; max-height: 100%; display: block; }
-  #source-meta, #split-source { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  #source-name, #split-source-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #source-size, #split-source-size { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
-  #batch-panel, #options, #white-bg-panel, #helper-panel, #split-options, #split-result {
-    background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
+    background: repeating-conic-gradient(var(--checker) 0% 25%, var(--surface) 0% 50%) 0 0 / 16px 16px;
   }
-  #white-bg-note {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 10px;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-  #run-white-bg, #run-split { width: 100%; }
-  #split-note, #split-summary-text {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 10px;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-  #split-summary-text { color: var(--text-muted); font-size: 11px; }
-  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-  .card-title { font-size: 12px; font-weight: 600; }
-  .card-note { color: var(--text-faint); font-size: 10px; white-space: nowrap; }
-  .option-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 8px; }
-  .option-label { color: var(--text-muted); font-size: 11px; }
-  .mode-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .mode-buttons button { padding: 6px 2px; font-size: 11px; }
-  .mode-buttons button[aria-pressed="true"] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-    font-weight: 600;
-  }
-  .mode-buttons button[aria-pressed="true"]:hover:not(:disabled) {
-    background: var(--accent-strong);
-    border-color: var(--accent-strong);
-  }
-  .slider-field { display: grid; grid-template-columns: minmax(0, 1fr) 60px; align-items: center; gap: 8px; }
-  #defringe { width: 100%; min-width: 0; accent-color: var(--accent); }
-  #defringe-value { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  #split-advanced { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-  #split-advanced-toggle {
+  .preview img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+  .selection-stage:not(:has(.source:not([hidden]))) .selection-notice {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
-    width: 100%;
-    text-align: left;
-  }
-  #split-advanced-toggle::after { content: '▾'; color: var(--text-faint); }
-  #split-advanced-toggle[aria-expanded="false"]::after { content: '▸'; }
-  #split-advanced-body {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-    min-width: 0;
-  }
-  #split-tile-options {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-left: 17px;
-    min-width: 0;
-  }
-  .number-input {
-    width: 100%;
-    min-width: 0;
-    appearance: textfield;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: #1b1b1b;
-    color: var(--text);
-    font: inherit;
-    padding: 6px 9px;
-  }
-  .number-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .check-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 7px;
-    color: var(--text-muted);
-    font-size: 11px;
-    line-height: 1.5;
-    cursor: pointer;
-  }
-  .check-row input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
-  button {
-    appearance: none;
-    min-width: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface-raised);
-    color: var(--text);
-    font: inherit;
     padding: 8px 10px;
-    cursor: pointer;
+    border-radius: var(--radius);
+    background: var(--surface);
   }
-  button:hover:not(:disabled) { background: var(--surface-hover); border-color: #575757; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button:disabled { opacity: 0.4; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
-  button.primary:disabled {
-    background: var(--surface-raised);
-    border-color: var(--border);
-    color: var(--text-faint);
+  .selection-stage:not(:has(.source:not([hidden]))) .selection-notice::before {
+    content: '';
+    flex: none;
+    width: 13px;
+    height: 13px;
+    border: 1px dashed currentColor;
+    border-radius: 2px;
   }
-  #run-effect { width: 100%; }
-  .batch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  #batch-progress, #batch-counts { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  #batch-list {
-    margin: 0;
-    padding: 0;
+  .source { display: grid; min-width: 0; }
+  .source-name, .batch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .source-name, .section-label, .actions button, #run-split { font-weight: 650; }
+  .source-size, #defringe-value, #batch-progress, #batch-counts { font-variant-numeric: tabular-nums; }
+  .option-row { display: grid; grid-template-columns: 60px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .option-label, #defringe-value { color: var(--muted); font-size: 12px; }
+  .mode-buttons, .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .mode-buttons button { padding-inline: 2px; }
+  .mode-buttons button[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); color: var(--selected-ink); }
+  .mode-buttons button[aria-pressed="true"]:hover:not(:disabled) { background: var(--selected-hover); }
+  .actions { gap: 8px; }
+  .actions button, #run-split { min-height: 44px; }
+  .field { width: 100%; }
+  .slider-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+  #defringe { width: 100%; margin: 0; }
+  input { accent-color: var(--accent); }
+  .check-row { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+  .check-row input { flex: none; margin: 0; }
+  .utility { min-width: 0; border-top: 1px solid var(--line); }
+  .disclosure, button.disclosure {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 36px;
+    padding: 4px 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ink);
+    text-align: left;
     list-style: none;
-    display: flex;
-    flex-direction: column;
+  }
+  .disclosure::-webkit-details-marker { display: none; }
+  .disclosure::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    margin: 0 3px;
+    flex: none;
+    border: solid var(--muted);
+    border-width: 0 1px 1px 0;
+    transform: rotate(-45deg);
+  }
+  details[open] > .disclosure::before, .disclosure[aria-expanded="true"]::before { transform: rotate(45deg); }
+  .disclosure:hover:not(:disabled) { background: var(--surface); }
+  .disclosure-meta { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
+  .disclosure-body { padding: 0 0 8px 16px; }
+  .tile-metrics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+  #helper-panel, #batch-panel { margin-top: 12px; }
+  .pair-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pair-row .field { width: auto; flex: 1 1 132px; }
+  .pair-row button { white-space: nowrap; }
+  .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  #batch-panel, #split-result { padding-top: 8px; border-top: 1px solid var(--line); }
+  #batch-list {
+    display: grid;
     gap: 4px;
-    max-height: 150px;
-    overflow-y: auto;
-    overflow-x: hidden;
+    margin: 6px 0;
+    padding: 0 4px 0 0;
+    max-height: 144px;
+    overflow: auto;
+    scrollbar-width: thin;
+    list-style: none;
   }
-  .batch-row {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    border-left: 2px solid var(--border);
-    padding-left: 6px;
-    min-width: 0;
-  }
+  .batch-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; border-left: 2px solid var(--line); padding-left: 8px; }
   .batch-row.processing { border-color: var(--accent); }
   .batch-row.success { border-color: var(--ok); }
   .batch-row.skipped { border-color: var(--warn); }
   .batch-row.failed { border-color: var(--danger); }
-  .batch-row.unprocessed { opacity: 0.65; }
-  .batch-name {
-    font-size: 11px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .batch-state {
-    font-size: 10px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .batch-row.success .batch-state { color: var(--ok); }
-  .batch-row.failed .batch-state { color: var(--danger); }
-  #batch-summary {
-    font-size: 11px;
-    color: var(--text-muted);
-    border-top: 1px solid var(--border);
-    padding-top: 6px;
-    overflow-wrap: anywhere;
-  }
-  #helper-state {
-    flex: none;
-    font-size: 10px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-raised);
-    color: var(--text-muted);
-    white-space: nowrap;
-  }
-  #helper-state.ok { color: var(--ok); border-color: rgba(126, 231, 135, 0.45); background: rgba(126, 231, 135, 0.1); }
-  #helper-state.error { color: var(--danger); border-color: rgba(255, 123, 114, 0.45); background: rgba(255, 123, 114, 0.1); }
-  #helper-message { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
-  #helper-hint {
-    margin: 0;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-    color: var(--text-faint);
-    font-size: 10px;
-    overflow-wrap: anywhere;
-  }
-  .pair-row { display: flex; gap: 6px; min-width: 0; }
-  #helper-token {
-    flex: 1 1 auto;
-    min-width: 0;
-    appearance: none;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: #1b1b1b;
-    color: var(--text);
-    font: inherit;
-    padding: 7px 9px;
-  }
-  #helper-token:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .pair-row button { flex: 0 0 auto; white-space: nowrap; font-size: 11px; padding: 7px 10px; }
-  #run-smart { flex: 1 1 auto; }
-  .split-hero {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: linear-gradient(180deg, #262626, #202020);
-  }
-  .split-badge {
-    align-self: flex-start;
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--accent);
-    background: rgba(13, 153, 255, 0.12);
-    border: 1px solid rgba(13, 153, 255, 0.35);
-    border-radius: 999px;
-    padding: 2px 9px;
-  }
-  h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
-  .split-hero p { margin: 0; color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
-  .panel-footer { margin: 0; color: var(--text-faint); font-size: 10px; overflow-wrap: anywhere; }
+  .batch-state { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  #split-summary-text { margin-top: 4px; }
   #status {
     flex: none;
-    display: block;
-    min-height: 44px;
-    padding: 12px 16px;
-    border-top: 1px solid var(--border);
+    min-height: 36px;
+    max-height: 116px;
+    margin-top: auto;
+    overflow: auto;
+    border-top: 1px solid var(--line);
     background: var(--surface);
-    color: var(--text-muted);
-    font-size: 11px;
-    line-height: 1.55;
+    color: var(--muted);
+    padding: 9px var(--gutter);
+    font-size: 12px;
     overflow-wrap: anywhere;
-    box-shadow: 0 -8px 18px rgba(0, 0, 0, 0.22);
   }
-  #status::before {
-    content: '';
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-right: 8px;
-    border-radius: 50%;
-    background: #666;
-    vertical-align: 1px;
-  }
-  #status.error { color: var(--danger); }
-  #status.error::before { background: var(--danger); }
-  #status.ok { color: var(--ok); }
-  #status.ok::before { background: var(--ok); }
-  #status:empty::after { content: '就绪 · 选中图片后即可开始'; color: var(--text-faint); }
+  :is(#status, #helper-state).error, .batch-row.failed .batch-state { color: var(--danger); }
+  :is(#status, #helper-state).ok, .batch-row.success .batch-state { color: var(--ok); }
+  #status:empty::after { content: '结果放在原图右侧，不改动原图。'; }
   [hidden] { display: none !important; }
-  @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; }
-  }
+  @media (prefers-reduced-motion: reduce) { button:active:not(:disabled) { transform: none; } }
 </style>
 </head>
 <body>
-  <header class="panel-head">
-    <h1>图片抠图</h1>
+  <header class="tabs" role="tablist" aria-label="图片抠图">
+    <button id="tab-matting" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-matting">抠图</button>
+    <button id="tab-split" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-split" tabindex="-1">图标拆分</button>
   </header>
 
-  <div class="tabs" role="tablist" aria-label="面板视图">
-    <button id="tab-matting" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-matting">抠图</button>
-    <button id="tab-split" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-split">图标拆分</button>
-  </div>
-
-  <div id="app-scroll">
-    <!-- 批次清单由抠图与图标拆分共用：#56 起图标拆分也按项报告成功/跳过/失败。 -->
-    <section id="batch-panel" aria-label="批量处理" hidden>
-      <div class="batch-head">
-        <span class="card-title">批量处理</span>
-        <span id="batch-progress">已处理 0 / 0</span>
-      </div>
-      <div id="batch-counts">成功 0 · 跳过 0 · 失败 0</div>
-      <ol id="batch-list"></ol>
-      <div id="batch-summary" hidden></div>
-    </section>
-
+  <main id="app-scroll">
     <section id="panel-matting" role="tabpanel" aria-labelledby="tab-matting">
-      <p class="subtitle">批量抠图 · 默认自动判底 · 白底保洞 · 本机智能抠图</p>
-
-      <div id="hint">请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。</div>
-
-      <div id="preview-wrap" hidden>
-        <img id="preview-img" alt="所选图片预览">
+      <div class="selection-stage">
+        <div id="source-meta" class="source" hidden>
+          <span id="source-name" class="source-name"></span>
+          <span id="source-size" class="source-size"></span>
+        </div>
+        <div id="preview-wrap" class="preview" hidden>
+          <img id="preview-img" alt="所选图片预览">
+        </div>
+        <p id="hint" class="selection-notice">请在画布中直接选中图片图层。</p>
       </div>
 
-      <div id="source-meta" hidden>
-        <span id="source-name"></span>
-        <span id="source-size"></span>
-      </div>
-
-      <section id="options" aria-label="特效抠图">
-        <div class="card-head">
-          <span class="card-title">特效抠图</span>
-          <span class="card-note">按底色反解</span>
-        </div>
+      <section id="options" class="control-stack compact" aria-label="抠图操作">
         <div class="option-row">
-          <span class="option-label">背景模式</span>
-          <div class="mode-buttons" role="group" aria-label="背景模式">
-            <button id="run-auto" class="mode" type="button" aria-pressed="true" disabled
-              title="默认：按四边亮度自动判断黑底或白底">自动判断</button>
-            <button id="run-black" class="mode" type="button" aria-pressed="false" disabled>去黑底</button>
-            <button id="run-white" class="mode" type="button" aria-pressed="false" disabled>去白底</button>
+          <span class="option-label">特效底色</span>
+          <div class="mode-buttons" role="group" aria-label="特效底色">
+            <button id="run-auto" type="button" aria-pressed="true" disabled title="按四边亮度判断黑底或白底">自动判断</button>
+            <button id="run-black" type="button" aria-pressed="false" disabled>去黑底</button>
+            <button id="run-white" type="button" aria-pressed="false" disabled>去白底</button>
           </div>
         </div>
-        <div class="option-row">
-          <label class="option-label" for="defringe">去边强度</label>
-          <div class="slider-field">
-            <input id="defringe" type="range" min="0" max="1" step="0.05" value="0">
-            <output id="defringe-value" for="defringe">0（关闭）</output>
+        <div class="actions">
+          <button id="run-effect" class="primary" type="button" disabled>特效抠图</button>
+          <button id="run-white-bg" type="button" title="去除白底，保留被围住的内部白色" disabled>白底抠图</button>
+          <button id="run-smart" type="button" title="通过本机助手识别主体或去除底色" disabled>智能抠图</button>
+        </div>
+        <details id="effect-settings" class="utility">
+          <summary class="disclosure">特效参数<span class="disclosure-meta">去边 / Alpha</span></summary>
+          <div class="disclosure-body">
+            <div class="option-row">
+              <label class="option-label" for="defringe">去边强度</label>
+              <div class="slider-field">
+                <input id="defringe" type="range" min="0" max="1" step="0.05" value="0">
+                <output id="defringe-value" for="defringe">0（关闭）</output>
+              </div>
+            </div>
+            <label class="check-row" for="rebuild-alpha">
+              <input id="rebuild-alpha" type="checkbox"> 重建 Alpha（忽略原图 Alpha）
+            </label>
           </div>
-        </div>
-        <label class="check-row" for="rebuild-alpha">
-          <input id="rebuild-alpha" type="checkbox">
-          <span>重建 Alpha（忽略输入自带 Alpha，重新计算）</span>
-        </label>
-        <button id="run-effect" class="primary" type="button" disabled>特效抠图</button>
+        </details>
       </section>
-
-      <section id="white-bg-panel" aria-label="白底抠图">
-        <div class="card-head">
-          <span class="card-title">白底抠图</span>
-          <span class="card-note">泛洪保洞 · 软边</span>
-        </div>
-        <p id="white-bg-note">从图片边框向内泛洪判定白底，边缘自动软化并按背景色反解；被围住的内部白色保留，不依赖本机助手。</p>
-        <button id="run-white-bg" class="primary" type="button" disabled>白底抠图</button>
-      </section>
-
-      <section id="helper-panel" aria-label="智能抠图">
-        <div class="card-head">
-          <span class="card-title">智能抠图</span>
-          <span id="helper-state">未连接</span>
-        </div>
-        <div id="helper-message">先在 tools/figma-tools/matting-helper 启动助手，再把 token 文件里的令牌粘贴到下方。</div>
-        <div class="pair-row">
-          <input id="helper-token" type="password" autocomplete="off" spellcheck="false"
-            placeholder="粘贴配对令牌（64 位十六进制）" aria-label="配对令牌">
-          <button id="helper-pair" type="button">配对并连接</button>
-        </div>
-        <div class="pair-row">
-          <button id="run-smart" class="primary" type="button" disabled>智能抠图</button>
-          <button id="helper-forget" type="button" disabled>忘记配对</button>
-        </div>
-        <p id="helper-hint">白底／黑底的图标、特效图会自动按底色反解，其余图片用 ISNet；两种都返回完整源图尺寸。</p>
-      </section>
-
-      <p class="panel-footer">结果按整张源图像素尺寸生成，贴在原图右侧；原图与已有结果不改动。</p>
     </section>
 
     <section id="panel-split" role="tabpanel" aria-labelledby="tab-split" hidden>
-      <div class="split-hero">
-        <span class="split-badge">批量合图</span>
-        <h2>把图标合图拆成单个图标</h2>
-        <p>选中一张或多张图标合图：插件按所选方式抠掉底色，再按内容与白色缝隙拆成独立图标；每张散图按原图相对位置排在各自合图右侧，原合图保持不动。高级选项可额外输出统一尺寸副本。</p>
-      </div>
-
-      <div id="split-hint">请在画布中直接选中一张或多张图标合图，再点「图标拆分」。</div>
-
-      <div id="split-preview-wrap" hidden>
-        <img id="split-preview-img" alt="所选图标合图预览">
-      </div>
-
-      <div id="split-source" hidden>
-        <span id="split-source-name"></span>
-        <span id="split-source-size"></span>
-      </div>
-
-      <section id="split-options" aria-label="图标拆分">
-        <div class="card-head">
-          <span class="card-title">图标拆分</span>
-          <span class="card-note">按白缝拆 · 支持批量</span>
+      <div class="selection-stage">
+        <div id="split-source" class="source" hidden>
+          <span id="split-source-name" class="source-name"></span>
+          <span id="split-source-size" class="source-size"></span>
         </div>
+        <div id="split-preview-wrap" class="preview" hidden>
+          <img id="split-preview-img" alt="所选图标合图预览">
+        </div>
+        <p id="split-hint" class="selection-notice">请在画布中直接选中图标合图。</p>
+      </div>
+
+      <section id="split-options" class="control-stack compact" aria-label="拆分操作">
         <div class="option-row">
           <span class="option-label">抠图方式</span>
           <div class="mode-buttons" role="group" aria-label="抠图方式">
-            <button id="split-mode-auto" class="mode" type="button" aria-pressed="true"
-              title="四边均匀白底用白底抠图（不调用助手），其余调用本机智能模型">自动</button>
-            <button id="split-mode-white" class="mode" type="button" aria-pressed="false">白底抠图</button>
-            <button id="split-mode-model" class="mode" type="button" aria-pressed="false">智能模型</button>
+            <button id="split-mode-auto" type="button" aria-pressed="true" title="均匀白底直接抠图，其余用本机助手">自动</button>
+            <button id="split-mode-white" type="button" aria-pressed="false">白底抠图</button>
+            <button id="split-mode-model" type="button" aria-pressed="false">智能模型</button>
           </div>
         </div>
-        <p id="split-note">自动：四边均匀白底用白底抠图，不调用助手；其余用本机智能模型。非白底且助手不可用时该项失败并提示启动助手，其余合图继续。</p>
-        <div id="split-advanced">
-          <button id="split-advanced-toggle" type="button" aria-expanded="false" aria-controls="split-advanced-body">
-            <span>高级选项</span>
-            <span class="card-note">统一尺寸副本</span>
+        <p class="help">自动：均匀白底直接抠图，其余使用本机助手。</p>
+        <div class="utility">
+          <button id="split-advanced-toggle" class="disclosure" type="button" aria-expanded="false" aria-controls="split-advanced-body">
+            高级选项<span class="disclosure-meta">统一尺寸副本</span>
           </button>
-          <div id="split-advanced-body" hidden>
-            <label class="check-row" for="split-tile-enabled">
-              <input id="split-tile-enabled" type="checkbox">
-              <span>同时输出统一尺寸副本（默认 128、方形）</span>
-            </label>
-            <div id="split-tile-options" hidden>
-              <div class="option-row">
-                <label class="option-label" for="split-tile-size">尺寸</label>
-                <input id="split-tile-size" class="number-input" type="number" min="16" max="2048" step="1" value="128">
-              </div>
+          <div id="split-advanced-body" class="disclosure-body" hidden>
+            <div class="section-head">
+              <label class="check-row" for="split-tile-enabled">
+                <input id="split-tile-enabled" type="checkbox" aria-describedby="split-tile-note"> 输出统一尺寸副本
+              </label>
+              <span id="split-tile-note" class="help">收起后不输出副本</span>
+            </div>
+            <div id="split-tile-options" class="control-stack compact" hidden>
               <div class="option-row">
                 <span class="option-label">形状</span>
                 <div class="mode-buttons" role="group" aria-label="副本形状">
-                  <button id="split-shape-square" class="mode" type="button" aria-pressed="true">方形</button>
-                  <button id="split-shape-circle" class="mode" type="button" aria-pressed="false">圆形</button>
-                  <button id="split-shape-rounded" class="mode" type="button" aria-pressed="false">圆角</button>
+                  <button id="split-shape-square" type="button" aria-pressed="true">方形</button>
+                  <button id="split-shape-circle" type="button" aria-pressed="false">圆形</button>
+                  <button id="split-shape-rounded" type="button" aria-pressed="false">圆角</button>
                 </div>
               </div>
-              <div class="option-row" id="split-radius-row" hidden>
-                <label class="option-label" for="split-radius">圆角比例</label>
-                <input id="split-radius" class="number-input" type="number" min="0.01" max="0.5" step="0.01" value="0.14">
+              <div class="tile-metrics">
+                <div class="option-row">
+                  <label class="option-label" for="split-tile-size">尺寸 (px)</label>
+                  <input id="split-tile-size" class="field" type="number" min="16" max="2048" step="1" value="128">
+                </div>
+                <div class="option-row" id="split-radius-row" hidden>
+                  <label class="option-label" for="split-radius">圆角比例</label>
+                  <input id="split-radius" class="field" type="number" min="0.01" max="0.5" step="0.01" value="0.14">
+                </div>
               </div>
             </div>
           </div>
@@ -532,18 +318,40 @@
       </section>
 
       <section id="split-result" aria-label="拆分结果" hidden>
-        <div class="card-head">
-          <span class="card-title">拆分结果</span>
-          <span id="split-count" class="card-note"></span>
+        <div class="section-head">
+          <span class="section-label">拆分结果</span>
+          <span id="split-count" class="help"></span>
         </div>
-        <p id="split-summary-text"></p>
+        <p id="split-summary-text" class="help"></p>
       </section>
-
-      <p class="panel-footer">散图按内容裁到原始像素、不作统一尺寸；名称从「原合图名 001」起行优先编号。勾选统一尺寸后副本排在散图块右侧、保持相同行列关系，名称带「· 尺寸」后缀。原合图与已有结果不改动。</p>
     </section>
-  </div>
 
-  <div id="status" role="status" aria-live="polite"></div>
+    <!-- 两个页签共用配对和批次进度，切换时保留展开与运行状态。 -->
+    <details id="helper-panel" class="utility">
+      <summary class="disclosure">本机助手<span id="helper-state" class="disclosure-meta" aria-live="polite">未连接</span></summary>
+      <div class="disclosure-body">
+        <p id="helper-message" class="help">启动本机助手后，可粘贴令牌手动配对。</p>
+        <div class="pair-row">
+          <input id="helper-token" class="field" type="password" autocomplete="off" spellcheck="false"
+            placeholder="粘贴配对令牌" aria-label="配对令牌">
+          <button id="helper-pair" type="button">配对并连接</button>
+          <button id="helper-forget" type="button" disabled>忘记配对</button>
+        </div>
+      </div>
+    </details>
+
+    <section id="batch-panel" aria-label="批量处理" hidden>
+      <div class="section-head">
+        <span class="section-label">批量处理</span>
+        <span id="batch-progress">已处理 0 / 0</span>
+      </div>
+      <div id="batch-counts">成功 0 · 跳过 0 · 失败 0</div>
+      <ol id="batch-list" tabindex="0" aria-label="批次清单"></ol>
+      <div id="batch-summary" hidden></div>
+    </section>
+  </main>
+
+  <div id="status" role="status" tabindex="0"></div>
 
 <!--__MATTING_HELPER__-->
 <!--__MATTING_CORE__-->
@@ -618,7 +426,8 @@
       el('split-source').hidden = true;
       el('split-source-name').textContent = '';
       el('split-source-size').textContent = '';
-      el('split-hint').textContent = '请在画布中直接选中一张或多张图标合图，再点「图标拆分」。';
+      el('split-hint').textContent = '请在画布中直接选中图标合图。';
+      el('split-hint').hidden = false;
       setActions(false);
     }
 
@@ -630,10 +439,11 @@
     }
     function renderSplitSelection(sources, skipped) {
       var skippedText = skippedSplitText(skipped);
+      el('split-hint').hidden = sources.length > 0 && !skippedText;
       if (sources.length === 1) {
         var source = sources[0];
         el('split-hint').textContent =
-          '已选中一张合图：点「图标拆分」会按所选方式抠掉底色，再按内容与白缝拆成独立图标。' + skippedText;
+          '已选中 1 张合图' + skippedText + '。';
         el('split-source').hidden = false;
         el('split-source-name').textContent = source.name;
         el('split-source-name').title = source.name;
@@ -655,8 +465,7 @@
           sources.slice(0, 3).map(function (entry) { return entry.name; }).join('、') +
           (sources.length > 3 ? ' 等' : '');
         el('split-hint').textContent =
-          '已选中 ' + sources.length + ' 张合图：会逐张抠底并拆分，每张的结果各自排在该合图右侧。' +
-          skippedText;
+          '已选中 ' + sources.length + ' 张合图' + skippedText + '。';
         return;
       }
       el('split-source').hidden = true;
@@ -732,7 +541,8 @@
       if (msg.state !== 'ready') {
         clearSelection();
         if (!state.busy) clearBatch();
-        setHint(msg.message || '请在画布中直接选中一个或多个只有图片填充的图片图层，再运行插件。');
+        setHint((msg.state !== 'empty' && msg.message) || '请在画布中直接选中只有图片填充的图层。');
+        if (msg.state !== 'empty' && msg.message) el('split-hint').textContent = msg.message;
         if (!state.busy) setStatus('');
         return;
       }
@@ -781,17 +591,10 @@
         el('batch-summary').hidden = true;
         el('batch-summary').textContent = '';
         renderBatch();
-        setStatus('已选中 ' + sources.length + ' 张图片，选择模式和参数后一次处理整批。');
-        return;
+      } else if (state.batch && !state.batch.running) {
+        clearBatch();
       }
-      if (state.batch && !state.batch.running) clearBatch();
-      if (el('tab-split').getAttribute('aria-selected') === 'true') {
-        setStatus(state.sources.length === 1
-          ? '已选中合图：选好抠图方式后点「图标拆分」开始。'
-          : '已选中 ' + state.sources.length + ' 张合图：选好抠图方式后点「图标拆分」逐张处理。');
-      } else {
-        setStatus('已选中图片：选好背景模式后点「特效抠图」开始。');
-      }
+      setStatus('');
     }
 
     function readStraightPixels(bitmap) {
@@ -1480,6 +1283,7 @@
         return;
       }
       if (!state.pairing || !state.client) {
+        el('helper-panel').open = true;
         setStatus('请先配对智能抠图助手：启动助手、复制 token 文件里的令牌并点击「配对并连接」。', 'error');
         return;
       }
@@ -1570,8 +1374,11 @@
     function fallbackToManual(error) {
       if (state.pairing) return; // 已手动配对成功，晚到的认领失败不再改状态。
       setState('未连接');
-      setMessage('自动认领未成功：' + helperClient.describeHelperError(error) +
-        ' 请手动配对：启动助手后打开 %LOCALAPPDATA%\\MyFigmaMatting\\token 复制令牌，粘贴到下方。');
+      var reason = error && error.code === 'offline'
+        ? '请先运行 start-matting-helper.bat。'
+        : helperClient.describeHelperError(error);
+      setMessage('自动认领未成功：' + reason +
+        ' 手动配对：从 %LOCALAPPDATA%\\MyFigmaMatting\\token 复制令牌。');
       refreshSmart();
     }
 
@@ -1606,7 +1413,7 @@
 </script>
 <script>
   // 顶部两个 Tab（#53）：默认落在「抠图」，图标拆分从 #55 起为可用能力、#56 起支持批量。
-  // 切换只改面板可见性与 ARIA 状态，不发任何插件消息、不创建图层。
+  // 切换只改面板可见性与 ARIA 状态，不发起处理。
   (function () {
     var tabs = [document.getElementById('tab-matting'), document.getElementById('tab-split')];
     var panels = {
