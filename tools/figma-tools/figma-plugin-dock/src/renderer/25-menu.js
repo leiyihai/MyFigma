@@ -493,6 +493,14 @@
     return true;
   }
 
+  /** Rows of a plugin's own command submenu, in menu order. */
+  function listCommands(root) {
+    if (!root) return [];
+    return itemCandidates(root)
+      .map((node) => ({ label: firstLine(node).slice(0, 200), el: node }))
+      .filter((item) => item.label && !/^[-—–]+$/.test(item.label));
+  }
+
   FPD.menu = {
     menuElements,
     findMainMenuButton,
@@ -501,6 +509,7 @@
     openPluginsList,
     closeMenus,
     clickPluginItem,
+    listCommands,
     ghost: menuGhost,
     labels: { PLUGIN_LABELS, SAVED_LABELS, DEVELOPMENT_LABELS, NON_PLUGIN_LABELS },
     internals: { reactFiber, extractFromProps, normalizeCandidate, labelMatches, absoluteIconUrl, normalizeLabel },

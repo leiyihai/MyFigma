@@ -104,7 +104,9 @@
     function hintFor(entry) {
       const availability = state.availability(entry);
       if (!availability.available) return `不可用：${availability.reason}。右键可移除或重新安装`;
-      return "点击运行 · 右键管理";
+      return entry.command
+        ? `点击运行「${entry.command}」 · 右键可换命令`
+        : "点击运行 · 右键管理";
     }
 
     function showTooltip(target, name, hint) {
@@ -317,6 +319,9 @@
       addItem("取消固定", () => {
         if (state.unpin(entry.id)) showToast(`已取消固定「${entry.name}」`);
       });
+      if (entry.command) {
+        addItem("选择命令…", () => runEntry(entry, null, { manual: true }));
+      }
       menu.appendChild(el("div", { class: "fpd-menu-sep" }));
       addItem("上移", () => state.move(entry.id, -1), index === 0);
       addItem("下移", () => state.move(entry.id, 1), index === snapshot.pinned.length - 1);
@@ -344,7 +349,7 @@
       menu.style.top = `${top}px`;
     }
 
-    async function runEntry(entry, button) {
+    async function runEntry(entry, button, options) {
       if (runningId) return;
       const availability = state.availability(entry);
       if (!availability.available) {
@@ -355,9 +360,10 @@
       if (button) button.classList.add("is-running");
       hideTooltip();
       try {
-        const result = await launcher.run(entry);
+        const result = await launcher.run(entry, options);
         if (result && result.plugin) state.reconcile(result.plugin);
-        if (result && result.commands) {
+        if (result && result.command) state.setCommand(entry.id, result.command);
+        if (result && result.commands && !result.command) {
           showToast(`已打开「${entry.name}」的命令列表`, "success");
         }
       } catch (error) {

@@ -2,6 +2,23 @@
   "use strict";
 
   const { sleep, waitFor } = FPD.util;
+  const SETTINGS_COMMANDS = ["设置", "settings", "偏好设置", "首选项", "preferences"];
+
+  function isSettingsCommand(label) {
+    const normalized = FPD.util.normalizeLabel(label);
+    return SETTINGS_COMMANDS.some((item) => FPD.util.normalizeLabel(item) === normalized);
+  }
+
+  /** Remembered command first, then the first non-settings row. */
+  function pickCommand(commands, preferred) {
+    if (!commands.length) return null;
+    const wanted = FPD.util.normalizeLabel(preferred || "");
+    if (wanted) {
+      const hit = commands.find((item) => FPD.util.normalizeLabel(item.label) === wanted);
+      if (hit) return hit;
+    }
+    return commands.find((item) => !isSettingsCommand(item.label)) || commands[0];
+  }
 
   function createLauncher(options) {
     const settings = options || {};
@@ -15,8 +32,9 @@
       }
     }
 
-    async function run(entry) {
+    async function run(entry, runOptions) {
       if (!entry || !entry.name) throw FPD.error("PLUGIN_NOT_FOUND", "插件信息不完整");
+      const manual = Boolean(runOptions && runOptions.manual);
       const opened = await menu.openPluginsList();
       const item = opened.find(entry);
       if (!item || !item.el || !item.el.isConnected) {
@@ -59,9 +77,22 @@
         await opened.close();
         throw FPD.error("MENU_TIMEOUT", "启动超时：Figma 插件菜单没有响应，请重试");
       }
-      // A plugin with several commands opens its own submenu; keep it for the
-      // user to pick. A single-command plugin closes the menu by itself.
+      // A plugin with several commands opens its own submenu. Auto-run the
+      // remembered command (or the first real one) so a click stays one step;
+      // manual mode hands the list to the user instead.
       await sleep(150);
+      let commandLabel = "";
+      if (settled === "commands" && !manual) {
+        const menus = menu.menuElements();
+        const commandMenu = menus.find((el) => !menusBefore.has(el)) || menus[menus.length - 1];
+        const target = pickCommand(menu.listCommands(commandMenu), entry.command);
+        if (target) {
+          menu.clickPluginItem(target);
+          commandLabel = target.label;
+          const closed = await waitFor(() => menu.menuElements().length === 0, 3000, 40);
+          if (closed) reveal();
+        }
+      }
 
       // Figma exposes the running plugin id on the editor API. Capturing it
       // upgrades the name-based fallback to a stable id (and lets us fetch the
@@ -87,6 +118,7 @@
       return {
         ok: true,
         commands: settled === "commands" || menu.menuElements().length > 0,
+        command: commandLabel,
         plugin,
       };
     }

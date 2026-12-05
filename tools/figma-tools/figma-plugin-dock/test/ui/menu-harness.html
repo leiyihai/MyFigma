@@ -146,8 +146,15 @@
           setTimeout(function () {
             var commands = createMenu(720);
             commands.dataset.fakeLevel = "commands";
-            addItem(commands, "命令一");
-            addItem(commands, "命令二");
+            addItem(commands, "命令一").addEventListener("click", function () {
+              window.__TEST__.command = "命令一";
+              removeMenus();
+            });
+            addItem(commands, "命令二").addEventListener("click", function () {
+              window.__TEST__.command = "命令二";
+              removeMenus();
+            });
+            addItem(commands, "设置");
           }, 20);
         });
 

@@ -28,6 +28,7 @@
       name,
       iconUrl: iconUrl(value.iconUrl),
       ...(typeof value.development === "boolean" ? { development: value.development } : {}),
+      ...(text(value.command, 120) ? { command: text(value.command, 120) } : {}),
     };
   }
 
@@ -232,6 +233,15 @@
       persist();
     }
 
+    function setCommand(entryId, command) {
+      const stored = state.pinned.find((item) => item.id === entryId);
+      const next = text(command, 120);
+      if (!stored || !next || stored.command === next) return false;
+      stored.command = next;
+      commit();
+      return true;
+    }
+
     function reconcile(plugin) {
       const normalized = normalizePlugin(plugin);
       if (!normalized) return false;
@@ -283,6 +293,7 @@
       availability,
       findCatalogMatch,
       touch,
+      setCommand,
       reconcile,
       applyStore,
       fallbackId,

@@ -273,15 +273,47 @@ def test_menu(browser, errors):
     commands = page.evaluate(
         """async () => {
             const launcher = window.FPD.createLauncher();
+            window.__TEST__.command = "";
             const result = await launcher.run({ id: "900002", name: "菜单插件乙" });
+            return {
+                ok: result.ok,
+                commands: result.commands,
+                command: result.command,
+                picked: window.__TEST__.command,
+                openMenus: window.FPD.menu.menuElements().length,
+                ghost: document.body.classList.contains("figma-plugin-dock-menu-ghost"),
+            };
+        }"""
+    )
+    assert commands["ok"] is True
+    assert commands["command"] == "命令一", commands
+    assert commands["picked"] == "命令一", "默认应自动执行第一个非设置命令"
+    assert commands["openMenus"] == 0, "命令执行后菜单应收起"
+    assert commands["ghost"] is False
+
+    remembered = page.evaluate(
+        """async () => {
+            const launcher = window.FPD.createLauncher();
+            window.__TEST__.command = "";
+            const result = await launcher.run({ id: "900002", name: "菜单插件乙", command: "命令二" });
+            return { command: result.command, picked: window.__TEST__.command, openMenus: window.FPD.menu.menuElements().length };
+        }"""
+    )
+    assert remembered == {"command": "命令二", "picked": "命令二", "openMenus": 0}, remembered
+
+    manual = page.evaluate(
+        """async () => {
+            const launcher = window.FPD.createLauncher();
+            window.__TEST__.command = "";
+            const result = await launcher.run({ id: "900002", name: "菜单插件乙" }, { manual: true });
             const openMenus = window.FPD.menu.menuElements().length;
             const ghost = document.body.classList.contains("figma-plugin-dock-menu-ghost");
             await window.FPD.menu.closeMenus();
-            return { ok: result.ok, commands: result.commands, openMenus, ghost };
+            return { commands: result.commands, command: result.command, picked: window.__TEST__.command, openMenus, ghost };
         }"""
     )
-    assert commands["ok"] is True and commands["commands"] is True and commands["openMenus"] >= 1
-    assert commands["ghost"] is False
+    assert manual["commands"] is True and manual["command"] == "" and manual["picked"] == ""
+    assert manual["openMenus"] >= 1 and manual["ghost"] is False
 
     removal = page.evaluate(
         """async () => {

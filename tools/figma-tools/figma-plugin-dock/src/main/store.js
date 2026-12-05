@@ -9,6 +9,7 @@ const MAX_CATALOG = 500;
 const MAX_ID_LENGTH = 200;
 const MAX_NAME_LENGTH = 200;
 const MAX_ICON_URL_LENGTH = 4096;
+const MAX_COMMAND_LENGTH = 120;
 
 function emptyStore() {
   return {
@@ -48,6 +49,7 @@ function normalizePlugin(value) {
     name,
     iconUrl: safeIconUrl(value.iconUrl),
     ...(typeof value.development === "boolean" ? { development: value.development } : {}),
+    ...(text(value.command, MAX_COMMAND_LENGTH) ? { command: text(value.command, MAX_COMMAND_LENGTH) } : {}),
   };
 }
 
