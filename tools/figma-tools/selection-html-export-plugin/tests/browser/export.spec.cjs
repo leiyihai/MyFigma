@@ -321,9 +321,12 @@ test.describe('面板', () => {
       root: sampleRoot(),
       meta: { ...META, exportedAt: '2026-12-05T08:00:00.000Z', promptVersion: 'v1' }
     });
+    // 素材消息按协议在快照之后发完；没有图片时 missing 为空，也不会产生素材声明。
+    await postToUI(page, { type: 'assets-done', missing: [] });
 
     await expect(page.locator('#result')).toBeVisible();
     await expect(page.locator('#report-layers')).toHaveText(String(LAYERS));
+    await expect(page.locator('#report-assets')).toHaveText('0');
     await expect(page.locator('#report-bytes')).toHaveText(/\d+(\.\d)? (B|KB)/);
     await expect(page.locator('#report-frame')).toHaveText('主界面 · 800 × 600');
     await expect(page.locator('#status')).toContainText('导出完成');
