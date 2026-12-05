@@ -209,3 +209,53 @@ test('字体包里只有 Regular 时，Bold 文本仍按设计稿字重渲染（
   assert.match(html, /--font-01:\s*"微软雅黑";/);
   assert.match(html, /font-weight: 400;/);
 });
+
+test('宽度随文字走的文本节点不换行：字体比设计稿宽时溢出而不是折行', () => {
+  const auto = textNode({
+    id: '2:3',
+    name: '页签',
+    w: 42,
+    h: 19,
+    text: {
+      characters: '赫拉克勒斯',
+      fontFamily: 'Noto Sans SC',
+      fontStyle: 'Bold',
+      fontWeight: 700,
+      fontSize: 14,
+      lineHeight: { unit: 'PIXELS', value: 19 },
+      align: 'LEFT',
+      verticalAlign: 'TOP',
+      color: { r: 1, g: 1, b: 1, a: 1 },
+      autoResize: 'WIDTH_AND_HEIGHT'
+    }
+  });
+  const { html } = generate(textRoot(auto));
+  const tag = tagOf(html, '2:3');
+
+  // 不折行：white-space:pre，并且宽度不再写死。
+  assert.match(tag, /white-space:pre(?![-\w])/);
+  assert.doesNotMatch(tag, /white-space:pre-wrap/);
+  assert.match(tag, /width:auto/);
+});
+
+test('定宽文本仍然换行，且不写 width:auto', () => {
+  const fixed = textNode({
+    id: '2:4',
+    text: {
+      characters: '这是一段需要按容器宽度折行的长文本',
+      fontFamily: 'Microsoft YaHei',
+      fontStyle: 'Regular',
+      fontWeight: 400,
+      fontSize: 14,
+      lineHeight: { unit: 'PIXELS', value: 20 },
+      align: 'LEFT',
+      verticalAlign: 'TOP',
+      color: { r: 1, g: 1, b: 1, a: 1 },
+      autoResize: 'HEIGHT'
+    }
+  });
+  const { html } = generate(textRoot(fixed));
+  const tag = tagOf(html, '2:4');
+  assert.match(tag, /white-space:pre-wrap/);
+  assert.doesNotMatch(tag, /width:auto/);
+});

@@ -477,6 +477,12 @@ function readText(node: SceneNode): SnapshotText | null {
     fontSize: typeof fontSizeRaw === 'number' && Number.isFinite(fontSizeRaw) ? fontSizeRaw : 0
   };
 
+  // 自动调整方式决定文本会不会换行：宽度随文字走（WIDTH_AND_HEIGHT）的节点在 Figma 里不折行。
+  const autoResize = (text as Partial<TextNode>).textAutoResize;
+  if (autoResize === 'NONE' || autoResize === 'WIDTH_AND_HEIGHT' || autoResize === 'HEIGHT' || autoResize === 'TRUNCATE') {
+    snapshot.autoResize = autoResize;
+  }
+
   if (lineHeightRaw) {
     snapshot.lineHeight =
       lineHeightRaw.unit === 'AUTO'

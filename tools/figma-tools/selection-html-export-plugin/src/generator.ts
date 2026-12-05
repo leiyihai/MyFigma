@@ -88,6 +88,11 @@ export type SnapshotText = {
   verticalAlign?: 'TOP' | 'CENTER' | 'BOTTOM';
   color?: SnapshotRGBA;
   textCase?: 'ORIGINAL' | 'UPPER' | 'LOWER' | 'TITLE';
+  /**
+   * Figma 的文本自动调整方式。`WIDTH_AND_HEIGHT` 是「宽度随文字走」，
+   * 这种节点在 Figma 里不会换行；导出时必须禁止换行，否则字体一宽就会折行。
+   */
+  autoResize?: 'NONE' | 'WIDTH_AND_HEIGHT' | 'HEIGHT' | 'TRUNCATE';
 };
 
 /**
@@ -668,18 +673,53 @@ function textColorOf(node: NodeSnapshot): SnapshotRGBA | null {
  * 位置尺寸仍按设计稿写死，字体由字体包按 family 匹配，没匹配上时带 data-font-missing。
  * 原文始终写进 data-text，改结构后仍能还原文案。
  */
+/**
+ * 文本在设计稿里是不是单行：没有显式换行，且节点高度只装得下一行。
+ *
+ * 设计稿用的是设计字体，导出时可能落到更宽的兜底字体；这时单行标题一旦按盒宽换行，
+ * 观感会比溢出更糟（Figma 里它明明是完整一行）。行高未知时按 1.2 倍字号估算。
+ */
+function isSingleLineText(node: NodeSnapshot, text: SnapshotText): boolean {
+  const characters = typeof text.characters === 'string' ? text.characters : '';
+  if (characters.length === 0 || characters.includes('\n')) return false;
+  const fontSize = Number.isFinite(text.fontSize) && text.fontSize > 0 ? text.fontSize : 0;
+  const height = Number.isFinite(node.h) && node.h > 0 ? node.h : 0;
+  if (fontSize <= 0 || height <= 0) return false;
+  const lineHeight = text.lineHeight;
+  const lineHeightPx =
+    lineHeight?.unit === 'PIXELS' && typeof lineHeight.value === 'number' && lineHeight.value > 0
+      ? lineHeight.value
+      : lineHeight?.unit === 'PERCENT' && typeof lineHeight.value === 'number' && lineHeight.value > 0
+        ? (fontSize * lineHeight.value) / 100
+        : fontSize * 1.2;
+  if (lineHeightPx <= 0) return false;
+  return height < lineHeightPx * 1.6;
+}
+
+/** 文本图层：渲染成真实可选文本。 */
 function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
   if (!node.visible) state.hiddenLayers.push(node.name);
   state.layers += 1;
   recordDegradedFill(node, state);
   const text = node.text as SnapshotText;
   const assignment = state.fontPlan.assignments[node.id];
+  // 宽度随文字走的节点在 Figma 里不换行：字体比设计稿宽时必须溢出而不是折行。
+  const autoWidth = text.autoResize === 'WIDTH_AND_HEIGHT';
+  const truncate = text.autoResize === 'TRUNCATE';
+  // 设计稿里本来就是单行的标题也不该折行：字体比设计稿宽时，折行比溢出更难看出问题。
+  const singleLine = isSingleLineText(node, text);
+  const nowrap = autoWidth || truncate || singleLine;
   const parts = [
     ...positionParts(node),
     'overflow:visible',
-    'white-space:pre-wrap',
+    nowrap ? 'white-space:pre' : 'white-space:pre-wrap',
+    ...(autoWidth ? ['width:auto'] : []),
     ...rotationParts(node)
   ];
+  if (truncate) {
+    parts.push('overflow:hidden');
+    parts.push('text-overflow:ellipsis');
+  }
 
   if (assignment?.embedded) {
     parts.push(`font-family:var(${fontVariable(state.fontVariables, assignment.family)}), sans-serif`);

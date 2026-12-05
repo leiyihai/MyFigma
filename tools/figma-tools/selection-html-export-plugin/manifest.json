@@ -2,8 +2,8 @@
   "name": "选区导出 HTML",
   "id": "figma-project-assets-selection-html",
   "api": "1.0.0",
-  "main": "dist/code-v3.js",
-  "ui": "dist/ui-v3.html",
+  "main": "dist/code-v4.js",
+  "ui": "dist/ui-v4.html",
   "documentAccess": "dynamic-page",
   "editorType": [
     "figma"

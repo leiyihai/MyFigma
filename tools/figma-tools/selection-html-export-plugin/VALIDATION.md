@@ -411,3 +411,21 @@ Running 17 tests using 1 worker
 复跑：`npm run typecheck` 通过；`node --test` 128 通过 / 0 失败；Playwright 25 通过 / 0 失败。
 
 未验证：修复只在导出的 HTML 上验证了**几何位置**（页面坐标反算回设计坐标落在 `913/566`），没有与真实 Figma 画面做像素比对；该节点修复后位于 `右侧功能区` 之后绘制的面板下方，是否应显示在面板之上取决于 Figma 的图层顺序，未核对。
+
+## 文本换行修复（#67 反馈续）
+
+使用者反馈「TAB 文字和右侧两个标题在 Figma 里不换行，导出稿里换行了」。
+
+原因：文本层一律写 `white-space: pre-wrap` + 设计稿宽度。设计稿用的是设计字体，本机没有，落到更宽的兜底字体（Noto Sans SC Black）后字宽超出盒宽，于是折行；而 Figma 里这些节点是「宽度随文字走」，本来就不折行。
+
+修复：
+
+- 快照新增 `textAutoResize`（`NONE`／`WIDTH_AND_HEIGHT`／`HEIGHT`／`TRUNCATE`）。
+- 生成器按它决定换行：`WIDTH_AND_HEIGHT` → `white-space: pre` 且宽度改 `auto`；`TRUNCATE` → `pre` + `text-overflow: ellipsis`；其余仍 `pre-wrap`。
+- 追加启发式：没有换行符、且节点高度小于 1.6 倍行高的文本（设计稿里就是单行）一律不折行，避免单行标题因字体变宽而折行。
+
+新增用例：auto-width 文本不折行且宽度为 auto；定宽多行文本仍然折行。
+
+复跑：`npm run typecheck` 通过；`node --test` 130 通过 / 0 失败；Playwright 25 通过 / 0 失败。
+
+未验证：真实稿里哪些文本是单行、哪些该折行，只能靠高度启发式判断，没有逐节点核对；`TRUNCATE` 的省略号长度与 Figma 的截断位置可能不同。
