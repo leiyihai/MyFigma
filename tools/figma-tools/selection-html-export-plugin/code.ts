@@ -19,12 +19,14 @@ import { PROMPT_VERSION } from './src/prompt';
  *「请只选一个 Frame」，不做包围盒合成、也不递归找 Frame。
  *
  * 合法选区时把 Frame 子树拍成可序列化快照交给 UI：几何（相对父图层的 x／y／w／h）、
- * 图层名、节点 ID、可见性、第一个可见纯色填充（图片填充只带 hash 与缩放模式）。
+ * 图层名、节点 ID、可见性、填充（图片填充只带 hash、缩放模式、裁切矩阵与平铺倍数）。
  * HTML 拼装、缩放脚本、提示词与元数据都在 UI 线程的纯函数生成器里完成
  *（`src/generator.ts`），主线程不碰 DOM，也不写任何 Figma 数据。
  *
- * 本票只还原几何、图层名与纯色填充；渐变、描边、圆角、阴影、旋转、裁剪与隐藏层的
- * 显示控制留给 #62，素材与字体留给 #64。导出不写 plugin data、不建对象、不改选区。
+ * 图片字节也在主线程取（`figma.getImageByHash(hash).getBytesAsync()`）：按 hash 去重后
+ * 分批把 `Uint8Array` 发给 UI，单张失败只记缺项（#63）。解码、降采样与 base64 编码需要
+ * 浏览器能力，留在 UI 线程。字体留给 #64，整块贴图留给 #65。导出不写 plugin data、
+ * 不建对象、不改选区。
  */
 
 type PluginMessage = { type?: string };

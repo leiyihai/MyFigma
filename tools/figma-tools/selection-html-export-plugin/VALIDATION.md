@@ -95,8 +95,9 @@ Running 12 tests using 1 worker
 
 ## 合并集成分支（完成前最后一步）
 
-- `git merge selection-html-export`：见下方「合并记录」小节（按实际执行结果填写）。
-- 合并后按同一组命令复跑：见「合并后复跑」。
+- 本票提交 `f042437` 之后执行 `git merge selection-html-export`，输出 `Already up to date.`：集成分支仍停在基线 `b5454e7`，本票之后就**没有新提交可合，也没有冲突**。
+- 并行做 #64（文本与字体）的代理尚未把改动合并进集成分支，因此本次合并没有发生预期的 `generator.ts` 导入块冲突。合并后如果集成分支再前进，需要按「两边都保留」处理 `generator.ts`／`code.ts`：本票的钩子是 `import { buildAssetTable, imageFillMarkup } from './assets'`、`RenderState.assets`、`renderLayer`／`renderStage` 里的 `imageFillMarkup(...)` 一行、`styleSheet(..., assetDeclarations)` 的尾部参数与 `renderMetadata(..., assets)` 的尾部参数；这些都不重排现有函数顺序，冲突时应能同时保留两边的钩子。
+- 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 仍是 Node 42 / 0、浏览器 12 / 0，全绿。
 
 ## 未验证项
 
