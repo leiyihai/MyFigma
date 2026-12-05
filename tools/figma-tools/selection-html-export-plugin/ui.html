@@ -94,7 +94,7 @@
   #result h2 { margin: 0; font-size: 12px; font-weight: 650; }
   .report { display: grid; gap: 6px; margin: 0; }
   .report > div { display: flex; justify-content: space-between; gap: 8px; }
-  #report-missing-row[hidden] { display: none; }
+  .report > div[hidden] { display: none; }
   .report dt { color: var(--muted); font-size: 12px; }
   .report dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
   #download { width: 100%; }
@@ -123,10 +123,13 @@
     <h2>导出完成</h2>
     <dl class="report">
       <div><dt>图层数</dt><dd id="report-layers">—</dd></div>
+      <div><dt>素材数</dt><dd id="report-assets">—</dd></div>
+      <div id="report-downscaled-row" hidden><dt>降采样</dt><dd id="report-downscaled">—</dd></div>
+      <div id="report-missing-row" hidden><dt>缺项</dt><dd id="report-missing">—</dd></div>
       <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
       <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
       <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
-      <div id="report-missing-row" hidden><dt>未匹配字族</dt><dd id="report-missing">—</dd></div>
+      <div id="report-font-missing-row" hidden><dt>未匹配字族</dt><dd id="report-font-missing">—</dd></div>
     </dl>
     <a id="download" class="button primary" download>下载 HTML</a>
   </section>
@@ -141,16 +144,23 @@
   var runButton = document.getElementById('run-export');
   var result = document.getElementById('result');
   var reportLayers = document.getElementById('report-layers');
+  var reportAssets = document.getElementById('report-assets');
+  var reportDownscaled = document.getElementById('report-downscaled');
+  var reportDownscaledRow = document.getElementById('report-downscaled-row');
+  var reportMissing = document.getElementById('report-missing');
+  var reportMissingRow = document.getElementById('report-missing-row');
   var reportBytes = document.getElementById('report-bytes');
   var reportFrame = document.getElementById('report-frame');
   var reportFonts = document.getElementById('report-fonts');
-  var reportMissingRow = document.getElementById('report-missing-row');
-  var reportMissing = document.getElementById('report-missing');
+  var reportFontMissing = document.getElementById('report-font-missing');
+  var reportFontMissingRow = document.getElementById('report-font-missing-row');
   var download = document.getElementById('download');
   var status = document.getElementById('status');
   var busy = false;
   var ready = false;
   var downloadUrl = null;
+  // 一次导出要等两段消息：先快照，再素材字节，最后 assets-done 才开始拼 HTML。
+  var pending = null;
 
   // 构建期注入的字体包：字体文件与 family/style 都在这里，运行时不读文件。
   var fontPack = (function () {
@@ -212,58 +222,197 @@
   }
 
   function applySnapshot(message) {
-    busy = false;
-    setReady(true);
-    var generated;
-    var fonts = [];
-    var failures = [];
+    // 快照先到；图片字节随后分批到，收到 assets-done 才开始拼 HTML。
+    pending = { root: message.root, meta: message.meta, items: [], missing: [] };
+    setStatus('正在读取图片素材…');
+  }
+
+  function applyAssets(message) {
+    if (!pending) return;
+    var items = message.items || [];
+    for (var index = 0; index < items.length; index += 1) pending.items.push(items[index]);
+  }
+
+  function applyAssetsDone(message) {
+    if (!pending) return;
+    var job = pending;
+    pending = null;
+    job.missing = (message && message.missing) || [];
+    void finishExport(job);
+  }
+
+  /** 解码图片：降采样与补测尺寸都走这里（主线程没有 canvas）。 */
+  function decodeImage(bytes) {
+    return createImageBitmap(new Blob([bytes]));
+  }
+
+  /**
+   * 超过 Figma 像素上限（4096）的素材在这里降采样：
+   * 等比缩放到上限内，用 canvas 重编码成 PNG（无损编码，不做有损压缩）。
+   */
+  async function downsampleImage(bytes, target) {
+    var bitmap = await decodeImage(bytes);
     try {
-      // 先按本屏实际用到的字符子集化，再把「family/style → base64」交给纯函数生成器。
-      if (fontPack.faces.length > 0 && window.SelectionHtmlFontRuntime) {
-        var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(message.root, fontPack);
-        fonts = prepared.fonts;
-        failures = prepared.failures;
-      }
-      generated = window.SelectionHtmlExport.generateExport({ root: message.root, meta: message.meta, fonts: fonts });
-    } catch (error) {
-      setStatus('生成 HTML 失败：' + (error && error.message ? error.message : error), 'error');
-      return;
+      var canvas = document.createElement('canvas');
+      canvas.width = target.width;
+      canvas.height = target.height;
+      var context = canvas.getContext('2d');
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, target.width, target.height);
+      var blob = await new Promise(function (resolve, reject) {
+        canvas.toBlob(function (result) {
+          if (result) resolve(result);
+          else reject(new Error('图片重编码失败'));
+        }, 'image/png');
+      });
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      if (bitmap && bitmap.close) bitmap.close();
     }
+  }
+
+  /** 一张素材 → 生成器要的输入：MIME、base64、内嵌尺寸与原始尺寸。 */
+  async function prepareAsset(item) {
+    var api = window.SelectionHtmlExport;
+    var bytes = item && item.bytes ? new Uint8Array(item.bytes) : null;
+    if (!bytes || bytes.length === 0) throw new Error('素材字节为空');
+    var width = Number(item.width) || 0;
+    var height = Number(item.height) || 0;
+    if (!width || !height) {
+      // 主线程读不到像素尺寸时，用解码结果补上，避免降采样判断失真。
+      var measured = await decodeImage(bytes);
+      width = measured.width;
+      height = measured.height;
+      if (measured.close) measured.close();
+    }
+    var target = api.planDownscale(width, height);
+    if (!target) {
+      return {
+        hash: item.hash,
+        mime: api.mimeTypeOf(bytes),
+        base64: api.bytesToBase64(bytes),
+        width: width,
+        height: height,
+        sourceWidth: width,
+        sourceHeight: height
+      };
+    }
+    var resized = await downsampleImage(bytes, target);
+    return {
+      hash: item.hash,
+      mime: 'image/png',
+      base64: api.bytesToBase64(resized),
+      width: target.width,
+      height: target.height,
+      sourceWidth: width,
+      sourceHeight: height
+    };
+  }
+
+  function showResult(generated, root, fontInfo) {
     var blob = new Blob([generated.html], { type: 'text/html;charset=utf-8' });
     clearResult();
     downloadUrl = URL.createObjectURL(blob);
     download.href = downloadUrl;
-    download.download = fileNameFor(message.root.name);
-    reportLayers.textContent = String(generated.report.layers);
-    reportBytes.textContent = formatBytes(generated.report.bytes);
-    reportFrame.textContent = message.root.name + ' · ' + message.root.w + ' × ' + message.root.h;
+    download.download = fileNameFor(root.name);
+    var report = generated.report;
+    reportLayers.textContent = String(report.layers);
+    reportAssets.textContent = String(report.assets);
+    reportBytes.textContent = formatBytes(report.bytes);
+    reportFrame.textContent = root.name + ' · ' + root.w + ' × ' + root.h;
 
-    var missing = generated.report.missingFonts || [];
+    var downscaled = report.downscaled || [];
+    reportDownscaledRow.hidden = downscaled.length === 0;
+    reportDownscaled.textContent = downscaled.length === 0
+      ? '—'
+      : downscaled.length + ' 张 · ' + downscaled[0].from + ' → ' + downscaled[0].to;
+
+    var missingAssets = report.missingAssets || [];
+    reportMissingRow.hidden = missingAssets.length === 0;
+    reportMissing.textContent = missingAssets.length === 0
+      ? '—'
+      : missingAssets.length + ' 张（' + missingAssets[0].name + '）';
+
+    // 字体报告：#64 的未匹配字族与素材缺项各自一行，互不覆盖。
+    var missingFonts = report.missingFonts || [];
     reportFonts.textContent = fontPack.faces.length === 0
       ? '未放置字体，使用系统字体名'
-      : '内嵌 ' + fonts.length + ' 个字面 · 未匹配 ' + missing.length + ' 个';
-    if (missing.length > 0) {
-      reportMissingRow.hidden = false;
-      reportMissing.textContent = missing.map(function (entry) {
-        return entry.usedBy ? entry.family + '（' + entry.usedBy + '）' : entry.family;
-      }).join('、');
-      reportMissing.title = missing.map(function (entry) { return entry.family + '：' + entry.usedBy; }).join('\n');
-    } else {
-      reportMissingRow.hidden = true;
-      reportMissing.textContent = '—';
-    }
+      : '内嵌 ' + fontInfo.count + ' 个字面 · 未匹配 ' + missingFonts.length + ' 个';
+    reportFontMissingRow.hidden = missingFonts.length === 0;
+    reportFontMissing.textContent = missingFonts.length === 0
+      ? '—'
+      : missingFonts.map(function (entry) {
+          return entry.usedBy ? entry.family + '（' + entry.usedBy + '）' : entry.family;
+        }).join('、');
+    reportFontMissing.title = missingFonts
+      .map(function (entry) { return entry.family + '：' + entry.usedBy; })
+      .join('\n');
 
     result.hidden = false;
+    var problems = [];
+    if (missingAssets.length > 0) problems.push(missingAssets.length + ' 张素材缺失');
+    if (fontInfo.failures.length > 0) problems.push(fontInfo.failures.length + ' 个字体子集化失败，已降级为系统字体');
     setStatus(
-      failures.length > 0
-        ? '导出完成（' + failures.length + ' 个字体子集化失败，已降级为系统字体）。'
-        : '导出完成，可以下载。',
-      'ok'
+      problems.length === 0 ? '导出完成，可以下载。' : '导出完成，但有 ' + problems.join('；') + '。',
+      problems.length === 0 ? 'ok' : 'error'
     );
+  }
+
+  async function finishExport(job) {
+    var api = window.SelectionHtmlExport;
+    var assets = [];
+    var missing = Array.prototype.slice.call(job.missing);
+    for (var index = 0; index < job.items.length; index += 1) {
+      var item = job.items[index];
+      try {
+        assets.push(await prepareAsset(item));
+      } catch (error) {
+        // 单张素材处理失败只记缺项，其余照常内嵌。
+        missing.push({
+          hash: item.hash,
+          name: item.name,
+          reason: '图片素材处理失败：' + (error && error.message ? error.message : error)
+        });
+      }
+    }
+
+    // 字体：按本屏实际用到的字符子集化，再把「family/style → base64」交给纯函数生成器。
+    var fonts = [];
+    var failures = [];
+    try {
+      if (fontPack.faces.length > 0 && window.SelectionHtmlFontRuntime) {
+        var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(job.root, fontPack);
+        fonts = prepared.fonts;
+        failures = prepared.failures;
+      }
+    } catch (error) {
+      failures.push({ family: '', style: '', message: String(error && error.message ? error.message : error) });
+    }
+
+    var generated;
+    try {
+      generated = api.generateExport({
+        root: job.root,
+        meta: job.meta,
+        assets: assets,
+        missingAssets: missing,
+        fonts: fonts
+      });
+    } catch (error) {
+      busy = false;
+      setReady(true);
+      setStatus('生成 HTML 失败：' + (error && error.message ? error.message : error), 'error');
+      return;
+    }
+    busy = false;
+    setReady(true);
+    showResult(generated, job.root, { count: fonts.length, failures: failures });
   }
 
   function applyFailure(message) {
     busy = false;
+    pending = null;
     setReady(ready);
     clearResult();
     setStatus(message.message || '导出失败。', 'error');
@@ -285,6 +434,8 @@
     if (!message) return;
     if (message.type === 'selection') applySelection(message);
     else if (message.type === 'snapshot') applySnapshot(message);
+    else if (message.type === 'assets') applyAssets(message);
+    else if (message.type === 'assets-done') applyAssetsDone(message);
     else if (message.type === 'export-failed') applyFailure(message);
   });
 

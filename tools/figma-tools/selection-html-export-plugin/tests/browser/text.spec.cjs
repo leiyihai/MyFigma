@@ -197,12 +197,13 @@ test.describe('面板', () => {
       window.postMessage({ pluginMessage: { type: 'snapshot', root, meta: {
         sourceName: '示例文件', pageName: '主页面', exportedAt: '2026-12-05T08:00:00.000Z', promptVersion: 'v1'
       } } }, '*');
+      window.postMessage({ pluginMessage: { type: 'assets-done', missing: [] } }, '*');
     }, textRoot());
 
     await expect(page.locator('#result')).toBeVisible();
     await expect(page.locator('#report-fonts')).toHaveText('未放置字体，使用系统字体名');
-    await expect(page.locator('#report-missing-row')).toBeVisible();
-    await expect(page.locator('#report-missing')).toHaveText('Microsoft YaHei（标题文本）');
+    await expect(page.locator('#report-font-missing-row')).toBeVisible();
+    await expect(page.locator('#report-font-missing')).toHaveText('Microsoft YaHei（标题文本）');
     await expect(page.locator('#download')).toBeVisible();
   });
 
@@ -232,6 +233,7 @@ test.describe('面板', () => {
       window.postMessage({ pluginMessage: { type: 'snapshot', root, meta: {
         sourceName: '示例文件', pageName: '主页面', exportedAt: '2026-12-05T08:00:00.000Z', promptVersion: 'v1'
       } } }, '*');
+      window.postMessage({ pluginMessage: { type: 'assets-done', missing: [] } }, '*');
     }, textRoot(sourceNode));
 
     await expect(page.locator('#report-fonts')).toHaveText('内嵌 1 个字面 · 未匹配 0 个');
