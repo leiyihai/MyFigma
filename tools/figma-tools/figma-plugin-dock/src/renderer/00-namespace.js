@@ -22,17 +22,24 @@
   };
 
   /**
-   * Main process polls take() and persists the JSON in
-   * %LOCALAPPDATA%\figma-plugin-dock\store.json.
+   * Main process polls take() to persist store JSON and handle explicit local-icon refreshes.
    */
   window.__FPD_BRIDGE = window.__FPD_BRIDGE || {
     _pending: null,
+    _refreshLocalIcons: false,
+    refreshLocalIcons() {
+      this._refreshLocalIcons = true;
+    },
     save(json) {
       this._pending = typeof json === "string" ? json : JSON.stringify(json);
     },
     take() {
       const pending = this._pending;
       this._pending = null;
+      if (this._refreshLocalIcons) {
+        this._refreshLocalIcons = false;
+        return JSON.stringify({ refreshLocalIcons: true, storeJson: pending });
+      }
       return pending;
     },
     hasPending() {

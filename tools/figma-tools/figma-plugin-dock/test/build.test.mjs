@@ -19,6 +19,7 @@ test("构建产物完整且可被 Node 解析", () => {
     "hook/package.json",
     "runtime/boot.js",
     "runtime/constants.js",
+    "runtime/local-icons.js",
     "runtime/renderer.js",
     "runtime/store.js",
     "runtime/version.json",

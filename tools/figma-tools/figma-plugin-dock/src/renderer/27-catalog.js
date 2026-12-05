@@ -22,7 +22,7 @@
           const id = typeof item.id === "string" && item.id ? item.id : `name:${item.name.toLowerCase()}`;
           if (seen.has(id)) continue;
           seen.add(id);
-          plugins.push({ id, name: item.name, iconUrl: item.iconUrl || "" });
+          plugins.push({ id, name: item.name, iconUrl: item.iconUrl || "", development: item.development === true });
         }
         if (!plugins.length) {
           throw FPD.error("SAVED_MENU_NOT_FOUND", "Figma 已保存插件列表为空");

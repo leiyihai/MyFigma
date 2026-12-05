@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { bluePng, localRegistration, pngUrl, redPng, writeSettings } from "./helpers/local-icons.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -13,28 +14,42 @@ const payloadRuntime = path.join(root, "installer", "payload", "runtime");
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("主进程运行时：注入、桥接取回并写入 store.json", async () => {
+test("主进程运行时：清单同步、启动时装载图标及显式刷新", async () => {
   const tempRuntime = fs.mkdtempSync(path.join(os.tmpdir(), "fpd-runtime-"));
   try {
-    for (const name of ["boot.js", "constants.js", "renderer.js", "store.js", "version.json"]) {
+    for (const name of ["boot.js", "constants.js", "local-icons.js", "renderer.js", "store.js", "version.json"]) {
       fs.copyFileSync(path.join(payloadRuntime, name), path.join(tempRuntime, name));
     }
+    const profile = path.join(tempRuntime, "figma-user-data");
+    writeSettings(profile, [localRegistration(profile, "local-plugin", "123456789", "本地插件", redPng)]);
+    const iconFile = path.join(profile, "local-plugin", "icon.png");
 
     const Module = require("node:module");
     const originalLoad = Module._load;
     const app = new EventEmitter();
+    app.getPath = (name) => (name === "userData" ? profile : undefined);
     const webContents = new EventEmitter();
     const secondWebContents = new EventEmitter();
     let takeValue = null;
     const injections = [];
     const secondInjections = [];
     const applied = [];
+    const refreshed = [];
+    let secondUrl = "https://www.figma.com/file/another-file/Example";
 
     webContents.id = 99;
     webContents.isDestroyed = () => false;
     webContents.getURL = () => "https://www.figma.com/design/harness-file/Example";
     webContents.executeJavaScript = async (code) => {
-      if (code.startsWith("window.__FPD_BRIDGE")) return takeValue;
+      if (code.startsWith("window.__FPD_BRIDGE")) {
+        const payload = takeValue;
+        takeValue = null;
+        return payload;
+      }
+      if (code.startsWith("window.__FPD_APPLY_LOCAL_ICONS__")) {
+        refreshed.push({ id: webContents.id, code });
+        return true;
+      }
       if (code.startsWith("window.__FPD_APPLY_STORE__")) {
         applied.push(code);
         return true;
@@ -45,9 +60,13 @@ test("主进程运行时：注入、桥接取回并写入 store.json", async () 
 
     secondWebContents.id = 100;
     secondWebContents.isDestroyed = () => false;
-    secondWebContents.getURL = () => "https://www.figma.com/file/another-file/Example";
+    secondWebContents.getURL = () => secondUrl;
     secondWebContents.executeJavaScript = async (code) => {
       if (code.startsWith("window.__FPD_BRIDGE")) return null;
+      if (code.startsWith("window.__FPD_APPLY_LOCAL_ICONS__")) {
+        refreshed.push({ id: secondWebContents.id, code });
+        return true;
+      }
       if (code.startsWith("window.__FPD_APPLY_STORE__")) {
         applied.push(code);
         return true;
@@ -57,7 +76,7 @@ test("主进程运行时：注入、桥接取回并写入 store.json", async () 
     };
 
     Module._load = function (request, parent, isMain) {
-      if (request === "electron") return { app };
+      if (request === "electron") return { app, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) } };
       return originalLoad.call(this, request, parent, isMain);
     };
 
@@ -74,6 +93,10 @@ test("主进程运行时：注入、桥接取回并写入 store.json", async () 
       assert.equal(injections.length, 1, "dom-ready 应注入一次渲染层代码");
       assert.match(injections[0], /window\.__FPD_BOOT__ = \{/);
       assert.match(injections[0], /figma-plugin-dock-root/);
+      const bootData = JSON.parse(injections[0].split(";\n", 1)[0].slice("window.__FPD_BOOT__ = ".length));
+      assert.deepEqual(bootData.localIcons.byId, { 123456789: 0 });
+      assert.equal(bootData.localIcons.urls[0], pngUrl(redPng));
+      assert.doesNotMatch(JSON.stringify(bootData.localIcons), /manifest\.json|icon\.png/);
 
       app.emit("web-contents-created", {}, secondWebContents);
       secondWebContents.emit("dom-ready");
@@ -103,6 +126,29 @@ test("主进程运行时：注入、桥接取回并写入 store.json", async () 
       assert.ok(applied.length > 0, "保存后应把新清单广播给其他 Figma 窗口");
       assert.match(applied[0], /window\.__FPD_APPLY_STORE__/);
       assert.match(applied[0], /桥接插件/);
+
+      fs.writeFileSync(iconFile, bluePng);
+      takeValue = JSON.stringify({ refreshLocalIcons: true, storeJson: null });
+      for (let index = 0; index < 40 && refreshed.length < 2; index += 1) await wait(25);
+      assert.deepEqual(refreshed.map(({ id }) => id), [99, 100]);
+      assert.ok(refreshed.every(({ code }) => code.includes(pngUrl(bluePng)) && !code.includes(pngUrl(redPng))));
+
+      fs.unlinkSync(iconFile);
+      secondUrl = "https://example.com/not-figma";
+      takeValue = JSON.stringify({
+        refreshLocalIcons: true,
+        storeJson: JSON.stringify({ pinned: [{ id: "123456789", name: "本地插件", development: true }] }),
+      });
+      const storeFile = path.join(tempRuntime, "store.json");
+      for (let index = 0; index < 40; index += 1) {
+        if (refreshed.length >= 3 && fs.readFileSync(storeFile, "utf8").includes("本地插件")) break;
+        await wait(25);
+      }
+      assert.deepEqual(refreshed.map(({ id }) => id), [99, 100, 99]);
+      assert.match(refreshed[2].code, /"urls":\[\]/);
+      const updated = fs.readFileSync(storeFile, "utf8");
+      assert.equal(JSON.parse(updated).pinned[0].development, true);
+      assert.doesNotMatch(updated, /data:image|manifest\.json|localIcons/);
 
       app.emit("will-quit");
     } finally {

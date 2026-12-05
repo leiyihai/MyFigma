@@ -106,7 +106,7 @@ try {
 
     if (Test-Path -LiteralPath $runtimeDirectory) {
         Write-Step "移除启动栏程序文件（保留 store.json 与备份）"
-        foreach ($name in @("boot.js", "renderer.js", "store.js", "constants.js", "version.json")) {
+        foreach ($name in @("boot.js", "renderer.js", "store.js", "constants.js", "local-icons.js", "version.json")) {
             $file = Join-Path $runtimeDirectory $name
             if (Test-Path -LiteralPath $file) {
                 Remove-Item -LiteralPath $file -Force

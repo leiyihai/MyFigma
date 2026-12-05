@@ -38,6 +38,28 @@
     return el("span", { class: `${className || "fpd-letter"}`, text: initial.toUpperCase() });
   }
 
+  function localIconFor(entry, snapshot) {
+    if (!snapshot || entry.development === false) return "";
+    const index = entry.id.startsWith("name:")
+      ? (entry.development === true ? snapshot.byName?.[entry.name.trim().toLowerCase()] : undefined)
+      : snapshot.byId?.[entry.id];
+    return Number.isInteger(index) ? snapshot.urls?.[index] || "" : "";
+  }
+
+  function pluginIcon(entry, localIcon, className, lazy) {
+    const sources = [...new Set([entry.iconUrl, localIcon].filter(Boolean))];
+    function at(index) {
+      if (!sources[index]) return letterIcon(entry.name, className && `${className} fpd-letter`);
+      const image = el("img", { class: className, alt: "", loading: lazy ? "lazy" : undefined });
+      image.addEventListener("error", () => {
+        if (image.parentNode) image.replaceWith(at(index + 1));
+      }, { once: true });
+      image.src = sources[index];
+      return image;
+    }
+    return at(0);
+  }
+
   function createApp(options) {
     const settings = options || {};
     const deps = settings.deps || {};
@@ -51,6 +73,7 @@
     const catalog = deps.catalog || FPD.createCatalog();
     const launcher = deps.launcher || FPD.createLauncher();
     const reinstallPlugin = deps.reinstall || launcher.reinstall;
+    let localIcons = settings.localIcons;
 
     const refs = {};
     let mounted = false;
@@ -123,15 +146,7 @@
             "data-plugin-id": entry.id,
           },
         });
-        if (entry.iconUrl) {
-          const image = el("img", { src: entry.iconUrl, alt: "", loading: "lazy" });
-          image.addEventListener("error", () => {
-            if (image.parentNode) image.replaceWith(letterIcon(entry.name));
-          });
-          button.appendChild(image);
-        } else {
-          button.appendChild(letterIcon(entry.name));
-        }
+        button.appendChild(pluginIcon(entry, localIconFor(entry, localIcons), undefined, true));
         if (!availability.available) {
           button.appendChild(el("span", { class: "fpd-warn", text: "!", attrs: { "aria-hidden": "true" } }));
         }
@@ -203,15 +218,7 @@
           class: "fpd-candidate",
           attrs: { type: "button", "data-plugin-id": plugin.id, "data-pinned": pinned ? "1" : "0" },
         });
-        if (plugin.iconUrl) {
-          const image = el("img", { class: "fpd-candidate-icon", src: plugin.iconUrl, alt: "" });
-          image.addEventListener("error", () => {
-            if (image.parentNode) image.replaceWith(letterIcon(plugin.name, "fpd-candidate-icon fpd-letter"));
-          });
-          row.appendChild(image);
-        } else {
-          row.appendChild(letterIcon(plugin.name, "fpd-candidate-icon fpd-letter"));
-        }
+        row.appendChild(pluginIcon(plugin, localIconFor(plugin, localIcons), "fpd-candidate-icon"));
         row.appendChild(el("span", { class: "fpd-candidate-name", text: plugin.name }));
         row.appendChild(
           el("span", {
@@ -232,6 +239,7 @@
     }
 
     async function loadCatalog(force) {
+      if (force) window.__FPD_BRIDGE?.refreshLocalIcons?.();
       if (catalogLoading) return;
       const snapshot = state.get();
       const fresh =
@@ -640,6 +648,14 @@
       }
     }
 
+    function applyLocalIcons(snapshot) {
+      localIcons = snapshot;
+      if (mounted) {
+        renderDock();
+        renderCatalog();
+      }
+    }
+
     function stop() {
       unmount();
       if (routeTimer) {
@@ -660,6 +676,7 @@
       closePanel,
       loadCatalog,
       applyStore,
+      applyLocalIcons,
       get mounted() {
         return mounted;
       },

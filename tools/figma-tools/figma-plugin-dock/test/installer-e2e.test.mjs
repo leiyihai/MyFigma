@@ -50,7 +50,7 @@ test("安装器与卸载器端到端：假客户端目录、幂等、保留清�
     const first = runPowerShell(installer, ["-FigmaRoot", figmaRoot, "-Force"], localAppData);
     assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
 
-    for (const name of ["boot.js", "renderer.js", "store.js", "constants.js", "version.json", "install.json"]) {
+    for (const name of ["boot.js", "renderer.js", "store.js", "constants.js", "local-icons.js", "version.json", "install.json"]) {
       assert.ok(fs.existsSync(path.join(runtimeDir, name)), `缺少运行时文件 ${name}`);
     }
     assert.ok(fs.existsSync(path.join(resources, "node_modules", "figma-plugin-dock", "index.js")));
@@ -82,7 +82,7 @@ test("安装器与卸载器端到端：假客户端目录、幂等、保留清�
     assert.equal(restoredText.includes('require("figma-plugin-dock");'), false);
     assert.equal(fs.statSync(asar).size, originalSize);
     assert.equal(fs.existsSync(path.join(resources, "node_modules", "figma-plugin-dock")), false);
-    for (const name of ["boot.js", "renderer.js", "store.js", "constants.js", "version.json"]) {
+    for (const name of ["boot.js", "renderer.js", "store.js", "constants.js", "local-icons.js", "version.json"]) {
       assert.equal(fs.existsSync(path.join(runtimeDir, name)), false, `卸载后不应保留 ${name}`);
     }
     assert.ok(fs.existsSync(path.join(runtimeDir, "store.json")), "卸载必须保留已固定清单");

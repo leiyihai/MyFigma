@@ -47,6 +47,7 @@ function normalizePlugin(value) {
     id,
     name,
     iconUrl: safeIconUrl(value.iconUrl),
+    ...(typeof value.development === "boolean" ? { development: value.development } : {}),
   };
 }
 

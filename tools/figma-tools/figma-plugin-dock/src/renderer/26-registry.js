@@ -127,7 +127,8 @@
       await ensure(recentPluginIds());
       const output = [];
       for (const item of items) {
-        const match = cacheByName.get(normalizeName(item.name));
+        // Development rows can share a name with unrelated community plugins.
+        const match = item.development === true ? cacheById.get(item.id) : cacheByName.get(normalizeName(item.name));
         if (!match) {
           output.push(item);
           continue;

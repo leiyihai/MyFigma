@@ -28,11 +28,19 @@ v0.1 开发完成，自动化测试与真实客户端验收通过，并已安装
 - 固定清单：`%LOCALAPPDATA%\figma-plugin-dock\store.json`；切换 Figma 账号仍显示同一份，不随账号同步。同一客户端的多个 Figma 窗口通过主进程广播同步清单。
 - 只在设计编辑器（`/design/`、`/file/`）显示；首页、FigJam、原型预览不显示。
 - 插件身份优先取 Figma 插件 ID：从最近运行的插件元数据和 `figma.pluginId` 回填；两者都取不到时退回名称标识，此时插件改名会使入口失效，需要重新固定。
-- 图标优先取 Figma 插件元数据里的官方图标；取不到时用插件名首字。
+- 已固定入口和 `+` 面板搜索结果共用图标规则：Figma 提供的图标 → 可用的本地图标 → 插件名首字。图片不可用时尝试下一项，搜索结果仍显示完整插件名。
 - 插件目录通过短暂打开 Figma 原生「插件」菜单读取「已保存的插件」、带图标的最近条目，以及「开发」子菜单中的本地导入插件；只保留插件行，开发菜单里的工具项会过滤。
 - 启动通过点击 Figma 原生菜单项完成；多命令插件由 Figma 弹出命令列表，固定的是插件本身。
 - 启动失败、菜单超时、失效插件都会给出中文提示；不会自动移除失效条目。
 - 界面固定简体中文；首版没有拖拽排序、常驻搜索框和快捷键。
+
+## 给本地插件添加图标
+
+1. 找到通过 Figma「开发」菜单实际导入的那份 `manifest.json`。
+2. 在它旁边放一张 `icon.png`（推荐透明底、128 × 128；文件不超过 256 KiB，宽高各不超过 2048 像素）。不修改 manifest，也不需要发布到社区。只取同目录的这一个文件，不搜索子目录。
+3. 在启动栏 `+` 面板点击右上角「刷新」，或重启 Figma，即可让已固定入口和搜索结果读取新图。替换、删除图标后也用同样的方法更新，不必重新固定。
+
+如果已有能正常显示的 Figma 图标，启动栏仍优先用它。本地图标只用于能对应到本地导入记录的插件；缺图、文件无效或加载失败时，仍可用插件名首字识别入口。
 
 ## 目录
 
@@ -51,7 +59,7 @@ v0.1 开发完成，自动化测试与真实客户端验收通过，并已安装
 
 - **钩子**：在 `app.asar` 的 `main.js` 中把 `require("fg01");` 之后插入 `require("figma-plugin-dock");`，同时从文件末尾的许可注释里截掉等长字节。`main.js` 与整个 asar 的长度、头部 JSON、其他文件偏移全部不变，因此不需要重打包，也不依赖 EX 文件；Hook 包只做 `require(%LOCALAPPDATA%\figma-plugin-dock\boot.js)`。
 - **渲染层通信**：Figma 窗口启用 sandbox（无 Node/IPC），因此主进程每 400ms 通过 `executeJavaScript` 取一次渲染层暂存的 JSON，再由主进程写盘。
-- **插件 ID 与图标**：菜单 DOM 不提供 ID/图标。启动栏读取 `recent-plugins-*` 白名单 ID，调用 Figma 的 `/api/plugins/batch` 取官方名称/图标并缓存；启动后读取 `figma.pluginId` 回填稳定 ID。
+- **插件 ID 与图标**：菜单 DOM 不一定提供 ID/图标。启动栏读取 `recent-plugins-*` 白名单 ID，调用 Figma 的 `/api/plugins/batch` 取官方名称/图标并缓存；启动后读取 `figma.pluginId` 回填稳定 ID。本地图标由主进程根据 Figma 本地导入记录读取，图像数据不写入固定清单。
 - **UI**：Shadow DOM 隔离 Figma 样式；悬浮在属性面板左侧，单列图标、超出滚动、底部 `+` 常驻、悬停显示名称；深浅色跟随 Figma 页面。
 - **菜单闪现**：读取目录或启动插件时，给 `body` 加临时类，用 `opacity: 0.01` + `clip-path: inset(50%)` 隐藏 Figma 原生菜单及其 portal 浮层（包括菜单子节点插入前的空浮层）；只在新菜单出现（命令子菜单）时恢复，菜单逐级关闭期间保持隐藏，完全关闭后才恢复。另参考 ExBar 的快速点击缩短了等待。
 - **备份**：首次打补丁前备份；安装器保留最近 5 份 `app.asar.*.bak`。卸载采用反向等长补丁，不直接覆盖备份，避免 Figma 更新后回退到旧版本。
@@ -60,13 +68,15 @@ v0.1 开发完成，自动化测试与真实客户端验收通过，并已安装
 
 ```powershell
 构建.bat           # 双击或命令行运行，生成 installer/payload
-npm test           # 15 项：store / 构建 / asar / 安装器 e2e / 主进程桥接
-npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、主题、菜单自动化
+npm test           # 清单、构建、安装器、主进程桥接、本地图标读取
+npm run test:ui    # Playwright：固定、搜索、菜单、本地图标优先级与回退等
 ```
 
 `npm run test:ui` 依赖本机 Python Playwright 与 Chromium；截图输出到 `test/ui/screenshots/`（本地生成，不入库）。
 
-已实际执行：
+本地图标更新：18 项 Node 测试及 Chromium 界面回归通过。未安装至真实 Figma，也未进行本功能的实机界面验收。
+
+v0.1 首版验证记录：
 
 - `npm test`：15/15 通过。asar 用例在真实 `app.asar` 的临时副本上验证补丁等长、幂等、卸载复原；安装器用例在假客户端目录验证安装、重复安装、卸载与清单保留。
 - `npm run test:ui`：通过。覆盖固定/取消、搜索回车固定、右键排序、失效置灰与重新安装、折叠/ExBar 互斥、明暗主题、原生菜单读取与启动器，以及插件元数据补全。
@@ -86,7 +96,8 @@ npm run test:ui    # Playwright：固定、搜索、排序、失效、互斥、�
 1. 双击 `构建.bat`，生成 `installer/payload`。
 2. 保存并完全退出 Figma，双击 `installer\安装.bat`；已打钩子时只更新程序文件并保留清单。
 3. 重新打开设计文件，确认右侧启动栏、`+` 读取目录、固定和启动正常。
-4. 检查卸载时运行 `installer\卸载.bat`，确认钩子移除且 `store.json` 保留。
-5. 若菜单读取失败，检查 `%LOCALAPPDATA%\figma-plugin-dock\install.json` 与 Figma 控制台；选择器集中在 [src/renderer/25-menu.js](src/renderer/25-menu.js) 顶部。
+4. 搜索一个没有 Figma 图标的本地插件（如 Power-Slice），对照搜索结果和已固定入口。替换或临时移走本地 PNG 后点击「刷新」，确认图标更新或回退首字，且固定项没有移除或重排。最后恢复该 PNG 并刷新。
+5. 检查卸载时运行 `installer\卸载.bat`，确认钩子移除且 `store.json` 保留。
+6. 若菜单读取失败，检查 `%LOCALAPPDATA%\figma-plugin-dock\install.json` 与 Figma 控制台；选择器集中在 [25-menu.js](src/renderer/25-menu.js) 顶部。
 
 

@@ -260,6 +260,7 @@
       if (NON_PLUGIN_LABELS.has(normalizeLabel(name))) continue;
       if (/[.…]$/.test(name)) continue;
       const plugin = normalizeCandidate(node, name);
+      plugin.development = options?.development === true;
       if (requireEvidence) {
         const hasIcon = Boolean(node.querySelector("img"));
         const hasId = !plugin.id.startsWith("name:");
@@ -284,6 +285,10 @@
           byName.set(key, item);
           merged.push(item);
           continue;
+        }
+        // Merging the launcher rows by name is not proof that the first row is local.
+        if (item.development === true && existing.id === item.id && !item.id.startsWith("name:")) {
+          existing.development = true;
         }
         if (existing.id.startsWith("name:") && !item.id.startsWith("name:")) existing.id = item.id;
         if (!existing.iconUrl && item.iconUrl) existing.iconUrl = item.iconUrl;
@@ -344,9 +349,9 @@
         30
       );
     }
-    const scopes = developmentMenu ? [developmentMenu] : menuElements().slice(-1);
-    const items = [];
-    for (const scope of scopes) items.push(...collectPluginItems(scope));
+    const items = developmentMenu
+      ? collectPluginItems(developmentMenu, { development: true })
+      : collectPluginItems(menuElements().slice(-1)[0]);
     if (!items.length) {
       for (const menu of menuElements().slice().reverse()) items.push(...collectPluginItems(menu));
     }

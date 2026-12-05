@@ -59,6 +59,7 @@ def test_dock(browser, errors):
     assert page.locator(".fpd-panel").is_visible()
     assert page.locator(".fpd-candidate").count() == 4
     assert page.evaluate("() => window.__TEST__.catalogCalls") >= 1
+    assert page.evaluate("() => JSON.parse(window.__FPD_BRIDGE.take()).refreshLocalIcons") is True
 
     # 固定一个新插件
     page.locator('.fpd-candidate[data-plugin-id="p3"]').click()
@@ -135,6 +136,92 @@ def test_dock(browser, errors):
     page.close()
 
 
+def test_local_icons(browser, errors):
+    red_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+    blue_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgaPj/HwAEggJ/59habAAAAABJRU5ErkJggg=="
+    broken_png = "data:image/png;base64,broken"
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page.on("pageerror", lambda exc: errors.append(f"local icons: {exc}"))
+    page.goto((UI_DIR / "harness.html").as_uri())
+    page.wait_for_selector("#figma-plugin-dock-root", state="attached")
+    plugins = [
+        {"id": "stable", "name": "官方优先", "iconUrl": red_png, "development": True},
+        {"id": "broken", "name": "损坏的官方图标", "iconUrl": broken_png, "development": True},
+        {"id": "name:本地工具", "name": "本地工具", "development": True},
+        {"id": "community", "name": "社区工具", "development": False},
+        {"id": "name:非本地工具", "name": "非本地工具", "development": False},
+        {"id": "corrupt", "name": "损坏的本地图标", "development": True},
+    ]
+    pins = [dict(plugin) for plugin in plugins]
+    del pins[2]["development"]  # Legacy name-only pin, proven by a later Development catalog refresh.
+    page.evaluate(
+        """({plugins, pins, red, blue, broken}) => {
+            window.__TEST__.catalogPlugins.splice(0, Infinity, ...plugins);
+            window.__FPD_APPLY_STORE__({ pinned: pins, catalog: { updatedAt: Date.now(), plugins } });
+            window.__FPD_APPLY_LOCAL_ICONS__({
+                urls: [red, blue, broken],
+                byId: { stable: 1, broken: 1, community: 1, corrupt: 2 },
+                byName: { '本地工具': 1, '非本地工具': 1 }
+            });
+        }""", {"plugins": plugins, "pins": pins, "red": red_png, "blue": blue_png, "broken": broken_png}
+    )
+    page.locator(".fpd-add").click()
+
+    def has_icon(surface, plugin_id, url):
+        locator = page.locator(f'{surface}[data-plugin-id="{plugin_id}"] img[src="{url}"]')
+        locator.wait_for(state="visible")
+        assert locator.evaluate("image => image.decode().then(() => image.naturalWidth > 0)")
+
+    def has_letter(surface, plugin_id, expected):
+        locator = page.locator(f'{surface}[data-plugin-id="{plugin_id}"] .fpd-letter')
+        locator.wait_for(state="visible")
+        assert locator.inner_text() == expected
+
+    for surface in (".fpd-item", ".fpd-candidate"):
+        has_icon(surface, "stable", red_png)
+        has_icon(surface, "broken", blue_png)
+        has_letter(surface, "community", "社")
+        has_letter(surface, "name:非本地工具", "非")
+        has_letter(surface, "corrupt", "损")
+    has_letter(".fpd-item", "name:本地工具", "本")
+    has_icon(".fpd-candidate", "name:本地工具", blue_png)
+
+    refresh = page.locator('.fpd-icon-button[title="刷新插件列表"]')
+    refresh.click()
+    refresh.wait_for(state="visible")
+    has_icon(".fpd-item", "name:本地工具", blue_png)
+    take = page.evaluate("() => JSON.parse(window.__FPD_BRIDGE.take())")
+    assert take["refreshLocalIcons"] is True
+    assert "localIcons" not in take["storeJson"] and blue_png not in take["storeJson"]
+    page.evaluate(
+        """red => window.__FPD_APPLY_LOCAL_ICONS__({
+            urls: [red], byId: { broken: 0 }, byName: { '本地工具': 0 }
+        })""", red_png
+    )
+    for surface in (".fpd-item", ".fpd-candidate"):
+        has_icon(surface, "broken", red_png)
+        has_icon(surface, "name:本地工具", red_png)
+
+    # Icon refresh is independent of Figma menu errors, and deletion clears the old result.
+    page.evaluate("""() => {
+        const catalog = window.__FPD_BOOT__.deps.catalog;
+        window.__TEST__.originalList = catalog.list;
+        catalog.list = async () => { throw new Error('模拟目录不可用'); };
+    }""")
+    refresh.click()
+    page.get_by_text("模拟目录不可用").wait_for(state="visible")
+    assert page.evaluate("() => JSON.parse(window.__FPD_BRIDGE.take()).refreshLocalIcons") is True
+    page.evaluate("""() => {
+        window.__FPD_APPLY_LOCAL_ICONS__({ urls: [], byId: {}, byName: {} });
+        window.__FPD_BOOT__.deps.catalog.list = window.__TEST__.originalList;
+    }""")
+    has_letter(".fpd-item", "broken", "损")
+    refresh.click()
+    has_letter(".fpd-candidate", "broken", "损")
+    assert len(labels(page)) == len(pins)
+    page.close()
+
+
 def test_menu(browser, errors):
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     page.on("pageerror", lambda exc: errors.append(f"menu: {exc}"))
@@ -149,6 +236,7 @@ def test_menu(browser, errors):
             const result = {
                 names: opened.items.map(item => item.name),
                 ids: opened.items.map(item => item.id),
+                development: opened.items.filter(item => item.development).map(item => item.name),
                 icon: opened.items[0].iconUrl.slice(0, 22),
                 ghostDuring: document.body.classList.contains("figma-plugin-dock-menu-ghost"),
                 menuOpacity: menus.length ? getComputedStyle(menus[menus.length - 1]).opacity : null,
@@ -161,6 +249,7 @@ def test_menu(browser, errors):
     )
     assert collected["names"] == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "菜单插件丁", "Power-Slice", "Figwright"]
     assert collected["ids"] == ["name:最近插件", "900001", "900002", "name:菜单插件丙", "name:菜单插件丁", "name:power-slice", "name:figwright"]
+    assert collected["development"] == ["Power-Slice", "Figwright"]
     assert collected["icon"].startswith("data:image/gif;base64")
     assert collected["ghostDuring"] is True
     assert collected["menuOpacity"] == "0.01"
@@ -244,6 +333,14 @@ def test_menu(browser, errors):
         }"""
     )
     assert catalog == ["最近插件", "菜单插件甲", "菜单插件乙", "菜单插件丙", "菜单插件丁", "Power-Slice", "Figwright"]
+    overlap = page.evaluate(
+        """async () => {
+            window.__TEST__.includeNameCollision = true;
+            const plugins = await window.FPD.createCatalog().list();
+            return plugins.find(plugin => plugin.name === 'Figwright');
+        }"""
+    )
+    assert overlap["development"] is False, "A saved row is not made local by a same-name Development row"
     page.close()
 
 
@@ -276,7 +373,9 @@ def test_registry(browser, errors):
             };
             try {
                 return await window.FPD.registry.enrich([
-                    { id: "name:registry 插件", name: "Registry 插件", iconUrl: "" }
+                    { id: "name:registry 插件", name: "Registry 插件", iconUrl: "" },
+                    { id: "name:registry 插件", name: "Registry 插件", iconUrl: "", development: true },
+                    { id: "123456789012345678", name: "Registry 插件", iconUrl: "", development: true }
                 ]);
             } finally {
                 window.fetch = originalFetch;
@@ -286,6 +385,9 @@ def test_registry(browser, errors):
     )
     assert result[0]["id"] == "123456789012345678"
     assert result[0]["iconUrl"] == "https://example.com/registry-icon.png"
+    assert result[1]["id"] == "name:registry 插件"
+    assert result[1]["iconUrl"] == ""
+    assert result[2]["iconUrl"] == "https://example.com/registry-icon.png"
     page.close()
 
 
@@ -294,6 +396,7 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         test_dock(browser, errors)
+        test_local_icons(browser, errors)
         test_menu(browser, errors)
         test_registry(browser, errors)
         browser.close()

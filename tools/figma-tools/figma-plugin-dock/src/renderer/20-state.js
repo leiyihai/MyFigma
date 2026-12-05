@@ -23,7 +23,12 @@
     const name = text(value.name, 200);
     const id = text(value.id, 200) || (name ? `name:${name}` : "");
     if (!id || !name) return null;
-    return { id, name, iconUrl: iconUrl(value.iconUrl) };
+    return {
+      id,
+      name,
+      iconUrl: iconUrl(value.iconUrl),
+      ...(typeof value.development === "boolean" ? { development: value.development } : {}),
+    };
   }
 
   function normalizePinned(value) {
@@ -184,13 +189,21 @@
         if (!match) continue;
         const incomingFallback = match.id.startsWith("name:");
         const keepRealId = !entry.id.startsWith("name:") && incomingFallback;
+        const nextId = keepRealId ? entry.id : match.id;
         const next = {
           ...entry,
-          id: keepRealId ? entry.id : match.id,
+          id: nextId,
           name: match.name,
           iconUrl: match.iconUrl || entry.iconUrl,
           lastSeenAt: Date.now(),
         };
+        if (nextId !== entry.id && typeof match.development === "boolean") {
+          // A changed identity cannot inherit Development provenance from a different plugin.
+          next.development = entry.development === true && match.development === true;
+        } else if (entry.development === undefined && entry.id === match.id && match.development === true) {
+          // Older name-only pins can use the current, unambiguous Development row.
+          next.development = true;
+        }
         if (next.id !== entry.id || next.name !== entry.name || next.iconUrl !== entry.iconUrl) changed = true;
         Object.assign(entry, next);
       }

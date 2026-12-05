@@ -152,6 +152,7 @@
         });
 
         addItem(menu, "菜单插件丙");
+        if (window.__TEST__.includeNameCollision) addItem(menu, "Figwright");
 
         var delta = addItem(menu, "菜单插件丁");
         delta.addEventListener("click", function () {

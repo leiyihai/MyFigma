@@ -10,6 +10,7 @@ const fs = require("fs");
 const path = require("path");
 
 const { Store } = require("./store.js");
+const { readLocalIcons } = require("./local-icons.js");
 const { isFigmaPageUrl, STORE_FILE_NAME } = require("./constants.js");
 
 const RUNTIME_DIR = __dirname;
@@ -42,7 +43,7 @@ function start() {
   if (global.__FIGMA_PLUGIN_DOCK_LOADED__) return;
   global.__FIGMA_PLUGIN_DOCK_LOADED__ = true;
 
-  const { app } = require("electron");
+  const { app, nativeImage } = require("electron");
   const store = new Store(path.join(RUNTIME_DIR, STORE_FILE_NAME));
   const version = readVersion();
   const renderer = readRenderer();
@@ -54,10 +55,19 @@ function start() {
     return;
   }
 
+  function loadLocalIcons() {
+    try {
+      return readLocalIcons(app.getPath("userData"), (bytes) => nativeImage.createFromBuffer(bytes));
+    } catch {
+      return null;
+    }
+  }
+
   function buildInjectionPayload() {
     const boot = {
       version,
       store: store.load(),
+      localIcons: loadLocalIcons(),
       injectedAt: Date.now(),
     };
     return `window.__FPD_BOOT__ = ${escapeForInlineJson(boot)};\n${renderer}`;
@@ -72,12 +82,20 @@ function start() {
     trackedWebContents.delete(webContents.id);
   }
 
-  function broadcastStore(saved, exceptId) {
-    const code = `window.__FPD_APPLY_STORE__ && window.__FPD_APPLY_STORE__(${escapeForInlineJson(saved)});`;
+  function broadcast(code, exceptId) {
     for (const [id, webContents] of trackedWebContents) {
-      if (id === exceptId || webContents.isDestroyed()) continue;
+      if (id === exceptId || webContents.isDestroyed() || !isFigmaPageUrl(webContents.getURL())) continue;
       webContents.executeJavaScript(code, false).catch(() => {});
     }
+  }
+
+  function broadcastStore(saved, exceptId) {
+    broadcast(`window.__FPD_APPLY_STORE__ && window.__FPD_APPLY_STORE__(${escapeForInlineJson(saved)});`, exceptId);
+  }
+
+  function broadcastLocalIcons() {
+    const localIcons = loadLocalIcons();
+    broadcast(`window.__FPD_APPLY_LOCAL_ICONS__ && window.__FPD_APPLY_LOCAL_ICONS__(${escapeForInlineJson(localIcons)});`);
   }
 
   function watchBridge(webContents) {
@@ -89,11 +107,15 @@ function start() {
         return;
       }
       try {
+        if (!isFigmaPageUrl(webContents.getURL())) return;
         const payload = await webContents.executeJavaScript(BRIDGE_TAKE_CODE, false);
-        if (typeof payload !== "string" || !payload) return;
+        if (typeof payload !== "string" || !payload || !isFigmaPageUrl(webContents.getURL())) return;
         const parsed = JSON.parse(payload);
+        const refreshIcons = parsed?.refreshLocalIcons === true;
+        if (refreshIcons) broadcastLocalIcons();
         try {
-          const saved = store.save(parsed);
+          if (refreshIcons && typeof parsed.storeJson !== "string") return;
+          const saved = store.save(refreshIcons ? JSON.parse(parsed.storeJson) : parsed);
           broadcastStore(saved, webContents.id);
         } catch (error) {
           console.error("[figma-plugin-dock] 写入清单失败", error);

@@ -32,7 +32,7 @@ fs.mkdirSync(runtimeDir, { recursive: true });
 fs.mkdirSync(hookDir, { recursive: true });
 
 fs.writeFileSync(path.join(runtimeDir, "renderer.js"), bundle, "utf8");
-for (const name of ["boot.js", "store.js", "constants.js"]) {
+for (const name of ["boot.js", "store.js", "constants.js", "local-icons.js"]) {
   fs.copyFileSync(path.join(root, "src", "main", name), path.join(runtimeDir, name));
 }
 fs.writeFileSync(
