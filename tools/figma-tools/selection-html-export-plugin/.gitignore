@@ -2,3 +2,5 @@ node_modules/
 dist/
 test-results/
 playwright-report/
+# 字体文件不入版本库；导出时按本屏字符子集化后内嵌进 HTML。
+fonts/

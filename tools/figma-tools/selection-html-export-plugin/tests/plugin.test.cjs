@@ -84,7 +84,7 @@ function setup(options = {}) {
   const figma = {
     root: { type: 'DOCUMENT', name: options.sourceName ?? '示例文件' },
     currentPage: page,
-    mixed: Symbol('mixed'),
+    mixed: options.mixed ?? Symbol('mixed'),
     showUI(html, options) { uiHtml = html; uiOptions = options; },
     on(name, handler) { events[name] = handler; },
     // 图片素材替身：`getBytesAsync` 返回源文件字节，失败时抛出（主线程要记缺项而不是整次失败）。
@@ -350,6 +350,99 @@ test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，�
   // 导出只读画布：没有写图层、没有改选区。
   assert.deepEqual(env.writes, []);
   assert.deepEqual(env.page.selection, [env.frame]);
+});
+
+test('文本节点快照保留原文、字体与排版，字重从字体样式解析', async () => {
+  const writes = [];
+  const title = makeNode({
+    type: 'TEXT',
+    id: '1:3',
+    name: '标题文本',
+    x: 24,
+    y: 16,
+    width: 320,
+    height: 48,
+    characters: '你好，世界',
+    fontName: { family: 'Microsoft YaHei', style: 'SemiBold Italic' },
+    fontSize: 24,
+    lineHeight: { unit: 'PIXELS', value: 32 },
+    letterSpacing: { unit: 'PERCENT', value: 5 },
+    textAlignHorizontal: 'CENTER',
+    textAlignVertical: 'CENTER',
+    textCase: 'UPPER',
+    fills: [solid(1, 1, 1)]
+  }, writes);
+  const frame = makeNode({
+    type: 'FRAME', id: '1:2', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0.1, 0.1, 0.12)]
+  }, writes, [title]);
+  title.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.deepEqual(root.children[0].text, {
+    characters: '你好，世界',
+    fontFamily: 'Microsoft YaHei',
+    fontStyle: 'SemiBold Italic',
+    fontWeight: 600,
+    fontSize: 24,
+    lineHeight: { unit: 'PIXELS', value: 32 },
+    letterSpacing: { unit: 'PERCENT', value: 5 },
+    align: 'CENTER',
+    verticalAlign: 'CENTER',
+    textCase: 'UPPER',
+    color: { r: 1, g: 1, b: 1, a: 1 }
+  });
+});
+
+test('混合字体与混合字号时取第一段样式，原文不丢', async () => {
+  const writes = [];
+  const MIXED = Symbol('mixed');
+  const title = makeNode({
+    type: 'TEXT',
+    id: '1:3',
+    name: '混合文本',
+    x: 0,
+    y: 0,
+    width: 320,
+    height: 48,
+    characters: '混合样式文本',
+    fontName: MIXED,
+    fontSize: MIXED,
+    lineHeight: MIXED,
+    letterSpacing: MIXED,
+    textCase: MIXED,
+    textAlignHorizontal: 'LEFT',
+    fills: [solid(0, 0, 0)],
+    getStyledTextSegments: () => [{
+      fontName: { family: 'Mixed Sans', style: 'Bold' },
+      fontSize: 18,
+      lineHeight: { unit: 'AUTO' },
+      letterSpacing: { unit: 'PIXELS', value: 0 },
+      textCase: 'ORIGINAL'
+    }]
+  }, writes);
+  const frame = makeNode({
+    type: 'FRAME', id: '1:2', name: '主界面', x: 0, y: 0, width: 800, height: 600
+  }, writes, [title]);
+  title.parent = frame;
+
+  const env = setup({ frame, selection: [frame], mixed: MIXED });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+  const text = root.children[0].text;
+
+  assert.equal(text.characters, '混合样式文本');
+  assert.equal(text.fontFamily, 'Mixed Sans');
+  assert.equal(text.fontStyle, 'Bold');
+  assert.equal(text.fontWeight, 700);
+  assert.equal(text.fontSize, 18);
+  assert.deepEqual(text.lineHeight, { unit: 'AUTO' });
+  assert.deepEqual(text.letterSpacing, { unit: 'PIXELS', value: 0 });
+  assert.equal(text.textCase, 'ORIGINAL');
 });
 
 /** 把 `assets` 批次摊平成素材清单，保持消息顺序。 */

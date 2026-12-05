@@ -2,64 +2,127 @@
 
 本文件只记录**本机实际执行过**的命令与结果。没有执行过的项目列在文末「未验证项」，不写成通过。
 
-## 范围与环境
+本记录覆盖 [#63 图片素材内嵌](https://github.com/leiyihai/MyFigma/issues/63) 与 [#64 文本与字体](https://github.com/leiyihai/MyFigma/issues/64) 两票；两票基于同一个基线 `b5454e7`（集成分支 `selection-html-export`，已含 #60／#62），#63 先合入集成分支（`7611050`），#64 最后合并并复跑。
 
-- 本票：[#63 选区导出 HTML：图片素材内嵌](https://github.com/leiyihai/MyFigma/issues/63)（父规格 [#59](https://github.com/leiyihai/MyFigma/issues/59)）。
-- 分支：`ticket-63-images`，工作树 `.agents/worktrees/t63-images`；基线提交 `b5454e7`（集成分支 `selection-html-export`，已含 #60／#62）。
-- 环境：Windows；Node.js v24.15.0；npm 11.12.1；Playwright 自带 Chromium（本机 `%LOCALAPPDATA%\ms-playwright` 已有浏览器，未重新下载）。
-- 依赖安装：在插件目录执行 `npm install`（未引用 `tools/figma-tools/node_modules`），输出 `added 7 packages, and audited 8 packages in 2s`、`found 0 vulnerabilities`。
-- 开工时先复跑基线：`npm run typecheck` 通过；`npm test` 为 Node 25 / 0、浏览器 8 / 0，全绿后再动手。
+## 环境
 
-## 改动分区（并行开发约束）
+- Windows；Node.js v24.15.0；npm 11.12.1；Playwright 自带 Chromium（本机已有浏览器，未重新下载）。
+- 依赖安装都在插件目录执行 `npm install`（未引用 `tools/figma-tools/node_modules`）。#64 额外安装 `fontkit@3.0.0`（精确版本，devDependency，构建期与 UI 打包使用）。
+- 两票开工时都先复跑基线：`npm run typecheck` 通过；`npm test` 为 Node 25 / 0、浏览器 8 / 0。
 
-同一集成分支上另一个代理并行做 #64（文本与字体），会改 `src/generator.ts` 与 `code.ts`。本票因此把新逻辑集中在**新模块** `src/assets.ts`，`generator.ts` 只加最小钩子：
+## #63 图片素材（已合并到集成分支）
 
-- 导入 + 对外 re-export 素材助手；
-- `RenderState` 增加 `assets` 字段，`renderLayer`／`renderStage` 各多一行 `imageFillMarkup(...)`；
-- `styleSheet` 末尾多一个 `assetDeclarations` 参数；
-- `renderMetadata` 多一个 `assets` 参数；
-- 报告里 `assets／downscaled／missingAssets` 换成素材表的值。
+### 范围与改动分区
 
-没有重排现有函数顺序、没有改现有导出名、没有大改 `code.ts` 结构（只把 `readFills`／`snapshotNode` 的图片字段补齐，并新增 `postImageAssets`）。
+- 本票 `ticket-63-images`，工作树 `.agents/worktrees/t63-images`；提交 `f042437`，验证记录提交 `6aca925`。
+- 与并行 #64 的约束：新逻辑集中在 `src/assets.ts`；`generator.ts` 只加最小钩子（导入并 re-export 素材助手、`RenderState.assets`、`renderLayer`／`renderStage` 各一行 `imageFillMarkup(...)`、`styleSheet` 末尾 `assetDeclarations` 参数、`renderMetadata` 的 `assets` 参数、报告里 `assets／downscaled／missingAssets`），不重排函数顺序、不改现有导出名；`code.ts` 只补图片字段与 `postImageAssets`。
 
-## TDD 过程（实际执行的命令）
-
-按切片推进；每片先写测试、再补实现。下面是实际观察到的失败与结果。
+### TDD 过程（实际观察到的失败）
 
 | 切片 | 实测的失败信息（原文摘要） | 最终结果 |
 | --- | --- | --- |
-| 去重与无图片声明 | 第一次跑 `tests/assets.test.cjs`：`expected: 1, actual: 0`（一条素材声明都没有）；另一条 `undefined !== []`（报告还没有 `missingAssets`） | 2 项通过 |
+| 去重与无图片声明 | `expected: 1, actual: 0`（一条素材声明都没有）；`undefined !== []`（报告还没有 `missingAssets`） | 2 项通过 |
 | 四种 scaleMode／旋转／降采样／缺项／行内样式 | 与实现同轮补齐后首跑即通过（该片没有观察到红灯，如实记录） | `assets.test.cjs` 12 项通过 |
-| 主线程取字节与分批 | `实际 [] !== ['hash-good']`（没有素材消息）；`取图片字节失败：Error: boom`（跨 vm 域 `instanceof Error` 取不到 message）；`Cannot read properties of undefined (reading 'missing')`（测试自己写错了 `latest()` 的入参）；跨域数组 `deepStrictEqual` 报 `same structure but are not reference-equal` | `plugin.test.cjs` 12 项通过 |
+| 主线程取字节与分批 | `实际 [] !== ['hash-good']`（没有素材消息）；跨 vm 域取不到 `Error.message`；测试自己传错 `latest()`；跨域数组 `deepStrictEqual` 报原型不同 | `plugin.test.cjs` 12 项通过（含 #64 前的 7 项） |
 | 浏览器产物与面板 | `Expected substring: "缺项"` / `Received: "导出完成，但有 1 张素材缺失，其余已内嵌。"`（断言与实现文案不一致，改断言） | `assets.spec.cjs` 4 项通过 |
 
-测试设计过程中发现并修正的一个**实现缺陷**：FILL／FIT 带 90° 旋转时，内层元素的尺寸一开始按「旋转后的图片尺寸」算，会把图片拉伸成 2:4 而不是保持原始宽高比；推导旋转用例的期望值时发现，改为「内层保持图片原始宽高比、旋转交给 `transform`」，用例才落在等比上。
+测试设计过程中修正的**实现缺陷**：FILL／FIT 带 90° 旋转时，内层元素尺寸一开始按「旋转后的图片尺寸」算，会把 4:2 的图片拉伸成 2:4；改为「内层保持图片原始宽高比、旋转交给 `transform`」。
 
-测试过程中修正的**测试自身**问题：
+测试自身修正：`node:vm` 跨 realm 的数组原型不同，改用 `Array.from(...)` 再断言；跨 realm 的 `error instanceof Error` 拿不到 message，主线程改用不依赖 `instanceof` 的取消息方式。
 
-- `node:vm` 里的数组与外面不是同一个 realm，`assert.deepEqual` 会因原型不同报 `same structure but are not reference-equal`；改成先 `Array.from(...)` 再断言。
-- 同域假设导致 `error instanceof Error` 在跨 realm 时拿不到 message：主线程改为不依赖 `instanceof` 的 `errorMessage()`。
+### #63 最终验收（其分支上）
 
-## 最终验收命令与结果
+| 命令 | 结果 |
+| --- | --- |
+| `npm run typecheck` | 通过，无输出 |
+| `npm run build` | 通过 |
+| `node --test tests/*.test.cjs` | 42 项通过，0 失败 |
+| `npx playwright test` | 12 项通过，0 失败 |
+| `npm test` | 全部通过：Node 42 / 0，浏览器 12 / 0 |
 
-在 `tools/figma-tools/selection-html-export-plugin` 下执行：
+用例分布：`generator.test.cjs` 16、`assets.test.cjs` 12、`plugin.test.cjs` 12、`manifest.test.cjs` 2，合计 42；浏览器 `export.spec.cjs` 8、`assets.spec.cjs` 4，合计 12。
+
+### #63 关键断言与证据
+
+- 两个图层引用同一 hash：`--asset-01` 只声明一次、`var(--asset-01)` 出现两次；三张图（A、B、A 再用）声明 2 条并按首次出现编号。
+- 无图片填充时没有 `--asset-`、没有 `data:image`，报告 `assets=0`、`downscaled=[]`、`missingAssets=[]`。
+- `FILL → cover`、`FIT → contain` 居中且 `no-repeat`；`CROP`（`imageTransform=[[0.5,0,0.25],[0,0.5,0.1]]`、图层 400×200）导出 `background-size:800px 400px`、`background-position:-200px -40px`；`TILE`（原始 128×64、`scalingFactor=0.5`）导出 `64px 32px` 平铺。
+- CROP 的矩阵路径（归一化 90° 旋转）导出内层 `transform:matrix(0, -1, 1, 0, -200, 200)`，两列长度相等（等比、无拉伸）；FILL 旋转的内层保持素材宽高比。
+- 降采样：`planDownscale(8192,4096) → 4096×2048`、`(5000,2500) → 4096×2048`；真实 4200×8 PNG 在面板里降成 4096×8（读 IHDR 验证）并写入报告。
+- 单张缺项只记 `missingAssets`，快照与其余素材照常；小图按原始字节内嵌（2×1 PNG 字节完全相等，未重编码）；行内样式不含 base64／data URI。
+- 主线程消息顺序为 `snapshot → assets（可多批）→ assets-done`，20 张素材拆成多批（单批上限 16 张）。
+
+## #64 文本与字体
+
+### 范围与环境
+
+- 本票：`ticket-64-text`，工作树 `.agents/worktrees/t64-text`；基线 `b5454e7`；功能提交 `0bafa49`。
+- 依赖：`fontkit@3.0.0`（`npm install --save-dev --save-exact fontkit@3.0.0`）。
+- 字体来源：`C:\Windows\Fonts` 的 `simhei.ttf`、`simsun.ttc`、`arial.ttf`；这些字体**没有提交入库**，验证完即删除 `fonts/` 并重建空字体产物。
+
+### 可行性验证（先做，未跳过）
+
+1. **Node 环境**：`fontkit.create(simhei.ttf)` 读到 `SimHei / Regular`、`numGlyphs=28562`；`createSubset().encode()` 对 8 个字符产出 2315 字节。
+2. **发现 fontkit 子集的硬伤**：子集字节重新解析后 `familyName=null`、`numGlyphs=8`、**没有 cmap、没有 name**，`glyphForCodePoint()` 直接抛错。fontkit 的 `Subset.encode()` 输出是给 PDF 内嵌的裸 sfnt，浏览器无法把字符映射到字形。
+3. **补表后 Chromium 验证**：给子集补回 `cmap`（format 4 + format 12）、`name`、`OS/2`、`post` 并重算校验和；Chromium `document.fonts.check('64px "T64Subset"') === true`，Canvas 对 13 个汉字的 `measureText` 为 `736px`，与原始字体 advance 之和（2944 / unitsPerEm 256 × 64）完全一致。
+4. **UI 环境（null-origin iframe）**：fontkit + 探测入口打成 787KB browser IIFE，放进 `sandbox="allow-scripts"`（无 `allow-same-origin`）的 iframe，`postMessage` 传真实字体 base64；返回 `{family:"SimHei", style:"Regular", bytes:1943}`。UI 原生有 `atob`／`TextEncoder`／`TextDecoder`，无需 shim。
+5. **主线程环境（node:vm，模拟 Figma 沙箱）**：同一份 bundle 在无 DOM 的 `node:vm` 里跑不起来——初始化先缺 `atob`，补后缺 `TextEncoder`，再补后缺 `TextDecoder`。
+6. **结论：fontkit 最终跑在 UI 线程（Figma 的 null-origin iframe）**；构建期在 Node 里只用 fontkit 读 family/style，主线程不引入 fontkit。
+
+真实构建链路人工验证（验证后删除 `fonts/`）：
+
+- `fonts/fallback-simhei.ttf` 下 `npm run build` 输出：
+  ```
+  字体：fallback-simhei.ttf → SimHei / Regular · 9.29 MB（兜底）
+  插件产物：13.25 MB（code 0.01 MB + ui 13.23 MB），字体 1 个字面，上限 40.00 MB。
+  ```
+- Playwright 直接打开这份真实带字体包的 `dist/ui.html`，发含 SimHei 与 PingFang SC 两个文本节点的快照：面板 `内嵌 1 个字面 · 未匹配 1 个`、`PingFang SC（兜底层）`；导出稿 21365 字节、含 `@font-face`、第二节点 `data-font-missing="PingFang SC"`；打开导出稿后 `document.fonts.check('24px "SimHei"') === true`，兜底层 computed `font-family: SimHei, sans-serif`。
+
+### 改动分区（并行开发约束）
+
+- 新逻辑集中在新模块：`src/fonts.ts`（family 匹配、字符分组、missingFonts，纯函数）、`src/subset.ts`（fontkit 子集化 + sfnt 补表）、`src/font-runtime.ts`（UI 运行时）、`src/fontkit.d.ts`（类型声明）。
+- `generator.ts` 只加最小钩子：顶部导入、`GenerateInput.fonts`、`RenderState` 增加 `fontPlan`／`fontVariables`、`renderLayer` 开头一行文本分支、`renderMetadata` 尾部 `fonts` 参数、`styleSheet` 尾部字体参数、`generateExport` 里算字体计划与筛选实际用到的字体；未重排现有函数顺序、未改现有导出名。
+- `code.ts` 只新增 `readText`／`readTextColor`／`firstStyledSegment` 并让 `snapshotNode` 填 `text`；`ui.html` 只把字体子集化插到 `finishExport` 的生成前，并加字体报告两行；`build.mjs` 增加字体包读取、注入与体积上限。
+
+### TDD 过程（实际观察到的失败）
+
+| 切片 | 实测的失败信息（原文摘要） | 最终结果 |
+| --- | --- | --- |
+| 文本真实渲染 | `The input did not match />你好，世界</`（文本节点当时只输出空 `div`） | `text.test.cjs` 第 1 项通过 |
+| 文本样式换算 | 与渲染同轮实现，首跑即通过（未观察到红灯，如实记录） | 3 项通过 |
+| 字体匹配与兜底 | 与生成器钩子同轮实现，首跑即通过（未观察到红灯，如实记录） | 7 项通过 |
+| 主线程文本快照 | `actual: undefined`（快照没有 `text` 字段） | `plugin.test.cjs` 9 项通过（#64 部分 2 项） |
+| 字体子集化 | 先因 `dist/subset.cjs` 不存在整文件失败；实现后 `familyName` 解析成 `'\x00\x00￪\f\x00\x00'`，定位到 name 表字符串偏移写成了绝对偏移（应相对字符串存储区起点），修正后通过 | `subset.test.cjs` 5 项通过 |
+| 字体运行时 | `blobs: []` 与 `{}` 不相等（JSON 数组被当成对象），收紧类型判断后通过 | `font-runtime.test.cjs` 4 项通过 |
+| 构建期字体包与体积上限 | 空字体目录用例失败：字体包 JSON 多带了内部 `sizes` 字段；序列化对象与内部统计分开后通过 | `build.test.cjs` 4 项通过 |
+| 浏览器文本与字体 | 面板用例 `#report-missing-row` 期望隐藏却可见：`.report > div { display:flex }` 覆盖 `hidden`；补 `[hidden]` 规则后通过（合并后改为 `.report > div[hidden]`） | `text.spec.cjs` 5 项通过 |
+| 字体匹配纯函数 | 与实现同轮完成，首跑即通过（未观察到红灯，如实记录） | `fonts.test.cjs` 7 项通过 |
+
+测试过程中修正的**实现**问题：
+
+- fontkit 子集缺 cmap/name/OS2/post，必须补表；name 表字符串偏移相对字符串存储区，不是相对表头。
+- 行内 `style` 里的 `font-family` 用双引号会提前闭合 HTML 属性；改用单引号 CSS 字符串（`cssStringSingle`）。
+- 面板未匹配字族行被 `.report > div { display:flex }` 覆盖 `hidden`，补显式 `[hidden]` 规则（合并后采用 #63 的通用 `.report > div[hidden]`）。
+
+### #64 最终验收（合并 #63 之后）
 
 | 命令 | 结果 |
 | --- | --- |
 | `npm run typecheck`（`tsc --noEmit`） | 通过，无输出 |
-| `npm run build` | 通过；生成 `dist/code.js`、`dist/generator.cjs`、`dist/ui.html`、`dist/code-v1.js`、`dist/ui-v1.html` |
-| `node --test tests/*.test.cjs` | 42 项通过，0 失败 |
-| `npx playwright test` | 12 项通过，0 失败 |
-| `npm test`（上面三步的串联） | 全部通过：Node 42 / 0，浏览器 12 / 0 |
+| `npm run build`（空 `fonts/`） | 通过；打印「字体目录 fonts/ 不存在」；插件产物 0.87 MB（code 0.02 + ui 0.86），上限 40.00 MB；生成 `dist/code.js`、`dist/code-v1.js`、`dist/generator.cjs`、`dist/fonts.cjs`、`dist/subset.cjs`、`dist/font-runtime.cjs`、`dist/ui.html`、`dist/ui-v1.html` |
+| `node --test tests/*.test.cjs` | 71 项通过，0 失败，0 skip（本机字体齐全） |
+| `npx playwright test` | 17 项通过，0 失败 |
+| `npm test` | 全部通过：Node 71 / 0，浏览器 17 / 0 |
 
-`npm test` 的实际尾部输出：
+`npm test` 实际尾部：
 
 ```
-ℹ tests 42
-ℹ pass 42
+ℹ tests 71
+ℹ pass 71
 ℹ fail 0
+ℹ skipped 0
 
-Running 12 tests using 1 worker
+Running 17 tests using 1 worker
   ok 1 … 图片填充的导出稿仍是单文件：data URI 只在样式表里，四种 scaleMode 在 Chromium 里生效
   ok 2 … 面板素材 › 面板接收图片字节后导出稿内嵌 data URI，面板显示素材数
   ok 3 … 面板素材 › 超过 4096 像素的素材在面板里降采样，报告记录前后尺寸
@@ -72,42 +135,58 @@ Running 12 tests using 1 worker
   ok 10 … 面板 › 非法选区只提示请只选一个 Frame，且不产生文件
   ok 11 … 面板 › 选中一个 Frame 后可导出并下载真实导出稿，面板显示图层数与体积
   ok 12 … 面板 › 主线程拒绝导出时，面板显示原因且不提供下载
+  ok 13 … 文本在浏览器里是真实可选文本，字号／行高／字重／字距／对齐／字色与设计稿一致
+  ok 14 … 子集字体在 Chromium 里真的加载并渲染真实字形
+  ok 15 … 匹配不到的字族在浏览器里用兜底字体渲染，并标出原字族名
+  ok 16 … 面板 › 字体目录为空时面板说明未放置字体，并列出未匹配字族
+  ok 17 … 面板 › 构建产物带字体包时，面板导出会按本屏字符子集化并内嵌字体
 
-  12 passed
+  17 passed
 ```
 
-用例分布：`tests/generator.test.cjs` 16、`tests/assets.test.cjs` 12、`tests/plugin.test.cjs` 12、`tests/manifest.test.cjs` 2，合计 42；浏览器 `tests/browser/export.spec.cjs` 8、`tests/browser/assets.spec.cjs` 4，合计 12。
+用例分布：`generator.test.cjs` 16、`assets.test.cjs` 12、`plugin.test.cjs` 14、`text.test.cjs` 7、`fonts.test.cjs` 7、`subset.test.cjs` 5、`font-runtime.test.cjs` 4、`build.test.cjs` 4、`manifest.test.cjs` 2，合计 71；浏览器 `export.spec.cjs` 8、`assets.spec.cjs` 4、`text.spec.cjs` 5，合计 17。
 
-## 关键断言与证据
+### #64 关键断言与证据
 
-- **去重与变量声明**：两个图层引用同一 hash 时，`--asset-01` 在样式表里只出现一次、`var(--asset-01)` 出现两次；`report.assets === 1`。三张图（A、B、A 再用）时声明 2 条，变量按首次出现顺序编号（A → `--asset-01`，B → `--asset-02`）。
-- **无图片不产生声明**：没有图片填充的快照导出后 HTML 里没有 `--asset-`、也没有 `data:image`，`report.assets === 0`、`report.downscaled === []`、`report.missingAssets === []`。
-- **四种 scaleMode**：`FILL → background-size:cover`、`FIT → contain`、`background-position:center`、`background-repeat:no-repeat`；`CROP`（`imageTransform=[[0.5,0,0.25],[0,0.5,0.1]]`、图层 400×200）导出 `background-size:800px 400px`、`background-position:-200px -40px`，背景尺寸比 800:400 与素材一致；`TILE`（原始 128×64、`scalingFactor=0.5`）导出 `background-size:64px 32px;background-repeat:repeat`。
-- **CROP 的矩阵路径**：归一化空间旋转 90° 的 `imageTransform=[[0,-0.5,0.5],[0.5,0,0.5]]`（素材 400×400、图层 200×200，像素空间是等比旋转）导出内层 `transform:matrix(0, -1, 1, 0, -200, 200)`，矩阵两列长度相等（等比、无拉伸），外层 `overflow:hidden` 负责裁切。
-- **FILL 旋转**：素材 4×2、图层 200×100、`imageRotation=90` 导出内层 `left:-100px;top:-50px;width:400px;height:200px;transform:rotate(-90deg)`，内层宽高比与素材一致（4:2），旋转后包围盒 200×400 覆盖画布。
-- **超尺寸降采样**：`planDownscale(8192,4096) → 4096×2048`、`planDownscale(5000,2500) → 4096×2048`、`planDownscale(4096,8192) → 2048×4096`、未超限返回 `null`；报告 `downscaled: [{name:'超大背景', from:'8192×4096', to:'4096×2048'}]`，内嵌的是降采样后的字节。
-- **真实降采样（浏览器）**：面板回传一张真实的 4200×8 PNG，下载稿里的 data URI 解出来 IHDR 是 4096×8（`pngSize`），字节与原图不同；面板「降采样」一行显示 `4200×8 → 4096×8`。
-- **单张缺项**：素材 A 抛错、素材 B 正常时，`assets` 批次里只有 B，`assets-done.missing` 记录 `{hash:'hash-bad', name:'坏图', reason:'取图片字节失败：boom'}`，快照照常产出、没有 `export-failed`；生成器侧缺项图层的图层元素里没有图片填充元素，另一张图仍声明 `--asset-01`，缺项不占变量编号。
-- **原样内嵌**：面板回传一张 2×1 PNG，下载稿里 `--asset-01` 解出的字节与原始 PNG 完全相等（`Buffer.equals`），说明小图没有解码／重编码；HTML 里 `data:image/png;base64,` 只出现一次且在 `<style>` 内。
-- **行内样式不含长 base64**：夹具用 4096 个字符的 base64，断言每个 `style="..."` 都不含 `base64`／`data:image`、长度小于 4096；data URI 只出现在样式表区间内。
-- **主线程协议**：消息顺序为 `snapshot` → `assets`（可多批）→ `assets-done`；20 张素材拆成多批（单批上限 16 张）；`getImageByHash` 返回空／字节为空／`getBytesAsync` 抛错三种情况都只记缺项；快照带 `imageTransform`、`imageScalingFactor`、`imageRotation`，图片填充仍不落进 `fills`。
-- **Chromium 实际表现**：真实 PNG 生成的导出稿里两张素材只声明两次、四个图层的 `background-size`／`background-position`／`background-repeat` 与设计稿一致（CROP 是 `64px 32px`、位置 `-6.4px -6.4px`；TILE 是 `32px 16px`），data URI 解码出的像素尺寸分别是 2×1 与 64×32，加载过程没有任何 http(s) 请求。
+- **文本还原**：文本元素正文即原文且 `data-text` 同时保留；`font-size:24px`、`line-height:32px`、`font-weight:700`、`letter-spacing:2px`、`text-align:center`、字色走 `--color-NN`；行高 `150%`／`AUTO → normal`、百分比字距 `5% × 20px = 1px`、垂直对齐 `flex-end`、`textCase → uppercase/capitalize`。
+- **转义**：`<img src=x onerror="alert(1)"> & '引号'` 在 `data-text` 与正文里都转成实体，页面里没有真的 `<img>`／可执行 `onerror`；换行保留并用 `white-space: pre-wrap`，不改写成 `<br>`。
+- **字体匹配**：family 忽略大小写与首尾空白，style 精确 → Regular → 第一张；匹配不上时 `FallbackSans` 渲染且 `data-font-missing="PingFang SC"`，报告 `missingFonts: [{family:'PingFang SC', usedBy:'副标题'}]`，同族多图层合并 usedBy。
+- **字体目录为空**：不产生 `@font-face`，文本 `font-family:'Microsoft YaHei', sans-serif` 并带 `data-font-missing`，报告列出字族，导出仍完成。
+- **子集化**：SimHei 整包 9.29MB，`你好ABC` 子集小于 100KB（实测约 5KB 级）；重新解析子集 `numGlyphs <= 6`、有 cmap、`你/好/A/B/C` 有字形、未使用的 `Z` 映射到 0；`simsun.ttc` 按 PostScript `SimSun` 选面成功。
+- **浏览器真实渲染**：`document.fonts.check('24px "SimHei"') === true`；Canvas 256px 字号量「你好」为 `512px`，与 fontkit advance（各 256 / unitsPerEm 256）一致；下载的导出稿重新打开也能加载该字体。
+- **构建**：空字体目录注入 `{faces:[],blobs:{}}`；放入 `arial.ttf` 后日志打印 `字体：arial.ttf → Arial` 与体积；`FONT_LIMIT_BYTES=1024` 时构建非 0 退出，提示含「构建失败」「超过」「上限」「arial.ttf」。
+- **字体不入库**：`.gitignore` 含 `fonts/`；`git ls-files` 里没有 `.ttf/.otf/.ttc/.woff/.woff2`（不含 `node_modules`／`dist`）。
+- **面板**：空字体目录显示「未放置字体，使用系统字体名」；带字体包显示「内嵌 1 个字面 · 未匹配 0 个」；未匹配时列出「字族（使用它的图层名）」，与 #63 的「缺项」行互不覆盖。
 
-## 合并集成分支（完成前最后一步）
+## 合并集成分支（#64 最后一步）
 
-- 本票提交 `f042437` 之后执行 `git merge selection-html-export`，输出 `Already up to date.`：集成分支仍停在基线 `b5454e7`，本票之后就**没有新提交可合，也没有冲突**。
-- 并行做 #64（文本与字体）的代理尚未把改动合并进集成分支，因此本次合并没有发生预期的 `generator.ts` 导入块冲突。合并后如果集成分支再前进，需要按「两边都保留」处理 `generator.ts`／`code.ts`：本票的钩子是 `import { buildAssetTable, imageFillMarkup } from './assets'`、`RenderState.assets`、`renderLayer`／`renderStage` 里的 `imageFillMarkup(...)` 一行、`styleSheet(..., assetDeclarations)` 的尾部参数与 `renderMetadata(..., assets)` 的尾部参数；这些都不重排现有函数顺序，冲突时应能同时保留两边的钩子。
-- 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 仍是 Node 42 / 0、浏览器 12 / 0，全绿。
+- #64 功能提交 `0bafa49` 之后执行 `git merge selection-html-export`。集成分支此时已从 `b5454e7` 前进到 `7611050`（#63 图片素材的合并提交），因此**本次合并真实发生了内容合并与冲突**，不再是 `Already up to date`。
+- 冲突文件与处理方式：
+  - `src/generator.ts`：`GenerateInput` 同时保留 `fonts` 与 `assets／missingAssets`；`RenderState` 同时保留 `fontPlan／fontVariables` 与 `assets`；`renderMetadata` 同时保留字体清单与 `assets` 计数；`styleSheet` 同时保留字体参数与 `assetDeclarations`；`generateExport` 同时算字体计划与素材表，报告同时保留 `missingFonts`、`downscaled`、`missingAssets`。没有重排现有函数顺序，没有改现有导出名。
+  - `code.ts`：import 块两边都保留（`styleWeight` 与 `collectImageUsages`）。
+  - `ui.html`：快照后仍走 #63 的「素材批次 → assets-done → finishExport」流程；字体子集化插在 `finishExport` 调生成器之前；报告里 #63 的「素材数／降采样／缺项」与 #64 的「字体／未匹配字族」分成不同行、不同 id（字体行用 `report-fonts`／`report-font-missing*`），状态栏同时汇总素材缺项与字体子集化失败。
+  - `tests/plugin.test.cjs`：两边各自追加的测试都保留（删掉冲突标记，并补回 #64 测试块末尾的 `});`）。
+  - `README.md`／`VALIDATION.md`：两边内容都保留，合并成一份同时覆盖 #63 与 #64 的文档。
+- 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 为 **Node 71 / 0、浏览器 17 / 0**，全绿。合并提交为 `Merge branch 'selection-html-export' into ticket-64-text`（本分支最新一次提交）。
+
+## fontkit 最终跑在哪里
+
+- **UI 线程（Figma null-origin iframe）**：导出时按本屏字符子集化，`fontkit` 与 `src/subset.ts` 一起打成 `SelectionHtmlFontRuntime` 注入 `ui.html`。
+- **构建期（Node）**：只在 `build.mjs` 里用 fontkit 读 family/style 与判断 CFF/OTF，不参与浏览器产物。
+- **主线程（Figma 沙箱）**：不引入 fontkit；实测它需要 `atob`／`TextEncoder`／`TextDecoder` 三套 shim 才能在无 DOM 的 `node:vm` 里初始化，不作为交付路径。
 
 ## 未验证项
 
-- **未在真实 Figma 客户端验收（本轮全部结论都来自构建产物与替身）**：没有在 Figma 桌面端导入并打开面板，未核对 360 × 620 面板实际观感、真实选区下 Frame／Group／组件实例的 `type` 判定、真实 Frame 子树遍历、下载按钮在 Figma iframe 里弹出的保存对话框。
-- **图片与真实设计稿的视觉一致度未验证**：四种 scaleMode 只有数值断言与 Chromium 断言，没有与 Figma 导出图逐像素比对。
-- **CROP 的矩阵方向未在客户端核对**：按「`imageTransform` 把图层归一化坐标映射到图片归一化坐标」推导（依据公开的第三方实测实现），真实稿上的裁切位置没有核对。
-- **图片旋转方向未在客户端核对**：按 Figma「逆时针为正」的约定换算 `rotate(-rotation)`；`TILE` 的旋转是整块平铺层绕中心旋转的近似。
-- **TILE 的细节**：`scalingFactor` 缺省按 1、平铺起点固定为左上角；Figma 面板内的实际默认倍数与平铺原点没有核对。
-- **未还原的图片属性**：`filters`（曝光／对比度／饱和度／色温／色调／高光／阴影）、图片填充不透明度、图片填充的混合模式；同一图层里多张图片填充只有第一张生效，层叠顺序没有还原。
-- **降采样的画质**：用 canvas 的 `imageSmoothingQuality: 'high'` 等比缩放，没有与 Figma 自身的缩放结果比对；解码失败时该素材按缺项处理（本轮没有构造解码失败的用例）。
-- **体积与性能**：没有实测整屏大图时的 HTML 体积、UI 线程降采样的耗时与内存峰值，也没有实测 Figma 插件单条消息的实际上限（2MB／16 张的分批阈值只是保守取值）。
-- **与 #64／#65 的交互**：文本仍是空 `div`；整块贴图与混合模式仍未实现。合并集成分支后需要确认两边对 `generator.ts`／`code.ts` 的改动互不覆盖。
-- **字体授权**：本票不内嵌字体，不涉及（#64 起）。
+- **未在真实 Figma 客户端验收（两票结论都来自构建产物与替身）**：没有在 Figma 桌面端导入并打开面板，未核对 360 × 620 面板实际观感、真实选区下 Frame／Group／组件实例的 `type` 判定、真实 Frame 子树遍历（auto-layout、实例展开、嵌套 Group）、真实 `TextNode` 的 `fontName`／混合样式行为、下载按钮在 Figma iframe 里弹出的保存对话框，以及真实沙箱里注入 13MB+ 字体包 UI 的加载耗时。
+- **与真实设计稿的视觉一致度**：渐变、圆角、投影、旋转、虚线、图片缩放与文本排版都只有数值断言和 Chromium 对照，没有与 Figma 导出图逐像素比对。
+- **文本排版**：自动换行、字符间距/字偶距微调、垂直基线与 CSS 的差异未核对；混合字体/混合字号只取第一段样式；删除线、下划线、链接、列表不还原。
+- **字重与斜体**：字体包只有 Regular 时 Bold 由浏览器合成，未与 Figma 真实 Bold 字面比对；同一 family 多套 style 的选择只做了单测。
+- **字体格式**：只实测 `.ttf`／`.ttc` 的 TrueType 字面；CFF/OTF 会跳过（未跑一条 CFF 的完整降级链路），`.woff`／`.woff2`、可变字体、彩色字体（COLR/CPAL）未实测；`.ttc` 的 `msyh.ttc` 等多字面集合没有走完整 UI 链路（`simsun.ttc` 只用子集函数验证）。
+- **缺字形**：字体里没有的字符（emoji、生僻字）会被跳过并交给浏览器逐字回退，实际回退字体与观感未逐字核对。
+- **字体包体积/内存**：9.29MB SimHei 实测 UI 解析 + 子集化约 1 秒；接近 40MB 上限的多套中文字体没有压测。
+- **字体授权**：内嵌字体子集等于对外分发字体文件，商用字体可能有授权限制；插件不拦截。
+- **clone 后无字体**：`fonts/` 不入库，clone 后必须自备字体才能导出带字体的 HTML；空目录降级路径已验证。
+- **#63 图片遗留**：CROP 矩阵方向、图片旋转方向、TILE 平铺原点与 `scalingFactor` 缺省值、图片 `filters`／填充不透明度／混合模式、降采样画质、整屏大图的体积与 UI 内存峰值，均未在真实客户端核对。
+- **其余 #62 遗留**：auto-layout 坐标、旋转稿 `relativeTransform`、渐变/描边边界、模糊效果、上万个节点的规模、报告 `flatLayers／skippedLayers` 仍为空（等 #65）。
+
+

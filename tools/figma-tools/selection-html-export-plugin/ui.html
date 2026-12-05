@@ -128,11 +128,15 @@
       <div id="report-missing-row" hidden><dt>缺项</dt><dd id="report-missing">—</dd></div>
       <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
       <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
+      <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
+      <div id="report-font-missing-row" hidden><dt>未匹配字族</dt><dd id="report-font-missing">—</dd></div>
     </dl>
     <a id="download" class="button primary" download>下载 HTML</a>
   </section>
 </main>
 <p id="status" role="status" aria-live="polite">等待选区。</p>
+<!--__FONT_PACKS__-->
+<!--__FONT_RUNTIME__-->
 <!--__EXPORT_CORE__-->
 <script>
 (function () {
@@ -147,6 +151,9 @@
   var reportMissingRow = document.getElementById('report-missing-row');
   var reportBytes = document.getElementById('report-bytes');
   var reportFrame = document.getElementById('report-frame');
+  var reportFonts = document.getElementById('report-fonts');
+  var reportFontMissing = document.getElementById('report-font-missing');
+  var reportFontMissingRow = document.getElementById('report-font-missing-row');
   var download = document.getElementById('download');
   var status = document.getElementById('status');
   var busy = false;
@@ -154,6 +161,13 @@
   var downloadUrl = null;
   // 一次导出要等两段消息：先快照，再素材字节，最后 assets-done 才开始拼 HTML。
   var pending = null;
+
+  // 构建期注入的字体包：字体文件与 family/style 都在这里，运行时不读文件。
+  var fontPack = (function () {
+    var node = document.getElementById('font-packs');
+    if (!node || !window.SelectionHtmlFontRuntime) return { faces: [], blobs: {} };
+    return window.SelectionHtmlFontRuntime.parseFontPack(node.textContent);
+  })();
 
   function post(message) {
     parent.postMessage({ pluginMessage: message }, '*');
@@ -296,7 +310,7 @@
     };
   }
 
-  function showResult(generated, root) {
+  function showResult(generated, root, fontInfo) {
     var blob = new Blob([generated.html], { type: 'text/html;charset=utf-8' });
     clearResult();
     downloadUrl = URL.createObjectURL(blob);
@@ -314,18 +328,34 @@
       ? '—'
       : downscaled.length + ' 张 · ' + downscaled[0].from + ' → ' + downscaled[0].to;
 
-    var missing = report.missingAssets || [];
-    reportMissingRow.hidden = missing.length === 0;
-    reportMissing.textContent = missing.length === 0
+    var missingAssets = report.missingAssets || [];
+    reportMissingRow.hidden = missingAssets.length === 0;
+    reportMissing.textContent = missingAssets.length === 0
       ? '—'
-      : missing.length + ' 张（' + missing[0].name + '）';
+      : missingAssets.length + ' 张（' + missingAssets[0].name + '）';
+
+    // 字体报告：#64 的未匹配字族与素材缺项各自一行，互不覆盖。
+    var missingFonts = report.missingFonts || [];
+    reportFonts.textContent = fontPack.faces.length === 0
+      ? '未放置字体，使用系统字体名'
+      : '内嵌 ' + fontInfo.count + ' 个字面 · 未匹配 ' + missingFonts.length + ' 个';
+    reportFontMissingRow.hidden = missingFonts.length === 0;
+    reportFontMissing.textContent = missingFonts.length === 0
+      ? '—'
+      : missingFonts.map(function (entry) {
+          return entry.usedBy ? entry.family + '（' + entry.usedBy + '）' : entry.family;
+        }).join('、');
+    reportFontMissing.title = missingFonts
+      .map(function (entry) { return entry.family + '：' + entry.usedBy; })
+      .join('\n');
 
     result.hidden = false;
+    var problems = [];
+    if (missingAssets.length > 0) problems.push(missingAssets.length + ' 张素材缺失');
+    if (fontInfo.failures.length > 0) problems.push(fontInfo.failures.length + ' 个字体子集化失败，已降级为系统字体');
     setStatus(
-      missing.length === 0
-        ? '导出完成，可以下载。'
-        : '导出完成，但有 ' + missing.length + ' 张素材缺失，其余已内嵌。',
-      missing.length === 0 ? 'ok' : 'error'
+      problems.length === 0 ? '导出完成，可以下载。' : '导出完成，但有 ' + problems.join('；') + '。',
+      problems.length === 0 ? 'ok' : 'error'
     );
   }
 
@@ -346,13 +376,28 @@
         });
       }
     }
+
+    // 字体：按本屏实际用到的字符子集化，再把「family/style → base64」交给纯函数生成器。
+    var fonts = [];
+    var failures = [];
+    try {
+      if (fontPack.faces.length > 0 && window.SelectionHtmlFontRuntime) {
+        var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(job.root, fontPack);
+        fonts = prepared.fonts;
+        failures = prepared.failures;
+      }
+    } catch (error) {
+      failures.push({ family: '', style: '', message: String(error && error.message ? error.message : error) });
+    }
+
     var generated;
     try {
       generated = api.generateExport({
         root: job.root,
         meta: job.meta,
         assets: assets,
-        missingAssets: missing
+        missingAssets: missing,
+        fonts: fonts
       });
     } catch (error) {
       busy = false;
@@ -362,7 +407,7 @@
     }
     busy = false;
     setReady(true);
-    showResult(generated, job.root);
+    showResult(generated, job.root, { count: fonts.length, failures: failures });
   }
 
   function applyFailure(message) {

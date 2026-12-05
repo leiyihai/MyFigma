@@ -1,3 +1,4 @@
+import { planFonts, styleWeight, type EmbeddedFont, type FontPlan } from './fonts';
 import { PROMPT_SECTIONS, PROMPT_VERSION } from './prompt';
 import { buildAssetTable, imageFillMarkup } from './assets';
 import type { AssetInput, AssetTable, MissingAsset } from './assets';
@@ -71,6 +72,22 @@ export type SnapshotBlurEffect = {
 
 export type SnapshotEffect = SnapshotShadowEffect | SnapshotBlurEffect;
 
+/** 文本节点的排版信息（#59 数据契约）；原文始终保留在 characters 里。 */
+export type SnapshotText = {
+  characters: string;
+  fontFamily: string;
+  fontStyle?: string;
+  /** 从 fontStyle 解析出的 CSS 字重；缺省时生成器按 fontStyle 再推断。 */
+  fontWeight?: number;
+  fontSize: number;
+  lineHeight?: { unit: 'PIXELS' | 'PERCENT' | 'AUTO'; value?: number };
+  letterSpacing?: { unit: 'PIXELS' | 'PERCENT'; value: number };
+  align?: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED';
+  verticalAlign?: 'TOP' | 'CENTER' | 'BOTTOM';
+  color?: SnapshotRGBA;
+  textCase?: 'ORIGINAL' | 'UPPER' | 'LOWER' | 'TITLE';
+};
+
 /**
  * 一个图层及其子树的可序列化快照（#59 数据契约）。
  * 本票只填 id／name／kind／x／y／w／h／visible／fill／imageHash／children，
@@ -108,7 +125,7 @@ export type NodeSnapshot = {
   /** 逐角半径，顺序为左上、右上、右下、左下；与 cornerRadius 同时存在时以它为准。 */
   cornerRadii?: [number, number, number, number];
   effects?: SnapshotEffect[];
-  text?: unknown;
+  text?: SnapshotText | null;
   children: NodeSnapshot[];
 };
 
@@ -138,6 +155,8 @@ export type ExportMeta = {
 export type GenerateInput = {
   root: NodeSnapshot;
   meta: ExportMeta;
+  /** 运行时注入的内嵌字体：family/style + 已按本屏字符子集化的 base64 字节。 */
+  fonts?: EmbeddedFont[];
   /** 已取到的图片素材，按 hash 注入；生成器不调用 Figma，也不读文件（#63）。 */
   assets?: AssetInput[];
   /** 主线程取字节失败的素材，用于报告缺项原因（#63）。 */
@@ -529,6 +548,117 @@ function hiddenAttribute(node: NodeSnapshot): string {
   return node.visible ? '' : ' data-hidden="1"';
 }
 
+/**
+ * 字体变量登记表：同一个 family 只分配一个 `--font-NN`，
+ * 值集中在样式表顶部声明，文本图层只引用变量。
+ */
+type FontRegistry = Map<string, { name: string; family: string }>;
+
+function fontVariable(fonts: FontRegistry, family: string): string {
+  const key = family.trim().toLowerCase();
+  const existing = fonts.get(key);
+  if (existing) return existing.name;
+  const name = `--font-${String(fonts.size + 1).padStart(2, '0')}`;
+  fonts.set(key, { name, family });
+  return name;
+}
+
+/** CSS 字符串字面量：字体族名可能含引号或反斜杠，必须转义。 */
+function cssString(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\a ')}"`;
+}
+
+/** 行内 style 属性里的字体名用单引号，避免双引号提前闭合 HTML 属性。 */
+function cssStringSingle(value: string): string {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\a ')}'`;
+}
+
+/** Figma 的行高单位：像素写 px，百分比原样给 CSS，AUTO 用 normal。 */
+function lineHeightCss(text: SnapshotText): string {
+  const lineHeight = text.lineHeight;
+  if (!lineHeight || lineHeight.unit === 'AUTO' || typeof lineHeight.value !== 'number' || !Number.isFinite(lineHeight.value)) {
+    return 'normal';
+  }
+  return lineHeight.unit === 'PERCENT' ? `${fixed(lineHeight.value, 3)}%` : `${px(lineHeight.value)}px`;
+}
+
+/** Figma 的百分比字距是相对字号的比例，CSS 只支持长度，换算成 px。 */
+function letterSpacingCss(text: SnapshotText): string | null {
+  const spacing = text.letterSpacing;
+  if (!spacing || !Number.isFinite(spacing.value) || Math.abs(spacing.value) < 0.001) return null;
+  const value = spacing.unit === 'PERCENT' ? (spacing.value / 100) * text.fontSize : spacing.value;
+  return `letter-spacing:${px(value)}px`;
+}
+
+/** 文本颜色：优先 text.color，退化到文本节点自己的第一个纯色填充（不是背景色）。 */
+function textColorOf(node: NodeSnapshot): SnapshotRGBA | null {
+  const text = node.text;
+  if (text?.color) return text.color;
+  const fill = node.fill;
+  if (fill && fill.type === 'SOLID') return { ...fill.color, a: fill.opacity ?? 1 };
+  return null;
+}
+
+/**
+ * 文本图层：渲染成真实可选文本。
+ *
+ * 文本节点的 fills 是字色而不是盒背景，因此这里不写 background、描边与 box-shadow；
+ * 位置尺寸仍按设计稿写死，字体由字体包按 family 匹配，没匹配上时带 data-font-missing。
+ * 原文始终写进 data-text，改结构后仍能还原文案。
+ */
+function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
+  if (!node.visible) state.hiddenLayers.push(node.name);
+  state.layers += 1;
+  const text = node.text as SnapshotText;
+  const assignment = state.fontPlan.assignments[node.id];
+  const indent = '  '.repeat(depth);
+  const parts = [
+    'position:absolute',
+    `left:${px(node.x)}px`,
+    `top:${px(node.y)}px`,
+    `width:${px(node.w)}px`,
+    `height:${px(node.h)}px`,
+    'overflow:visible',
+    'white-space:pre-wrap'
+  ];
+  if (typeof node.rotation === 'number' && Math.abs(node.rotation) > 0.001) {
+    parts.push(`transform:rotate(${px(-node.rotation)}deg)`);
+    parts.push('transform-origin:0 0');
+  }
+
+  if (assignment?.embedded) {
+    parts.push(`font-family:var(${fontVariable(state.fontVariables, assignment.family)}), sans-serif`);
+  } else {
+    const family = assignment?.family || text.fontFamily || 'sans-serif';
+    parts.push(`font-family:${cssStringSingle(family)}, sans-serif`);
+  }
+  if (Number.isFinite(text.fontSize) && text.fontSize > 0) parts.push(`font-size:${px(text.fontSize)}px`);
+  parts.push(`line-height:${lineHeightCss(text)}`);
+  parts.push(`font-weight:${assignment?.weight ?? styleWeight(text.fontStyle ?? '')}`);
+  if (assignment?.italic) parts.push('font-style:italic');
+  const letterSpacing = letterSpacingCss(text);
+  if (letterSpacing) parts.push(letterSpacing);
+  if (text.align === 'CENTER') parts.push('text-align:center');
+  else if (text.align === 'RIGHT') parts.push('text-align:right');
+  else if (text.align === 'JUSTIFIED') parts.push('text-align:justify');
+  // Figma 的垂直对齐只有 TOP／CENTER／BOTTOM；默认 TOP 不需要 flex。
+  if (text.verticalAlign === 'CENTER' || text.verticalAlign === 'BOTTOM') {
+    parts.push('display:flex');
+    parts.push('flex-direction:column');
+    parts.push(`justify-content:${text.verticalAlign === 'CENTER' ? 'center' : 'flex-end'}`);
+  }
+  if (text.textCase === 'UPPER') parts.push('text-transform:uppercase');
+  else if (text.textCase === 'LOWER') parts.push('text-transform:lowercase');
+  else if (text.textCase === 'TITLE') parts.push('text-transform:capitalize');
+  const color = textColorOf(node);
+  if (color) parts.push(`color:var(${colorVariable(state.colors, color)})`);
+
+  const missing =
+    assignment?.missingFamily !== undefined ? ` data-font-missing="${escapeHtml(assignment.missingFamily)}"` : '';
+  const opening = `${indent}<div class="layer layer-text" data-layer="${escapeHtml(node.name)}" data-node-id="${escapeHtml(node.id)}"${hiddenAttribute(node)}${missing} data-text="${escapeHtml(text.characters)}" style="${parts.join(';')}">`;
+  return `${opening}${escapeHtml(text.characters)}</div>`;
+}
+
 type RenderState = {
   /** 实际写进 HTML 的图层元素数（含 stage 与隐藏层）。 */
   layers: number;
@@ -536,11 +666,17 @@ type RenderState = {
   hiddenLayers: string[];
   /** 渲染过程中登记的颜色变量。 */
   colors: ColorRegistry;
+  /** 文本节点的字面分配与未匹配字族（#64）。 */
+  fontPlan: FontPlan;
+  /** 渲染过程中登记的字体变量（#64）。 */
+  fontVariables: FontRegistry;
   /** 这一屏内嵌的图片素材表（#63）。 */
   assets: AssetTable;
 };
 
 function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
+  // 真实文本是 #64 的主路径；其余图层仍走逐层还原。
+  if (node.text) return renderTextLayer(node, depth, state);
   if (!node.visible) state.hiddenLayers.push(node.name);
   state.layers += 1;
   const indent = '  '.repeat(depth);
@@ -620,7 +756,7 @@ function renderPromptOverlay(version: string): string {
 }
 
 /** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
-function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number, assets: number): string {
+function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number, fonts: EmbeddedFont[], assets: number): string {
   const metadata = {
     schemaVersion: 1,
     promptVersion: meta.promptVersion,
@@ -629,7 +765,9 @@ function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number, as
     frame: { name: root.name, width: root.w, height: root.h },
     exportedAt: meta.exportedAt,
     layers,
-    assets
+    assets,
+    // 字体清单只写 family/style 与是否兜底，不写字体文件来源路径。
+    fonts: fonts.map(font => ({ family: font.family, style: font.style, fallback: font.fallback === true }))
   };
   // JSON 里把 < 转义，避免出现 </script> 提前结束标签。
   const json = JSON.stringify(metadata, null, 2).replace(/</g, '\\u003c');
@@ -637,10 +775,43 @@ function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number, as
   return `  <script type="application/json" id="export-metadata">\n${indented}\n  </script>`;
 }
 
-function styleSheet(width: number, height: number, colors: ColorRegistry, assetDeclarations: string[] = []): string {
+/** 同一 family + style 只声明一次 @font-face；字体字节来自运行时子集化结果。 */
+function embeddedFontFaces(fonts: EmbeddedFont[]): string {
+  const seen = new Set<string>();
+  const rules: string[] = [];
+  for (const font of fonts) {
+    const key = `${font.family.trim().toLowerCase()}\u0000${font.style.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rules.push(
+      [
+        '  @font-face {',
+        `    font-family: ${cssString(font.family)};`,
+        `    src: url(data:font/ttf;base64,${font.base64}) format("truetype");`,
+        `    font-weight: ${Math.max(1, Math.min(1000, Math.round(font.weight || 400)))};`,
+        `    font-style: ${font.italic ? 'italic' : 'normal'};`,
+        '  }'
+      ].join('\n')
+    );
+  }
+  return rules.join('\n');
+}
+
+function styleSheet(
+  width: number,
+  height: number,
+  colors: ColorRegistry,
+  fontVariables: FontRegistry,
+  fonts: EmbeddedFont[],
+  assetDeclarations: string[] = []
+): string {
   const colorDeclarations = [...colors.values()]
     .map(({ name, css }) => `    ${name}: ${css};`)
     .join('\n');
+  const fontDeclarations = [...fontVariables.values()]
+    .map(({ name, family }) => `    ${name}: ${cssString(family)};`)
+    .join('\n');
+  const fontFaces = embeddedFontFaces(fonts);
   return `
   :root {
     color-scheme: dark;
@@ -650,6 +821,8 @@ function styleSheet(width: number, height: number, colors: ColorRegistry, assetD
 ${assetDeclarations.length > 0 ? `    /* 内嵌素材：同一张图只声明一次，元素只通过变量引用。 */\n${assetDeclarations.join('\n')}` : ''}
     /* 设计稿颜色：同一颜色只声明一次，元素只通过变量引用。 */
 ${colorDeclarations ? colorDeclarations : '    /* 这屏没有用到需要变量化的颜色。 */'}
+    /* 设计稿字体：文本图层只引用字体变量，变量指向内嵌的字体家族。 */
+${fontDeclarations ? fontDeclarations : '    /* 这屏没有内嵌字体，文本用系统字体名渲染。 */'}
     --canvas: #17171a;
     --ink: #f2f2f4;
     --muted: #a3a3ac;
@@ -662,7 +835,7 @@ ${colorDeclarations ? colorDeclarations : '    /* 这屏没有用到需要变量
     --hover: rgba(255, 255, 255, .1);
     --hover-soft: rgba(255, 255, 255, .06);
   }
-  * { box-sizing: border-box; }
+${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
     background: var(--canvas);
@@ -785,13 +958,23 @@ const SCRIPT = `
 
 export function generateExport(input: GenerateInput): GeneratedExport {
   const { root, meta } = input;
+  const fontPlan = planFonts(root, input.fonts ?? []);
   const assets = buildAssetTable(root, input.assets, input.missingAssets);
-  const state: RenderState = { layers: 0, hiddenLayers: [], colors: new Map(), assets };
+  const state: RenderState = {
+    layers: 0,
+    hiddenLayers: [],
+    colors: new Map(),
+    fontPlan,
+    fontVariables: new Map(),
+    assets
+  };
   const version = meta.promptVersion || PROMPT_VERSION;
 
-  // 先渲染图层，收集这一屏真正用到的颜色，再生成样式表顶部的变量声明。
+  // 先渲染图层，收集这一屏真正用到的颜色与字体，再生成样式表顶部的变量声明与 @font-face。
   const stageHtml = renderStage(root, state);
-  const style = styleSheet(root.w, root.h, state.colors, assets.declarations);
+  const usedFamilies = new Set([...state.fontVariables.values()].map(entry => entry.family.trim().toLowerCase()));
+  const usedFonts = (input.fonts ?? []).filter(font => usedFamilies.has(font.family.trim().toLowerCase()));
+  const style = styleSheet(root.w, root.h, state.colors, state.fontVariables, usedFonts, assets.declarations);
 
   const html = [
     '<!DOCTYPE html>',
@@ -817,7 +1000,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,
-    renderMetadata(root, meta, state.layers, assets.count),
+    renderMetadata(root, meta, state.layers, usedFonts, assets.count),
     '</body>',
     '</html>',
     ''
@@ -832,7 +1015,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       bytes: new TextEncoder().encode(html).length,
       flatLayers: [],
       downscaled: assets.downscaled,
-      missingFonts: [],
+      missingFonts: fontPlan.missingFonts,
       missingAssets: assets.missing,
       hiddenLayers: state.hiddenLayers,
       skippedLayers: []
