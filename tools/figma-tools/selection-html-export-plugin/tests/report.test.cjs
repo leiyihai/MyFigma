@@ -26,7 +26,8 @@ const PROMPT_TITLES = [
   '4. 加交互与动画的约定',
   '5. 怎么自查',
   '6. 变更记录',
-  '7. 元数据指引'
+  '7. 元数据指引',
+  '8. 右侧工具区'
 ];
 
 test('完整导出：complete 为 true，所有缺项与清单为空', () => {
@@ -296,7 +297,7 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
   for (const title of PROMPT_TITLES) {
     assert.ok(body.includes(`【${title}】`), `提示词正文缺少「${title}」`);
     // 提示词只出现在顶部注释里，页面上不再有浮层。
-    assert.equal(html.split(title).length - 1, 1, `「${title}」只应出现在顶部注释里`);
+    assert.equal(html.split(title).length - 1, 2, `「${title}」应在注释与工具区说明里各出现一次`);
   }
   // 文案里不能出现连续连字符，否则顶部注释会被提前截断。
   assert.doesNotMatch(body, /--/);

@@ -907,13 +907,20 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
   if (root.isFlat) state.flatLayers.push({ name: root.name, reason: flatReasonOf(root) });
   // stage 的位置固定为 0,0，其余字段（名字、节点 ID、可见性、整块贴图）与选区帧一致。
   const stage = { ...root, x: 0, y: 0 };
-  const depth = 2;
+  const depth = 4;
   const background = backgroundFor(stage, state.colors, '  '.repeat(depth + 1));
+  // 位置与尺寸交给 CSS 变量：画布切比例时只改 --canvas-*，这里的图层坐标一律不动。
+  const place = [
+    'left:calc((var(--canvas-width) - var(--design-width)) / 2)',
+    'top:calc((var(--canvas-height) - var(--design-height)) / 2)',
+    'width:var(--design-width)',
+    'height:var(--design-height)'
+  ].join(';');
   return renderElement({
     node: stage,
     depth,
     className: layerClass(root, 'stage'),
-    style: layerStyle(stage, state.colors, { stage: true, background }),
+    style: `${layerStyle(stage, state.colors, { stage: true, background })};${place}`,
     inner: elementInnerMarkup(stage, depth, state, background)
   });
 }
@@ -1014,6 +1021,13 @@ function styleSheet(
     /* 设计尺寸：这一屏的基准分辨率，缩放脚本按它换算。 */
     --design-width: ${px(width)}px;
     --design-height: ${px(height)}px;
+    /* 画布尺寸：默认等于设计尺寸，切比例时只改这两个变量。 */
+    --canvas-width: ${px(width)}px;
+    --canvas-height: ${px(height)}px;
+    /* 右侧工具区宽度；窄窗口由媒体查询收窄。 */
+    --rail-width: 320px;
+    --rail: #1d1d21;
+    --rail-block: #242429;
 ${assetDeclarations.length > 0 ? `    /* 内嵌素材：同一张图只声明一次，元素只通过变量引用。 */\n${assetDeclarations.join('\n')}` : ''}
     /* 设计稿颜色：同一颜色只声明一次，元素只通过变量引用。 */
 ${colorDeclarations ? colorDeclarations : '    /* 这屏没有用到需要变量化的颜色。 */'}
@@ -1037,32 +1051,124 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
     background: var(--canvas);
     color: var(--ink);
     font: 13px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+    display: flex;
   }
-  /* 画布：等比缩放后的 stage 在窗口内居中；1:1 时超出可滚动。 */
-  .viewport { position: fixed; inset: 0; display: flex; overflow: auto; padding: 16px; }
+  /* 展示区：只负责把整幅画布等比缩放并居中，工具区占右边一条。 */
+  .viewport {
+    position: relative; flex: 1 1 auto; min-width: 0;
+    display: flex; overflow: hidden; padding: 16px;
+  }
   .screen { position: relative; flex: none; margin: auto; }
-  .stage {
+  /* 画布：按当前比例变换尺寸；设计稿在画布内居中，多出来的部分就是画布底色。 */
+  .canvas {
     position: absolute; top: 0; left: 0; transform-origin: 0 0;
-    /* 画布底色和页面底色可能很接近，用一圈描边标出设计稿边界（阴影不占布局）。 */
+    width: var(--canvas-width); height: var(--canvas-height);
+    background: var(--canvas);
     box-shadow: 0 0 0 1px var(--stage-ring), 0 18px 48px var(--stage-shadow);
+  }
+  .stage {
+    position: absolute; transform-origin: 0 0;
+    left: calc((var(--canvas-width) - var(--design-width)) / 2);
+    top: calc((var(--canvas-height) - var(--design-height)) / 2);
+    width: var(--design-width); height: var(--design-height);
   }
   /* 隐藏图层保留结构、默认不显示；移除 data-hidden 即可重新显示。 */
   [data-hidden="1"] { display: none; }
   /* 图片填充层铺满所属图层：图层靠行内绝对定位，填充层没有尺寸就会整张不可见。
      旋转或矩阵填充的内层元素自带行内定位，这里只管外层。 */
   .fill-image { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  /* 右侧工具区：只放调试辅助，不参与设计展示。 */
+  .rail {
+    flex: 0 0 var(--rail-width); height: 100%;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 12px; overflow: auto;
+    background: var(--rail); border-left: 1px solid var(--line);
+  }
+  body.rail-collapsed .rail { display: none; }
+  .rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .rail-title { font-size: 12px; font-weight: 650; color: var(--muted); }
+  .rail-block {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--rail-block);
+  }
+  .rail-block > h2 { margin: 0; font-size: 12px; font-weight: 650; color: var(--accent); }
+  /* 空的工具位不占视觉：AI 往里面加控件之后才会显示出来。 */
+  .rail-block[data-rail="tools"]:empty { display: none; }
+  .rail button {
+    min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: transparent; color: var(--ink); font: inherit; cursor: pointer;
+  }
+  .rail button:hover { background: var(--hover); }
+  .rail button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .ratio-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ratio-group button { flex: 1 1 0; }
+  .rail-prompt-toggle { text-align: left; }
+  .rail-prompt-toggle[aria-expanded="true"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  .rail-prompt-body {
+    max-height: 260px; overflow: auto; padding: 8px 10px;
+    border: 1px solid var(--line); border-top: 0;
+    border-radius: 0 0 6px 6px; font-size: 12px;
+  }
+  .rail-prompt-body h3 { margin: 12px 0 4px; font-size: 12px; color: var(--accent); }
+  .rail-prompt-body ul { margin: 0; padding-left: 18px; }
+  .rail-prompt-body li { margin: 3px 0; }
+  /* 收起后靠这个按钮把工具区叫回来。 */
+  .rail-open {
+    position: fixed; top: 12px; right: 12px; z-index: 3; display: none;
+    min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--rail-block); color: var(--ink); font: inherit; cursor: pointer;
+  }
+  body.rail-collapsed .rail-open { display: block; }
+  @media (max-width: 900px) { :root { --rail-width: 240px; } }
+  @media (max-width: 700px) {
+    .rail { flex-basis: 56px; padding: 8px; align-items: center; }
+    .rail .rail-block { display: none; }
+    .rail-title { display: none; }
+  }
 `;
 }
 
 const SCRIPT = `
 (function () {
-  // 只做一件事：把 stage 等比缩放并居中，窗口变化时重排。
-  // 导出稿不显示任何操作条或说明浮层，观感就是设计稿本身。
+  var rootStyle = getComputedStyle(document.documentElement);
+  function cssNumber(name) {
+    return parseFloat(rootStyle.getPropertyValue(name)) || 0;
+  }
+  var DESIGN_W = cssNumber('--design-width');
+  var DESIGN_H = cssNumber('--design-height');
+  var PORTRAIT = DESIGN_W > 0 && DESIGN_H > 0 && DESIGN_W < DESIGN_H;
+
   var viewport = document.getElementById('viewport');
   var screens = Array.prototype.slice.call(document.querySelectorAll('.screen'));
+  var ratioButtons = Array.prototype.slice.call(document.querySelectorAll('.ratio'));
+  var activeRatio = null;
+
+  // 比例按钮写的是横向比例，竖屏设计稿自动镜像（16:9 → 9:16）。
+  function ratioValue(name) {
+    var parts = String(name).split(':');
+    var value = Number(parts[0]) / Number(parts[1]);
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    return PORTRAIT ? 1 / value : value;
+  }
+
+  function ratioLabel(name) {
+    if (!PORTRAIT) return name;
+    var parts = String(name).split(':');
+    return parts[1] + ':' + parts[0];
+  }
+
+  // 画布尺寸：保证设计稿完整显示，向所需方向补齐。
+  function canvasFor(ratio) {
+    if (!ratio || DESIGN_W <= 0 || DESIGN_H <= 0) return { w: DESIGN_W, h: DESIGN_H };
+    var designRatio = DESIGN_W / DESIGN_H;
+    return designRatio > ratio
+      ? { w: DESIGN_W, h: DESIGN_W / ratio }
+      : { w: DESIGN_H * ratio, h: DESIGN_H };
+  }
 
   function availableSize() {
-    var style = window.getComputedStyle(viewport);
+    var style = getComputedStyle(viewport);
     return {
       width: viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
       height: viewport.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
@@ -1072,15 +1178,63 @@ const SCRIPT = `
   function layout() {
     var available = availableSize();
     screens.forEach(function (screen) {
-      var stage = screen.querySelector('.stage');
-      if (!stage) return;
-      var width = stage.offsetWidth || 1;
-      var height = stage.offsetHeight || 1;
+      var canvas = screen.querySelector('.canvas');
+      if (!canvas) return;
+      var width = canvas.offsetWidth || 1;
+      var height = canvas.offsetHeight || 1;
       var scale = Math.min(available.width / width, available.height / height);
       if (!Number.isFinite(scale) || scale <= 0) scale = 1;
       screen.style.width = width * scale + 'px';
       screen.style.height = height * scale + 'px';
-      stage.style.transform = 'scale(' + scale + ')';
+      canvas.style.transform = 'scale(' + scale + ')';
+    });
+  }
+
+  function setCanvas(width, height) {
+    document.documentElement.style.setProperty('--canvas-width', width + 'px');
+    document.documentElement.style.setProperty('--canvas-height', height + 'px');
+    layout();
+  }
+
+  function syncRatioButtons() {
+    ratioButtons.forEach(function (button) {
+      var name = button.getAttribute('data-ratio');
+      button.textContent = ratioLabel(name);
+      button.setAttribute('aria-pressed', String(activeRatio === name));
+    });
+  }
+
+  ratioButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      var name = button.getAttribute('data-ratio');
+      // 再点当前档位 = 回到原始尺寸。
+      activeRatio = activeRatio === name ? null : name;
+      var canvas = canvasFor(activeRatio ? ratioValue(activeRatio) : 0);
+      syncRatioButtons();
+      setCanvas(canvas.w, canvas.h);
+    });
+  });
+  syncRatioButtons();
+
+  // 工具区收起后，展示区占满窗口；比例保持不变。
+  var body = document.body;
+  var collapse = document.getElementById('rail-collapse');
+  var open = document.getElementById('rail-open');
+  function setRailCollapsed(collapsed) {
+    body.classList.toggle('rail-collapsed', collapsed);
+    layout();
+  }
+  if (collapse) collapse.addEventListener('click', function () { setRailCollapsed(true); });
+  if (open) open.addEventListener('click', function () { setRailCollapsed(false); });
+
+  // 说明区块默认折叠，在区块内部滚动。
+  var promptToggle = document.getElementById('prompt-toggle');
+  var promptBody = document.getElementById('prompt-body');
+  if (promptToggle && promptBody) {
+    promptToggle.addEventListener('click', function () {
+      var next = promptToggle.getAttribute('aria-expanded') !== 'true';
+      promptToggle.setAttribute('aria-expanded', String(next));
+      promptBody.hidden = !next;
     });
   }
 
@@ -1117,6 +1271,48 @@ function renderAssetPayload(payload: { variable: string; mime: string; base64: s
     `  <script type="application/json" id="asset-payload">${json}</script>`,
     `  <script>\n${ASSET_RUNTIME}\n  </script>`
   ];
+}
+
+/**
+ * 右侧工具区（#68）：只放调试辅助，不参与设计展示。
+ *
+ * 里面固定两个区块：
+ * - `data-rail="meta"`：插件自带的比例切换与说明；
+ * - `data-rail="tools"`：留给 AI 与后续交互的落点，新增控件一律写在这里。
+ */
+function renderToolRail(version: string): string {
+  const sections = PROMPT_SECTIONS.map(section =>
+    [
+      '          <section>',
+      `            <h3>${escapeHtml(section.title)}</h3>`,
+      '            <ul>',
+      ...section.lines.map(line => `              <li>${escapeHtml(line)}</li>`),
+      '            </ul>',
+      '          </section>'
+    ].join('\n')
+  );
+  return [
+    '  <aside class="rail" id="tool-rail" aria-label="工具区">',
+    '    <div class="rail-head">',
+    '      <span class="rail-title">工具区</span>',
+    '      <button type="button" id="rail-collapse">收起</button>',
+    '    </div>',
+    '    <section class="rail-block" data-rail="meta">',
+    '      <h2>画布比例</h2>',
+    '      <div class="ratio-group" role="group" aria-label="画布比例">',
+    '        <button type="button" class="ratio" data-ratio="16:9" aria-pressed="false">16:9</button>',
+    '        <button type="button" class="ratio" data-ratio="21:9" aria-pressed="false">21:9</button>',
+    '        <button type="button" class="ratio" data-ratio="4:3" aria-pressed="false">4:3</button>',
+    '      </div>',
+    `      <button type="button" class="rail-prompt-toggle" id="prompt-toggle" aria-expanded="false" aria-controls="prompt-body">说明（固化提示词 ${escapeHtml(version)}）</button>`,
+    '      <div class="rail-prompt-body" id="prompt-body" hidden>',
+    ...sections,
+    '      </div>',
+    '    </section>',
+    '    <section class="rail-block" data-rail="tools"><!-- AI：后续新增的辅助按钮、开关、状态切换一律写在这里，不要放进展示区，也不要浮在画布上。 --></section>',
+    '  </aside>',
+    '  <button type="button" class="rail-open" id="rail-open">工具区</button>'
+  ].join('\n');
 }
 
 export function generateExport(input: GenerateInput): GeneratedExport {
@@ -1177,9 +1373,12 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     '<body>',
     '  <main class="viewport" id="viewport">',
     `    <section class="screen" data-screen-name="${escapeHtml(root.name)}" data-screen-index="1">`,
+    '      <div class="canvas" id="canvas">',
     stageHtml,
+    '      </div>',
     '    </section>',
     '  </main>',
+    renderToolRail(version),
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,

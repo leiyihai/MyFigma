@@ -30,11 +30,22 @@ test.beforeAll(async () => {
   featureUrl = pathToFileURL(featurePath).href;
 });
 
-/** 读 stage 当前的实际缩放倍数（来自 CSS transform）。 */
+/** 读画布当前的实际缩放倍数（来自 CSS transform）。 */
 function readScale(page) {
-  return page.locator('.stage').evaluate(node => {
+  return page.locator('.canvas').evaluate(node => {
     const matrix = new DOMMatrixReadOnly(getComputedStyle(node).transform);
     return matrix.a;
+  });
+}
+
+/** 展示区实际可用尺寸（扣掉内边距，工具区宽度自然被排除在外）。 */
+function availableViewport(page) {
+  return page.locator('#viewport').evaluate(node => {
+    const style = getComputedStyle(node);
+    return {
+      width: node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      height: node.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+    };
   });
 }
 
@@ -91,56 +102,129 @@ test('产物双击可打开：无外部请求，单屏结构、图层名与节�
   await expect(page.locator('[data-node-id="1:5"]')).toHaveCSS('background-color', 'rgb(0, 128, 255)');
 });
 
-test('默认等比缩放并居中，窗口变化时重新排布', async ({ page }) => {
+test('默认整幅画布等比缩放并居中，窗口变化时重新排布', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 480 });
   await page.goto(exportUrl);
 
-  // 设计稿 800 × 600 大于窗口可用区（640 - 32、480 - 32），默认缩放小于 1。
+  const available = await availableViewport(page);
+  const expected = Math.min(available.width / DESIGN.width, available.height / DESIGN.height);
   const fit = await readScale(page);
-  const expected = Math.min((640 - 32) / DESIGN.width, (480 - 32) / DESIGN.height);
   expect(fit).toBeLessThan(1);
   expect(fit).toBeCloseTo(expected, 3);
 
-  const stageBox = await page.locator('.stage').boundingBox();
-  expect(stageBox.width).toBeCloseTo(DESIGN.width * fit, 1);
-  expect(stageBox.height).toBeCloseTo(DESIGN.height * fit, 1);
+  const canvasBox = await page.locator('.canvas').boundingBox();
+  expect(canvasBox.width).toBeCloseTo(DESIGN.width * fit, 1);
+  expect(canvasBox.height).toBeCloseTo(DESIGN.height * fit, 1);
 
-  // 居中：stage 中心与窗口中心重合。
-  const centered = await page.locator('.stage').evaluate(node => {
+  // 居中：画布中心与展示区中心重合。
+  const centered = await page.locator('.canvas').evaluate(node => {
     const rect = node.getBoundingClientRect();
+    const viewport = document.getElementById('viewport').getBoundingClientRect();
     return {
-      x: rect.x + rect.width / 2 - window.innerWidth / 2,
-      y: rect.y + rect.height / 2 - window.innerHeight / 2
+      x: rect.x + rect.width / 2 - (viewport.x + viewport.width / 2),
+      y: rect.y + rect.height / 2 - (viewport.y + viewport.height / 2)
     };
   });
   expect(Math.abs(centered.x)).toBeLessThan(1);
   expect(Math.abs(centered.y)).toBeLessThan(1);
 
-  // 放大窗口后自动重排，等比缩放仍然成立，stage 的设计尺寸不变。
+  // 放大窗口后自动重排，stage 的设计尺寸不变。
   await page.setViewportSize({ width: 1200, height: 900 });
-  const larger = Math.min((1200 - 32) / DESIGN.width, (900 - 32) / DESIGN.height);
-  await expect.poll(() => readScale(page)).toBeCloseTo(larger, 3);
+  const larger = await availableViewport(page);
+  const largerScale = Math.min(larger.width / DESIGN.width, larger.height / DESIGN.height);
+  await expect.poll(() => readScale(page)).toBeCloseTo(largerScale, 3);
   expect(await stageDesignSize(page)).toEqual(DESIGN);
 });
 
-test('导出稿不显示说明浮层与缩放操作条，观感就是设计稿本身', async ({ page }) => {
+test('工具区在右侧，说明默认折叠，两个区块各就各位', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(exportUrl);
 
-  await expect(page.locator('#prompt-toggle')).toHaveCount(0);
-  await expect(page.locator('.prompt')).toHaveCount(0);
-  await expect(page.locator('.toolbar')).toHaveCount(0);
-  await expect(page.locator('#scale-fit')).toHaveCount(0);
-  await expect(page.locator('#scale-actual')).toHaveCount(0);
+  const rail = page.locator('#tool-rail');
+  await expect(rail).toBeVisible();
+  const railBox = await rail.boundingBox();
+  const viewportBox = await page.locator('#viewport').boundingBox();
+  expect(railBox.x).toBeGreaterThanOrEqual(viewportBox.x + viewportBox.width - 1);
+  expect(railBox.width).toBeCloseTo(320, 0);
 
-  // 页面上看不到提示词正文与按钮文案；它们只保留在 HTML 注释里。
-  const visibleText = await page.locator('body').innerText();
-  expect(visibleText).not.toContain('固化提示词');
-  expect(visibleText).not.toContain('适应窗口');
-  expect(visibleText).not.toContain('1:1');
+  // 说明默认折叠，展开后能看到八段。
+  const toggle = page.locator('#prompt-toggle');
+  const body = page.locator('#prompt-body');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(body).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(body).toBeVisible();
+  await expect(body.locator('section')).toHaveCount(8);
+  await toggle.click();
+  await expect(body).toBeHidden();
 
-  // 注释里的固化提示词仍在，AI 读到的是这份。
-  const source = await page.content();
-  expect(source).toContain('固化提示词');
+  // 工具区两个固定区块；tools 区默认是空的，供后续交互使用。
+  await expect(page.locator('[data-rail="meta"]')).toHaveCount(1);
+  await expect(page.locator('[data-rail="tools"]')).toHaveCount(1);
+});
+
+test('比例切换只改画布尺寸：设计稿居中、内容不重排也不缩放', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(exportUrl);
+
+  // 800 × 600 的设计稿切到 21:9：画布 1400 × 600，左右各留 300。
+  await page.locator('[data-ratio="21:9"]').click();
+  await expect(page.locator('[data-ratio="21:9"]')).toHaveAttribute('aria-pressed', 'true');
+  const canvas = await page.locator('.canvas').evaluate(node => ({
+    width: node.offsetWidth,
+    height: node.offsetHeight
+  }));
+  expect(canvas).toEqual({ width: 1400, height: 600 });
+
+  const stage = await page.locator('.stage').evaluate(node => ({
+    width: node.offsetWidth,
+    height: node.offsetHeight,
+    left: node.offsetLeft,
+    top: node.offsetTop
+  }));
+  // 设计稿尺寸与坐标一律不动，只是在画布里居中。
+  expect(stage).toEqual({ width: DESIGN.width, height: DESIGN.height, left: 300, top: 0 });
+
+  // 再点一次当前档位回到原始尺寸。
+  await page.locator('[data-ratio="21:9"]').click();
+  await expect(page.locator('[data-ratio="21:9"]')).toHaveAttribute('aria-pressed', 'false');
+  const restored = await page.locator('.canvas').evaluate(node => ({
+    width: node.offsetWidth,
+    height: node.offsetHeight
+  }));
+  expect(restored).toEqual({ width: DESIGN.width, height: DESIGN.height });
+
+  // 4:3 与这份设计稿同比例，画布不变。
+  await page.locator('[data-ratio="4:3"]').click();
+  const same = await page.locator('.canvas').evaluate(node => ({
+    width: node.offsetWidth,
+    height: node.offsetHeight
+  }));
+  expect(same).toEqual({ width: DESIGN.width, height: DESIGN.height });
+});
+
+test('收起工具区后展示区占满，比例保持不变', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(exportUrl);
+
+  await page.locator('[data-ratio="21:9"]').click();
+  const before = await availableViewport(page);
+  await page.locator('#rail-collapse').click();
+  await expect(page.locator('#tool-rail')).toBeHidden();
+  await expect(page.locator('#rail-open')).toBeVisible();
+
+  const after = await availableViewport(page);
+  expect(after.width).toBeGreaterThan(before.width);
+  // 比例保持：画布仍是 21:9 的 1400 × 600。
+  const canvas = await page.locator('.canvas').evaluate(node => ({
+    width: node.offsetWidth,
+    height: node.offsetHeight
+  }));
+  expect(canvas).toEqual({ width: 1400, height: 600 });
+
+  await page.locator('#rail-open').click();
+  await expect(page.locator('#tool-rail')).toBeVisible();
 });
 
 test('末尾元数据可在浏览器里解析，且不含 Figma 链接', async ({ page }) => {

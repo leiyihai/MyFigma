@@ -7,7 +7,7 @@
  */
 export type PromptSection = { title: string; lines: string[] };
 
-export const PROMPT_VERSION = 'v2';
+export const PROMPT_VERSION = 'v3';
 
 /**
  * 固化提示词的纯文本形态：面板「复制提示词」与导出稿顶部注释都直接用它，
@@ -39,6 +39,7 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
       '不重构结构：保留 section.screen、stage 与图层的嵌套关系及 data 属性，不要改成组件库或语义化重写。',
       '不引外部依赖：不加框架、CDN、外链字体、远程图片，也不新增任何网络请求；文件必须保持单文件自包含。',
       '不删说明：文件顶部的固化提示词要保留（它只是注释，页面上看不到），改动追加到文末的变更记录区。',
+      '辅助控件只进工具区：右侧 [data-rail="tools"] 是留给后续交互的落点，不要把调试按钮放到展示区，也不要浮在画布上。',
       '拿不准就先问：设计意图不明确时不要猜，先确认再动手。'
     ]
   },
@@ -46,7 +47,9 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
     title: '3. 结构怎么读',
     lines: [
       '一屏一个 section.screen；当前只有一屏，屏切换器只在存在多屏时才渲染。',
-      '每个 screen 里是一个 stage：宽高等于设计尺寸，几何写死在行内样式里；外层按窗口等比缩放并把 stage 居中。',
+      '每个 screen 里先是 canvas：宽高由 canvas 的两个 CSS 变量（canvas-width、canvas-height）决定，代表当前比例下的画布。',
+      'canvas 里是 stage：宽高等于设计尺寸（design-width、design-height 两个变量），并在画布里居中；画布比设计稿大的部分就是画布底色。',
+      '工具区的比例按钮只改 canvas 的两个变量；图层坐标、设计尺寸与 stage 大小始终不变，所以切换比例不会重排也不会缩放内容。',
       '每个图层是一个绝对定位元素，带 data-layer（Figma 图层名）与 data-node-id（Figma 节点 ID）；子图层坐标相对父图层。',
       '位置与尺寸一律写死的 px，不用流式布局，也不要换成百分比。',
       '根元素上声明了设计宽度与设计高度两个 CSS 自定义属性，缩放脚本按它们换算。'
@@ -66,6 +69,7 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
     lines: [
       '断网打开文件，确认界面完整，开发者工具的 Network 里没有任何请求。',
       '缩放浏览器窗口，确认 stage 始终等比缩放并居中，界面不出现滚动条。',
+      '依次点工具区的 16:9 / 21:9 / 4:3，确认画布完整显示、设计稿始终居中，再点一次当前档位回到原始尺寸。',
       '按 data-layer 逐个核对设计稿图层，确认没有多出或缺失的元素。',
       '把改动后的稿与原始导出稿并排对比，视觉差异只应出现在被要求修改的地方。'
     ]
@@ -83,6 +87,16 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
       '文件末尾的 JSON 元数据（id 为 export-metadata）记录源文件显示名、页面名、Frame 名称与尺寸、导出时间、图层数与提示词版本。',
       '元数据里没有 Figma 链接：拿到文件的人通常没有源文件权限，链接对他们没有意义。',
       '追溯旧文件时先看元数据里的导出时间与提示词版本，再对照文末的变更记录。'
+    ]
+  },
+  {
+    title: '8. 右侧工具区',
+    lines: [
+      '右侧 aside#tool-rail 是调试辅助区，不属于设计展示；展示区任何情况下都不被工具区占用。',
+      '后续要加的状态切换、开关、辅助按钮，一律写进 [data-rail="tools"]，不要放进展示区，也不要浮动在画布上。',
+      '可以调整工具区内部的排版与控件，但不要改工具区宽度，也不要让工具区遮挡 canvas。',
+      '画布比例由 [data-rail="meta"] 里的按钮控制；新增控件不要和它抢位置。',
+      '工具区可以收起，收起后展示区占满窗口；新增控件要保证收起状态下不残留在页面上。'
     ]
   }
 ];

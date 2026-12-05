@@ -598,10 +598,11 @@ const PROMPT_TITLES = [
   '4. 加交互与动画的约定',
   '5. 怎么自查',
   '6. 变更记录',
-  '7. 元数据指引'
+  '7. 元数据指引',
+  '8. 右侧工具区'
 ];
 
-test('顶部固化提示词 v1 分七段，且页面里不显示说明浮层与操作条', () => {
+test('顶部固化提示词 v1 分八段，工具区说明与其同源，展示区不出现说明', () => {
   const { html } = sampleExport();
   const head = html.slice(0, html.indexOf('<style>'));
 
@@ -609,7 +610,7 @@ test('顶部固化提示词 v1 分七段，且页面里不显示说明浮层与�
   for (const title of PROMPT_TITLES) {
     assert.ok(head.includes(`【${title}】`), `顶部注释缺少「${title}」`);
     // 提示词只写进顶部注释，页面上不显示。
-    assert.equal(html.split(title).length - 1, 1, `「${title}」只应出现在顶部注释里`);
+    assert.equal(html.split(title).length - 1, 2, `「${title}」应在注释与工具区说明里各出现一次`);
   }
 
   // HTML 注释的正文里不能出现两个连续连字符，也不能以连字符开头或结尾，否则注释会被提前截断。
@@ -627,15 +628,26 @@ test('顶部固化提示词 v1 分七段，且页面里不显示说明浮层与�
     assert.ok(promptBlock.includes(`【${title}】`), `顶部注释缺少「${title}」`);
   }
 
-  // 导出稿不显示任何操作条或说明浮层：观感就是设计稿本身。
+  // 工具区：右侧常驻，只在展示区之外；里面两个固定区块，tools 留给后续交互。
   const body = html.slice(html.indexOf('<body>'));
-  assert.doesNotMatch(body, /id="prompt-toggle"/, '不应再有说明浮层按钮');
-  assert.doesNotMatch(body, /class="prompt/, '不应再有说明浮层容器');
-  assert.doesNotMatch(body, /class="toolbar"/, '不应再有缩放操作条');
-  assert.doesNotMatch(body, /适应窗口/, '不应再有「适应窗口」按钮');
-  assert.doesNotMatch(body, /1:1/, '不应再有「1:1」按钮');
-  // 缩放脚本仍然保留，保证 stage 等比缩放居中。
+  assert.match(body, /<aside class="rail" id="tool-rail"/);
+  assert.match(body, /data-rail="meta"/);
+  assert.match(body, /data-rail="tools"/);
+  assert.match(body, /class="ratio-group"/);
+  for (const label of ['16:9', '21:9', '4:3']) {
+    assert.ok(body.includes(`data-ratio="${label}"`), `缺少比例档位 ${label}`);
+  }
+  // 说明按钮在工具区里，默认折叠；展示区（main.viewport）里不能有说明。
+  const viewportHtml = body.slice(body.indexOf('<main'), body.indexOf('</main>'));
+  assert.doesNotMatch(viewportHtml, /prompt/, '展示区里不应有说明');
+  assert.doesNotMatch(viewportHtml, /tool-rail/, '展示区里不应有工具区');
+  assert.match(body, /id="prompt-toggle"[^>]*aria-expanded="false"/);
+  assert.match(body, /id="prompt-body" hidden/);
+  // 画布与 stage 分层：比例只改 canvas 的两个变量。
+  assert.match(viewportHtml, /<div class="canvas" id="canvas">/);
+  assert.match(viewportHtml, /--canvas-width/);
   assert.match(body, /querySelectorAll\('\.screen'\)/);
+
 });
 
 test('末尾元数据记录源文件、页面、Frame、导出时间与图层数，且不含 Figma 链接', () => {
