@@ -81,7 +81,9 @@ Running 8 tests using 1 worker
 
 ## 合并集成分支（完成前最后一步）
 
-- 待执行：`git merge selection-html-export`，合并后按同一组命令复跑 `npm run typecheck` 与 `npm test`，结果补记在本节。
+- `git log --oneline -2 selection-html-export` 显示集成分支停在 `40f88d7`，与本票基线同一个提交。
+- `git merge selection-html-export` → `Already up to date.`：没有新内容可合，也没有冲突。
+- 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 仍是 Node 25 / 0、浏览器 8 / 0，全绿。
 
 ## 未验证项
 
