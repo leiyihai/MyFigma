@@ -429,3 +429,21 @@ Running 17 tests using 1 worker
 复跑：`npm run typecheck` 通过；`node --test` 130 通过 / 0 失败；Playwright 25 通过 / 0 失败。
 
 未验证：真实稿里哪些文本是单行、哪些该折行，只能靠高度启发式判断，没有逐节点核对；`TRUNCATE` 的省略号长度与 Figma 的截断位置可能不同。
+
+## 翻转实例支持（#67 反馈续）
+
+使用者反馈「那个装饰的位置还是不对」，并提示可能做过水平／垂直翻转或旋转。
+
+根因：快照只读了 `rotation`，而 Figma 把旋转、翻转、位移一起放在 `relativeTransform` 里。一个被翻转过的实例 `rotation` 可能仍是 0 或 180，导出稿就会少掉镜像，方向和位置都对不上。
+
+修复：
+
+- 主线程新增 `readCssTransform()`：读 `relativeTransform`，非恒等变换时按 CSS `matrix(a, b, c, d, e, f)` 顺序写进快照（`a=t00, b=t10, c=t01, d=t11, e=tx, f=ty`）。
+- 生成器：有矩阵时 `left`／`top` 归零、用 `transform:matrix(...)` + `transform-origin:0 0` 定位，矩阵同时表达翻转与位移；没有非恒等变换时保持原来的 `left`／`top` + `rotation` 路径，不影响普通图层。
+- 整块贴图节点同样带矩阵，位图方向随之正确。
+
+新增用例：水平翻转节点输出 `matrix(-1, 0, 0, 1, 140, 20)` 且 `left:0px;top:0px`；无变换节点仍按 `left/top` 定位、不产生 `matrix`。
+
+复跑：`npm run typecheck` 通过；`node --test` 132 通过 / 0 失败；Playwright 25 通过 / 0 失败。
+
+未验证：真实设计稿里该节点到底是翻转、旋转还是两者都有，只能等重新导出后目视确认；矩阵路径没有与 Figma 画布做像素比对。

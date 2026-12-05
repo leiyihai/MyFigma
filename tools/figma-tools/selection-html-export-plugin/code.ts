@@ -1,4 +1,5 @@
 import type {
+  CssMatrix,
   ExportMeta,
   NodeKind,
   NodeSnapshot,
@@ -507,6 +508,32 @@ function readText(node: SceneNode): SnapshotText | null {
 }
 
 /**
+ * 图层的相对变换矩阵（#67 反馈）：Figma 把旋转、翻转与位移都放在 `relativeTransform` 里，
+ * 只读 `rotation` 会丢掉水平／垂直翻转——被翻转过的实例 `rotation` 可能仍是 0，
+ * 导出稿里方向就和设计稿对不上。返回 CSS `matrix(a, b, c, d, e, f)` 的顺序。
+ */
+function readCssTransform(node: SceneNode): CssMatrix | undefined {
+  const transform = (node as Partial<LayoutMixin>).relativeTransform as unknown;
+  if (!Array.isArray(transform) || transform.length !== 2) return undefined;
+  const [row0, row1] = transform as [[number, number, number], [number, number, number]];
+  const [t00, t01, tx] = row0;
+  const [t10, t11, ty] = row1;
+  if (![t00, t01, tx, t10, t11, ty].every(value => typeof value === 'number' && Number.isFinite(value))) {
+    return undefined;
+  }
+  // 恒等变换（位移等于 x／y）不需要矩阵，普通图层继续按 left／top 布局。
+  const isIdentity =
+    Math.abs(t00 - 1) < 1e-6 &&
+    Math.abs(t01) < 1e-6 &&
+    Math.abs(t10) < 1e-6 &&
+    Math.abs(t11 - 1) < 1e-6 &&
+    Math.abs(tx - finite(node.x)) < 0.01 &&
+    Math.abs(ty - finite(node.y)) < 0.01;
+  if (isIdentity) return undefined;
+  return [t00, t10, t01, t11, tx, ty];
+}
+
+/**
  * 整块贴图节点的快照（#65）：子树收成一个 FLAT 节点，位图走 `flat:<id>` 的素材 hash。
  * 不保留填充与效果——它们已经烘进位图；圆角、旋转与裁剪仍保留，位图外侧露出的部分交给
  * 导出稿的父级背景。
@@ -531,6 +558,8 @@ function flatSnapshot(node: SceneNode, reason: string): NodeSnapshot {
   };
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
+  const matrix = readCssTransform(node);
+  if (matrix) snapshot.transform = matrix;
   if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
   const corners = readCorners(node);
   if (corners.cornerRadii) snapshot.cornerRadii = corners.cornerRadii;
@@ -570,6 +599,8 @@ function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSn
 
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
+  const matrix = readCssTransform(node);
+  if (matrix) snapshot.transform = matrix;
   if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
 
   const corners = readCorners(node);

@@ -29,6 +29,14 @@ export type SnapshotRGBA = SnapshotColor & { a: number };
 /** Figma 的 2×3 仿射矩阵：[[a, b, tx], [c, d, ty]]，把节点归一化空间映射到渐变空间。 */
 export type SnapshotTransform = [[number, number, number], [number, number, number]];
 
+/**
+ * 图层的相对变换，按 CSS `matrix(a, b, c, d, e, f)` 的顺序。
+ *
+ * 只读 `rotation` 会丢掉水平／垂直翻转：Figma 把翻转、旋转和位移都放在 `relativeTransform` 里，
+ * 一个被翻转过的实例 `rotation` 可能仍是 0 或 180，导出后方向就对不上。
+ */
+export type CssMatrix = [number, number, number, number, number, number];
+
 export type SnapshotGradientStop = { position: number; color: SnapshotRGBA };
 
 export type SnapshotSolidFill = {
@@ -127,6 +135,8 @@ export type NodeSnapshot = {
    */
   fillDegraded?: string;
   rotation?: number;
+  /** 相对变换矩阵（含翻转）；有它就优先于 rotation。 */
+  transform?: CssMatrix;
   /** Frame 是否裁剪超出边界的内容（Figma 的 clipsContent）。 */
   clipsContent?: boolean;
   isFlat?: boolean;
@@ -551,10 +561,13 @@ function dashedStrokeMarkup(node: NodeSnapshot, colors: ColorRegistry): string |
 
 /** 位置与尺寸写死在行内样式里：一律 px，不做流式布局。 */
 function positionParts(node: NodeSnapshot): string[] {
+  // 有相对变换矩阵（旋转／翻转）时，位置由矩阵自己给出，left／top 归零。
+  const left = node.transform ? 0 : node.x;
+  const top = node.transform ? 0 : node.y;
   return [
     'position:absolute',
-    `left:${px(node.x)}px`,
-    `top:${px(node.y)}px`,
+    `left:${px(left)}px`,
+    `top:${px(top)}px`,
     `width:${px(node.w)}px`,
     `height:${px(node.h)}px`
   ];
@@ -571,6 +584,11 @@ function positionParts(node: NodeSnapshot): string[] {
  */
 function rotationParts(node: NodeSnapshot, options: { stage?: boolean } = {}): string[] {
   if (options.stage) return [];
+  // 有完整矩阵时直接用矩阵：它同时带旋转、翻转和位移，比单独一个角度精确。
+  if (node.transform) {
+    const [a, b, c, d, e, f] = node.transform.map(value => px(value));
+    return [`transform:matrix(${a}, ${b}, ${c}, ${d}, ${e}, ${f})`, 'transform-origin:0 0'];
+  }
   const rotation = node.rotation;
   if (typeof rotation !== 'number' || Math.abs(rotation) <= 0.001) return [];
   const radians = (Math.abs(rotation) * Math.PI) / 180;

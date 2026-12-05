@@ -698,3 +698,86 @@ test('不可见图层保留结构、默认不显示，并带 data-hidden="1"', (
   assert.equal(report.layers, 5, '隐藏层保留结构，也计入图层数');
   assert.deepEqual(report.hiddenLayers, ['隐藏角标']);
 });
+
+const GENERATE_META = {
+  sourceName: '示例文件',
+  pageName: '主页面',
+  exportedAt: '2026-12-05T08:00:00.000Z',
+  promptVersion: 'v1'
+};
+
+test('带翻转的图层用完整 matrix 表达，不只依赖 rotation', () => {
+  const { generateExport } = require('../dist/generator.cjs');
+  const flipped = {
+    id: '1:9',
+    name: '翻转装饰',
+    kind: 'IMAGE',
+    x: 40,
+    y: 20,
+    w: 100,
+    h: 60,
+    visible: true,
+    fill: null,
+    imageHash: null,
+    // 水平翻转：Figma 的 relativeTransform 是 [[-1, 0, tx], [0, 1, ty]]，rotation 仍是 0；
+    // 只读 rotation 会让导出稿方向反掉。
+    transform: [-1, 0, 0, 1, 140, 20],
+    children: []
+  };
+  const { html } = generateExport({
+    root: {
+      id: '1:2',
+      name: '翻转页',
+      kind: 'FRAME',
+      x: 0,
+      y: 0,
+      w: 320,
+      h: 240,
+      visible: true,
+      fill: null,
+      children: [flipped]
+    },
+    meta: GENERATE_META
+  });
+
+  const tag = tagOf(html, '1:9');
+  assert.match(tag, /transform:matrix\(-1, 0, 0, 1, 140, 20\)/);
+  assert.match(tag, /transform-origin:0 0/);
+  // 位置由矩阵给出，left／top 归零，避免与矩阵里的位移叠加。
+  assert.match(tag, /left:0px;top:0px/);
+});
+
+test('没有变换的普通图层仍按 left/top 定位，不产生 matrix', () => {
+  const { generateExport } = require('../dist/generator.cjs');
+  const { html } = generateExport({
+    root: {
+      id: '1:2',
+      name: '普通页',
+      kind: 'FRAME',
+      x: 0,
+      y: 0,
+      w: 320,
+      h: 240,
+      visible: true,
+      fill: null,
+      children: [
+        {
+          id: '1:5',
+          name: '块',
+          kind: 'FRAME',
+          x: 24,
+          y: 16,
+          w: 80,
+          h: 40,
+          visible: true,
+          fill: { type: 'SOLID', color: { r: 0.2, g: 0.2, b: 0.25 } },
+          children: []
+        }
+      ]
+    },
+    meta: GENERATE_META
+  });
+  const tag = tagOf(html, '1:5');
+  assert.match(tag, /left:24px;top:16px/);
+  assert.doesNotMatch(tag, /matrix\(/);
+});
