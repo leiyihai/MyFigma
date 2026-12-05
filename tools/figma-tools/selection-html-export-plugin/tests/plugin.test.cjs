@@ -659,11 +659,12 @@ test('混合模式把最近的不透明 Frame 整块导出，并以不透明位�
   assert.deepEqual(flat.children, [], '整块贴图后不再展开子树');
   assert.equal(root.children.some(child => child.id === '1:3'), false);
 
-  // 导出设置：PNG、1x、连同周围图层（父级背景）一起导出，避免透明位图丢混合效果。
+  // 导出设置：PNG、1x、连同周围图层一起导出，并用绝对边界保住界外阴影与描边。
   assert.deepEqual(JSON.parse(JSON.stringify(exports.map(entry => entry.settings))), [{
     format: 'PNG',
     constraint: { type: 'SCALE', value: 1 },
-    contentsOnly: false
+    contentsOnly: false,
+    useAbsoluteBounds: true
   }]);
 
   const items = assetItems(env);
@@ -671,7 +672,11 @@ test('混合模式把最近的不透明 Frame 整块导出，并以不透明位�
   assert.equal(items[0].hash, 'flat:1:2');
   assert.equal(items[0].name, '叠加面板');
   assert.equal(items[0].flat, true);
-  assert.equal(items[0].background, '#336699', '合成底色取父级不透明填充');
+  assert.equal(
+    items[0].background,
+    '#ffffff',
+    '合成底色取 boundary 自身的填充，不再取父级链上的颜色'
+  );
   assert.deepEqual([...items[0].bytes], [9, 8, 7]);
   assert.deepEqual(env.writes, []);
 });
@@ -822,4 +827,112 @@ test('不可见图层的混合模式不触发整块贴图', async () => {
 
   assert.equal(root.children[0].isFlat, undefined);
   assert.deepEqual(assetItems(env), []);
+});
+
+test('#dom 祖先迫使以子树为单位贴图：边界取该祖先的下一层，原因写进快照', async () => {
+  const writes = [];
+  const exports = [];
+  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const card = makeNode({
+    id: '1:4', type: 'GROUP', name: '卡片', x: 20, y: 20, width: 200, height: 100,
+    fills: [solid(0.5, 0.5, 0.5)], children: [leaf]
+  }, writes);
+  leaf.parent = card;
+  const panel = makeNode({
+    id: '1:2', type: 'FRAME', name: '面板 #dom', x: 0, y: 0, width: 400, height: 300,
+    fills: [solid(1, 1, 1)], children: [card]
+  }, writes);
+  card.parent = panel;
+  stubExport(card, exports);
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)], children: [panel]
+  }, writes);
+  panel.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  // #dom 面板保持 DOM；贴图边界是它下面那一层子树，而不是只贴出问题的叶子层。
+  const panelNode = root.children[0];
+  assert.equal(panelNode.id, '1:2');
+  assert.equal(panelNode.isFlat, undefined);
+  const flat = panelNode.children[0];
+  assert.equal(flat.id, '1:4');
+  assert.equal(flat.isFlat, true);
+  assert.match(flat.flatReason, /MULTIPLY/);
+  assert.match(flat.flatReason, /#dom 祖先迫使以子树为单位贴图/);
+  assert.deepEqual(flat.children, [], '子树整体贴图，不再展开子层');
+  assert.deepEqual(exports.map(entry => entry.id), ['1:4']);
+  assert.deepEqual(assetItems(env).map(item => item.hash), ['flat:1:4']);
+});
+
+test('整块贴图底色取 boundary 自身填充；不是不透明纯色时记为近似色并写进原因', async () => {
+  const writes = [];
+  const exports = [];
+  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const panel = makeNode({
+    id: '1:2', type: 'FRAME', name: '渐变面板', x: 40, y: 80, width: 400, height: 240,
+    fills: [{
+      type: 'GRADIENT_LINEAR',
+      gradientTransform: [[1, 0, 0], [0, 1, 0]],
+      gradientStops: [
+        { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+        { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+      ]
+    }],
+    children: [leaf]
+  }, writes);
+  leaf.parent = panel;
+  stubExport(panel, exports);
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)], children: [panel]
+  }, writes);
+  panel.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const flat = JSON.parse(JSON.stringify(snapshot)).root.children[0];
+
+  assert.equal(flat.isFlat, true);
+  assert.match(flat.flatReason, /背景为近似色/);
+  const item = assetItems(env)[0];
+  assert.equal(item.background, '#ff0000', '近似色取 boundary 自身渐变的第一个色标');
+  // 没有父级链上的颜色混进来。
+  assert.notEqual(item.background, '#000000');
+});
+
+test('角度渐变被 #dom 覆盖时不再静默降级：快照带降级原因，颜色按首色标近似', async () => {
+  const writes = [];
+  const gradient = makeNode({
+    id: '1:3', name: '角度渐变 #dom', x: 10, y: 10, width: 200, height: 100,
+    fills: [{
+      type: 'GRADIENT_ANGULAR',
+      gradientTransform: [[1, 0, 0], [0, 1, 0]],
+      gradientStops: [
+        { position: 0, color: { r: 1, g: 0.5, b: 0, a: 1 } },
+        { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+      ]
+    }]
+  }, writes);
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600, fills: [],
+    children: [gradient]
+  }, writes);
+  gradient.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const node = JSON.parse(JSON.stringify(snapshot)).root.children[0];
+
+  // #dom 要求这一层保持 DOM，于是按首色标近似；降级原因必须带出去，不许静默。
+  assert.equal(node.isFlat, undefined);
+  assert.match(node.fillDegraded, /角度／菱形渐变/);
+  assert.deepEqual(node.fill, {
+    type: 'SOLID',
+    color: { r: 1, g: 0.5, b: 0, a: 1 },
+    opacity: 1
+  });
 });

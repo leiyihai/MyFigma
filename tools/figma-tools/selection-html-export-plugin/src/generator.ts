@@ -1,11 +1,13 @@
-import { planFonts, styleWeight, type EmbeddedFont, type FontPlan } from './fonts';
+import { planFonts, styleWeight, type EmbeddedFont, type FontFailure, type FontPlan } from './fonts';
 import { PROMPT_SECTIONS, PROMPT_VERSION, promptText } from './prompt';
+import { borderRadiusCss } from './css';
 import { buildAssetTable, imageFillMarkup } from './assets';
 import type { AssetInput, AssetTable, MissingAsset } from './assets';
 
 export { PROMPT_SECTIONS, PROMPT_VERSION, promptText };
 export type { PromptSection } from './prompt';
 export type { AssetInput, MissingAsset } from './assets';
+export type { FontFailure } from './fonts';
 // 素材的纯函数助手也对外导出：UI 线程用同一份实现做 base64／降采样判断，Node 测试直接调用。
 export {
   MAX_IMAGE_DIMENSION,
@@ -114,6 +116,11 @@ export type NodeSnapshot = {
   imageScalingFactor?: number;
   /** 图片在图层内的旋转角，90 的倍数（#63）。 */
   imageRotation?: number;
+  /**
+   * 填充降级原因（#67 评审修复）：角度／菱形渐变无法用 CSS 还原，被按首个色标近似成
+   * 纯色时必须带这段原因，报告会把它列进「填充降级」缺项，不许静默。
+   */
+  fillDegraded?: string;
   rotation?: number;
   /** Frame 是否裁剪超出边界的内容（Figma 的 clipsContent）。 */
   clipsContent?: boolean;
@@ -129,7 +136,13 @@ export type NodeSnapshot = {
   children: NodeSnapshot[];
 };
 
-/** 导出报告（#59 数据契约）：本票填 screens／layers／assets／bytes／hiddenLayers。 */
+/**
+ * 导出报告（#59 数据契约）。
+ *
+ * 清单字段（`flatLayers`／`downscaled`／`missingFonts`／`hiddenLayers`／`skippedLayers`
+ * 以及四类缺项清单）各自只构建一次；`issues` 与 `issueCounts` 由这些清单一次性派生，
+ * 面板直接读它们，不再按 `kind` 重数。
+ */
 export type ExportReport = {
   screens: number;
   layers: number;
@@ -137,27 +150,32 @@ export type ExportReport = {
   bytes: number;
   /** 这次导出是否完整：没有缺项为 true，有缺项为 false（#66）。 */
   complete: boolean;
-  /** 缺项清单：素材取字节失败、节点导出失败、字体缺失降级，逐项带原因（#66）。 */
+  /** 缺项清单：素材、节点导出、填充降级、字体四类，逐项带原因（#66／#67）。 */
   issues: ReportIssue[];
+  /** 各类缺项的条数；与 `issues` 同一次构建，面板的状态栏不再自己过滤。 */
+  issueCounts: Record<ReportIssueKind, number>;
   flatLayers: { name: string; reason: string }[];
   downscaled: { name: string; from: string; to: string }[];
+  /**
+   * 未匹配字族（#64／#59）：**只在面板报告里列出，不算缺项**——真正的缺项是
+   * 字体子集化失败或字体文件不可用（见 `issues` 里的 `font` 项）。
+   */
   missingFonts: { family: string; usedBy: string }[];
   /** 取字节失败的图片素材：记缺项，其余素材照常内嵌（#63）。 */
   missingAssets: { name: string; reason: string }[];
   /** 位图导出失败的节点：与素材缺项分开点名，避免把节点问题误报成图片问题（#66）。 */
   nodeExportFailures: { name: string; reason: string }[];
+  /** 填充降级：CSS 还原不了的渐变被近似成纯色时逐层点名（#67）。 */
+  degradedPaints: { name: string; reason: string }[];
   hiddenLayers: string[];
   /** 没有任何可见内容、因此不写进导出稿的空容器图层（#66）。 */
   skippedLayers: string[];
 };
 
-/** 缺项的种类（#66）：素材、节点导出、字体，三类都让导出变成「有缺项」。 */
-export type ReportIssueKind = 'asset' | 'node' | 'font';
+/** 缺项的种类（#66／#67）：素材、节点导出、填充降级、字体，四类都让导出变成「有缺项」。 */
+export type ReportIssueKind = 'asset' | 'node' | 'paint' | 'font';
 
 export type ReportIssue = { kind: ReportIssueKind; name: string; reason: string };
-
-/** 字体子集化失败的一项（由 UI 线程汇总后传入），降级为系统字体渲染（#66）。 */
-export type FontFailure = { family: string; style?: string; reason: string };
 
 /** 一次导出需要的设计稿上下文；时间由调用方注入，保证生成器是纯函数。 */
 export type ExportMeta = {
@@ -357,15 +375,20 @@ function radialGradientFunction(fill: SnapshotGradientFill, width: number, heigh
 }
 
 /** 旋转椭圆用一层被父级圆角裁切的独立填充元素表达，避免 CSS 渐变不能旋转的限制。 */
-function rotatedRadialMarkup(node: NodeSnapshot, fill: SnapshotGradientFill, colors: ColorRegistry): { parts: string[]; markup: string } {
+function rotatedRadialMarkup(
+  node: NodeSnapshot,
+  fill: SnapshotGradientFill,
+  colors: ColorRegistry,
+  indent = '      '
+): { parts: string[]; markup: string } {
   const geometry = radialGeometry(fill, node.w, node.h)!;
   const angle = fixed((geometry.angle * 180) / Math.PI, 3);
-  const radius = borderRadiusOf(node);
+  const radius = borderRadiusCss(node);
   const stop = `radial-gradient(closest-side at 50% 50%, ${radialStopsCss(fill, colors)})`;
   const markup = [
-    `      <div class="fill" aria-hidden="true" style="position:absolute;inset:0;overflow:hidden${radius ? `;${radius}` : ''}">`,
-    `        <div class="fill-gradient" style="position:absolute;left:${px(geometry.centerX - geometry.radiusX)}px;top:${px(geometry.centerY - geometry.radiusY)}px;width:${px(geometry.radiusX * 2)}px;height:${px(geometry.radiusY * 2)}px;transform:rotate(${angle}deg);background-image:${stop}"></div>`,
-    '      </div>'
+    `${indent}<div class="fill" aria-hidden="true" style="position:absolute;inset:0;overflow:hidden${radius ? `;${radius}` : ''}">`,
+    `${indent}  <div class="fill-gradient" style="position:absolute;left:${px(geometry.centerX - geometry.radiusX)}px;top:${px(geometry.centerY - geometry.radiusY)}px;width:${px(geometry.radiusX * 2)}px;height:${px(geometry.radiusY * 2)}px;transform:rotate(${angle}deg);background-image:${stop}"></div>`,
+    `${indent}</div>`
   ].join('\n');
   return { parts: [], markup };
 }
@@ -384,7 +407,7 @@ function fillLayerFunction(fill: SnapshotFill, width: number, height: number, co
 type Background = { parts: string[]; markup: string | null };
 
 /** 背景声明：单色用 background-color，其余按「上层在前」写成 background-image 多层。 */
-function backgroundFor(node: NodeSnapshot, colors: ColorRegistry): Background {
+function backgroundFor(node: NodeSnapshot, colors: ColorRegistry, indent = '      '): Background {
   const fills = node.fills && node.fills.length > 0 ? node.fills : node.fill ? [node.fill] : [];
   if (fills.length === 0) return { parts: [], markup: null };
   if (fills.length === 1) {
@@ -394,7 +417,7 @@ function backgroundFor(node: NodeSnapshot, colors: ColorRegistry): Background {
     }
     if (fill.type === 'GRADIENT_RADIAL' && fill.stops.length > 1) {
       const geometry = radialGeometry(fill, node.w, node.h);
-      if (geometry && !radialIsAxisAligned(geometry)) return rotatedRadialMarkup(node, fill, colors);
+      if (geometry && !radialIsAxisAligned(geometry)) return rotatedRadialMarkup(node, fill, colors, indent);
     }
   }
   const layers = [...fills]
@@ -521,42 +544,47 @@ function dashedStrokeMarkup(node: NodeSnapshot, colors: ColorRegistry): string |
   ].join('\n');
 }
 
-/** 圆角：逐角优先，四角相同时退化成单个值。 */
-function borderRadiusOf(node: NodeSnapshot): string | null {
-  if (node.cornerRadii && node.cornerRadii.some(radius => radius > 0.001)) {
-    return `border-radius:${node.cornerRadii.map(radius => `${px(radius)}px`).join(' ')}`;
-  }
-  if (typeof node.cornerRadius === 'number' && node.cornerRadius > 0.001) {
-    return `border-radius:${px(node.cornerRadius)}px`;
-  }
-  return null;
-}
-
-/** 几何写死在行内样式里：位置尺寸一律 px，不做流式布局。 */
-function layerStyle(
-  node: NodeSnapshot,
-  colors: ColorRegistry,
-  options: { stage?: boolean; background?: Background } = {}
-): string {
-  const parts = [
+/** 位置与尺寸写死在行内样式里：一律 px，不做流式布局。 */
+function positionParts(node: NodeSnapshot): string[] {
+  return [
     'position:absolute',
     `left:${px(node.x)}px`,
     `top:${px(node.y)}px`,
     `width:${px(node.w)}px`,
     `height:${px(node.h)}px`
   ];
-  const radius = borderRadiusOf(node);
+}
+
+/** Figma 的 rotation 是逆时针正值，CSS 的 rotate 是顺时针正值，符号相反；画布根节点不旋转。 */
+function rotationParts(node: NodeSnapshot, options: { stage?: boolean } = {}): string[] {
+  if (options.stage) return [];
+  if (typeof node.rotation !== 'number' || Math.abs(node.rotation) <= 0.001) return [];
+  return [`transform:rotate(${px(-node.rotation)}deg)`, 'transform-origin:0 0'];
+}
+
+/** 圆角与父级裁剪：普通图层与文本图层共用；圆角 CSS 只有 `src/css.ts` 一份实现。 */
+function clipParts(node: NodeSnapshot): string[] {
+  const parts: string[] = [];
+  const radius = borderRadiusCss(node);
   if (radius) parts.push(radius);
   if (node.clipsContent) parts.push('overflow:hidden');
-  // Figma 的 rotation 是逆时针正值，CSS 的 rotate 是顺时针正值，符号相反。
-  // 旋转以元素左上角为原点，和 Figma 的 rotation 语义一致。画布根节点不旋转。
-  if (!options.stage && typeof node.rotation === 'number' && Math.abs(node.rotation) > 0.001) {
-    parts.push(`transform:rotate(${px(-node.rotation)}deg)`);
-    parts.push('transform-origin:0 0');
-  }
-  parts.push(...(options.background ?? backgroundFor(node, colors)).parts);
-  parts.push(...boxShadowParts(node, colors));
-  parts.push(...filterParts(node));
+  return parts;
+}
+
+/** 普通图层的行内样式：几何、圆角／裁剪、旋转、背景、描边投影与模糊。 */
+function layerStyle(
+  node: NodeSnapshot,
+  colors: ColorRegistry,
+  options: { stage?: boolean; background?: Background } = {}
+): string {
+  const parts = [
+    ...positionParts(node),
+    ...clipParts(node),
+    ...rotationParts(node, options),
+    ...(options.background ?? backgroundFor(node, colors)).parts,
+    ...boxShadowParts(node, colors),
+    ...filterParts(node)
+  ];
   return parts.join(';');
 }
 
@@ -626,22 +654,15 @@ function textColorOf(node: NodeSnapshot): SnapshotRGBA | null {
 function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
   if (!node.visible) state.hiddenLayers.push(node.name);
   state.layers += 1;
+  recordDegradedFill(node, state);
   const text = node.text as SnapshotText;
   const assignment = state.fontPlan.assignments[node.id];
-  const indent = '  '.repeat(depth);
   const parts = [
-    'position:absolute',
-    `left:${px(node.x)}px`,
-    `top:${px(node.y)}px`,
-    `width:${px(node.w)}px`,
-    `height:${px(node.h)}px`,
+    ...positionParts(node),
     'overflow:visible',
-    'white-space:pre-wrap'
+    'white-space:pre-wrap',
+    ...rotationParts(node)
   ];
-  if (typeof node.rotation === 'number' && Math.abs(node.rotation) > 0.001) {
-    parts.push(`transform:rotate(${px(-node.rotation)}deg)`);
-    parts.push('transform-origin:0 0');
-  }
 
   if (assignment?.embedded) {
     parts.push(`font-family:var(${fontVariable(state.fontVariables, assignment.family)}), sans-serif`);
@@ -672,8 +693,14 @@ function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState):
 
   const missing =
     assignment?.missingFamily !== undefined ? ` data-font-missing="${escapeHtml(assignment.missingFamily)}"` : '';
-  const opening = `${indent}<div class="layer layer-text" data-layer="${escapeHtml(node.name)}" data-node-id="${escapeHtml(node.id)}"${hiddenAttribute(node)}${missing} data-text="${escapeHtml(text.characters)}" style="${parts.join(';')}">`;
-  return `${opening}${escapeHtml(text.characters)}</div>`;
+  return renderElement({
+    node,
+    depth,
+    className: 'layer layer-text',
+    style: parts.join(';'),
+    attributes: `${missing} data-text="${escapeHtml(text.characters)}"`,
+    rawText: escapeHtml(text.characters)
+  });
 }
 
 type RenderState = {
@@ -685,6 +712,8 @@ type RenderState = {
   skippedLayers: string[];
   /** 被整块贴图的图层与触发原因（#65）。 */
   flatLayers: { name: string; reason: string }[];
+  /** CSS 还原不了的填充被近似时逐层点名（#67）。 */
+  degradedPaints: { name: string; reason: string }[];
   /** 渲染过程中登记的颜色变量。 */
   colors: ColorRegistry;
   /** 文本节点的字面分配与未匹配字族（#64）。 */
@@ -727,6 +756,53 @@ function layerClass(node: NodeSnapshot, base: string): string {
   return node.isFlat ? `${base} ${base}-flat` : base;
 }
 
+/** 统一组装一个图层元素：opening、行内样式、内部标记与 closing（stage／图层／文本共用）。 */
+function renderElement(options: {
+  node: NodeSnapshot;
+  depth: number;
+  className: string;
+  style: string;
+  /** 文本层额外属性：`data-font-missing` 与 `data-text`。 */
+  attributes?: string;
+  /** 元素内部的标记：背景、图片、虚线、子层。 */
+  inner?: string[];
+  /** 文本正文；直接拼在 opening 之后，避免换行被 `pre-wrap` 渲染出来。 */
+  rawText?: string;
+}): string {
+  const indent = '  '.repeat(options.depth);
+  const opening = `${indent}<div class="${options.className}" data-layer="${escapeHtml(options.node.name)}" data-node-id="${escapeHtml(options.node.id)}"${hiddenAttribute(options.node)}${flatAttributes(options.node)}${options.attributes ?? ''} style="${options.style}">`;
+  if (options.rawText !== undefined) return `${opening}${options.rawText}</div>`;
+  const inner = options.inner ?? [];
+  if (inner.length === 0) return `${opening}</div>`;
+  return [opening, ...inner, `${indent}</div>`].join('\n');
+}
+
+/** 普通图层与 stage 共用的内部标记：背景、图片填充、虚线描边、子层。 */
+function elementInnerMarkup(
+  node: NodeSnapshot,
+  depth: number,
+  state: RenderState,
+  background: Background
+): string[] {
+  const indent = '  '.repeat(depth + 1);
+  const image = imageFillMarkup(node, state.assets, indent);
+  // 整块贴图的子树已经烘进位图；虚线描边对整块贴图层没有意义（位图里已经画好）。
+  const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
+  const children = node.isFlat ? [] : node.children.map(child => renderLayer(child, depth + 1, state)).filter(Boolean);
+  return [
+    ...(background.markup ? [background.markup] : []),
+    ...(image ? [image] : []),
+    ...(dashed ? [dashed] : []),
+    ...children
+  ];
+}
+
+/** 填充降级必须进报告，不许静默；隐藏层没有观感，不记缺项。 */
+function recordDegradedFill(node: NodeSnapshot, state: RenderState): void {
+  if (!node.fillDegraded || !node.visible) return;
+  state.degradedPaints.push({ name: node.name, reason: node.fillDegraded });
+}
+
 function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
   // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
   if (isEmptyContainer(node)) {
@@ -738,22 +814,15 @@ function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): str
   if (!node.visible) state.hiddenLayers.push(node.name);
   if (node.isFlat) state.flatLayers.push({ name: node.name, reason: flatReasonOf(node) });
   state.layers += 1;
-  const indent = '  '.repeat(depth);
-  const background = backgroundFor(node, state.colors);
-  const image = imageFillMarkup(node, state.assets, `${indent}  `);
-  const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
-  const opening = `${indent}<div class="${layerClass(node, 'layer')}" data-layer="${escapeHtml(node.name)}" data-node-id="${escapeHtml(node.id)}"${hiddenAttribute(node)}${flatAttributes(node)} style="${layerStyle(node, state.colors, { background })}">`;
-  // 整块贴图的子树已经烘进位图，不再展开成 DOM。
-  const children = node.isFlat ? [] : node.children.map(child => renderLayer(child, depth + 1, state)).filter(Boolean);
-  if (children.length === 0 && !background.markup && !image && !dashed) return `${opening}</div>`;
-  return [
-    opening,
-    ...(background.markup ? [background.markup] : []),
-    ...(image ? [image] : []),
-    ...(dashed ? [dashed] : []),
-    ...children,
-    `${indent}</div>`
-  ].join('\n');
+  recordDegradedFill(node, state);
+  const background = backgroundFor(node, state.colors, '  '.repeat(depth + 1));
+  return renderElement({
+    node,
+    depth,
+    className: layerClass(node, 'layer'),
+    style: layerStyle(node, state.colors, { background }),
+    inner: elementInnerMarkup(node, depth, state, background)
+  });
 }
 
 /** 一屏：固定设计尺寸的 stage 加它下面的全部图层。 */
@@ -761,25 +830,17 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
   state.layers += 1;
   if (!root.visible) state.hiddenLayers.push(root.name);
   if (root.isFlat) state.flatLayers.push({ name: root.name, reason: flatReasonOf(root) });
+  // stage 的位置固定为 0,0，其余字段（名字、节点 ID、可见性、整块贴图）与选区帧一致。
   const stage = { ...root, x: 0, y: 0 };
-  const background = backgroundFor(stage, state.colors);
-  const image = imageFillMarkup(stage, state.assets, '      ');
-  const dashed = root.isFlat ? null : dashedStrokeMarkup(stage, state.colors);
-  const opening = [
-    `    <div class="${layerClass(root, 'stage')}"`,
-    `      data-layer="${escapeHtml(root.name)}"`,
-    `      data-node-id="${escapeHtml(root.id)}"${hiddenAttribute(root)}${flatAttributes(root)}`,
-    `      style="${layerStyle(stage, state.colors, { stage: true, background })}">`
-  ].join('\n');
-  const children = root.isFlat ? [] : root.children.map(child => renderLayer(child, 3, state)).filter(Boolean);
-  return [
-    opening,
-    ...(background.markup ? [background.markup] : []),
-    ...(image ? [image] : []),
-    ...(dashed ? [dashed] : []),
-    ...children,
-    '    </div>'
-  ].join('\n');
+  const depth = 2;
+  const background = backgroundFor(stage, state.colors, '  '.repeat(depth + 1));
+  return renderElement({
+    node: stage,
+    depth,
+    className: layerClass(root, 'stage'),
+    style: layerStyle(stage, state.colors, { stage: true, background }),
+    inner: elementInnerMarkup(stage, depth, state, background)
+  });
 }
 
 /**
@@ -1047,6 +1108,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     hiddenLayers: [],
     skippedLayers: [],
     flatLayers: [],
+    degradedPaints: [],
     colors: new Map(),
     fontPlan,
     fontVariables: new Map(),
@@ -1054,37 +1116,29 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   };
   const version = meta.promptVersion || PROMPT_VERSION;
 
-  // 缺项汇总：素材取字节失败、节点导出失败、字体缺失降级三类分开记；
-  // 任一条存在，这次就是「有缺项导出」而不是完整导出（#66）。
-  const usedFallbackFont = (input.fonts ?? []).some(font => font.fallback === true);
-  // 子集化失败的 family 已经由更具体的失败原因解释，不再重复记一条「未匹配」。
-  const failedFamilies = new Set(
-    (input.fontFailures ?? []).map(failure => failure.family.trim().toLowerCase())
-  );
-  const issues: ReportIssue[] = [
-    ...assets.missing
-      .filter(item => item.kind === 'asset')
-      .map(item => ({ kind: 'asset' as const, name: item.name, reason: item.reason })),
-    ...assets.missing
-      .filter(item => item.kind === 'node')
-      .map(item => ({ kind: 'node' as const, name: item.name, reason: item.reason })),
-    ...fontPlan.missingFonts
-      .filter(font => !failedFamilies.has(font.family.trim().toLowerCase()))
-      .map(font => ({
-        kind: 'font' as const,
-        name: font.family,
-        reason: `字族未匹配，已用${usedFallbackFont ? '兜底' : '系统'}字体渲染（图层：${font.usedBy}）`
-      })),
-    ...(input.fontFailures ?? []).map(failure => ({
-      kind: 'font' as const,
-      name: failure.family || failure.style || '字体',
-      reason: `字体子集化失败，已降级为系统字体：${failure.reason}`
-    }))
-  ];
+  // 先渲染图层：颜色变量、字体变量与填充降级都在渲染过程中收集。
+  const stageHtml = renderStage(root, state);
+
+  // 缺项由四份清单一次性派生：素材、节点导出、填充降级、字体子集化失败。
+  // 「未匹配字族」只在面板报告里列出（#59），不算缺项；同一批数据不再反复过滤。
+  const issueCounts: Record<ReportIssueKind, number> = { asset: 0, node: 0, paint: 0, font: 0 };
+  const issues: ReportIssue[] = [];
+  const addIssue = (kind: ReportIssueKind, name: string, reason: string): void => {
+    issues.push({ kind, name, reason });
+    issueCounts[kind] += 1;
+  };
+  for (const item of assets.missingAssets) addIssue('asset', item.name, item.reason);
+  for (const item of assets.nodeExportFailures) addIssue('node', item.name, item.reason);
+  for (const item of state.degradedPaints) addIssue('paint', item.name, item.reason);
+  for (const failure of input.fontFailures ?? []) {
+    addIssue(
+      'font',
+      failure.family || failure.style || '字体',
+      `字体子集化失败，已降级为系统字体：${failure.reason}`
+    );
+  }
   const complete = issues.length === 0;
 
-  // 先渲染图层，收集这一屏真正用到的颜色与字体，再生成样式表顶部的变量声明与 @font-face。
-  const stageHtml = renderStage(root, state);
   const usedFamilies = new Set([...state.fontVariables.values()].map(entry => entry.family.trim().toLowerCase()));
   const usedFonts = (input.fonts ?? []).filter(font => usedFamilies.has(font.family.trim().toLowerCase()));
   const style = styleSheet(root.w, root.h, state.colors, state.fontVariables, usedFonts, assets.declarations);
@@ -1138,15 +1192,14 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       bytes: new TextEncoder().encode(html).length,
       complete,
       issues,
+      issueCounts,
       flatLayers: state.flatLayers,
       downscaled: assets.downscaled,
+      // 未匹配字族只在面板报告里列出，不算缺项（#59 口径）。
       missingFonts: fontPlan.missingFonts,
-      missingAssets: assets.missing
-        .filter(item => item.kind === 'asset')
-        .map(item => ({ name: item.name, reason: item.reason })),
-      nodeExportFailures: assets.missing
-        .filter(item => item.kind === 'node')
-        .map(item => ({ name: item.name, reason: item.reason })),
+      missingAssets: assets.missingAssets,
+      nodeExportFailures: assets.nodeExportFailures,
+      degradedPaints: state.degradedPaints,
       hiddenLayers: state.hiddenLayers,
       skippedLayers: state.skippedLayers
     }

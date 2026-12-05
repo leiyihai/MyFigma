@@ -4,7 +4,7 @@ const { mkdtemp, readFile, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { builtPath } = require('../built-plugin.cjs');
+const { openPanel, postToUI, postAsset } = require('./panel.cjs');
 const { makePng, pngSize } = require('../png.cjs');
 const { generateExport } = require('../../dist/generator.cjs');
 
@@ -153,35 +153,6 @@ test('图片填充的导出稿仍是单文件：data URI 只在样式表里，�
     expect(bounds.width / bounds.height).toBeCloseTo(100 / 80, 2);
   }
 });
-
-function openPanel(page) {
-  return page.addInitScript(() => {
-    window.pluginMessages = [];
-    window.addEventListener('message', event => {
-      const message = event.data && event.data.pluginMessage;
-      if (message) window.pluginMessages.push(message);
-    });
-  }).then(() => page.goto(pathToFileURL(builtPath('ui')).href));
-}
-
-function postToUI(page, message) {
-  return page.evaluate(payload => window.postMessage({ pluginMessage: payload }, '*'), message);
-}
-
-/** 把真实图片字节按主线程的消息形状发进面板（消息里只放 Uint8Array 与纯对象）。 */
-function postAsset(page, item) {
-  return page.evaluate(payload => {
-    const binary = atob(payload.base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    window.postMessage({
-      pluginMessage: {
-        type: 'assets',
-        items: [{ hash: payload.hash, name: payload.name, width: payload.width, height: payload.height, bytes }]
-      }
-    }, '*');
-  }, item);
-}
 
 function imageSnapshot(hash = 'photo-a', name = '背景图') {
   return {

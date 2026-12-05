@@ -129,6 +129,13 @@ async function main() {
   });
   await writeFile(`${DIST_DIR}/flat.cjs`, flatForNode.outputFiles[0].text);
 
+  // 填充分类与混合模式谓词是主线程与判定共用的唯一实现；单独给测试一份 CJS。
+  const paintForNode = await build({
+    entryPoints: ['src/paint.ts'],
+    bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2020'
+  });
+  await writeFile(`${DIST_DIR}/paint.cjs`, paintForNode.outputFiles[0].text);
+
   // 字体子集化与运行时只在 UI 线程执行；各给 Node 测试一份 CJS。
   // 用 browser 构建（fontkit 的 unicode 数据内联，不读 node:fs），保证测试跑的就是 UI 里那份代码。
   const subsetForNode = await build({

@@ -1,3 +1,4 @@
+import { borderRadiusCss, num } from './css';
 import type { NodeSnapshot, SnapshotTransform } from './generator';
 
 /**
@@ -61,6 +62,9 @@ type AssetEntry = {
   sourceHeight: number;
 };
 
+/** 报告里的一条缺项：只有名字与原因，种类由所属清单位置表达。 */
+export type MissingEntry = { name: string; reason: string };
+
 /** 一次导出里真正内嵌的素材表。 */
 export type AssetTable = {
   /** 图片 hash → 素材条目；只有内嵌成功的图片才在这里。 */
@@ -70,18 +74,14 @@ export type AssetTable = {
   /** 真正内嵌的图片张数（去重后）。 */
   count: number;
   downscaled: { name: string; from: string; to: string }[];
-  missing: { name: string; reason: string; kind: MissingAssetKind }[];
+  /** 取字节失败的图片素材（按构建顺序，一次分类，不再回头重过滤）。 */
+  missingAssets: MissingEntry[];
+  /** 位图导出失败的节点（整块贴图）；与图片缺项分开放，报告能分开点名。 */
+  nodeExportFailures: MissingEntry[];
 };
 
 function positive(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-/** 保留最多三位小数并去掉尾零；-0 归一成 0，避免 CSS 里出现 `-0px`。 */
-function n(value: number): string {
-  if (!Number.isFinite(value)) return '0';
-  const rounded = Number(value.toFixed(3));
-  return String(Object.is(rounded, -0) ? 0 : rounded);
 }
 
 /**
@@ -190,18 +190,21 @@ export function buildAssetTable(
     declarations: [],
     count: 0,
     downscaled: [],
-    missing: []
+    missingAssets: [],
+    nodeExportFailures: []
   };
 
   for (const usage of collectImageUsages(root)) {
     if (table.entries.has(usage.hash)) continue;
     const asset = byHash.get(usage.hash);
     if (!asset || !asset.base64) {
-      table.missing.push({
+      const entry = {
         name: usage.name,
-        reason: missingReason.get(usage.hash) ?? '未取到素材字节',
-        kind: missingKind.get(usage.hash) ?? 'asset'
-      });
+        reason: missingReason.get(usage.hash) ?? '未取到素材字节'
+      };
+      // 一次分类：素材缺项与节点导出缺项各进各的清单，生成器不再重过滤。
+      if (missingKind.get(usage.hash) === 'node') table.nodeExportFailures.push(entry);
+      else table.missingAssets.push(entry);
       continue;
     }
     const mime = IMAGE_MIMES.has(asset.mime) ? asset.mime : 'image/png';
@@ -233,17 +236,6 @@ export function buildAssetTable(
   return table;
 }
 
-/** 圆角：逐角优先，四角相同时退化成单值；与图层自身的 border-radius 保持一致。 */
-function radiusCss(node: NodeSnapshot): string {
-  if (node.cornerRadii && node.cornerRadii.some(radius => radius > 0.001)) {
-    return `border-radius:${node.cornerRadii.map(radius => `${n(Math.max(0, radius))}px`).join(' ')}`;
-  }
-  if (typeof node.cornerRadius === 'number' && node.cornerRadius > 0.001) {
-    return `border-radius:${n(node.cornerRadius)}px`;
-  }
-  return '';
-}
-
 /** 图片旋转角规范到 0／90／180／270；其他角度按最近的一档取整。 */
 function normalizedRotation(rotation: unknown): number {
   const value = typeof rotation === 'number' && Number.isFinite(rotation) ? rotation : 0;
@@ -261,8 +253,9 @@ function rotatedSize(
   return rotation % 180 === 0 ? { width, height } : { width: height, height: width };
 }
 
-function styleOf(parts: string[]): string {
-  return parts.filter(Boolean).join(';');
+/** 把有值的声明串成行内样式；圆角等可选声明为 null 时自动跳过。 */
+function styleOf(parts: (string | null | undefined)[]): string {
+  return parts.filter((part): part is string => Boolean(part)).join(';');
 }
 
 /** 图片填充层：单层直接写背景；需要旋转或矩阵时再多一层被裁切的内层元素。 */
@@ -297,7 +290,7 @@ export function imageFillMarkup(node: NodeSnapshot, table: AssetTable, indent = 
 
   const mode = String(node.imageScaleMode || 'FILL').toUpperCase();
   const rotation = normalizedRotation(node.imageRotation);
-  const radius = radiusCss(node);
+  const radius = borderRadiusCss(node);
   const background = `background-image:var(${entry.variable})`;
   const clipped = styleOf([radius, 'overflow:hidden']);
 
@@ -332,11 +325,11 @@ export function imageFillMarkup(node: NodeSnapshot, table: AssetTable, indent = 
       innerMarkup(
         styleOf([
           'position:absolute',
-          `left:${n(left)}px`,
-          `top:${n(top)}px`,
-          `width:${n(contentWidth)}px`,
-          `height:${n(contentHeight)}px`,
-          `transform:rotate(${n(-rotation)}deg)`,
+          `left:${num(left)}px`,
+          `top:${num(top)}px`,
+          `width:${num(contentWidth)}px`,
+          `height:${num(contentHeight)}px`,
+          `transform:rotate(${num(-rotation)}deg)`,
           'transform-origin:50% 50%',
           background,
           'background-size:100% 100%',
@@ -362,8 +355,8 @@ export function imageFillMarkup(node: NodeSnapshot, table: AssetTable, indent = 
           styleOf([
             radius,
             background,
-            `background-size:${n(displayWidth)}px ${n(displayHeight)}px`,
-            `background-position:${n(-tx * displayWidth)}px ${n(-ty * displayHeight)}px`,
+            `background-size:${num(displayWidth)}px ${num(displayHeight)}px`,
+            `background-position:${num(-tx * displayWidth)}px ${num(-ty * displayHeight)}px`,
             'background-repeat:no-repeat'
           ]),
           null,
@@ -394,10 +387,10 @@ export function imageFillMarkup(node: NodeSnapshot, table: AssetTable, indent = 
               'position:absolute',
               'left:0px',
               'top:0px',
-              `width:${n(elementWidth)}px`,
-              `height:${n(elementHeight)}px`,
+              `width:${num(elementWidth)}px`,
+              `height:${num(elementHeight)}px`,
               'transform-origin:0 0',
-              `transform:matrix(${n(m00)}, ${n(m10)}, ${n(m01)}, ${n(m11)}, ${n(m02)}, ${n(m12)})`,
+              `transform:matrix(${num(m00)}, ${num(m10)}, ${num(m01)}, ${num(m11)}, ${num(m02)}, ${num(m12)})`,
               background,
               'background-size:100% 100%',
               'background-repeat:no-repeat'
@@ -421,7 +414,7 @@ export function imageFillMarkup(node: NodeSnapshot, table: AssetTable, indent = 
   const tileWidth = entry.sourceWidth > 0 ? entry.sourceWidth * factor : 0;
   const tileHeight = entry.sourceHeight > 0 ? entry.sourceHeight * factor : 0;
   const tileSize = tileWidth > 0 && tileHeight > 0
-    ? `background-size:${n(tileWidth)}px ${n(tileHeight)}px`
+    ? `background-size:${num(tileWidth)}px ${num(tileHeight)}px`
     : '';
   if (rotation === 0) {
     return fillMarkup(
@@ -444,11 +437,11 @@ export function imageFillMarkup(node: NodeSnapshot, table: AssetTable, indent = 
     innerMarkup(
       styleOf([
         'position:absolute',
-        `left:${n((width - layerWidth) / 2)}px`,
-        `top:${n((height - layerHeight) / 2)}px`,
-        `width:${n(layerWidth)}px`,
-        `height:${n(layerHeight)}px`,
-        `transform:rotate(${n(-rotation)}deg)`,
+        `left:${num((width - layerWidth) / 2)}px`,
+        `top:${num((height - layerHeight) / 2)}px`,
+        `width:${num(layerWidth)}px`,
+        `height:${num(layerHeight)}px`,
+        `transform:rotate(${num(-rotation)}deg)`,
         'transform-origin:50% 50%',
         background,
         tileSize,

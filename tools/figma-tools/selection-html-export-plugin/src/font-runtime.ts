@@ -11,6 +11,7 @@ import {
   styleWeight,
   type EmbeddedFont,
   type FontFaceMeta,
+  type FontFailure,
   type FontTreeNode
 } from './fonts';
 import { decodeBase64, subsetFont } from './subset';
@@ -28,11 +29,10 @@ export type FontPack = {
   blobs: Record<string, string>;
 };
 
-export type FontSubsetFailure = { family: string; style: string; message: string };
-
 export type PreparedFonts = {
   fonts: EmbeddedFont[];
-  failures: FontSubsetFailure[];
+  /** 与生成器、面板共用同一个 `FontFailure` 类型，不再逐层改字段名。 */
+  failures: FontFailure[];
 };
 
 export function emptyFontPack(): FontPack {
@@ -77,7 +77,7 @@ function findFace(pack: FontPack, group: FontFaceMeta): FontPackFace | null {
  */
 export function prepareExportFonts(root: FontTreeNode, pack: FontPack): PreparedFonts {
   const fonts: EmbeddedFont[] = [];
-  const failures: FontSubsetFailure[] = [];
+  const failures: FontFailure[] = [];
   if (pack.faces.length === 0) return { fonts, failures };
 
   for (const group of collectFontGroups(root, pack.faces)) {
@@ -85,7 +85,7 @@ export function prepareExportFonts(root: FontTreeNode, pack: FontPack): Prepared
     if (!face) continue;
     const blob = pack.blobs[face.file];
     if (!blob) {
-      failures.push({ family: group.family, style: group.style, message: `缺少字体文件 ${face.file} 的字节` });
+      failures.push({ family: group.family, style: group.style, reason: `缺少字体文件 ${face.file} 的字节` });
       continue;
     }
     try {
@@ -102,7 +102,7 @@ export function prepareExportFonts(root: FontTreeNode, pack: FontPack): Prepared
       failures.push({
         family: group.family,
         style: group.style,
-        message: error instanceof Error ? error.message : String(error)
+        reason: error instanceof Error ? error.message : String(error)
       });
     }
   }

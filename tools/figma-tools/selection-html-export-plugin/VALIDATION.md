@@ -7,8 +7,69 @@
 ## 环境
 
 - Windows；Node.js v24.15.0；npm 11.12.1；Playwright 自带 Chromium（本机已有浏览器，未重新下载）。
-- 依赖安装都在插件目录执行 `npm install`（未引用 `tools/figma-tools/node_modules`）。#64 额外安装 `fontkit@3.0.0`（精确版本，devDependency，构建期与 UI 打包使用）。
+- 依赖安装都在插件目录执行（未引用 `tools/figma-tools/node_modules`）。**安装口径统一为 `npm ci`**：仓库已提交 `package-lock.json`，只有首次安装或锁文件变更时才用 `npm install`。历史记录里的 `npm install` 是当时的实际执行，保留原文；#67 起按 `npm ci` 执行。#64 额外安装 `fontkit@3.0.0`（精确版本，devDependency，构建期与 UI 打包使用）。
 - 两票开工时都先复跑基线：`npm run typecheck` 通过；`npm test` 为 Node 25 / 0、浏览器 8 / 0。
+
+## #67 两轴代码评审修复
+
+### 范围与环境
+
+- 本票：`ticket-67-review-fixes`，工作树 `.agents/worktrees/t67-review-fixes`；基线 `f9dc8f4`（集成分支 `selection-html-export`，已含 #60／#62／#63／#64／#65／#66）。
+- 依赖安装：插件目录执行 `npm ci`（`added 14 packages, and audited 15 packages in 2s`，0 漏洞）。
+- 基线数字（Node 114 / 0、浏览器 23 / 0）来自上一票 #66 的验证记录与任务说明；本轮**没有在改动前单独复跑基线**，红绿证据是下文「先写测试 + 临时改回旧行为」的实测输出，最终数字是改动后的实际复跑结果。
+- 改动分区：新增 `src/paint.ts`（填充分类与混合模式谓词）、`src/css.ts`（数字格式与圆角 CSS）、`tests/fixtures.cjs`（Node 夹具）、`tests/browser/panel.cjs`（面板夹具）；`assets.ts`／`flat.ts`／`fonts.ts`／`font-runtime.ts`／`code.ts`／`generator.ts`／`ui.html`／`build.mjs` 按评审条目收敛；README 与本文档同步。生成器仍是纯函数，没有新增运行时依赖。
+
+### TDD 过程（实际观察到的失败）
+
+先写／先改测试，再用「临时把实现改回旧行为 + 重新构建 + 跑指定用例」确认红灯真实可复现，然后恢复实现转绿。下列失败信息均为本机实测输出：
+
+| 切片（编号） | 实测的失败信息（原文摘要） | 最终结果 |
+| --- | --- | --- |
+| 未匹配字族不算缺项（C11） | 旧行为下 `report.test.cjs` 5 项红：`actual: false, expected: true`（`report.complete`）；`actual: ['font','font'], expected: ['font']`（缺项种类） | `report.test.cjs` 17 项通过 |
+| `#dom` 祖先贴图粒度（C10） | 旧行为把边界压回问题层：`actual: '1:3', expected: '1:4'`（`flat.test.cjs`）；`actual: undefined, expected: true`（`plugin.test.cjs` 快照 `isFlat`） | `flat.test.cjs` 19 项、`plugin.test.cjs` 24 项通过 |
+| 整块贴图底色改取 boundary 自身（C12） | 旧行为取父级色：`actual: '#336699', expected: '#ffffff'`（`plugin.test.cjs`）；近似底色用例 `The input did not match the regular expression /背景为近似色/. Input: '图层混合模式「MULTIPLY」'` | `plugin.test.cjs` 24 项通过 |
+| 角度／菱形渐变不再静默降级（C13） | 旧行为不写降级原因：`actual: undefined, expected: /角度／菱形渐变/`（`plugin.test.cjs` 的 `fillDegraded`） | `plugin.test.cjs` 24 项通过 |
+| `exportAsync` 补 `useAbsoluteBounds`（C12） | 首次全量跑测即红：`+ useAbsoluteBounds: true` 与旧断言深比较不符（`plugin.test.cjs`） | 断言改后通过 |
+| 字体失败类型统一（B7） | 首次全量跑测即红：`The "string" argument must be of type string. Received type undefined`（`font-runtime.test.cjs` 读旧字段 `failures[0].message`） | 改用 `reason` 后通过 |
+| 面板不按 `kind` 重数（B8） | 浏览器面板用例先红后改断言：`Expected: "有缺项导出 · 2 项", Received: "有缺项导出 · 1 项"`——未匹配字族不再计入缺项，面板改读生成器的 `issueCounts` | `export.spec.cjs` 10 项通过 |
+| 回落验证（去重类改动 B3／B4／B5／B6／B9） | 这些是等价重构，没有「行为由红转绿」的切片；由既有 114 项 Node + 23 项 Playwright 全绿守住输出不变，另加 `paint.test.cjs` 锁住唯一分类实现 | 全绿 |
+
+测试过程中修正的**实现**问题：`GradientPaint` 在 Figma 类型里是联合成员而非独立接口，`paint is GradientPaint` 不能直接作类型谓词——改用 `Extract<Paint, { type: 'GRADIENT_*' }>` 的局部联合类型做收窄；`borderRadiusCss` 统一后生成器与图片填充共用 3 位小数格式，整数值输出不变。
+
+### #67 最终验收
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm ci`（插件目录） | 通过，added 14 packages，0 漏洞 |
+| `npm run typecheck` | 通过，无输出 |
+| `npm run build`（空 `fonts/`） | 通过；插件产物 0.90 MB（code 0.03 + ui 0.87），上限 40.00 MB，未内嵌字体；新增 `dist/paint.cjs` |
+| `node --test tests/*.test.cjs` | **126 项通过，0 失败，0 skip** |
+| `npx playwright test` | **24 项通过，0 失败** |
+| `npm test` | 全部通过：**Node 126 / 0，浏览器 24 / 0** |
+| `git merge selection-html-export`（功能提交之后） | 见本节末尾的合并记录 |
+
+用例分布：`generator.test.cjs` 16、`assets.test.cjs` 12、`plugin.test.cjs` 24、`text.test.cjs` 7、`fonts.test.cjs` 7、`subset.test.cjs` 5、`font-runtime.test.cjs` 4、`build.test.cjs` 4、`manifest.test.cjs` 2、`flat.test.cjs` 19、`flat-export.test.cjs` 7、`report.test.cjs` 17、`paint.test.cjs` 3，合计 126；浏览器 `export.spec.cjs` 10、`assets.spec.cjs` 5、`flat.spec.cjs` 4、`text.spec.cjs` 5，合计 24。
+
+### #67 关键断言与证据
+
+- **去重**（B3／B4／B5／B6／B7／B8／B9）：`src/paint.ts` 是填充分类与混合模式谓词的唯一实现，主线程三处与 `flat.ts` 都调用它；`src/css.ts` 的 `borderRadiusCss` 同时供图层样式与图片填充使用；`renderStage`／`renderLayer`／`renderTextLayer` 共用 `renderElement` + `elementInnerMarkup`；字体失败只有 `FontFailure { family, style, reason }` 一个类型；`ExportReport` 的 `issues` 与 `issueCounts` 由四份缺项清单一次派生，面板直接读计数；报告用例与整块贴图用例共用 `tests/fixtures.cjs`，`assets.spec` 与 `flat.spec` 共用 `tests/browser/panel.cjs`。
+- **`#dom` 粒度（C10）**：`#dom 面板 → 卡片（GROUP）→ 混合层` 时，目标为「卡片」而不是混合层；原因含「#dom 祖先迫使以子树为单位贴图（面板 #dom 保持 DOM）」；问题层直接挂在 `#dom` 祖先下时边界退回到它自己。原因经快照进入 `flatLayers`、`data-flat-reason` 与元数据。
+- **未匹配字族口径（C11）**：`missingFonts` 照常列出（含 usedBy），但 `complete: true`、`issues: []`；只有 `fontFailures` 才让导出变成「有缺项」；面板同时显示「未匹配字族」行与「完整导出」，不再把字族名混进缺项清单。
+- **整块贴图底色（C12）**：boundary 自身是不透明纯色时直接取它（测试里 `#ffffff`，不再是父级 `#336699`）；boundary 是渐变时取首个色标为近似色（`#ff0000`），原因追加「背景为近似色（图层自身不是不透明纯色，用 #ff0000 铺底）」；`exportAsync` 设置含 `useAbsoluteBounds: true`。
+- **角度渐变降级（C13）**：默认按 #65 整块贴图；被 `#dom` 强制拆 DOM 时快照带 `fillDegraded`，生成器把它列为 `degradedPaints` 与 `paint` 缺项，面板缺项清单标「填充降级」，隐藏层的降级不记缺项。
+- **圆角统一后输出不变**：既有 `border-radius:12px 0px 8px 4px`、`border-radius:6px` 断言仍通过，Chromium 里 `border-radius` 仍为 `8px`。
+
+### 有意偏差（待人工确认）
+
+- **模糊不触发整块贴图**：与 #59／#65「图层模糊或背景模糊触发整块贴图」的措辞不同。本插件对普通 `LAYER_BLUR`／`BACKGROUND_BLUR` 继续用 CSS `filter`／`backdrop-filter` 还原，只有渐进模糊或模糊与混合模式／蒙版叠加时才贴图。理由（CSS 版在目标浏览器里等价、整块贴图会丢文本与结构可编辑性）与触发条件已写进 README「与规格的有意偏差」一节。
+- **状态**：这是**有意偏差，待人工确认**。自动化测试只能证明规则与产物按上述口径工作；目标浏览器等价性与真实设计稿观感仍需人工核对，不能据此声称规格已完全满足。
+
+### 合并集成分支记录
+
+- 功能与文档提交为 `dc7456e`（`refactor(export): 收敛重复判定与报告构建，修正 #dom 粒度、字体缺项口径与贴图背景（评审修复）`）。
+- 在该提交之后执行 `git merge selection-html-export`，输出 `Already up to date.`：集成分支仍为 `f9dc8f4`（#66 的合并提交），本轮没有新提交，因此没有发生内容合并与冲突。
+- 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 为 **Node 126 / 0、浏览器 24 / 0**，全绿（构建产物 0.90 MB，未内嵌字体）。
+- 本记录补写在功能提交之后的文档提交里，没有改动任何代码或测试。
 
 ## #63 图片素材（已合并到集成分支）
 
@@ -286,10 +347,11 @@ Running 17 tests using 1 worker
 - **字体授权**：内嵌字体子集等于对外分发字体文件，商用字体可能有授权限制；插件不拦截。
 - **clone 后无字体**：`fonts/` 不入库，clone 后必须自备字体才能导出带字体的 HTML；空目录降级路径已验证。
 - **#63 图片遗留**：CROP 矩阵方向、图片旋转方向、TILE 平铺原点与 `scalingFactor` 缺省值、图片 `filters`／填充不透明度／混合模式、降采样画质、整屏大图的体积与 UI 内存峰值，均未在真实客户端核对。
-- **#65 整块贴图遗留**：`contentsOnly:false` 在真实 Figma 里是否只并入父级背景、会不会带上同区域上层兄弟，未核对；界外阴影／外扩描边是否需要 `useAbsoluteBounds`、旋转节点被强制 `#flat` 时位图朝向、遮罩图层导出结果、导出 PNG 的实际 alpha 分布、位图尺寸与快照宽高是否始终一致，均未核对。蒙版只按 `isMask`／布尔组合识别，更多「填充组合」可能漏判。大位图在 UI 线程解码／合成／重编码的耗时与内存峰值、整帧贴图后的 HTML 体积没有压测；`#dom` 覆盖与被忽略的触发条件没有写进报告（`skippedLayers` 已在 #66 补齐为空容器口径，见上）。
+- **#65 整块贴图遗留**：`contentsOnly:false` 在真实 Figma 里是否只并入同区域重叠内容、会不会带上同区域上层兄弟，未核对；界外阴影／外扩描边已补 `useAbsoluteBounds:true`（#67），但真实导出边界是否因此完整、旋转节点被强制 `#flat` 时位图朝向、遮罩图层导出结果、导出 PNG 的实际 alpha 分布、位图尺寸与快照宽高是否始终一致，均未核对。蒙版只按 `isMask`／布尔组合识别，更多「填充组合」可能漏判。大位图在 UI 线程解码／合成／重编码的耗时与内存峰值、整帧贴图后的 HTML 体积没有压测；`#dom` 粒度与近似底色原因已写进 `flatLayers`（#67），`#dom` 取消自身触发时被忽略的原因仍未进报告。
 - **其余 #62 遗留**：auto-layout 坐标、旋转稿 `relativeTransform`、渐变/描边边界、模糊效果、上万个节点的规模（#65 的实例阈值只按节点数截断，未在真实大实例上验证性能）。
 - **#66 真实客户端验收**：未执行。导入插件、真实选区导出、打开导出稿核对三步只写在 README，没有在 Figma 桌面端跑过；不能把 Playwright 面板用例当作客户端验收。
 - **#66 复制提示词的真实剪贴板**：浏览器测试接管了 `navigator.clipboard.writeText` 来断言复制内容，未验证 Figma 插件 iframe 里 Clipboard API 是否可用；退回隐藏 textarea + `document.execCommand('copy')` 的分支没有在真实客户端触发过。「内容与文件一致」已被证明，「写进系统剪贴板」未证明。
 - **#66 报告口径边界**：「跳过图层」只覆盖可见空容器（可见 Frame／Group，无子层且无填充／描边／效果／图片／文本）；零面积图层、被隐藏父级遮住的层、`#dom` 覆盖等情形没有进 `skippedLayers`。降采样按「内容齐全、只是分辨率受限」不计入缺项；这个口径没有经过真实使用者确认。面板在缺项／隐藏／跳过清单都很长时的折行、内部滚动与 `title` 悬停观感没有在真实 Figma 面板里核对。
+- **#67 评审修复遗留**：`#dom` 祖先的贴图粒度、boundary 自身底色、近似底色原因、角度渐变降级、未匹配字族口径都有单测与 Chromium 断言，但没有在真实 Figma 稿上核对；`useAbsoluteBounds:true` 是否真的把界外阴影／外扩描边完整带进位图、**绝对边界变大后位图仍按节点宽高显示是否导致缩放或裁切**、`contentsOnly:false` 的实际合成范围、渐变 boundary 的近似色与真实渐变的色差均未验证。`#dom` 取消自身触发时被忽略的原因仍只留在判定结果 `skipped` 里、没有进面板报告；`degradedPaints` 只在 `#dom` 覆盖角度／菱形渐变时产生，真实稿里是否还有其它必须记录的降级（例如渐变描边）没有覆盖。实施层面的去重（`src/paint.ts`／`src/css.ts`／统一组装）由全量回归守着，但没有做代码审阅之外的架构复核。
 
 

@@ -182,8 +182,8 @@
   var downloadUrl = null;
   // 最近一次导出固化的提示词正文：复制按钮直接用它，和 HTML 顶部注释同源。
   var lastPromptText = null;
-  // 缺项种类 → 面板上的中文标签。
-  var ISSUE_KINDS = { asset: '素材', node: '节点导出', font: '字体' };
+  // 缺项种类 → 面板上的中文标签；新增填充降级（#67 评审修复）。
+  var ISSUE_KINDS = { asset: '素材', node: '节点导出', paint: '填充降级', font: '字体' };
   // 一次导出要等两段消息：先快照，再素材字节，最后 assets-done 才开始拼 HTML。
   var pending = null;
 
@@ -301,7 +301,7 @@
   /**
    * 整块贴图的位图（#65）：先铺不透明底、再画位图，保证导出稿里没有半透明贴图层。
    * 混合模式在透明底上无法还原，这一步是「不透明位图」要求的落点；
-   * 基底颜色由主线程按父级背景算好，缺省用导出稿画布底色。
+   * 基底颜色由主线程按 boundary 自身填充算好（不是不透明纯色时是近似色），缺省用画布底色。
    */
   async function prepareFlatAsset(item, bytes, api) {
     var bitmap = await decodeImage(bytes);
@@ -457,13 +457,13 @@
       .join('\n');
 
     result.hidden = false;
+    // 状态栏用生成器算好的分类计数，不在面板里按 kind 重新过滤一遍（#67 评审修复）。
+    var counts = report.issueCounts || {};
     var problems = [];
-    var assetIssues = issues.filter(function (entry) { return entry.kind === 'asset'; }).length;
-    var nodeIssues = issues.filter(function (entry) { return entry.kind === 'node'; }).length;
-    var fontIssues = issues.filter(function (entry) { return entry.kind === 'font'; }).length;
-    if (assetIssues > 0) problems.push(assetIssues + ' 张素材缺失');
-    if (nodeIssues > 0) problems.push(nodeIssues + ' 个节点导出失败');
-    if (fontIssues > 0) problems.push(fontIssues + ' 项字体缺项');
+    if (counts.asset > 0) problems.push(counts.asset + ' 张素材缺失');
+    if (counts.node > 0) problems.push(counts.node + ' 个节点导出失败');
+    if (counts.paint > 0) problems.push(counts.paint + ' 项填充降级');
+    if (counts.font > 0) problems.push(counts.font + ' 项字体缺项');
     setStatus(
       problems.length === 0
         ? '导出完成（完整），可以下载。'
@@ -543,10 +543,8 @@
         assets: assets,
         missingAssets: missing,
         fonts: fonts,
-        // 字体子集化失败也要进报告：它和未匹配字族一样会让导出变成「有缺项」。
-        fontFailures: failures.map(function (failure) {
-          return { family: failure.family, style: failure.style, reason: failure.message };
-        })
+        // 字体运行时与生成器共用同一个 FontFailure 类型，这里不再手工改字段名。
+        fontFailures: failures
       });
     } catch (error) {
       busy = false;
