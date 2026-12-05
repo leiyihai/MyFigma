@@ -4,8 +4,11 @@
 - ``GET /v1/health`` → ``{"protocol":1,"version":"1.0.0","engine":{...}}``；
 - ``POST /v1/matting``（``image/png`` / ``image/jpeg``，≤ 32 MiB）→ 200 ``image/png``；
   已是透明背景 → 200 JSON ``{"status":"skipped","reason":"existing-alpha","message":...}``；
+- ``POST /v1/claim`` → 200 ``{"token":"..."}``，仅限本机 Figma 桌面客户端：
+  回环地址、允许的 Host、Origin 缺省/null/``https://www.figma.com``、User-Agent 含 ``Figma/``；
+  其余一律 403，且不改变业务接口的 Bearer 认证；
 - 错误 → ``{"error":{"code":...,"message":...}}``，码含 unauthorized / bad-request /
-  too-large / unsupported-type / model-missing / processing-failed。
+  too-large / unsupported-type / model-missing / processing-failed / forbidden。
 
 只接受 Host 为 localhost/127.0.0.1、来源为缺省/null/https://www.figma.com 的请求；
 不开放任意文件读写，日志不记录令牌或图片内容。
@@ -39,8 +42,13 @@ ALLOWED_NULL_ORIGIN = "null"
 ALLOWED_FIGMA_ORIGIN = "https://www.figma.com"
 ALLOWED_METHODS = "GET, POST, OPTIONS"
 ALLOWED_HEADERS = "Authorization, Content-Type"
+CLAIM_PATH = "/v1/claim"
+LOOPBACK_CLIENTS = ("127.0.0.1", "::1")
+# Figma 桌面客户端（Electron）的 User-Agent 带产品标识，例如 "Figma/126.10.7"。
+FIGMA_USER_AGENT_MARKER = "figma/"
 
 _TOKEN_PATTERN = re.compile(r"^Bearer ([0-9a-f]{64})$")
+
 
 _MESSAGES = {
     "unauthorized": "请使用本机配对令牌：从 %LOCALAPPDATA%\\MyFigmaMatting\\token 复制后重新配对。",
@@ -50,9 +58,34 @@ _MESSAGES = {
     "model-missing": "模型文件不存在：请手动放置 isnet-general-use.onnx 或启动时指定 --model；助手不会自动下载。",
     "processing-failed": "智能抠图处理失败：请查看助手窗口的输出后重试。",
     "forbidden": "连接来源被拒绝：助手只接受来自本机 localhost/127.0.0.1 的 Figma 插件请求。",
+    "claim-forbidden": (
+        "自动认领被拒绝：只有本机 Figma 桌面客户端可以认领令牌"
+        "（回环地址、允许的 Host、Origin 缺省/null/https://www.figma.com，且 User-Agent 含 Figma/）。"
+    ),
     "method-not-allowed": "该接口不支持这个 HTTP 方法。",
-    "not-found": "未知接口：可用 GET /v1/health 与 POST /v1/matting。",
+    "not-found": "未知接口：可用 GET /v1/health、POST /v1/matting 与 POST /v1/claim。",
 }
+
+
+def source_allowed(client_host: str, host_header: str | None, origin: str | None, port: int) -> bool:
+    """来源校验：回环客户端、本机 Host、缺省/null/Figma 来源。"""
+    if client_host not in LOOPBACK_CLIENTS:
+        return False
+    if host_header not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+        return False
+    return origin is None or origin in (ALLOWED_NULL_ORIGIN, ALLOWED_FIGMA_ORIGIN)
+
+
+def claim_allowed(client_host: str, host_header: str | None, origin: str | None,
+                  user_agent: str | None, port: int) -> bool:
+    """认领与业务来源规则一致（缺省/null/Figma），另要求 Figma 桌面客户端标识。
+
+    插件 iframe 是不透明来源，会发 ``Origin: null``；这里不能比 ``source_allowed`` 更严，
+    否则真实客户端会恒 403、自动认领永远失败。普通浏览器 UA 仍被拦下。
+    """
+    if not source_allowed(client_host, host_header, origin, port):
+        return False
+    return bool(user_agent) and FIGMA_USER_AGENT_MARKER in user_agent.lower()
 
 
 class MattingHTTPServer(ThreadingHTTPServer):
@@ -132,6 +165,16 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "OPTIONS":
             self._send_empty(204)
             return
+        if path == CLAIM_PATH:
+            # 认领本身免令牌，但只给本机 Figma 桌面客户端；业务接口仍走 Bearer。
+            if method != "POST":
+                self._send_error(405, "method-not-allowed", _MESSAGES["method-not-allowed"])
+                return
+            if not self._claim_allowed(origin):
+                self._send_error(403, "forbidden", _MESSAGES["claim-forbidden"])
+                return
+            self._send_json(200, {"token": self.app.token})
+            return
         if not self._authenticated():
             self._send_error(401, "unauthorized", _MESSAGES["unauthorized"])
             return
@@ -151,12 +194,18 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_error(404, "not-found", _MESSAGES["not-found"])
 
     def _allowed_source(self, origin: str | None) -> bool:
-        local = self.client_address[0] in ("127.0.0.1", "::1")
-        port = self.app.server_address[1]
-        allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-        if not local or self.headers.get("Host") not in allowed_hosts:
-            return False
-        return origin is None or origin in (ALLOWED_NULL_ORIGIN, ALLOWED_FIGMA_ORIGIN)
+        return source_allowed(
+            self.client_address[0], self.headers.get("Host"), origin, self.app.server_address[1]
+        )
+
+    def _claim_allowed(self, origin: str | None) -> bool:
+        return claim_allowed(
+            self.client_address[0],
+            self.headers.get("Host"),
+            origin,
+            self.headers.get("User-Agent"),
+            self.app.server_address[1],
+        )
 
     def _authenticated(self) -> bool:
         match = _TOKEN_PATTERN.fullmatch(self.headers.get("Authorization") or "")

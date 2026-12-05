@@ -7,9 +7,9 @@
 | Figwright v0.8.1 | [导入清单](figwright-plugin-v0.8.1/manifest.json)，用于 AI 搭建 Figma 界面；见[原始仓库](https://github.com/awdr74100/figwright)和[发布校验与许可](figwright-plugin-v0.8.1/UPSTREAM.md)。MCP 服务需按[搭建准备](../../README.md#figma-搭建前的环境准备)单独配置。 |
 | 资源导入器 | [导入清单](atlas-import-plugin/manifest.json)，将项目素材整理为 Figma 主组件。 |
 | Power-Slice | [导入清单](nine-slice-plugin/manifest.json)，独立生成、升级和编辑九宫格。 |
-| 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，支持智能抠图与特效抠图、批量处理，按抠图原图像素尺寸回贴透明抠图结果；见[插件说明](image-matting-plugin/README.md)。 |
+| 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，支持智能抠图、特效抠图与白底抠图（泛洪保洞），可把图标合图按连通域与白缝拆成多个图标；支持批量处理与统一尺寸副本。抠图结果按抠图原图像素尺寸回贴，图标散图按内容裁到原始像素、按图层缩放摆在合图右侧；见[插件说明](image-matting-plugin/README.md)。 |
 | 本地资源助手 | [启动和配对](local-helper/README.md)，负责资源扫描，不是 Figwright 的 MCP 服务。 |
-| 智能抠图助手 | [启动、配对与模型配置](matting-helper/README.md)，为「图片抠图」插件提供本机 ISNet 智能抠图；手动启动、不下载模型。 |
+| 智能抠图助手 | [启动、自启、配对与模型配置](matting-helper/README.md)，为「图片抠图」插件提供本机 ISNet 智能抠图；默认手动启动、可安装登录自启，不下载模型。 |
 | 插件启动栏 | [安装与使用](figma-plugin-dock/README.md)，常驻编辑器右侧，固定并快速运行普通 Figma 插件。 |
 
 目录改名后，已导入的开发插件如果仍指向旧路径，请在 Figma 从新位置重新导入相应清单；资源导入器设置中保存的助手文件夹也需重选。插件 ID 和已有设计数据不变。

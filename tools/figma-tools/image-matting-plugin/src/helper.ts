@@ -11,6 +11,7 @@ export const HELPER_ADDRESS = 'http://localhost:38474';
 export const HELPER_TOKEN_LENGTH = 64;
 export const DEFAULT_HEALTH_TIMEOUT_MS = 5_000;
 export const DEFAULT_MATTING_TIMEOUT_MS = 120_000;
+export const DEFAULT_CLAIM_TIMEOUT_MS = 5_000;
 
 const ADDRESS_PATTERN = /^http:\/\/(?:localhost|127\.0\.0\.1):\d{1,5}$/;
 const TOKEN_PATTERN = /^[a-f0-9]{64}$/;
@@ -178,6 +179,133 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const defaultFetch: FetchLike = (url, init) =>
   (fetch(url, init as unknown as RequestInit) as unknown as Promise<ResponseLike>);
 
+interface RawRequest {
+  method: 'GET' | 'POST';
+  headers: Record<string, string>;
+  body?: Uint8Array;
+}
+
+/**
+ * 统一的本机请求管道：超时、外部取消、失败分类（offline / timeout / aborted）。
+ * 健康检查、智能抠图与免配对认领共用它，错误码因此保持一致。
+ */
+async function sendRequest(fetchImpl: FetchLike, url: string, raw: RawRequest, timeoutMs: number,
+  external?: AbortSignal): Promise<ResponseLike> {
+  if (external?.aborted) throw new HelperError('aborted', errorText('aborted'));
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  external?.addEventListener('abort', onExternalAbort, { once: true });
+  let rejectTimeout: ((error: HelperError) => void) | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => { rejectTimeout = reject; });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+    rejectTimeout?.(new HelperError('timeout', errorText('timeout')));
+  }, timeoutMs);
+  try {
+    const request = fetchImpl(url, {
+      method: raw.method,
+      headers: raw.headers,
+      ...(raw.body === undefined ? {} : { body: raw.body }),
+      signal: controller.signal,
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error'
+    });
+    return await Promise.race([request, timeout]);
+  } catch (error) {
+    if (error instanceof HelperError) throw error;
+    if (timedOut) throw new HelperError('timeout', errorText('timeout'));
+    if (external?.aborted) throw new HelperError('aborted', errorText('aborted'));
+    throw new HelperError('offline', errorText('offline'));
+  } finally {
+    clearTimeout(timer);
+    external?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function errorFromResponse(response: ResponseLike): Promise<HelperError> {
+  let code = STATUS_CODES[response.status] ?? 'bad-response';
+  let message = errorText(code);
+  let value: unknown;
+  try {
+    value = await parseJson(response);
+  } catch {
+    value = undefined;
+  }
+  const raw = isRecord(value) && isRecord(value.error) ? value.error : undefined;
+  if (raw) {
+    if (typeof raw.message === 'string' && raw.message.trim()) message = raw.message;
+    const rawCode = raw.code;
+    if (typeof rawCode === 'string' && (KNOWN_CODES as string[]).includes(rawCode)) {
+      code = rawCode as HelperErrorCode;
+    }
+  }
+  return new HelperError(code, message || errorText(code), response.status);
+}
+
+export interface ClaimOptions {
+  fetch?: FetchLike;
+  timeoutMs?: number;
+}
+
+/**
+ * 免配对认领：`POST /v1/claim`。请求不带 Authorization，由助手按回环地址、
+ * Host、Origin 与 User-Agent 判断是否为本机 Figma 桌面客户端；普通网页会得到 403。
+ */
+export async function claimPairing(options: ClaimOptions = {}): Promise<Pairing> {
+  const response = await sendRequest(
+    options.fetch ?? defaultFetch,
+    HELPER_ADDRESS + '/v1/claim',
+    { method: 'POST', headers: {} },
+    options.timeoutMs ?? DEFAULT_CLAIM_TIMEOUT_MS
+  );
+  if (!response.ok) throw await errorFromResponse(response);
+  const value = await parseJson(response);
+  const token = isRecord(value) ? value.token : undefined;
+  if (typeof token !== 'string' || !TOKEN_PATTERN.test(token)) {
+    throw new HelperError('bad-response', errorText('bad-response'));
+  }
+  return { schemaVersion: 1, address: HELPER_ADDRESS, token };
+}
+
+export interface PairingStartupDeps {
+  /** 读取已保存的配对（主线程 clientStorage）；异常表示读取失败，此时不认领以免覆盖。 */
+  load(): Promise<unknown>;
+  claim(): Promise<Pairing>;
+  save(pairing: Pairing): Promise<unknown>;
+  onClaim?(): void;
+}
+
+export type PairingStartupResult =
+  | { status: 'stored'; pairing: Pairing }
+  | { status: 'claimed'; pairing: Pairing }
+  | { status: 'unpaired'; error: unknown };
+
+/**
+ * 面板启动时的配对顺序：已保存的配对优先；没有才自动认领并保存。
+ * 认领或保存失败只返回 `unpaired`，由面板回退到手动配对。
+ */
+export async function startupPairing(deps: PairingStartupDeps): Promise<PairingStartupResult> {
+  let stored: unknown;
+  try {
+    stored = await deps.load();
+  } catch (error) {
+    return { status: 'unpaired', error };
+  }
+  if (isPairing(stored)) return { status: 'stored', pairing: stored };
+  deps.onClaim?.();
+  try {
+    const pairing = await deps.claim();
+    if (!isPairing(pairing)) throw new HelperError('bad-response', errorText('bad-response'));
+    await deps.save(pairing);
+    return { status: 'claimed', pairing };
+  } catch (error) {
+    return { status: 'unpaired', error };
+  }
+}
+
 export class HelperClient {
   private readonly base: string;
   private readonly token: string;
@@ -196,7 +324,7 @@ export class HelperClient {
 
   async health(signal?: AbortSignal): Promise<HelperHealth> {
     const response = await this.request('/v1/health', 'GET', undefined, this.healthTimeoutMs, signal);
-    if (!response.ok) throw await this.errorFrom(response);
+    if (!response.ok) throw await errorFromResponse(response);
     const value = await parseJson(response);
     if (!isRecord(value) || value.protocol !== 1) throw new HelperError('protocol', errorText('protocol'));
     const engine = isRecord(value.engine) ? value.engine : null;
@@ -218,7 +346,7 @@ export class HelperClient {
 
   async matting(png: Uint8Array, signal?: AbortSignal): Promise<MattingResult> {
     const response = await this.request('/v1/matting', 'POST', png, this.mattingTimeoutMs, signal);
-    if (!response.ok) throw await this.errorFrom(response);
+    if (!response.ok) throw await errorFromResponse(response);
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     if (contentType.includes('application/json')) {
       const value = await parseJson(response);
@@ -242,60 +370,13 @@ export class HelperClient {
 
   private async request(path: string, method: 'GET' | 'POST', body: Uint8Array | undefined,
     timeoutMs: number, external?: AbortSignal): Promise<ResponseLike> {
-    if (external?.aborted) throw new HelperError('aborted', errorText('aborted'));
-    const controller = new AbortController();
-    let timedOut = false;
-    const onExternalAbort = () => controller.abort();
-    external?.addEventListener('abort', onExternalAbort, { once: true });
-    let rejectTimeout: ((error: HelperError) => void) | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => { rejectTimeout = reject; });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-      rejectTimeout?.(new HelperError('timeout', errorText('timeout')));
-    }, timeoutMs);
-    try {
-      const headers: Record<string, string> = { Authorization: 'Bearer ' + this.token };
-      if (body !== undefined) headers['Content-Type'] = 'image/png';
-      const request = this.fetchImpl(this.base + path, {
-        method,
-        headers,
-        ...(body === undefined ? {} : { body }),
-        signal: controller.signal,
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error'
-      });
-      return await Promise.race([request, timeout]);
-    } catch (error) {
-      if (error instanceof HelperError) throw error;
-      if (timedOut) throw new HelperError('timeout', errorText('timeout'));
-      if (external?.aborted) throw new HelperError('aborted', errorText('aborted'));
-      throw new HelperError('offline', errorText('offline'));
-    } finally {
-      clearTimeout(timer);
-      external?.removeEventListener('abort', onExternalAbort);
-    }
-  }
-
-  private async errorFrom(response: ResponseLike): Promise<HelperError> {
-    let code = STATUS_CODES[response.status] ?? 'bad-response';
-    let message = errorText(code);
-    let value: unknown;
-    try {
-      value = await parseJson(response);
-    } catch {
-      value = undefined;
-    }
-    const raw = isRecord(value) && isRecord(value.error) ? value.error : undefined;
-    if (raw) {
-      if (typeof raw.message === 'string' && raw.message.trim()) message = raw.message;
-      const rawCode = raw.code;
-      if (typeof rawCode === 'string' && (KNOWN_CODES as string[]).includes(rawCode)) {
-        code = rawCode as HelperErrorCode;
-      }
-    }
-    return new HelperError(code, message || errorText(code), response.status);
+    const headers: Record<string, string> = { Authorization: 'Bearer ' + this.token };
+    if (body !== undefined) headers['Content-Type'] = 'image/png';
+    return sendRequest(this.fetchImpl, this.base + path, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body })
+    }, timeoutMs, external);
   }
 }
 

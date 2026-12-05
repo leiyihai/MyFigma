@@ -16,8 +16,9 @@ const SOURCE_PIXELS = [[0, 0, 0, 255], [255, 51, 51, 255], [128, 0, 0, 255], [10
 
 function hostBody(origin, options = {}) {
   const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
+  const storedPairing = options.storedPairing ? JSON.stringify(options.storedPairing) : 'null';
   return '<iframe title="bridge" src="' + origin + '/matting-smart-bridge.html" ' +
-    'style="width:360px;height:620px;border:0"></iframe>' +
+    'style="width:420px;height:700px;border:0"></iframe>' +
     '<script>' +
     'window.startMessages = [];' +
     'window.results = [];' +
@@ -28,7 +29,8 @@ function hostBody(origin, options = {}) {
     'window.resultCount = 0;' +
     'window.batchResults = [];' +
     'window.sourceBytes = null;' +
-    'window.pairingStorage = null;' +
+    'window.pairingStorage = ' + storedPairing + ';' +
+    'window.pluginMessages = [];' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makeSourcePng = async function () {' +
@@ -62,6 +64,7 @@ function hostBody(origin, options = {}) {
     'addEventListener("message", function (event) {' +
     '  var msg = event.data && event.data.pluginMessage;' +
     '  if (!msg || event.source !== frames[0]) return;' +
+    '  window.pluginMessages.push(msg.type);' +
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
     '    window.lastStartIds = msg.sourceIds || null;' +
@@ -115,7 +118,7 @@ async function openPanel(page, origin, options = {}) {
   await page.route(bridgeUrl, route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
     body: '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
-      'style="width:360px;height:620px;border:0"></iframe>' +
+      'style="width:420px;height:700px;border:0"></iframe>' +
       '<script>addEventListener("message", function (event) {' +
       '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
       '});</script>'
@@ -374,4 +377,92 @@ test('a smart batch sends every selected image to the local helper and reports b
   await expect(ui.locator('#batch-summary')).toContainText('成功 2 张');
   await expect(ui.locator('#batch-list .batch-row.success')).toHaveCount(2);
   await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+});
+
+// #57：没有已保存配对时自动认领并写入 clientStorage，不需要手动粘贴令牌。
+test('with no saved pairing the panel claims a token automatically, shows 连接中 then 已连接', async ({ page }) => {
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(String(error)));
+  const seen = await routeHelper(page, {
+    // 稍晚返回，才能观察到「连接中…」状态。
+    '/v1/claim': async () => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return { status: 200, body: JSON.stringify({ token: TOKEN }) };
+    },
+    '/v1/health': healthResponse('ready')
+  });
+  const ui = await openPanel(page, TRUSTED);
+  await expect(ui.locator('#helper-state')).toHaveText(/连接中/);
+  await expect(ui.locator('#helper-state')).toHaveText(/已连接/);
+
+  expect(await page.evaluate(() => window.pairingStorage))
+    .toEqual({ schemaVersion: 1, address: HELPER, token: TOKEN });
+  await expect(ui.locator('#helper-token')).toBeEnabled();
+  await expect(ui.locator('#helper-forget')).toBeEnabled();
+  expect(await page.evaluate(() => window.pluginMessages.filter(type => type === 'pairing-save')))
+    .toHaveLength(1);
+
+  const claims = seen.filter(entry => entry.path === '/v1/claim');
+  expect(claims).toHaveLength(1);
+  expect(claims[0].method).toBe('POST');
+  expect(claims[0].authorization).toBe('');
+  expect(claims[0].contentType).toBe('');
+
+  // 认领后的令牌照常用于健康检查与智能抠图。
+  const health = seen.filter(entry => entry.path === '/v1/health');
+  expect(health).toHaveLength(1);
+  expect(health[0].authorization).toBe('Bearer ' + TOKEN);
+  await postSelection(page);
+  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a rejected claim falls back to manual pairing without dialogs or uncaught errors', async ({ page }) => {
+  const pageErrors = [];
+  const dialogs = [];
+  page.on('pageerror', error => pageErrors.push(String(error)));
+  page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  await routeHelper(page, {
+    '/v1/claim': () => ({
+      status: 403,
+      body: JSON.stringify({ error: { code: 'forbidden', message: '自动认领被拒绝：只有本机 Figma 桌面客户端可以认领令牌。' } })
+    }),
+    '/v1/health': healthResponse('ready')
+  });
+  const ui = await openPanel(page, TRUSTED);
+
+  await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
+  await expect(ui.locator('#helper-message')).toContainText('自动认领未成功');
+  await expect(ui.locator('#helper-message')).toContainText('手动配对');
+  await expect(ui.locator('#helper-token')).toBeEnabled();
+  await expect(ui.locator('#helper-pair')).toBeEnabled();
+  expect(await page.evaluate(() => window.pairingStorage)).toBeNull();
+  expect(await page.evaluate(() => window.pluginMessages.filter(type => type === 'pairing-save')))
+    .toHaveLength(0);
+
+  // 回退后手动配对仍然可用。
+  await pair(ui);
+  await expect(ui.locator('#helper-state')).toHaveText(/已连接/);
+  expect(await page.evaluate(() => window.pairingStorage))
+    .toEqual({ schemaVersion: 1, address: HELPER, token: TOKEN });
+  expect(dialogs).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a saved pairing is used directly and never claimed again', async ({ page }) => {
+  const stored = { schemaVersion: 1, address: HELPER, token: TOKEN };
+  const seen = await routeHelper(page, {
+    '/v1/claim': () => ({ status: 200, body: JSON.stringify({ token: TOKEN }) }),
+    '/v1/health': healthResponse('ready')
+  });
+  const ui = await openPanel(page, TRUSTED, { storedPairing: stored });
+
+  await expect(ui.locator('#helper-state')).toHaveText(/已连接/);
+  await page.waitForTimeout(300);
+  expect(seen.filter(entry => entry.path === '/v1/claim')).toHaveLength(0);
+  expect(await page.evaluate(() => window.pairingStorage)).toEqual(stored);
+  expect(await page.evaluate(() => window.pluginMessages.filter(type => type === 'pairing-load')))
+    .toHaveLength(1);
+  expect(await page.evaluate(() => window.pluginMessages.filter(type => type === 'pairing-save')))
+    .toHaveLength(0);
 });
