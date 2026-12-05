@@ -1,0 +1,16 @@
+{
+  "name": "选区导出 HTML",
+  "id": "figma-project-assets-selection-html",
+  "api": "1.0.0",
+  "main": "dist/code-v1.js",
+  "ui": "dist/ui-v1.html",
+  "documentAccess": "dynamic-page",
+  "editorType": [
+    "figma"
+  ],
+  "networkAccess": {
+    "allowedDomains": [
+      "none"
+    ]
+  }
+}

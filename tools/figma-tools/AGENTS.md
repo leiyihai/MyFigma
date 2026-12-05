@@ -12,6 +12,7 @@
 - Rust 本地助手、图集导入插件与独立九宫格插件分别构建；两个插件共用九宫格核心，不在运行时依赖彼此或 ui-studio。
 - 图片抠图插件（`image-matting-plugin`）独立构建，不依赖资源导入器或 Power-Slice；主线程只搬运图片字节、规划结果布局与夹取参数、创建结果图层，并保存配对令牌。
 - `packages/image-matting` 是图片抠图的纯像素核心（特效抠图的 UnMult 与自动判底、白底抠图的泛洪保洞与均匀白底判定、图标合图的连通域与白缝拆分、统一尺寸裁切与批量拆分布局），不依赖 DOM、Canvas 或 Figma，供插件 UI 与 Node 测试共用。
+- 选区导出 HTML 插件（`selection-html-export-plugin`）独立构建，不依赖资源导入器、Power-Slice、图片抠图或 Figwright；主线程只读画布并把选区帧子树拍成可序列化快照，HTML 拼装、提示词与元数据由 UI 线程的纯函数生成器完成，导出不写 plugin data、不建对象、不改选区。
 - Python 智能抠图助手（`matting-helper`）只服务图片抠图插件的智能抠图，默认手动启动、可选 Windows 当前用户登录自启，只走本机回环；它与 Rust 本地资源助手（`local-helper`）相互独立，不共享进程、协议或端口。
 - 原独立九宫格插件目录不在本目录修改范围内。
 

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>选区导出 HTML</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    /* Figma 在运行时更新这些 token；独立预览没有宿主注入时跟随系统。 */
+    --bg: var(--figma-color-bg, light-dark(#fff, #2c2c2c));
+    --surface: var(--figma-color-bg-secondary, light-dark(#f5f5f5, #383838));
+    --surface-hover: var(--figma-color-bg-hover, light-dark(#ededed, #444));
+    --line: var(--figma-color-border, light-dark(#dedede, #505050));
+    --ink: var(--figma-color-text, light-dark(#222, #f5f5f5));
+    --muted: var(--figma-color-text-secondary, light-dark(#595959, #c2c2c2));
+    --action: var(--figma-color-bg-brand, #0d99ff);
+    --action-hover: color-mix(in srgb, var(--action), black 12%);
+    --on-action: var(--figma-color-text-onbrand, #fff);
+    --ok: var(--figma-color-text-success, light-dark(#008043, #98d5af));
+    --danger: var(--figma-color-text-danger, light-dark(#bd2915, #ffaaa4));
+    --gutter: 12px;
+    --radius: 6px;
+  }
+  :root.figma-light { color-scheme: light; }
+  :root.figma-dark { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  button, a { font: inherit; }
+  :is(button, a):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+  .head { flex: none; padding: 12px var(--gutter) 8px; border-bottom: 1px solid var(--line); }
+  .head h1 { margin: 0; font-size: 13px; font-weight: 650; }
+  .head-note { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  #app-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    overflow: auto;
+    padding: 10px var(--gutter);
+    scrollbar-width: thin;
+  }
+  .hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .hint::before {
+    content: '';
+    flex: none;
+    width: 13px;
+    height: 13px;
+    border: 1px dashed currentColor;
+    border-radius: 2px;
+  }
+  .hint.ready { color: var(--ink); }
+  .hint.ready::before { border-style: solid; border-color: var(--ok); }
+  button, .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled), .button:hover { background: var(--surface-hover); }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  .primary:not(:disabled) { border-color: var(--action); background: var(--action); color: var(--on-action); font-weight: 650; }
+  .primary:hover:not(:disabled) { background: var(--action-hover); }
+  #run-export { width: 100%; }
+  #result { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  #result[hidden] { display: none; }
+  #result h2 { margin: 0; font-size: 12px; font-weight: 650; }
+  .report { display: grid; gap: 6px; margin: 0; }
+  .report > div { display: flex; justify-content: space-between; gap: 8px; }
+  .report dt { color: var(--muted); font-size: 12px; }
+  .report dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+  #download { width: 100%; }
+  #status {
+    flex: none;
+    margin: 0;
+    padding: 8px var(--gutter);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  #status.error { color: var(--danger); }
+  #status.ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<header class="head">
+  <h1>选区导出 HTML</h1>
+  <p class="head-note">选中一个 Frame，导出可双击打开的单文件 HTML。</p>
+</header>
+<main id="app-scroll">
+  <p class="hint" id="hint">正在读取选区…</p>
+  <button type="button" class="primary" id="run-export" disabled>导出</button>
+  <section id="result" hidden>
+    <h2>导出完成</h2>
+    <dl class="report">
+      <div><dt>图层数</dt><dd id="report-layers">—</dd></div>
+      <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
+      <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
+    </dl>
+    <a id="download" class="button primary" download>下载 HTML</a>
+  </section>
+</main>
+<p id="status" role="status" aria-live="polite">等待选区。</p>
+<!--__EXPORT_CORE__-->
+<script>
+(function () {
+  var hint = document.getElementById('hint');
+  var runButton = document.getElementById('run-export');
+  var result = document.getElementById('result');
+  var reportLayers = document.getElementById('report-layers');
+  var reportBytes = document.getElementById('report-bytes');
+  var reportFrame = document.getElementById('report-frame');
+  var download = document.getElementById('download');
+  var status = document.getElementById('status');
+  var busy = false;
+  var ready = false;
+  var downloadUrl = null;
+
+  function post(message) {
+    parent.postMessage({ pluginMessage: message }, '*');
+  }
+
+  function setStatus(text, tone) {
+    status.textContent = text;
+    status.className = tone || '';
+  }
+
+  /** 体积按 KB 显示，和面板上的「文件体积」摘要一致。 */
+  function formatBytes(bytes) {
+    if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
+    return (bytes / 1024).toFixed(1) + ' KB';
+  }
+
+  /** 下载文件名取 Frame 名，去掉文件系统不允许的字符。 */
+  function fileNameFor(name) {
+    var safe = String(name || '').replace(/[\\/:*?"<>|]/g, '_').trim();
+    return (safe || '选区') + '-导出稿.html';
+  }
+
+  function clearResult() {
+    result.hidden = true;
+    if (downloadUrl) {
+      URL.revokeObjectURL(downloadUrl);
+      downloadUrl = null;
+    }
+    download.removeAttribute('href');
+  }
+
+  function setReady(isReady) {
+    ready = isReady;
+    runButton.disabled = busy || !ready;
+  }
+
+  function applySelection(message) {
+    // 选区一变，旧的导出文件就过时了：直接收起，避免下载到上一次的结果。
+    clearResult();
+    if (message.state === 'ready') {
+      var frame = message.frame;
+      hint.className = 'hint ready';
+      hint.textContent = '已选中 Frame「' + frame.name + '」 · ' + frame.width + ' × ' + frame.height;
+      setStatus('可以导出。', '');
+      setReady(true);
+      return;
+    }
+    hint.className = 'hint';
+    hint.textContent = message.message || '请只选一个 Frame。';
+    setStatus(message.message || '请只选一个 Frame。', 'error');
+    setReady(false);
+  }
+
+  function applySnapshot(message) {
+    busy = false;
+    setReady(true);
+    var generated;
+    try {
+      generated = window.SelectionHtmlExport.generateExport({ root: message.root, meta: message.meta });
+    } catch (error) {
+      setStatus('生成 HTML 失败：' + (error && error.message ? error.message : error), 'error');
+      return;
+    }
+    var blob = new Blob([generated.html], { type: 'text/html;charset=utf-8' });
+    clearResult();
+    downloadUrl = URL.createObjectURL(blob);
+    download.href = downloadUrl;
+    download.download = fileNameFor(message.root.name);
+    reportLayers.textContent = String(generated.report.layers);
+    reportBytes.textContent = formatBytes(generated.report.bytes);
+    reportFrame.textContent = message.root.name + ' · ' + message.root.w + ' × ' + message.root.h;
+    result.hidden = false;
+    setStatus('导出完成，可以下载。', 'ok');
+  }
+
+  function applyFailure(message) {
+    busy = false;
+    setReady(ready);
+    clearResult();
+    setStatus(message.message || '导出失败。', 'error');
+  }
+
+  runButton.addEventListener('click', function () {
+    if (busy || !ready) return;
+    busy = true;
+    runButton.disabled = true;
+    setStatus('正在导出…');
+    post({ type: 'export' });
+  });
+
+  // 只接受来自父窗口（Figma 宿主）的消息；陌生来源一律忽略。
+  window.addEventListener('message', function (event) {
+    var fromFigmaHost = event.source === top && event.origin === 'https://www.figma.com';
+    if (event.source !== parent && !fromFigmaHost) return;
+    var message = event.data && event.data.pluginMessage;
+    if (!message) return;
+    if (message.type === 'selection') applySelection(message);
+    else if (message.type === 'snapshot') applySnapshot(message);
+    else if (message.type === 'export-failed') applyFailure(message);
+  });
+
+  post({ type: 'ui-ready' });
+})();
+</script>
+</body>
+</html>
