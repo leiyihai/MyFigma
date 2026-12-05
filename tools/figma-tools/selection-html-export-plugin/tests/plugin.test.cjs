@@ -555,6 +555,7 @@ test('单张素材取字节失败只记缺项，其余素材照常发出、导�
   assert.equal(done.missing.length, 1);
   assert.equal(done.missing[0].hash, 'hash-bad');
   assert.equal(done.missing[0].name, '坏图');
+  assert.equal(done.missing[0].kind, 'asset', '图片取字节失败记为素材缺项');
   assert.match(done.missing[0].reason, /取图片字节失败：boom/);
 });
 
@@ -576,6 +577,7 @@ test('图片素材不存在或字节为空时也记缺项，不中断导出', as
   assert.deepEqual(missing.map(item => item.name), ['不存在的图', '空字节']);
   assert.match(missing[0].reason, /找不到这张图片/);
   assert.match(missing[1].reason, /图片字节为空/);
+  for (const item of missing) assert.equal(item.kind, 'asset');
 });
 
 test('快照带上图片的裁切矩阵、平铺倍数与旋转角', async () => {
@@ -775,6 +777,7 @@ test('整块贴图导出失败只记缺项，快照与导出流程仍然继续',
   assert.equal(missing.length, 1);
   assert.equal(missing[0].hash, 'flat:1:2');
   assert.equal(missing[0].name, '叠加面板');
+  assert.equal(missing[0].kind, 'node', '节点位图导出失败记为节点缺项，不和图片缺项混在一起');
   assert.match(missing[0].reason, /整块贴图导出失败：boom/);
 });
 

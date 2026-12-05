@@ -31,8 +31,20 @@ export type AssetInput = {
   sourceHeight: number;
 };
 
-/** 主线程取字节失败的一张素材：记为缺项，不中断整次导出。 */
-export type MissingAsset = { hash: string; name: string; reason: string };
+/**
+ * 缺项的种类（#66）：素材本身取不到字节，还是导出某个节点（整块贴图）失败。
+ * 两者都会让这次导出变成「有缺项导出」，但报告要能分开点名。
+ */
+export type MissingAssetKind = 'asset' | 'node';
+
+/** 主线程取字节或导出节点失败的一张素材：记为缺项，不中断整次导出。 */
+export type MissingAsset = {
+  hash: string;
+  name: string;
+  reason: string;
+  /** 缺省按素材缺项处理，兼容只带 hash／name／reason 的旧消息。 */
+  kind?: MissingAssetKind;
+};
 
 /** 快照里第一次引用某张图片的图层（决定变量顺序与报告里的名字）。 */
 export type ImageUsage = { hash: string; name: string };
@@ -58,7 +70,7 @@ export type AssetTable = {
   /** 真正内嵌的图片张数（去重后）。 */
   count: number;
   downscaled: { name: string; from: string; to: string }[];
-  missing: { name: string; reason: string }[];
+  missing: { name: string; reason: string; kind: MissingAssetKind }[];
 };
 
 function positive(value: unknown): number {
@@ -165,9 +177,11 @@ export function buildAssetTable(
     if (asset && asset.hash && !byHash.has(asset.hash)) byHash.set(asset.hash, asset);
   }
   const missingReason = new Map<string, string>();
+  const missingKind = new Map<string, MissingAssetKind>();
   for (const item of missingAssets ?? []) {
     if (item && item.hash && !missingReason.has(item.hash)) {
       missingReason.set(item.hash, item.reason || '未取到素材字节');
+      missingKind.set(item.hash, item.kind === 'node' ? 'node' : 'asset');
     }
   }
 
@@ -183,7 +197,11 @@ export function buildAssetTable(
     if (table.entries.has(usage.hash)) continue;
     const asset = byHash.get(usage.hash);
     if (!asset || !asset.base64) {
-      table.missing.push({ name: usage.name, reason: missingReason.get(usage.hash) ?? '未取到素材字节' });
+      table.missing.push({
+        name: usage.name,
+        reason: missingReason.get(usage.hash) ?? '未取到素材字节',
+        kind: missingKind.get(usage.hash) ?? 'asset'
+      });
       continue;
     }
     const mime = IMAGE_MIMES.has(asset.mime) ? asset.mime : 'image/png';

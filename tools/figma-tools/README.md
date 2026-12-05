@@ -8,7 +8,7 @@
 | 资源导入器 | [导入清单](atlas-import-plugin/manifest.json)，将项目素材整理为 Figma 主组件。 |
 | Power-Slice | [导入清单](nine-slice-plugin/manifest.json)，独立生成、升级和编辑九宫格。 |
 | 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，支持智能抠图、特效抠图与白底抠图（泛洪保洞），可把图标合图按连通域与白缝拆成多个图标；支持批量处理与统一尺寸副本。抠图结果按抠图原图像素尺寸回贴，图标散图按内容裁到原始像素、按图层缩放摆在合图右侧；见[插件说明](image-matting-plugin/README.md)。 |
-| 选区导出 HTML | [导入清单](selection-html-export-plugin/manifest.json)，把选中的**一个 Frame** 导出为可双击打开的单文件自包含 HTML：固定设计尺寸的 stage、等比缩放居中、1:1 切换、固化提示词与末尾元数据。当前还原几何、图层名与纯色填充；见[插件说明](selection-html-export-plugin/README.md)。 |
+| 选区导出 HTML | [导入清单](selection-html-export-plugin/manifest.json)，把选中的**一个 Frame** 导出为可双击打开的单文件自包含 HTML：固定设计尺寸的 stage、等比缩放居中、1:1 切换、固化提示词与末尾元数据。按图层还原几何、渐变、描边、圆角、投影、裁剪、图片填充、真实文本与子集字体；无法用 CSS 还原的图层整块贴图为不透明位图。导出后面板显示完整报告（屏数、图层数、素材数、体积、完整性、缺项、整块贴图／降采样／未匹配字族／隐藏／跳过清单），并可「复制提示词」；见[插件说明](selection-html-export-plugin/README.md)。 |
 | 本地资源助手 | [启动和配对](local-helper/README.md)，负责资源扫描，不是 Figwright 的 MCP 服务。 |
 | 智能抠图助手 | [启动、自启、配对与模型配置](matting-helper/README.md)，为「图片抠图」插件提供本机 ISNet 智能抠图；默认手动启动、可安装登录自启，不下载模型。 |
 | 插件启动栏 | [安装与使用](figma-plugin-dock/README.md)，常驻编辑器右侧，固定并快速运行普通 Figma 插件。 |
@@ -30,7 +30,7 @@
 | 普通图片转换、普通单图组件手动九宫格升级、原位修改边距 | [Power-Slice](nine-slice-plugin/README.md) |
 | 九宫格图片精简、生成组件与缩放后边距修复规格 | [九宫格图片精简规格](docs/compact-nine-slice.md) |
 | 共用切片规划、Figma 适配与几何换算 | [九宫格核心](packages/nine-slice/README.md) |
-| 选区导出 HTML 的用法、导出稿结构与固化提示词 | [选区导出 HTML 插件](selection-html-export-plugin/README.md) · [规格 #59](https://github.com/leiyihai/MyFigma/issues/59) |
+| 选区导出 HTML 的用法、导出稿结构、导出报告与真实客户端验收步骤 | [选区导出 HTML 插件](selection-html-export-plugin/README.md) · [规格 #59](https://github.com/leiyihai/MyFigma/issues/59) · [验证记录](selection-html-export-plugin/VALIDATION.md) |
 | 真实客户端自动化与平台问题排查 | [真实 Figma 测试指南](docs/real-figma-testing.md) |
 | 三个真实游戏的数量、性能和覆盖限制 | [历史验收记录](docs/real-project-acceptance.md) |
 | 模型实验与规则基线口径 | [模型实验记录](docs/model-experiment.md) |
@@ -77,7 +77,7 @@
 | `nine-slice-plugin` | `npm run typecheck && npm test` | 公开插件消息入口、构建后的浏览器预览 |
 | `local-helper` | `cargo fmt --check && cargo check --locked && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked && npm test` | Rust 构建检查、真实子进程 HTTP/像素/持久化/托盘退出 |
 | `atlas-import-plugin` | `npm run test:all` | 真实助手 → Workflow → 平台入口的流程与构建后 UI 交互 |
-| `selection-html-export-plugin` | `npm run typecheck && npm test` | 生成器纯函数、伪造 `figma` 的主线程行为、真实导出稿与面板下载 |
+| `selection-html-export-plugin` | `npm run typecheck && npm test` | 生成器纯函数（含报告完整性与跳过层）、伪造 `figma` 的主线程行为（含缺项分类）、真实导出稿与面板下载／复制提示词 |
 
 Node 测试钩子会构建相关产物。九宫格浏览器回归使用 Playwright Chromium，导入器使用系统 Chrome；未安装时先取得安装许可。Rust 原生测试目前没有单元用例，不能把 `cargo test` 的构建通过当作全部行为验证。
 

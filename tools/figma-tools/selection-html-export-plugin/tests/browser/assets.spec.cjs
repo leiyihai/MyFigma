@@ -285,6 +285,63 @@ test.describe('面板素材', () => {
     expect(embedded.equals(big)).toBe(false);
   });
 
+  test('单张素材在面板里解码失败时只记缺项，其余素材照常内嵌', async ({ page }) => {
+    await openPanel(page);
+    await postToUI(page, {
+      type: 'selection',
+      state: 'ready',
+      frame: { id: '4:0', name: '图片界面', width: 400, height: 300 }
+    });
+    await page.locator('#run-export').click();
+
+    const snapshot = imageSnapshot('photo-good', '好图');
+    snapshot.root.children.push({
+      id: '4:2',
+      name: '坏图',
+      kind: 'IMAGE',
+      x: 120,
+      y: 10,
+      w: 100,
+      h: 100,
+      visible: true,
+      fill: null,
+      imageHash: 'photo-broken',
+      imageScaleMode: 'FILL',
+      children: []
+    });
+    await postToUI(page, snapshot);
+    await postAsset(page, {
+      hash: 'photo-good',
+      name: '好图',
+      width: 2,
+      height: 1,
+      base64: PHOTO_A.toString('base64')
+    });
+    // 尺寸未知 + 字节不是图片：面板解码时会失败，只能记缺项。
+    await postAsset(page, {
+      hash: 'photo-broken',
+      name: '坏图',
+      width: 0,
+      height: 0,
+      base64: Buffer.from([1, 2, 3, 4]).toString('base64')
+    });
+    await postToUI(page, { type: 'assets-done', missing: [] });
+
+    await expect(page.locator('#result')).toBeVisible();
+    await expect(page.locator('#report-assets')).toHaveText('1', '好图照常内嵌，素材数只算成功的一张');
+    await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 1 项');
+    await expect(page.locator('#report-missing-row')).toBeVisible();
+    await expect(page.locator('#report-missing')).toContainText('坏图');
+    await expect(page.locator('#status')).toContainText('素材缺失');
+
+    const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
+    const saved = await readFile(await file.path(), 'utf8');
+    expect(saved).toContain('--asset-01:');
+    expect(saved).not.toContain('--asset-02:');
+    expect(saved).toContain('data-layer="好图"');
+    expect(saved).toContain('data-layer="坏图"', '处理失败的图层仍保留结构，只是没有图片背景');
+  });
+
   test('单张素材缺失时面板显示缺项，导出稿照常产出其余图片', async ({ page }) => {
     await openPanel(page);
     await postToUI(page, {

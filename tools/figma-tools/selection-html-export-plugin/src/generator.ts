@@ -1,9 +1,9 @@
 import { planFonts, styleWeight, type EmbeddedFont, type FontPlan } from './fonts';
-import { PROMPT_SECTIONS, PROMPT_VERSION } from './prompt';
+import { PROMPT_SECTIONS, PROMPT_VERSION, promptText } from './prompt';
 import { buildAssetTable, imageFillMarkup } from './assets';
 import type { AssetInput, AssetTable, MissingAsset } from './assets';
 
-export { PROMPT_SECTIONS, PROMPT_VERSION };
+export { PROMPT_SECTIONS, PROMPT_VERSION, promptText };
 export type { PromptSection } from './prompt';
 export type { AssetInput, MissingAsset } from './assets';
 // 素材的纯函数助手也对外导出：UI 线程用同一份实现做 base64／降采样判断，Node 测试直接调用。
@@ -135,14 +135,29 @@ export type ExportReport = {
   layers: number;
   assets: number;
   bytes: number;
+  /** 这次导出是否完整：没有缺项为 true，有缺项为 false（#66）。 */
+  complete: boolean;
+  /** 缺项清单：素材取字节失败、节点导出失败、字体缺失降级，逐项带原因（#66）。 */
+  issues: ReportIssue[];
   flatLayers: { name: string; reason: string }[];
   downscaled: { name: string; from: string; to: string }[];
   missingFonts: { family: string; usedBy: string }[];
   /** 取字节失败的图片素材：记缺项，其余素材照常内嵌（#63）。 */
   missingAssets: { name: string; reason: string }[];
+  /** 位图导出失败的节点：与素材缺项分开点名，避免把节点问题误报成图片问题（#66）。 */
+  nodeExportFailures: { name: string; reason: string }[];
   hiddenLayers: string[];
+  /** 没有任何可见内容、因此不写进导出稿的空容器图层（#66）。 */
   skippedLayers: string[];
 };
+
+/** 缺项的种类（#66）：素材、节点导出、字体，三类都让导出变成「有缺项」。 */
+export type ReportIssueKind = 'asset' | 'node' | 'font';
+
+export type ReportIssue = { kind: ReportIssueKind; name: string; reason: string };
+
+/** 字体子集化失败的一项（由 UI 线程汇总后传入），降级为系统字体渲染（#66）。 */
+export type FontFailure = { family: string; style?: string; reason: string };
 
 /** 一次导出需要的设计稿上下文；时间由调用方注入，保证生成器是纯函数。 */
 export type ExportMeta = {
@@ -161,6 +176,8 @@ export type GenerateInput = {
   assets?: AssetInput[];
   /** 主线程取字节失败的素材，用于报告缺项原因（#63）。 */
   missingAssets?: MissingAsset[];
+  /** UI 线程字体子集化失败的字面，用于报告字体缺项（#66）。 */
+  fontFailures?: FontFailure[];
 };
 
 export type GeneratedExport = { html: string; report: ExportReport };
@@ -664,6 +681,8 @@ type RenderState = {
   layers: number;
   /** 保留结构但不显示的图层；顺序与 DOM 一致。 */
   hiddenLayers: string[];
+  /** 没有任何可见内容、不写进导出稿的空容器（#66）；顺序与图层树一致。 */
+  skippedLayers: string[];
   /** 被整块贴图的图层与触发原因（#65）。 */
   flatLayers: { name: string; reason: string }[];
   /** 渲染过程中登记的颜色变量。 */
@@ -675,6 +694,23 @@ type RenderState = {
   /** 这一屏内嵌的图片素材表（#63）。 */
   assets: AssetTable;
 };
+
+/**
+ * 空容器图层：FRAME／GROUP 没有任何子层，自己也没有填充、图片、描边、效果或文本，
+ * 写进导出稿只会得到一个空 div，对观感没有任何贡献。
+ *
+ * 只跳过「可见的空容器」：不可见图层要保留结构（之后做交互时可直接打开），
+ * 有子层的容器即使自己没有填充也要保留（子层可能溢出容器显示）。
+ */
+function isEmptyContainer(node: NodeSnapshot): boolean {
+  if (!node.visible) return false;
+  if (node.kind !== 'FRAME' && node.kind !== 'GROUP') return false;
+  if (node.isFlat) return false;
+  if (node.children.length > 0) return false;
+  if (node.fill || (node.fills && node.fills.length > 0)) return false;
+  if (node.imageHash || node.stroke || node.text) return false;
+  return !(node.effects && node.effects.length > 0);
+}
 
 /** 整块贴图的报告原因；缺省时也不能让报告里出现空字符串。 */
 function flatReasonOf(node: NodeSnapshot): string {
@@ -692,6 +728,11 @@ function layerClass(node: NodeSnapshot, base: string): string {
 }
 
 function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
+  // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
+  if (isEmptyContainer(node)) {
+    state.skippedLayers.push(node.name);
+    return '';
+  }
   // 真实文本是 #64 的主路径；整块贴图优先于逐层还原（#65）。
   if (!node.isFlat && node.text) return renderTextLayer(node, depth, state);
   if (!node.visible) state.hiddenLayers.push(node.name);
@@ -703,7 +744,7 @@ function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): str
   const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
   const opening = `${indent}<div class="${layerClass(node, 'layer')}" data-layer="${escapeHtml(node.name)}" data-node-id="${escapeHtml(node.id)}"${hiddenAttribute(node)}${flatAttributes(node)} style="${layerStyle(node, state.colors, { background })}">`;
   // 整块贴图的子树已经烘进位图，不再展开成 DOM。
-  const children = node.isFlat ? [] : node.children.map(child => renderLayer(child, depth + 1, state));
+  const children = node.isFlat ? [] : node.children.map(child => renderLayer(child, depth + 1, state)).filter(Boolean);
   if (children.length === 0 && !background.markup && !image && !dashed) return `${opening}</div>`;
   return [
     opening,
@@ -730,7 +771,7 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
     `      data-node-id="${escapeHtml(root.id)}"${hiddenAttribute(root)}${flatAttributes(root)}`,
     `      style="${layerStyle(stage, state.colors, { stage: true, background })}">`
   ].join('\n');
-  const children = root.isFlat ? [] : root.children.map(child => renderLayer(child, 3, state));
+  const children = root.isFlat ? [] : root.children.map(child => renderLayer(child, 3, state)).filter(Boolean);
   return [
     opening,
     ...(background.markup ? [background.markup] : []),
@@ -741,16 +782,20 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
   ].join('\n');
 }
 
-/** 顶部注释：给 AI 的同一份七段说明。注释里不能出现两个连续连字符。 */
+/**
+ * 顶部注释：整段固化提示词的纯文本原样写进一个 HTML 注释块。
+ *
+ * 注释里不能出现两个连续连字符，因此文案由测试守着（`promptText` 不能含 `--`）；
+ * 面板「复制提示词」复用的是同一个 `promptText`，复制内容与这里逐字一致。
+ */
 function renderPromptComment(version: string): string {
-  const lines = [`<!-- ================ 固化提示词 ${version} 开始 ================ -->`];
-  for (const section of PROMPT_SECTIONS) {
-    lines.push(`<!-- 【${section.title}】 -->`);
-    for (const line of section.lines) lines.push(`<!-- ${line} -->`);
-    lines.push('<!-- -->');
-  }
-  lines.push(`<!-- ================ 固化提示词 ${version} 结束 ================ -->`);
-  return lines.join('\n');
+  return [
+    `<!-- ================ 固化提示词 ${version} 开始 ================ -->`,
+    '<!--',
+    promptText(version),
+    '-->',
+    `<!-- ================ 固化提示词 ${version} 结束 ================ -->`
+  ].join('\n');
 }
 
 /** 页面内浮层：同一份说明，默认折叠，给人看。 */
@@ -782,7 +827,10 @@ function renderMetadata(
   layers: number,
   fonts: EmbeddedFont[],
   assets: number,
-  flatLayers: { name: string; reason: string }[]
+  flatLayers: { name: string; reason: string }[],
+  hiddenLayers: string[],
+  skippedLayers: string[],
+  complete: boolean
 ): string {
   const metadata = {
     schemaVersion: 1,
@@ -791,10 +839,15 @@ function renderMetadata(
     pageName: meta.pageName,
     frame: { name: root.name, width: root.w, height: root.h },
     exportedAt: meta.exportedAt,
+    // 接手文件的人不用回 Figma 也能知道这次导出是不是完整、哪些层没画出来。
+    complete,
     layers,
     assets,
     // 整块贴图层：告诉接手的人哪些元素内部不可拆，以及为什么。
     flatLayers: flatLayers.map(layer => ({ name: layer.name, reason: layer.reason })),
+    // 隐藏层保留结构但默认不显示；跳过层是没有可见输出、根本没写进稿子的空容器。
+    hiddenLayers,
+    skippedLayers,
     // 字体清单只写 family/style 与是否兜底，不写字体文件来源路径。
     fonts: fonts.map(font => ({ family: font.family, style: font.style, fallback: font.fallback === true }))
   };
@@ -992,6 +1045,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   const state: RenderState = {
     layers: 0,
     hiddenLayers: [],
+    skippedLayers: [],
     flatLayers: [],
     colors: new Map(),
     fontPlan,
@@ -999,6 +1053,35 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     assets
   };
   const version = meta.promptVersion || PROMPT_VERSION;
+
+  // 缺项汇总：素材取字节失败、节点导出失败、字体缺失降级三类分开记；
+  // 任一条存在，这次就是「有缺项导出」而不是完整导出（#66）。
+  const usedFallbackFont = (input.fonts ?? []).some(font => font.fallback === true);
+  // 子集化失败的 family 已经由更具体的失败原因解释，不再重复记一条「未匹配」。
+  const failedFamilies = new Set(
+    (input.fontFailures ?? []).map(failure => failure.family.trim().toLowerCase())
+  );
+  const issues: ReportIssue[] = [
+    ...assets.missing
+      .filter(item => item.kind === 'asset')
+      .map(item => ({ kind: 'asset' as const, name: item.name, reason: item.reason })),
+    ...assets.missing
+      .filter(item => item.kind === 'node')
+      .map(item => ({ kind: 'node' as const, name: item.name, reason: item.reason })),
+    ...fontPlan.missingFonts
+      .filter(font => !failedFamilies.has(font.family.trim().toLowerCase()))
+      .map(font => ({
+        kind: 'font' as const,
+        name: font.family,
+        reason: `字族未匹配，已用${usedFallbackFont ? '兜底' : '系统'}字体渲染（图层：${font.usedBy}）`
+      })),
+    ...(input.fontFailures ?? []).map(failure => ({
+      kind: 'font' as const,
+      name: failure.family || failure.style || '字体',
+      reason: `字体子集化失败，已降级为系统字体：${failure.reason}`
+    }))
+  ];
+  const complete = issues.length === 0;
 
   // 先渲染图层，收集这一屏真正用到的颜色与字体，再生成样式表顶部的变量声明与 @font-face。
   const stageHtml = renderStage(root, state);
@@ -1030,7 +1113,17 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,
-    renderMetadata(root, meta, state.layers, usedFonts, assets.count, state.flatLayers),
+    renderMetadata(
+      root,
+      meta,
+      state.layers,
+      usedFonts,
+      assets.count,
+      state.flatLayers,
+      state.hiddenLayers,
+      state.skippedLayers,
+      complete
+    ),
     '</body>',
     '</html>',
     ''
@@ -1043,12 +1136,19 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       layers: state.layers,
       assets: assets.count,
       bytes: new TextEncoder().encode(html).length,
+      complete,
+      issues,
       flatLayers: state.flatLayers,
       downscaled: assets.downscaled,
       missingFonts: fontPlan.missingFonts,
-      missingAssets: assets.missing,
+      missingAssets: assets.missing
+        .filter(item => item.kind === 'asset')
+        .map(item => ({ name: item.name, reason: item.reason })),
+      nodeExportFailures: assets.missing
+        .filter(item => item.kind === 'node')
+        .map(item => ({ name: item.name, reason: item.reason })),
       hiddenLayers: state.hiddenLayers,
-      skippedLayers: []
+      skippedLayers: state.skippedLayers
     }
   };
 }
