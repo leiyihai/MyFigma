@@ -1,4 +1,14 @@
-import type { ExportMeta, NodeKind, NodeSnapshot, SnapshotFill } from './src/generator';
+import type {
+  ExportMeta,
+  NodeKind,
+  NodeSnapshot,
+  SnapshotEffect,
+  SnapshotFill,
+  SnapshotGradientFill,
+  SnapshotRGBA,
+  SnapshotStroke,
+  SnapshotTransform
+} from './src/generator';
 import { PROMPT_VERSION } from './src/prompt';
 
 /**
@@ -22,7 +32,12 @@ type SelectionState =
   | { state: 'ready'; frame: { id: string; name: string; width: number; height: number } }
   | { state: 'invalid'; reason: 'empty' | 'multiple' | 'group' | 'not-frame'; message: string };
 
-type FillInfo = { fill: SnapshotFill | null; imageHash?: string; imageScaleMode?: string };
+type FillInfo = {
+  fills: SnapshotFill[];
+  fill: SnapshotFill | null;
+  imageHash?: string;
+  imageScaleMode?: string;
+};
 
 const INVALID_SELECTION = '请只选一个 Frame';
 
@@ -37,21 +52,143 @@ function childrenOf(node: SceneNode): SceneNode[] {
   return Array.isArray(children) ? children : [];
 }
 
-/** 取第一个可见填充：纯色转快照，图片只留 hash 与缩放模式，其余忽略（#62 处理）。 */
-function readFill(node: SceneNode): FillInfo {
-  const fills = (node as Partial<GeometryMixin>).fills;
-  if (!fills || fills === figma.mixed) return { fill: null };
-  for (const paint of fills) {
+function readRgba(color: RGBA | RGB): SnapshotRGBA {
+  const alpha = 'a' in color ? finite(color.a) : 1;
+  return { r: finite(color.r), g: finite(color.g), b: finite(color.b), a: alpha };
+}
+
+function readTransform(transform: Transform): SnapshotTransform {
+  return [
+    [finite(transform[0][0]), finite(transform[0][1]), finite(transform[0][2])],
+    [finite(transform[1][0]), finite(transform[1][1]), finite(transform[1][2])]
+  ];
+}
+
+/**
+ * 单个 Figma 填充转快照：
+ * 纯色、线性渐变、径向渐变原样保留；角度／菱形渐变暂不支持，用首个色标兜底为纯色。
+ */
+function paintToFill(paint: Paint): SnapshotFill | null {
+  if (paint.type === 'SOLID') {
+    const { r, g, b } = paint.color;
+    return { type: 'SOLID', color: { r, g, b }, opacity: paint.opacity ?? 1 };
+  }
+  if (paint.type === 'GRADIENT_LINEAR' || paint.type === 'GRADIENT_RADIAL') {
+    if (paint.gradientStops.length === 0) return null;
+    const gradient: SnapshotGradientFill = {
+      type: paint.type,
+      gradientTransform: readTransform(paint.gradientTransform),
+      stops: paint.gradientStops.map(stop => ({ position: finite(stop.position), color: readRgba(stop.color) })),
+      opacity: paint.opacity ?? 1
+    };
+    return gradient;
+  }
+  if (paint.type === 'GRADIENT_ANGULAR' || paint.type === 'GRADIENT_DIAMOND') {
+    const stop = paint.gradientStops[0];
+    if (!stop) return null;
+    const color = readRgba(stop.color);
+    return { type: 'SOLID', color, opacity: color.a * (paint.opacity ?? 1) };
+  }
+  return null;
+}
+
+/** 全部可见填充：图片只留 hash 与缩放模式（#63 处理），其余按 Figma 数组顺序保留。 */
+function readFills(node: SceneNode): FillInfo {
+  const paints = (node as Partial<GeometryMixin>).fills;
+  if (!Array.isArray(paints)) return { fills: [], fill: null };
+  const fills: SnapshotFill[] = [];
+  let imageHash: string | undefined;
+  let imageScaleMode: string | undefined;
+  for (const paint of paints) {
     if (paint.visible === false) continue;
-    if (paint.type === 'SOLID') {
-      const { r, g, b } = paint.color;
-      return { fill: { type: 'SOLID', color: { r, g, b }, opacity: paint.opacity ?? 1 } };
-    }
     if (paint.type === 'IMAGE') {
-      return { fill: null, imageHash: paint.imageHash ?? undefined, imageScaleMode: paint.scaleMode };
+      if (!imageHash) {
+        imageHash = paint.imageHash ?? undefined;
+        imageScaleMode = paint.scaleMode;
+      }
+      continue;
+    }
+    const fill = paintToFill(paint);
+    if (fill) fills.push(fill);
+  }
+  return { fills, fill: fills[0] ?? null, imageHash, imageScaleMode };
+}
+
+/** 描边粗细：逐边不同（mixed）时取四边的平均值，避免整条描边消失。 */
+function strokeWeightOf(node: SceneNode): number {
+  const weight = (node as Partial<MinimalStrokesMixin>).strokeWeight;
+  if (typeof weight === 'number' && Number.isFinite(weight)) return weight;
+  const sides = node as Partial<IndividualStrokesMixin>;
+  const weights = [sides.strokeTopWeight, sides.strokeRightWeight, sides.strokeBottomWeight, sides.strokeLeftWeight]
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  if (weights.length === 0) return 0;
+  return weights.reduce((sum, value) => sum + value, 0) / weights.length;
+}
+
+/** 只取第一条可见纯色描边；渐变描边无法用 CSS 边框表达，留给后续票。 */
+function readStroke(node: SceneNode): SnapshotStroke | null {
+  const strokes = (node as Partial<GeometryMixin>).strokes;
+  if (!Array.isArray(strokes)) return null;
+  const paint = strokes.find(entry => entry.visible !== false);
+  if (!paint || paint.type !== 'SOLID') return null;
+  const weight = strokeWeightOf(node);
+  if (weight <= 0) return null;
+  const geometry = node as Partial<GeometryMixin>;
+  const align = geometry.strokeAlign;
+  const dashPattern = Array.isArray(geometry.dashPattern) ? geometry.dashPattern.map(value => finite(value)) : [];
+  return {
+    paint: { type: 'SOLID', color: { r: paint.color.r, g: paint.color.g, b: paint.color.b }, opacity: paint.opacity ?? 1 },
+    weight,
+    align: align === 'OUTSIDE' || align === 'CENTER' ? align : 'INSIDE',
+    dashPattern,
+    cap: typeof geometry.strokeCap === 'string' ? geometry.strokeCap : 'BUTT',
+    join: typeof geometry.strokeJoin === 'string' ? geometry.strokeJoin : 'MITER'
+  };
+}
+
+/** 圆角：逐角半径优先，四角相同时再给一个简写值。 */
+function readCorners(node: SceneNode): { cornerRadius?: number; cornerRadii?: [number, number, number, number] } {
+  const candidate = node as Partial<RectangleCornerMixin & CornerMixin>;
+  const radii = [candidate.topLeftRadius, candidate.topRightRadius, candidate.bottomRightRadius, candidate.bottomLeftRadius];
+  if (radii.every(value => typeof value === 'number' && Number.isFinite(value))) {
+    const corners = radii.map(value => Math.max(0, finite(value))) as [number, number, number, number];
+    const result: { cornerRadius?: number; cornerRadii?: [number, number, number, number] } = { cornerRadii: corners };
+    if (corners.every(radius => Math.abs(radius - corners[0]) < 0.001)) result.cornerRadius = corners[0];
+    return result;
+  }
+  if (typeof candidate.cornerRadius === 'number' && Number.isFinite(candidate.cornerRadius)) {
+    return { cornerRadius: Math.max(0, candidate.cornerRadius) };
+  }
+  return {};
+}
+
+/**
+ * 效果：投影、内阴影与普通模糊转快照。
+ * 噪点、纹理、玻璃、着色器与渐进模糊无法用 CSS 表达，本票不还原（#65 再处理整块贴图）。
+ */
+function readEffects(node: SceneNode): SnapshotEffect[] {
+  const effects = (node as Partial<BlendMixin>).effects;
+  if (!Array.isArray(effects)) return [];
+  const result: SnapshotEffect[] = [];
+  for (const effect of effects) {
+    if (effect.visible === false) continue;
+    if (effect.type === 'DROP_SHADOW' || effect.type === 'INNER_SHADOW') {
+      result.push({
+        type: effect.type,
+        color: readRgba(effect.color),
+        offsetX: finite(effect.offset?.x),
+        offsetY: finite(effect.offset?.y),
+        radius: finite(effect.radius),
+        spread: finite(effect.spread ?? 0)
+      });
+      continue;
+    }
+    if (effect.type === 'LAYER_BLUR' || effect.type === 'BACKGROUND_BLUR') {
+      if (effect.blurType === 'PROGRESSIVE') continue;
+      result.push({ type: effect.type, radius: finite(effect.radius) });
     }
   }
-  return { fill: null };
+  return result;
 }
 
 function kindOf(node: SceneNode, imageHash?: string): NodeKind {
@@ -64,7 +201,7 @@ function kindOf(node: SceneNode, imageHash?: string): NodeKind {
 
 /** 把一个图层拍成快照；坐标相对父图层，几何写死 px。 */
 function snapshotNode(node: SceneNode): NodeSnapshot {
-  const { fill, imageHash, imageScaleMode } = readFill(node);
+  const { fills, fill, imageHash, imageScaleMode } = readFills(node);
   const snapshot: NodeSnapshot = {
     id: node.id,
     name: node.name,
@@ -75,10 +212,26 @@ function snapshotNode(node: SceneNode): NodeSnapshot {
     h: finite(node.height),
     visible: node.visible !== false,
     fill,
+    fills,
     children: childrenOf(node).map(child => snapshotNode(child))
   };
   if (imageHash) snapshot.imageHash = imageHash;
   if (imageScaleMode) snapshot.imageScaleMode = imageScaleMode;
+
+  const rotation = finite((node as Partial<LayoutMixin>).rotation);
+  if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
+  if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
+
+  const corners = readCorners(node);
+  if (corners.cornerRadii) snapshot.cornerRadii = corners.cornerRadii;
+  if (corners.cornerRadius !== undefined) snapshot.cornerRadius = corners.cornerRadius;
+
+  const stroke = readStroke(node);
+  if (stroke) snapshot.stroke = stroke;
+
+  const effects = readEffects(node);
+  if (effects.length > 0) snapshot.effects = effects;
+
   return snapshot;
 }
 

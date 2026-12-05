@@ -63,6 +63,136 @@ function sampleRoot() {
   };
 }
 
+/**
+ * 保真样式夹具：渐变底色、裁剪容器、旋转卡片、虚线框、隐藏层与径向光。
+ * 浏览器测试用它验证「生成出来的样式在 Chromium 里真的生效」。
+ */
+function featureRoot() {
+  const solid = (r, g, b, opacity) => ({ type: 'SOLID', color: { r, g, b }, opacity });
+  return {
+    id: '2:1',
+    name: '样式演示',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 400,
+    h: 300,
+    visible: true,
+    fill: {
+      type: 'GRADIENT_LINEAR',
+      gradientTransform: [[0, 1, 0.25], [0, 1, 0]],
+      stops: [
+        { position: 0.5, color: { r: 0.1, g: 0.2, b: 0.4, a: 1 } },
+        { position: 1, color: { r: 0.4, g: 0.2, b: 0.6, a: 1 } }
+      ]
+    },
+    children: [
+      {
+        id: '2:2',
+        name: '裁剪容器',
+        kind: 'FRAME',
+        x: 20,
+        y: 20,
+        w: 160,
+        h: 100,
+        visible: true,
+        clipsContent: true,
+        cornerRadii: [10, 0, 10, 0],
+        fill: solid(1, 1, 1),
+        children: [
+          { id: '2:3', name: '溢出块', kind: 'VECTOR', x: 120, y: 60, w: 120, h: 80, visible: true, fill: solid(1, 0, 0), children: [] },
+          {
+            id: '2:8',
+            name: '嵌套帧',
+            kind: 'FRAME',
+            x: 10,
+            y: 10,
+            w: 60,
+            h: 40,
+            visible: true,
+            fill: null,
+            children: [
+              { id: '2:9', name: '嵌套子层', kind: 'VECTOR', x: 5, y: 6, w: 20, h: 10, visible: true, fill: solid(0, 0, 1), children: [] }
+            ]
+          }
+        ]
+      },
+      {
+        id: '2:4',
+        name: '旋转卡片',
+        kind: 'VECTOR',
+        x: 220,
+        y: 40,
+        w: 100,
+        h: 60,
+        visible: true,
+        rotation: -30,
+        cornerRadius: 8,
+        fill: solid(0.2, 0.5, 0.9),
+        effects: [{
+          type: 'DROP_SHADOW',
+          color: { r: 0, g: 0, b: 0, a: 0.25 },
+          offsetX: 0,
+          offsetY: 4,
+          radius: 8,
+          spread: 0
+        }],
+        children: []
+      },
+      {
+        id: '2:5',
+        name: '虚线框',
+        kind: 'FRAME',
+        x: 220,
+        y: 160,
+        w: 140,
+        h: 80,
+        visible: true,
+        fill: null,
+        cornerRadius: 8,
+        stroke: {
+          paint: { type: 'SOLID', color: { r: 0, g: 0, b: 0 } },
+          weight: 2,
+          align: 'INSIDE',
+          dashPattern: [6, 4]
+        },
+        children: []
+      },
+      {
+        id: '2:6',
+        name: '隐藏层',
+        kind: 'VECTOR',
+        x: 20,
+        y: 220,
+        w: 80,
+        h: 40,
+        visible: false,
+        fill: solid(0, 0.6, 0.2),
+        children: []
+      },
+      {
+        id: '2:7',
+        name: '径向光',
+        kind: 'VECTOR',
+        x: 20,
+        y: 150,
+        w: 160,
+        h: 120,
+        visible: true,
+        fill: {
+          type: 'GRADIENT_RADIAL',
+          gradientTransform: [[1, 0, 0], [0, 1, 0]],
+          stops: [
+            { position: 0, color: { r: 1, g: 1, b: 1, a: 1 } },
+            { position: 1, color: { r: 0.4, g: 0.2, b: 0.6, a: 1 } }
+          ]
+        },
+        children: []
+      }
+    ]
+  };
+}
+
 /** 生成一份真实导出稿；返回 html 与 report，供断言与浏览器加载。 */
 function sampleExport(overrides = {}) {
   const input = { root: sampleRoot(), meta: { ...META, ...(overrides.meta ?? {}) } };
@@ -70,4 +200,4 @@ function sampleExport(overrides = {}) {
   return generateExport(input);
 }
 
-module.exports = { sampleRoot, sampleExport, META };
+module.exports = { sampleRoot, sampleExport, featureRoot, META };

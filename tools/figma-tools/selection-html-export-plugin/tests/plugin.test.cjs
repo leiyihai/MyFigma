@@ -179,6 +179,109 @@ test('选中普通图层时提示请只选一个 Frame', async () => {
   assert.equal(snapshot, undefined);
 });
 
+test('快照保留渐变、描边、圆角、效果、旋转与父级裁剪', async () => {
+  const writes = [];
+  const button = makeNode({
+    id: '1:5',
+    name: '虚线按钮',
+    x: 10,
+    y: 12,
+    width: 120,
+    height: 44,
+    fills: [],
+    strokes: [solid(0, 0, 0, 0.6)],
+    strokeWeight: 2,
+    strokeAlign: 'INSIDE',
+    dashPattern: [4, 2],
+    topLeftRadius: 6,
+    topRightRadius: 6,
+    bottomRightRadius: 6,
+    bottomLeftRadius: 6,
+    effects: [{ type: 'LAYER_BLUR', radius: 3, visible: true }],
+    rotation: 90
+  }, writes);
+  const frame = makeNode({
+    type: 'FRAME',
+    id: '1:2',
+    name: '主界面',
+    x: 0,
+    y: 0,
+    width: 800,
+    height: 600,
+    fills: [{
+      type: 'GRADIENT_LINEAR',
+      gradientTransform: [[0, 1, 0.25], [0, 1, 0]],
+      gradientStops: [
+        { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+        { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+      ],
+      opacity: 0.8
+    }],
+    clipsContent: true,
+    rotation: -30,
+    topLeftRadius: 12,
+    topRightRadius: 0,
+    bottomRightRadius: 8,
+    bottomLeftRadius: 4,
+    effects: [{
+      type: 'DROP_SHADOW',
+      color: { r: 0, g: 0, b: 0, a: 0.25 },
+      offset: { x: 0, y: 4 },
+      radius: 8,
+      spread: 2,
+      visible: true,
+      blendMode: 'NORMAL'
+    }]
+  }, writes, [button]);
+  button.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  // 渐变填充：变换矩阵、色标与填充不透明度都要原样进入快照。
+  assert.equal(root.fill.type, 'GRADIENT_LINEAR');
+  assert.deepEqual(root.fill.gradientTransform, [[0, 1, 0.25], [0, 1, 0]]);
+  assert.deepEqual(root.fill.stops, [
+    { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+    { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+  ]);
+  assert.equal(root.fill.opacity, 0.8);
+  assert.equal(root.fills.length, 1);
+  assert.deepEqual(root.fills[0], root.fill);
+
+  // 几何、裁剪与旋转。
+  assert.equal(root.clipsContent, true);
+  assert.equal(root.rotation, -30);
+  assert.deepEqual(root.cornerRadii, [12, 0, 8, 4]);
+
+  // 效果只带可序列化的纯对象，offset 摊平成 offsetX／offsetY。
+  assert.deepEqual(root.effects, [{
+    type: 'DROP_SHADOW',
+    color: { r: 0, g: 0, b: 0, a: 0.25 },
+    offsetX: 0,
+    offsetY: 4,
+    radius: 8,
+    spread: 2
+  }]);
+
+  const child = root.children[0];
+  assert.deepEqual(child.stroke, {
+    paint: { type: 'SOLID', color: { r: 0, g: 0, b: 0 }, opacity: 0.6 },
+    weight: 2,
+    align: 'INSIDE',
+    dashPattern: [4, 2],
+    cap: 'BUTT',
+    join: 'MITER'
+  });
+  assert.deepEqual(child.cornerRadii, [6, 6, 6, 6]);
+  assert.equal(child.cornerRadius, 6);
+  assert.deepEqual(child.effects, [{ type: 'LAYER_BLUR', radius: 3 }]);
+  assert.equal(child.rotation, 90);
+  assert.deepEqual(env.writes, []);
+});
+
 test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，且不改动文件', async () => {
   const env = setup();
   const selection = await ready(env);

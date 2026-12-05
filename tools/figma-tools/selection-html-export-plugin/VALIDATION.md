@@ -4,28 +4,33 @@
 
 ## 范围与环境
 
-- 本票：[#60 选区导出 HTML：骨架与最小单文件导出](https://github.com/leiyihai/MyFigma/issues/60)（父规格 [#59](https://github.com/leiyihai/MyFigma/issues/59)）。
-- 分支：`ticket-60-skeleton`，工作树 `.agents/worktrees/t60-skeleton`；基线提交 `73e747b`（集成分支 `selection-html-export`）。
+- 本票：[#62 选区导出 HTML：图层树还原](https://github.com/leiyihai/MyFigma/issues/62)（父规格 [#59](https://github.com/leiyihai/MyFigma/issues/59)）。
+- 分支：`ticket-62-tree`，工作树 `.agents/worktrees/t62-tree`；基线提交 `40f88d7`（集成分支 `selection-html-export`）。
 - 环境：Windows；Node.js v24.15.0；npm 11.12.1；Playwright 自带 Chromium（本机 `%LOCALAPPDATA%\ms-playwright` 已有浏览器，未重新下载）。
-- 依赖安装：`npm install`（本插件目录，未引用 `tools/figma-tools/node_modules`），输出 `added 7 packages, and audited 8 packages in 5s`、`found 0 vulnerabilities`。
+- 依赖安装：在插件目录执行 `npm install`（未引用 `tools/figma-tools/node_modules`），输出 `added 7 packages, and audited 8 packages in 2s`、`found 0 vulnerabilities`。
+- 开工时先复跑基线：`npm run typecheck` 通过，`npm test` 为 Node 13 / 0、浏览器 7 / 0。此前误在工作树根执行过一次失败的 `npm install`（`ENOENT: package.json`），生成的空 `package-lock.json` 已删除，没有进入版本库。
 
 ## TDD 过程（实际执行的命令）
 
-按 red → green 逐片推进，每一片先写失败测试再实现：
+按切片推进；下面是每片实际观察到的失败（如有）与最终结果。没有观察到失败的切片也如实标注。
 
-| 切片 | 先跑的失败测试 | 失败原因（原文摘要） | 实现后 |
-| --- | --- | --- | --- |
-| 生成器骨架与几何 | `node --test tests/generator.test.cjs` | `Error: generateExport is not implemented yet` | 1 项通过 |
-| 纯色填充与转义 | `node --test tests/generator.test.cjs` | 同上（同一红→绿周期内补齐断言） | 2 项通过 |
-| 固化提示词 / 浮层 / 元数据 / 报告 | 同上 | `AssertionError: The input did not match /固化提示词 v1/`、`文件末尾必须有 JSON 元数据` | 4 项通过 |
-| 隐藏层报告 | 同上 | 断言前实现已就位，用于守住行为 | 5 项通过 |
-| 主线程选区与导出 | `node --test tests/plugin.test.cjs` | `TypeError: Cannot read properties of undefined (reading 'state')`（当时 `figma.ui.onmessage` 是空实现） | 6 项通过 |
-| 产物与面板 | `npx playwright test` | `expect(locator).toHaveText expected "5" received "4"`（我方夹具图层数写错，修正断言常量） | 7 项通过 |
+| 切片 | 实测的失败信息（原文摘要） | 最终结果 |
+| --- | --- | --- |
+| 隐藏层保留结构 | `AssertionError: 找不到节点 1:6 的图层元素` | `generator.test.cjs` 6 项通过 |
+| 颜色变量去重 | `AssertionError: 半透明填充要在样式表里声明为颜色变量`；随后 `同一个颜色只能声明一次 0 !== 1` | 7 项通过 |
+| 逐角圆角／裁剪／旋转 | `The input did not match /overflow:hidden/` | 8 项通过 |
+| 线性渐变 | 实现后首跑：`--color-02 25%` 未包 `var()`，断言 `/linear-gradient\(180deg, var\(--color-\d{2}\) …/` 失败 | 9 项通过 |
+| 径向渐变 | 与几何换算同轮实现，首次运行即通过（该片未观察到红灯，如实记录） | 11 项通过 |
+| 描边内外与虚线 | `AssertionError: 描边颜色也要登记成变量`；`AssertionError: 虚线描边要画成 SVG` | 13 项通过 |
+| 投影／内阴影／模糊 | `did not match /box-shadow:0px 4px 8px 2px …/` | 15 项通过 |
+| 三层嵌套坐标 | 首次运行即通过（用来守住行为） | 16 项通过 |
+| 主线程快照扩展 | `TypeError: Cannot read properties of null (reading 'type')` | `plugin.test.cjs` 7 项通过；Node 合计 25 |
+| 浏览器保真夹具 | `toHaveCSS expected "10px 0px 10px 0px" received "10px 0px"`（浏览器把重复的角值压缩成两值，属测试断言写法问题） | 改为逐角长属性断言后 8 项通过 |
 
-中途还修正过两处**测试自身**的问题，值得记录：
+测试过程中修正过两处**测试自身**的问题，值得记录：
 
-- 生成器测试最初用正则断言 `class="stage" data-layer=... data-node-id=...` 在同一行，实际实现把属性分行写；改为先取出该节点标签再逐属性断言，测试不再绑定排版。
-- 主线程测试对 `vm` 新上下文里创建的快照对象做 `deepStrictEqual` 会因**原型不同**报 "same structure but are not reference-equal"；改为先 `JSON.parse(JSON.stringify(...))` 归一化，顺带验证了快照确实可序列化（跨线程消息只放纯对象）。
+- 圆角初始按四值简写断言，Chromium 会把 `10px 0px 10px 0px` 序列化成 `10px 0px`；改为断言 `border-top-left-radius` 等四个长属性，既避开序列化差异，也更直接地证明逐角生效。
+- 内描边虚线路径的圆角半径是「设计半径减半个线宽」（8 − 0.5 = 7.5），初始期望写成 7；修正为 7.5 后再断言路径。
 
 ## 最终验收命令与结果
 
@@ -33,53 +38,63 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `npm run build` | 通过；生成 `dist/code.js`、`dist/generator.cjs`、`dist/ui.html`、`dist/code-v1.js`、`dist/ui-v1.html` |
 | `npm run typecheck`（`tsc --noEmit`） | 通过，无输出 |
-| `node --test tests/*.test.cjs` | 13 项通过，0 失败 |
-| `npx playwright test` | 7 项通过，0 失败 |
-| `npm test`（上面三步的串联） | 全部通过：Node 13 / 0，浏览器 7 / 0 |
+| `npm run build` | 通过；生成 `dist/code.js`、`dist/generator.cjs`、`dist/ui.html`、`dist/code-v1.js`、`dist/ui-v1.html` |
+| `node --test tests/*.test.cjs` | 25 项通过，0 失败 |
+| `npx playwright test` | 8 项通过，0 失败 |
+| `npm test`（上面三步的串联） | 全部通过：Node 25 / 0，浏览器 8 / 0 |
 
 `npm test` 的实际尾部输出：
 
 ```
-ℹ tests 13
-ℹ pass 13
+ℹ tests 25
+ℹ pass 25
 ℹ fail 0
 
-Running 7 tests using 1 worker
+Running 8 tests using 1 worker
   ok 1 … 产物双击可打开：无外部请求，单屏结构、图层名与节点 ID 齐全
   ok 2 … 默认等比缩放并居中，1:1 与适应窗口可以来回切换
   ok 3 … 说明浮层默认折叠，可展开、可收起
   ok 4 … 末尾元数据可在浏览器里解析，且不含 Figma 链接
-  ok 5 … 面板 › 非法选区只提示请只选一个 Frame，且不产生文件
-  ok 6 … 面板 › 选中一个 Frame 后可导出并下载真实导出稿，面板显示图层数与体积
-  ok 7 … 面板 › 主线程拒绝导出时，面板显示原因且不提供下载
+  ok 5 … 保真样式在 Chromium 里生效：渐变、圆角、投影、旋转、虚线、裁剪、隐藏层与颜色变量
+  ok 6 … 面板 › 非法选区只提示请只选一个 Frame，且不产生文件
+  ok 7 … 面板 › 选中一个 Frame 后可导出并下载真实导出稿，面板显示图层数与体积
+  ok 8 … 面板 › 主线程拒绝导出时，面板显示原因且不提供下载
 
-  7 passed (2.4s)
+  8 passed
 ```
 
-用例分布：`tests/generator.test.cjs` 5、`tests/plugin.test.cjs` 6、`tests/manifest.test.cjs` 2，合计 13。
+用例分布：`tests/generator.test.cjs` 16、`tests/plugin.test.cjs` 7、`tests/manifest.test.cjs` 2，合计 25；浏览器 8。
 
 ## 关键断言与证据
 
-- **单文件自包含**：Playwright 监听 `page.on('request')`，加载产出稿的全部请求都以 `file:` 开头；同时对产出 HTML 原文断言不含 `https?://`。没有 CDN、外链字体或远程图片。
-- **固定尺寸与缩放**：stage 的 `offsetWidth／offsetHeight` 等于 Frame 尺寸（800 × 600）；在 640 × 480 视口下默认缩放为 `min((640-32)/800, (480-32)/600) ≈ 0.7467`，stage 中心与窗口中心偏差 < 1px；点「1:1」后 `transform` 缩放为 1、`boundingBox` 回到 800 × 600；再点「适应窗口」回到原比例。
-- **浮层**：`#prompt-toggle` 初始 `aria-expanded="false"`、`#prompt-body` 带 `hidden` 且不可见；点开后 `aria-expanded="true"`、正文可见且有 7 个 `.prompt-section`，浮层底边不超出窗口、正文在浮层内部可滚动；再点一次收起。
-- **元数据**：在浏览器里 `JSON.parse` 成功，`layers=4`（stage + 标题文本 + 底板 + 按钮）、`promptVersion=v1`、`frame.name=主界面`；序列化后不含 `figma.com`。
-- **面板下载**：Playwright 触发真实 `download` 事件，文件名 `主界面-导出稿.html`，落盘内容与 Node 侧 `generateExport` 输出**逐字节相同**（`expect(saved).toBe(sampleExport().html)`）。
-- **只读画布**：主线程测试给图层属性（`name／x／y／width／height／visible／fills`）装了记录用的 setter，并记录 `setPluginData／appendChild／remove／resize`；一次导出后这些记录全为空，`figma.currentPage.selection` 也未变化。
-- **转义**：生成器测试用图层名 `主界面 <script>alert(1)</script>` 与 `按钮 <img src=x onerror="alert(2)"> & '引号'`，断言它们只以 `&lt;`／`&quot;`／`&amp;`／`&#39;` 形式出现在 `data-layer` 里，产出 HTML 中不出现 `<img src=x` 与可执行的 `<script>alert(1)</script>`。
+- **线性渐变**：`gradientTransform=[[0,1,0.25],[…]]`、色标 0.5／0.75／1 的夹具导出为 `linear-gradient(180deg, … 25%, … 50%, … 75%)`；`[[1,1,0],[…]]` 的 400 × 240 夹具导出为 `149.036deg`，色标范围 `[0,2]` 映射为 0%／50%。填充不透明度 0.5 乘进色标 alpha（绿色 0.5 → `rgba(0, 255, 0, 0.25)`）。
+- **径向渐变**：恒等 transform 的 400 × 240 夹具导出为 `radial-gradient(ellipse 200px 120px at 200px 120px, …)`；缩放 2 倍并平移的 transform 导出为 400／240 半径；90° 旋转夹具导出为独立 `.fill-gradient` 层，`left:80px;top:-80px;width:240px;height:400px;transform:rotate(-90deg)`，图层本身不写背景。
+- **描边**：内／外／居中分别导出为 `inset 0 0 0 2px`、`0 0 0 3px`、`0 0 0 2px, inset 0 0 0 2px`；与投影同时存在时合成为一个 `box-shadow`，描边在前。虚线导出 SVG，断言 `stroke-width="1"`、`stroke-dasharray="4 2"`、`fill="none"`、`style="stroke:var(--color-XX)"`，圆角内描边路径含 `A 7.5 7.5`。
+- **圆角／裁剪／旋转**：`cornerRadii: [12,0,8,4]` 导出为 `border-radius:12px 0px 8px 4px`；`clipsContent: true` 在 stage 与嵌套 Frame 上都导出 `overflow:hidden`；Figma `rotation: -30` 导出为 `transform:rotate(30deg)`，`rotation: 90` 导出为 `rotate(-90deg)`，均带 `transform-origin:0 0`。
+- **投影／效果**：Drop Shadow `offset 0/4、radius 8、spread 2` 导出为 `box-shadow:0px 4px 8px 2px`，Inner Shadow 带 `inset`；图层模糊导出 `filter:blur(6px)`，背景模糊导出 `backdrop-filter:blur(12px)`。
+- **隐藏层**：隐藏节点仍生成带 `data-hidden="1"` 的 DOM 元素，样式表含 `[data-hidden="1"] { display: none; }`；报告 `hiddenLayers` 记录名字，图层数包含隐藏层（夹具由 4 变 5）。
+- **颜色变量**：两个图层使用同一 RGBA 时，`--color-NN` 只声明一次，两个图层都引用同一个变量；图层行内样式中不再出现 `rgb()`／`rgba()`。浏览器里读取 `:root` 的颜色变量名，断言名称集合无重复，且每个 `--color-NN:` 在 HTML 中只出现一次。
+- **嵌套坐标**：三层嵌套夹具的 `left／top` 分别为 `100/50`、`20/30`、`5/7`，并断言不出现 `125px／87px／105px／57px` 这类累加值；浏览器里用 `boundingBox` 逐级核对偏移（含父级 `overflow:hidden` 的裁剪容器）。
+- **浏览器实际表现**：新增保真夹具在 Chromium 中检查 `backgroundImage` 含 `linear-gradient`／`radial-gradient`、投影含 `rgba(0, 0, 0, 0.25)`、旋转矩阵 `a≈cos30°`、逐角圆角长属性、虚线 `strokeDasharray≈6px 4px`、隐藏层 `toBeHidden()`，并用 `document.elementFromPoint` 确认容器外的溢出块不会再被命中。
+- **人工抽查**：用 Playwright 把保真夹具渲染成临时截图（`%TEMP%\selection-feature.png`，不入库）目视核对渐变、白底裁剪卡片、旋转投影卡片、虚线框、径向光与隐藏层；观感符合夹具预期。该截图不是验收测试，也不代表与真实 Figma 设计稿一致。
 
 ## 合并集成分支（完成前最后一步）
 
-- `git merge selection-html-export` → `Already up to date.`：集成分支停在 `73e747b`，与本票基线同一个提交，因此没有新内容可合、也没有冲突。
-- 合并后按同一组命令重跑：`npm run typecheck` 通过；`npm test` 仍是 Node 13 / 0、浏览器 7 / 0，全绿。
+- `git log --oneline -2 selection-html-export` 显示集成分支停在 `40f88d7`，与本票基线同一个提交。
+- `git merge selection-html-export` → `Already up to date.`：没有新内容可合，也没有冲突。
+- 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 仍是 Node 25 / 0、浏览器 8 / 0，全绿。
 
 ## 未验证项
 
 - **未在真实 Figma 客户端验收（本轮全部结论都来自构建产物与替身）**：没有在 Figma 桌面端导入并打开面板，未核对 360 × 620 面板实际观感、真实选区下 Frame／Group／组件实例的 `type` 判定、真实 Frame 子树遍历（auto-layout、实例展开、嵌套 Group）、下载按钮在 Figma iframe 里弹出的保存对话框。
-- **旋转／翻转图层**未处理也未验证（#62）。
-- **auto-layout 与嵌套坐标**：子图层坐标取 `node.x／node.y`，未在真实 auto-layout 稿件上比对像素位置。
+- **与真实设计稿的视觉一致度**未验证：渐变、圆角、投影、旋转、虚线都只有数值断言与 Chromium 抽查，没有与 Figma 导出图逐像素比对。
+- **真实旋转稿的坐标语义**未验证：按「左上角原点、`x／y` 为未旋转相对位置」换算，未核对 `relativeTransform` 是否带额外位移。
+- **渐变边界情况**未验证：强剪切、负缩放、色标超出 0–1、角度／菱形渐变（只做首色标兜底）都没有真实稿比对。
+- **描边边界情况**未验证：逐边不同线宽取平均值；渐变描边不还原；自身 `clipsContent` + 外扩虚线描边的外扩部分会被自身 `overflow:hidden` 裁掉。
+- **模糊与效果**未做像素级核对；噪点／纹理／玻璃／着色器与混合模式留给 #65。
+- **文本与图片**仍不还原：文本是空 `div`，图片只带 hash；等 #64／#63。
+- **auto-layout 坐标**未在真实 auto-layout 稿件上比对像素位置。
 - **规模**：未实测上万个节点的 Frame，快照一次性 `postMessage` 的体积与耗时未知。
-- **面板在真实宿主里的消息来源判定**：面板沿用仓库既有写法（只接受 `event.source === parent` 或 Figma 宿主来源），浏览器测试用的是顶层页面自投递（`event.source === window === parent`），真机 iframe 里 `event.source` 的实际值未核对。
-- **字体与素材**：本票不内嵌字体与图片，相关能力（#64）未开始，无法验证。
+- **导出报告的完整性标记**：`flatLayers／downscaled／missingFonts／skippedLayers` 恒为空，等后续票填充。
+- **字体授权**：本票不内嵌字体，不涉及（#64 起）。

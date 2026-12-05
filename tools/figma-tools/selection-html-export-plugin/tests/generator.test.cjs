@@ -42,6 +42,483 @@ test('导出稿是单屏 HTML：固定设计尺寸的 stage 与按几何写死�
   assert.doesNotMatch(html, /left:56px;top:104px/);
 });
 
+test('三层嵌套 Frame 的坐标逐级相对，不出现叠加位移', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:10',
+          name: '外层',
+          kind: 'FRAME',
+          x: 100,
+          y: 50,
+          w: 300,
+          h: 200,
+          visible: true,
+          fill: null,
+          children: [
+            {
+              id: '1:11',
+              name: '中层',
+              kind: 'FRAME',
+              x: 20,
+              y: 30,
+              w: 200,
+              h: 120,
+              visible: true,
+              fill: null,
+              children: [
+                { id: '1:12', name: '内层', kind: 'FRAME', x: 5, y: 7, w: 40, h: 20, visible: true, fill: null, children: [] }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+  });
+
+  assert.match(tagOf(html, '1:10'), /left:100px;top:50px;width:300px;height:200px/);
+  assert.match(tagOf(html, '1:11'), /left:20px;top:30px;width:200px;height:120px/);
+  assert.match(tagOf(html, '1:12'), /left:5px;top:7px;width:40px;height:20px/);
+  // 任何一层都不应该出现把祖先偏移累加进去的坐标。
+  assert.doesNotMatch(html, /left:125px|top:87px|left:105px|top:57px/);
+});
+
+test('圆角逐角、父级裁剪与旋转按 Figma 约定换算', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      clipsContent: true,
+      children: [
+        ...root.children,
+        {
+          id: '1:7',
+          name: '不等角卡片',
+          kind: 'FRAME',
+          x: 500,
+          y: 40,
+          w: 200,
+          h: 120,
+          visible: true,
+          cornerRadii: [12, 0, 8, 4],
+          clipsContent: true,
+          rotation: -30,
+          fill: { type: 'SOLID', color: { r: 0.2, g: 0.2, b: 0.2 } },
+          children: [
+            { id: '1:8', name: '溢出子层', kind: 'VECTOR', x: -40, y: 10, w: 320, h: 40, visible: true, fill: null, children: [] }
+          ]
+        },
+        {
+          id: '1:9',
+          name: '等角旋转块',
+          kind: 'VECTOR',
+          x: 100,
+          y: 400,
+          w: 80,
+          h: 80,
+          visible: true,
+          cornerRadius: 6,
+          rotation: 90,
+          fill: null,
+          children: []
+        }
+      ]
+    })
+  });
+
+  // 父级 clipsContent → overflow: hidden，子层坐标仍相对父层。
+  const stage = tagOf(html, '1:2');
+  assert.match(stage, /overflow:hidden/);
+  const card = tagOf(html, '1:7');
+  assert.match(card, /overflow:hidden/);
+  assert.match(card, /border-radius:12px 0px 8px 4px/);
+  // Figma 的 rotation 是逆时针正值；CSS rotate 是顺时针正值，因此要取反。
+  assert.match(card, /transform:rotate\(30deg\)/);
+  assert.match(card, /transform-origin:0 0/);
+  assert.match(tagOf(html, '1:8'), /left:-40px;top:10px;width:320px;height:40px/);
+
+  assert.match(tagOf(html, '1:9'), /border-radius:6px/);
+  assert.match(tagOf(html, '1:9'), /transform:rotate\(-90deg\)/);
+});
+
+test('线性渐变按 gradientTransform 换算方向与色标位置', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:7',
+          name: '纵向渐变',
+          kind: 'VECTOR',
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 240,
+          visible: true,
+          fill: {
+            type: 'GRADIENT_LINEAR',
+            gradientTransform: [[0, 1, 0.25], [0, 1, 0]],
+            opacity: 0.5,
+            stops: [
+              { position: 0.5, color: { r: 1, g: 0, b: 0, a: 1 } },
+              { position: 0.75, color: { r: 0, g: 1, b: 0, a: 0.5 } },
+              { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+            ]
+          },
+          children: []
+        }
+      ]
+    })
+  });
+
+  // 纵向（t = v + 0.25）对应 180deg；t 的范围是 [0.25, 1.25]，
+  // 所以色标 0.5／0.75／1 落在 CSS 渐变线的 25%／50%／75%。
+  assert.match(
+    tagOf(html, '1:7'),
+    /background-image:linear-gradient\(180deg, var\(--color-\d{2}\) 25%, var\(--color-\d{2}\) 50%, var\(--color-\d{2}\) 75%\)/
+  );
+  // 色标 alpha 乘上填充不透明度：0.5 × 0.5 = 0.25；颜色仍只声明一次。
+  assert.match(html, /--color-\d{2}:\s*rgba\(0, 255, 0, 0\.25\)/);
+  assert.match(html, /--color-\d{2}:\s*rgba\(255, 0, 0, 0\.5\)/);
+  assert.match(html, /--color-\d{2}:\s*rgba\(0, 0, 255, 0\.5\)/);
+});
+
+test('线性渐变把归一化方向换算成像素空间的 CSS 角度', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:7',
+          name: '斜向渐变',
+          kind: 'VECTOR',
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 240,
+          visible: true,
+          fill: {
+            type: 'GRADIENT_LINEAR',
+            gradientTransform: [[1, 1, 0], [0, 1, 0]],
+            stops: [
+              { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+              { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+            ]
+          },
+          children: []
+        },
+        {
+          id: '1:8',
+          name: '横向渐变',
+          kind: 'VECTOR',
+          x: 0,
+          y: 260,
+          w: 120,
+          h: 60,
+          visible: true,
+          fill: {
+            type: 'GRADIENT_LINEAR',
+            gradientTransform: [[1, 0, 0], [0, 1, 0]],
+            stops: [
+              { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+              { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+            ]
+          },
+          children: []
+        }
+      ]
+    })
+  });
+
+  // 方向向量 (1/400, 1/240) → atan2(1/400, −1/240) ≈ 149.036°；
+  // t 在盒内从 0 到 2，因此色标 0／1 对应 0%／50%。
+  assert.match(
+    tagOf(html, '1:7'),
+    /background-image:linear-gradient\(149\.036deg, var\(--color-\d{2}\) 0%, var\(--color-\d{2}\) 50%\)/
+  );
+  // 恒等变换是「从左到右」，CSS 角度为 90deg。
+  assert.match(
+    tagOf(html, '1:8'),
+    /background-image:linear-gradient\(90deg, var\(--color-\d{2}\) 0%, var\(--color-\d{2}\) 100%\)/
+  );
+});
+
+test('径向渐变按 gradientTransform 换算圆心、椭圆半径与旋转角', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:7',
+          name: '默认径向',
+          kind: 'VECTOR',
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 240,
+          visible: true,
+          fill: {
+            type: 'GRADIENT_RADIAL',
+            gradientTransform: [[1, 0, 0], [0, 1, 0]],
+            stops: [
+              { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+              { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+            ]
+          },
+          children: []
+        },
+        {
+          id: '1:8',
+          name: '缩放后的径向',
+          kind: 'VECTOR',
+          x: 0,
+          y: 260,
+          w: 400,
+          h: 240,
+          visible: true,
+          fill: {
+            type: 'GRADIENT_RADIAL',
+            gradientTransform: [[0.5, 0, 0.25], [0, 0.5, 0.25]],
+            stops: [
+              { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+              { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+            ]
+          },
+          children: []
+        }
+      ]
+    })
+  });
+
+  // 恒等变换：圆心在盒中心，半径分别是宽高的一半。
+  assert.match(
+    tagOf(html, '1:7'),
+    /background-image:radial-gradient\(ellipse 200px 120px at 200px 120px, var\(--color-\d{2}\) 0%, var\(--color-\d{2}\) 100%\)/
+  );
+  // transform 先把渐变放大 2 倍再平移，反转后半径变成 400／240。
+  assert.match(
+    tagOf(html, '1:8'),
+    /background-image:radial-gradient\(ellipse 400px 240px at 200px 120px, var\(--color-\d{2}\) 0%, var\(--color-\d{2}\) 100%\)/
+  );
+});
+
+test('旋转的径向渐变用独立填充层还原，不丢旋转角', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:7',
+          name: '旋转径向',
+          kind: 'VECTOR',
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 240,
+          visible: true,
+          fill: {
+            type: 'GRADIENT_RADIAL',
+            gradientTransform: [[0, -1, 1], [1, 0, 0]],
+            stops: [
+              { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+              { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }
+            ]
+          },
+          children: []
+        }
+      ]
+    })
+  });
+
+  // 旋转 90°：半径 120／200 互换位置，填充层以盒中心为轴旋转 -90°。
+  assert.match(html, /<div class="fill" aria-hidden="true" style="position:absolute;inset:0;overflow:hidden">/);
+  assert.match(
+    html,
+    /<div class="fill-gradient" style="position:absolute;left:80px;top:-80px;width:240px;height:400px;transform:rotate\(-90deg\);background-image:radial-gradient\(closest-side at 50% 50%, var\(--color-\d{2}\) 0%, var\(--color-\d{2}\) 100%\)">/
+  );
+  // 旋转填充放在图层自己身上会丢掉角度，因此图层本身不写背景。
+  assert.doesNotMatch(tagOf(html, '1:7'), /background-image/);
+});
+
+test('描边按内／外／居中换算位置，颜色走变量', () => {
+  const stroke = (align, weight) => ({
+    paint: { type: 'SOLID', color: { r: 0, g: 0, b: 0 }, opacity: 0.5 },
+    weight,
+    align,
+    dashPattern: []
+  });
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        { id: '1:7', name: '内描边', kind: 'VECTOR', x: 0, y: 0, w: 100, h: 40, visible: true, fill: null, stroke: stroke('INSIDE', 2), children: [] },
+        { id: '1:8', name: '外描边', kind: 'VECTOR', x: 0, y: 50, w: 100, h: 40, visible: true, fill: null, stroke: stroke('OUTSIDE', 3), children: [] },
+        { id: '1:9', name: '居中描边', kind: 'VECTOR', x: 0, y: 100, w: 100, h: 40, visible: true, fill: null, stroke: stroke('CENTER', 4), children: [] }
+      ]
+    })
+  });
+
+  const colorDeclaration = html.match(/--color-\d{2}:\s*rgba\(0, 0, 0, 0\.5\)/);
+  assert.ok(colorDeclaration, '描边颜色也要登记成变量');
+  const colorName = colorDeclaration[0].slice(0, colorDeclaration[0].indexOf(':')).trim();
+
+  // 内描边画在盒内；外描边画在盒外；居中描边两侧各一半。
+  assert.match(tagOf(html, '1:7'), new RegExp(`box-shadow:inset 0 0 0 2px var\\(${colorName}\\)`));
+  assert.match(tagOf(html, '1:8'), new RegExp(`box-shadow:0 0 0 3px var\\(${colorName}\\)`));
+  assert.match(
+    tagOf(html, '1:9'),
+    new RegExp(`box-shadow:0 0 0 2px var\\(${colorName}\\), inset 0 0 0 2px var\\(${colorName}\\)`)
+  );
+});
+
+test('虚线描边按线宽与间隔生成 SVG，圆角也带进路径', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:7',
+          name: '虚线框',
+          kind: 'FRAME',
+          x: 20,
+          y: 20,
+          w: 200,
+          h: 100,
+          visible: true,
+          fill: null,
+          cornerRadius: 8,
+          stroke: {
+            paint: { type: 'SOLID', color: { r: 0, g: 0, b: 0 } },
+            weight: 1,
+            align: 'INSIDE',
+            dashPattern: [4, 2]
+          },
+          children: []
+        }
+      ]
+    })
+  });
+
+  const svg = html.match(/<svg class="stroke"[\s\S]*?<\/svg>/);
+  assert.ok(svg, '虚线描边要画成 SVG');
+  assert.match(svg[0], /<path d="[^"]*A 7\.5 7\.5 0 0 1/, '圆角的内描边路径要按半径减半个线宽');
+  assert.match(svg[0], /fill="none"/);
+  assert.match(svg[0], /stroke-width="1"/);
+  assert.match(svg[0], /stroke-dasharray="4 2"/);
+  assert.match(svg[0], /style="stroke:var\(--color-\d{2}\)"/);
+  // 虚线不能退化成一个整圈实线。
+  assert.doesNotMatch(tagOf(html, '1:7'), /box-shadow/);
+});
+
+test('投影与内阴影换算成 box-shadow，模糊换算成 filter', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:7',
+          name: '投影卡片',
+          kind: 'FRAME',
+          x: 20,
+          y: 20,
+          w: 200,
+          h: 100,
+          visible: true,
+          fill: { type: 'SOLID', color: { r: 1, g: 1, b: 1 } },
+          effects: [
+            {
+              type: 'DROP_SHADOW',
+              color: { r: 0, g: 0, b: 0, a: 0.25 },
+              offsetX: 0,
+              offsetY: 4,
+              radius: 8,
+              spread: 2
+            },
+            {
+              type: 'INNER_SHADOW',
+              color: { r: 0, g: 0, b: 0, a: 0.5 },
+              offsetX: -2,
+              offsetY: 1,
+              radius: 3,
+              spread: 0
+            }
+          ],
+          children: []
+        },
+        {
+          id: '1:8',
+          name: '模糊层',
+          kind: 'VECTOR',
+          x: 20,
+          y: 150,
+          w: 100,
+          h: 40,
+          visible: true,
+          fill: null,
+          effects: [
+            { type: 'LAYER_BLUR', radius: 6 },
+            { type: 'BACKGROUND_BLUR', radius: 12 }
+          ],
+          children: []
+        }
+      ]
+    })
+  });
+
+  const card = tagOf(html, '1:7');
+  // Figma 的投影半径与 CSS box-shadow 的 blur 半径是同一量级，直接对应。
+  assert.match(card, /box-shadow:0px 4px 8px 2px var\(--color-\d{2}\), inset -2px 1px 3px 0px var\(--color-\d{2}\)/);
+  assert.match(html, /--color-\d{2}:\s*rgba\(0, 0, 0, 0\.25\)/);
+  assert.match(html, /--color-\d{2}:\s*rgba\(0, 0, 0, 0\.5\)/);
+
+  const blurred = tagOf(html, '1:8');
+  assert.match(blurred, /filter:blur\(6px\)/);
+  assert.match(blurred, /backdrop-filter:blur\(12px\)/);
+});
+
+test('描边与投影同时存在时合并成一个 box-shadow，描边在上', () => {
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        {
+          id: '1:7',
+          name: '带描边的投影',
+          kind: 'VECTOR',
+          x: 20,
+          y: 20,
+          w: 100,
+          h: 40,
+          visible: true,
+          fill: null,
+          stroke: {
+            paint: { type: 'SOLID', color: { r: 0, g: 0, b: 0 } },
+            weight: 2,
+            align: 'INSIDE',
+            dashPattern: []
+          },
+          effects: [
+            {
+              type: 'DROP_SHADOW',
+              color: { r: 0, g: 0, b: 0, a: 0.2 },
+              offsetX: 0,
+              offsetY: 2,
+              radius: 4,
+              spread: 0
+            }
+          ],
+          children: []
+        }
+      ]
+    })
+  });
+
+  const tag = tagOf(html, '1:7');
+  assert.equal((tag.match(/box-shadow:/g) || []).length, 1, 'box-shadow 只能写一次');
+  assert.match(tag, /box-shadow:inset 0 0 0 2px var\(--color-\d{2}\), 0px 2px 4px 0px var\(--color-\d{2}\)/);
+});
+
 test('纯色填充渲染成背景色，图层名等用户内容一律转义', () => {
   const { html } = sampleExport({
     root: root => ({
@@ -58,8 +535,13 @@ test('纯色填充渲染成背景色，图层名等用户内容一律转义', ()
     })
   });
 
-  // 纯色填充：图层自身不透明时用 rgb()，半透明填充用 rgba()。
-  assert.match(tagOf(html, '1:4'), /background-color:rgba\(255, 102, 51, 0\.5\)/);
+  // 纯色填充通过 CSS 颜色变量引用，颜色值集中声明在样式表顶部。
+  const panel = tagOf(html, '1:4');
+  const declaration = html.match(/--color-\d{2}:\s*rgba\(255, 102, 51, 0\.5\)/);
+  assert.ok(declaration, '半透明填充要在样式表里声明为颜色变量');
+  const colorName = declaration[0].slice(0, declaration[0].indexOf(':')).trim();
+  assert.match(panel, new RegExp(`background-color:var\\(${colorName}\\)`));
+  assert.doesNotMatch(panel, /background-color:rgba?\(/, '元素只引用变量，不直接写颜色值');
   assert.match(tagOf(html, '1:3'), /^<div [^>]*>/);
   assert.doesNotMatch(tagOf(html, '1:3'), /background-color/, '没有纯色填充的图层不写背景色');
 
@@ -68,6 +550,45 @@ test('纯色填充渲染成背景色，图层名等用户内容一律转义', ()
   assert.match(html, /data-layer="按钮 &lt;img src=x onerror=&quot;alert\(2\)&quot;&gt; &amp; &#39;引号&#39;"/);
   assert.doesNotMatch(html, /<img src=x/);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+});
+
+test('同一个颜色只声明一次，元素统一引用同一个变量', () => {
+  const duplicated = { type: 'SOLID', color: { r: 1, g: 0.4, b: 0.2 }, opacity: 0.5 };
+  const { html } = sampleExport({
+    root: root => ({
+      ...root,
+      children: [
+        ...root.children,
+        {
+          id: '1:8',
+          name: '重复色块',
+          kind: 'VECTOR',
+          x: 600,
+          y: 80,
+          w: 80,
+          h: 80,
+          visible: true,
+          fill: duplicated,
+          children: []
+        }
+      ]
+    })
+  });
+
+  const declarations = [...html.matchAll(/--color-\d{2}:\s*rgba?\([^)]*\)/g)].map(match => match[0]);
+  const shared = declarations.filter(text => text.includes('rgba(255, 102, 51, 0.5)'));
+  assert.equal(shared.length, 1, '同一个颜色只能声明一次');
+  const colorName = shared[0].slice(0, shared[0].indexOf(':')).trim();
+  assert.match(tagOf(html, '1:4'), new RegExp(`background-color:var\\(${colorName}\\)`));
+  assert.match(tagOf(html, '1:8'), new RegExp(`background-color:var\\(${colorName}\\)`));
+
+  // 变量名不重复：声明的条数与去重后的变量名数量一致。
+  const names = declarations.map(text => text.slice(0, text.indexOf(':')).trim());
+  assert.equal(new Set(names).size, names.length);
+  // 行内样式里不再出现直接写死的颜色值。
+  for (const match of html.matchAll(/<div class="(?:layer|stage)"[^>]*style="([^"]*)"/g)) {
+    assert.doesNotMatch(match[1], /rgba?\(/, '图层行内样式只能引用颜色变量');
+  }
 });
 
 const PROMPT_TITLES = [
@@ -138,7 +659,7 @@ test('末尾元数据记录源文件、页面、Frame、导出时间与图层数
   assert.deepEqual(report.skippedLayers, []);
 });
 
-test('不可见图层不进 HTML，但仍记入报告的隐藏层清单', () => {
+test('不可见图层保留结构、默认不显示，并带 data-hidden="1"', () => {
   const { html, report } = sampleExport({
     root: root => ({
       ...root,
@@ -160,8 +681,14 @@ test('不可见图层不进 HTML，但仍记入报告的隐藏层清单', () => 
     })
   });
 
-  assert.doesNotMatch(html, /1:6/, '隐藏图层不产生元素');
-  assert.doesNotMatch(html, /data-layer="隐藏角标"/);
+  // 结构与标识都保留，方便后续做交互时直接打开，而不用回 Figma 重导。
+  const hidden = tagOf(html, '1:6');
+  assert.match(hidden, /data-layer="隐藏角标"/);
+  assert.match(hidden, /data-hidden="1"/);
+  assert.match(html, /\[data-hidden="1"\]\s*\{\s*display:\s*none/, '默认不显示的规则要写进样式表');
+  assert.match(html, /去掉 data-hidden|移除 data-hidden/, '样式表说明如何重新显示隐藏层');
+
+  // 隐藏层仍写进 HTML，因此计入图层数；报告单独列出名字。
+  assert.equal(report.layers, 5, '隐藏层保留结构，也计入图层数');
   assert.deepEqual(report.hiddenLayers, ['隐藏角标']);
-  assert.equal(report.layers, 4, '图层数只算真正写进 HTML 的元素');
 });

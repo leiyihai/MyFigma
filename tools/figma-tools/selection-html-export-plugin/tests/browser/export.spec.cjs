@@ -4,7 +4,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { builtPath } = require('../built-plugin.cjs');
-const { sampleExport, sampleRoot, META } = require('../sample-export.cjs');
+const { sampleExport, sampleRoot, featureRoot, META } = require('../sample-export.cjs');
 
 const DESIGN = { width: 800, height: 600 };
 // stage + 标题文本 + 底板 + 按钮 底；夹具里没有隐藏层。
@@ -13,6 +13,8 @@ const LAYERS = 4;
 let exportUrl = null;
 let exportPath = null;
 let exportHtml = null;
+let featureUrl = null;
+let featureHtml = null;
 
 test.beforeAll(async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'selection-html-export-'));
@@ -20,6 +22,11 @@ test.beforeAll(async () => {
   exportHtml = sampleExport().html;
   await writeFile(exportPath, exportHtml, 'utf8');
   exportUrl = pathToFileURL(exportPath).href;
+
+  featureHtml = sampleExport({ root: () => featureRoot() }).html;
+  const featurePath = path.join(directory, '样式演示-导出稿.html');
+  await writeFile(featurePath, featureHtml, 'utf8');
+  featureUrl = pathToFileURL(featurePath).href;
 });
 
 /** 读 stage 当前的实际缩放倍数（来自 CSS transform）。 */
@@ -159,6 +166,89 @@ test('末尾元数据可在浏览器里解析，且不含 Figma 链接', async (
   // 顶部固化提示词与页面内浮层是同一份七段说明。
   expect(exportHtml).toContain('固化提示词 v1');
   expect(exportHtml).toContain('【7. 元数据指引】');
+});
+
+test('保真样式在 Chromium 里生效：渐变、圆角、投影、旋转、虚线、裁剪、隐藏层与颜色变量', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto(featureUrl);
+  const scale = await readScale(page);
+
+  // 线性渐变与径向渐变都解析成真实的渐变，颜色来自 CSS 变量。
+  const stageBackground = await page.locator('.stage').evaluate(node => getComputedStyle(node).backgroundImage);
+  expect(stageBackground).toContain('linear-gradient');
+  expect(stageBackground).toContain('rgb(');
+  const radialBackground = await page.locator('[data-node-id="2:7"]').evaluate(node => getComputedStyle(node).backgroundImage);
+  expect(radialBackground).toContain('radial-gradient');
+
+  // 圆角逐角、投影与旋转（Figma -30° → CSS rotate(30deg)）。
+  const card = page.locator('[data-node-id="2:4"]');
+  await expect(card).toHaveCSS('border-radius', '8px');
+  const cardShadow = await card.evaluate(node => getComputedStyle(node).boxShadow);
+  expect(cardShadow).toContain('rgba(0, 0, 0, 0.25)');
+  expect(cardShadow).toContain('8px');
+  const matrix = await card.evaluate(node => {
+    const computed = new DOMMatrixReadOnly(getComputedStyle(node).transform);
+    return { a: computed.a, b: computed.b };
+  });
+  expect(matrix.a).toBeCloseTo(Math.cos(Math.PI / 6), 3);
+  expect(matrix.b).toBeCloseTo(Math.sin(Math.PI / 6), 3);
+
+  // 裁剪容器：overflow hidden、逐角圆角、子层坐标相对父层。
+  const container = page.locator('[data-node-id="2:2"]');
+  await expect(container).toHaveCSS('overflow', 'hidden');
+  // 逐角圆角：左上／右下 10px，右上／左下 0。
+  await expect(container).toHaveCSS('border-top-left-radius', '10px');
+  await expect(container).toHaveCSS('border-top-right-radius', '0px');
+  await expect(container).toHaveCSS('border-bottom-right-radius', '10px');
+  await expect(container).toHaveCSS('border-bottom-left-radius', '0px');
+  const parentBox = await container.boundingBox();
+  const childBox = await page.locator('[data-node-id="2:3"]').boundingBox();
+  expect(childBox.x - parentBox.x).toBeCloseTo(120 * scale, 1);
+  expect(childBox.y - parentBox.y).toBeCloseTo(60 * scale, 1);
+
+  // 真正裁掉了溢出内容：容器右侧之外虽然落在子层布局盒内，命中的不是子层。
+  const hit = await page.evaluate(({ x, y }) => {
+    const element = document.elementFromPoint(x, y);
+    return element?.closest('[data-node-id]')?.getAttribute('data-node-id') ?? null;
+  }, { x: parentBox.x + parentBox.width + 10, y: parentBox.y + parentBox.height / 2 });
+  expect(hit).not.toBe('2:3');
+
+  // 三层嵌套坐标逐级相对。
+  const nestedBox = await page.locator('[data-node-id="2:8"]').boundingBox();
+  const innerBox = await page.locator('[data-node-id="2:9"]').boundingBox();
+  expect(nestedBox.x - parentBox.x).toBeCloseTo(10 * scale, 1);
+  expect(nestedBox.y - parentBox.y).toBeCloseTo(10 * scale, 1);
+  expect(innerBox.x - nestedBox.x).toBeCloseTo(5 * scale, 1);
+  expect(innerBox.y - nestedBox.y).toBeCloseTo(6 * scale, 1);
+
+  // 虚线描边：间隔与线宽来自设计稿。
+  const dash = await page.locator('[data-node-id="2:5"] path').evaluate(node => getComputedStyle(node).strokeDasharray);
+  expect(dash.replace(/\s+/g, ' ')).toMatch(/6px,? 4px/);
+
+  // 隐藏层保留在结构里、默认不显示。
+  const hidden = page.locator('[data-node-id="2:6"]');
+  await expect(hidden).toHaveCount(1);
+  await expect(hidden).toHaveAttribute('data-hidden', '1');
+  await expect(hidden).toBeHidden();
+
+  // 颜色变量在 :root 只声明一次，图层行内样式只引用变量。
+  const colorNames = await page.evaluate(() => {
+    const names = [];
+    for (const sheet of document.styleSheets) {
+      for (const rule of sheet.cssRules) {
+        if (rule.selectorText === ':root') names.push(...(rule.style.cssText.match(/--color-\d{2}/g) ?? []));
+      }
+    }
+    return names;
+  });
+  expect(colorNames.length).toBeGreaterThan(0);
+  expect(new Set(colorNames).size).toBe(colorNames.length);
+  for (const name of colorNames) {
+    expect(featureHtml.match(new RegExp(`${name}:`, 'g'))).toHaveLength(1);
+  }
+  for (const match of featureHtml.matchAll(/<div class="(?:layer|stage)"[^>]*style="([^"]*)"/g)) {
+    expect(match[1]).not.toMatch(/rgba?\(/);
+  }
 });
 
 test.describe('面板', () => {
