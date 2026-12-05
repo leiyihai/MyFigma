@@ -614,3 +614,209 @@ test('快照带上图片的裁切矩阵、平铺倍数与旋转角', async () =>
   assert.deepEqual(crop.fills, []);
   assert.deepEqual(env.writes, []);
 });
+
+/** 给节点挂一个记录导出设置的 PNG 导出替身（主线程整块贴图走 exportAsync）。 */
+function stubExport(node, records, bytes = Uint8Array.from([9, 8, 7])) {
+  node.exportAsync = async settings => {
+    records.push({ id: node.id, settings });
+    if (bytes instanceof Error) throw bytes;
+    return bytes;
+  };
+  return node;
+}
+
+test('混合模式把最近的不透明 Frame 整块导出，并以不透明位图走素材管线', async () => {
+  const writes = [];
+  const exports = [];
+  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const panel = makeNode({
+    id: '1:2', type: 'FRAME', name: '叠加面板', x: 40, y: 80, width: 400, height: 240,
+    fills: [solid(1, 1, 1)]
+  }, writes, [leaf]);
+  leaf.parent = panel;
+  stubExport(panel, exports, Uint8Array.from([9, 8, 7]));
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0.2, 0.4, 0.6)]
+  }, writes, [panel]);
+  panel.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+  const flat = root.children[0];
+
+  // 粒度是最近的不透明 Frame，不是只贴出问题图层。
+  assert.equal(root.children.length, 1);
+  assert.equal(flat.id, '1:2');
+  assert.equal(flat.kind, 'FLAT');
+  assert.equal(flat.isFlat, true);
+  assert.match(flat.flatReason, /MULTIPLY/);
+  assert.equal(flat.imageHash, 'flat:1:2');
+  assert.deepEqual(flat.children, [], '整块贴图后不再展开子树');
+  assert.equal(root.children.some(child => child.id === '1:3'), false);
+
+  // 导出设置：PNG、1x、连同周围图层（父级背景）一起导出，避免透明位图丢混合效果。
+  assert.deepEqual(JSON.parse(JSON.stringify(exports.map(entry => entry.settings))), [{
+    format: 'PNG',
+    constraint: { type: 'SCALE', value: 1 },
+    contentsOnly: false
+  }]);
+
+  const items = assetItems(env);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].hash, 'flat:1:2');
+  assert.equal(items[0].name, '叠加面板');
+  assert.equal(items[0].flat, true);
+  assert.equal(items[0].background, '#336699', '合成底色取父级不透明填充');
+  assert.deepEqual([...items[0].bytes], [9, 8, 7]);
+  assert.deepEqual(env.writes, []);
+});
+
+test('没有命中整块贴图条件时不导出位图，也不产生 flat 素材', async () => {
+  const env = setup();
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.isFlat, undefined);
+  for (const child of root.children) assert.equal(child.isFlat, undefined);
+  assert.deepEqual(assetItems(env).filter(item => item.flat), []);
+});
+
+test('图层名后缀 #flat 强制整块、#dom 强制拆 DOM', async () => {
+  const writes = [];
+  const exports = [];
+  const card = makeNode({
+    id: '1:3', name: '卡片 #flat', x: 10, y: 10, width: 120, height: 60,
+    fills: [solid(0.5, 0.5, 0.5)]
+  }, writes);
+  const overlay = makeNode({
+    id: '1:4', name: '叠加 #dom', x: 200, y: 10, width: 120, height: 60,
+    blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)]
+  }, writes);
+  stubExport(card, exports);
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)]
+  }, writes, [card, overlay]);
+  card.parent = frame;
+  overlay.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  const forcedFlat = root.children.find(child => child.id === '1:3');
+  assert.equal(forcedFlat.isFlat, true);
+  assert.match(forcedFlat.flatReason, /#flat/);
+  assert.equal(forcedFlat.imageHash, 'flat:1:3');
+
+  const forcedDom = root.children.find(child => child.id === '1:4');
+  assert.equal(forcedDom.isFlat, undefined, '#dom 必须保持 DOM');
+  assert.equal(forcedDom.kind, 'VECTOR');
+
+  assert.deepEqual(assetItems(env).map(item => item.hash), ['flat:1:3']);
+  assert.deepEqual(exports.map(entry => entry.id), ['1:3']);
+});
+
+test('超过 400 个节点的实例整块贴图，快照不再展开它的子树', async () => {
+  const writes = [];
+  const exports = [];
+  const children = Array.from({ length: 400 }, (_, index) => makeNode({
+    id: `2:${index + 1}`, name: `子层 ${index + 1}`, x: 0, y: 0, width: 8, height: 8
+  }, writes));
+  const instance = makeNode({
+    id: '2:0', type: 'INSTANCE', name: '大实例', x: 0, y: 0, width: 200, height: 100
+  }, writes, children);
+  for (const child of children) child.parent = instance;
+  stubExport(instance, exports);
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)]
+  }, writes, [instance]);
+  instance.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+  const flat = root.children[0];
+
+  assert.equal(flat.isFlat, true);
+  assert.match(flat.flatReason, /400/);
+  assert.equal(flat.imageHash, 'flat:2:0');
+  assert.deepEqual(flat.children, []);
+  assert.deepEqual(exports.map(entry => entry.id), ['2:0']);
+  assert.deepEqual(assetItems(env).map(item => item.hash), ['flat:2:0']);
+});
+
+test('整块贴图导出失败只记缺项，快照与导出流程仍然继续', async () => {
+  const writes = [];
+  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const panel = makeNode({
+    id: '1:2', type: 'FRAME', name: '叠加面板', x: 40, y: 80, width: 400, height: 240,
+    fills: [solid(1, 1, 1)]
+  }, writes, [leaf]);
+  leaf.parent = panel;
+  panel.exportAsync = async () => { throw new Error('boom'); };
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)]
+  }, writes, [panel]);
+  panel.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined, '单张位图导出失败不算整次导出失败');
+  assert.equal(JSON.parse(JSON.stringify(snapshot)).root.children[0].isFlat, true);
+  assert.deepEqual(assetItems(env), []);
+
+  const missing = Array.from(latest(env, 'assets-done').missing);
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].hash, 'flat:1:2');
+  assert.equal(missing[0].name, '叠加面板');
+  assert.match(missing[0].reason, /整块贴图导出失败：boom/);
+});
+
+test('选区帧自身命中触发条件时整块导出整个 Frame', async () => {
+  const writes = [];
+  const exports = [];
+  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'SCREEN', fills: [solid(0, 1, 0)] }, writes);
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)]
+  }, writes, [leaf]);
+  leaf.parent = frame;
+  stubExport(frame, exports);
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.isFlat, true);
+  assert.equal(root.kind, 'FLAT');
+  assert.match(root.flatReason, /SCREEN/);
+  assert.equal(root.imageHash, 'flat:1:1');
+  assert.deepEqual(root.children, []);
+  assert.deepEqual(exports.map(entry => entry.id), ['1:1']);
+  assert.equal(assetItems(env).length, 1);
+  assert.equal(assetItems(env)[0].background, '#000000');
+});
+test('不可见图层的混合模式不触发整块贴图', async () => {
+  const writes = [];
+  const hidden = makeNode({
+    id: '1:3', name: '隐藏叠加', blendMode: 'MULTIPLY', visible: false, fills: [solid(1, 0, 0)]
+  }, writes);
+  const frame = makeNode({
+    type: 'FRAME', id: '1:1', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)]
+  }, writes, [hidden]);
+  hidden.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.children[0].isFlat, undefined);
+  assert.deepEqual(assetItems(env), []);
+});

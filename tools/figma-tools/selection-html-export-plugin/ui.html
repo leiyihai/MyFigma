@@ -124,6 +124,7 @@
     <dl class="report">
       <div><dt>图层数</dt><dd id="report-layers">—</dd></div>
       <div><dt>素材数</dt><dd id="report-assets">—</dd></div>
+      <div id="report-flat-row" hidden><dt>整块贴图</dt><dd id="report-flat">—</dd></div>
       <div id="report-downscaled-row" hidden><dt>降采样</dt><dd id="report-downscaled">—</dd></div>
       <div id="report-missing-row" hidden><dt>缺项</dt><dd id="report-missing">—</dd></div>
       <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
@@ -145,6 +146,8 @@
   var result = document.getElementById('result');
   var reportLayers = document.getElementById('report-layers');
   var reportAssets = document.getElementById('report-assets');
+  var reportFlat = document.getElementById('report-flat');
+  var reportFlatRow = document.getElementById('report-flat-row');
   var reportDownscaled = document.getElementById('report-downscaled');
   var reportDownscaledRow = document.getElementById('report-downscaled-row');
   var reportMissing = document.getElementById('report-missing');
@@ -272,11 +275,54 @@
     }
   }
 
+  /**
+   * 整块贴图的位图（#65）：先铺不透明底、再画位图，保证导出稿里没有半透明贴图层。
+   * 混合模式在透明底上无法还原，这一步是「不透明位图」要求的落点；
+   * 基底颜色由主线程按父级背景算好，缺省用导出稿画布底色。
+   */
+  async function prepareFlatAsset(item, bytes, api) {
+    var bitmap = await decodeImage(bytes);
+    try {
+      var target = api.planDownscale(bitmap.width, bitmap.height);
+      var width = target ? target.width : bitmap.width;
+      var height = target ? target.height : bitmap.height;
+      var canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      var context = canvas.getContext('2d');
+      context.fillStyle = item.background || '#17171a';
+      context.fillRect(0, 0, width, height);
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, width, height);
+      var blob = await new Promise(function (resolve, reject) {
+        canvas.toBlob(function (result) {
+          if (result) resolve(result);
+          else reject(new Error('整块贴图重编码失败'));
+        }, 'image/png');
+      });
+      var encoded = new Uint8Array(await blob.arrayBuffer());
+      return {
+        hash: item.hash,
+        mime: 'image/png',
+        base64: api.bytesToBase64(encoded),
+        width: width,
+        height: height,
+        sourceWidth: bitmap.width,
+        sourceHeight: bitmap.height
+      };
+    } finally {
+      if (bitmap && bitmap.close) bitmap.close();
+    }
+  }
+
   /** 一张素材 → 生成器要的输入：MIME、base64、内嵌尺寸与原始尺寸。 */
   async function prepareAsset(item) {
     var api = window.SelectionHtmlExport;
     var bytes = item && item.bytes ? new Uint8Array(item.bytes) : null;
     if (!bytes || bytes.length === 0) throw new Error('素材字节为空');
+    // 整块贴图画在 UI 线程合成为不透明 PNG，再走普通素材内嵌。
+    if (item.flat) return prepareFlatAsset(item, bytes, api);
     var width = Number(item.width) || 0;
     var height = Number(item.height) || 0;
     if (!width || !height) {
@@ -321,6 +367,16 @@
     reportAssets.textContent = String(report.assets);
     reportBytes.textContent = formatBytes(report.bytes);
     reportFrame.textContent = root.name + ' · ' + root.w + ' × ' + root.h;
+
+    // 整块贴图清单：面板只列数量与图层名，触发原因放进 title 供悬停核对。
+    var flatLayers = report.flatLayers || [];
+    reportFlatRow.hidden = flatLayers.length === 0;
+    reportFlat.textContent = flatLayers.length === 0
+      ? '—'
+      : flatLayers.length + ' 个 · ' + flatLayers.map(function (entry) { return entry.name; }).join('、');
+    reportFlat.title = flatLayers
+      .map(function (entry) { return entry.name + '：' + entry.reason; })
+      .join('\n');
 
     var downscaled = report.downscaled || [];
     reportDownscaledRow.hidden = downscaled.length === 0;
