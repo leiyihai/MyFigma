@@ -17,8 +17,16 @@ const DARK_OUTPUT = [[0, 0, 0, 0], [255, 255, 255, 16], [255, 255, 255, 8], [255
 const MID_PIXELS = [[128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255]];
 const MID_BLACK_OUTPUT = [[255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128], [255, 255, 255, 128]];
 
-// 特效抠图分两步：先选背景模式，再点「特效抠图」按钮运行。
+// 特效抠图分两步：先在「高级选项」里选背景模式，再点「特效抠图」运行。
+async function openAdvanced(ui) {
+  if (await ui.locator('#defringe').isHidden()) {
+    await ui.locator('#effect-settings > summary').click();
+    await expect(ui.locator('#defringe')).toBeVisible();
+  }
+}
+
 async function runEffect(ui, modeName) {
+  await openAdvanced(ui);
   await ui.getByRole('button', { name: modeName }).click();
   await ui.getByRole('button', { name: '特效抠图', exact: true }).click();
 }
@@ -278,9 +286,11 @@ async function openPanel(page, origin, options = {}) {
   }));
   await page.goto(hostUrl);
   const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
-  // 裁边默认开启（#58）；断言整图尺寸的旧用例显式关掉，保持原期望。
+  // 裁边默认开启（#58）；断言整图尺寸的旧用例显式关掉，保持原期望。开关收在「高级选项」里。
   if (options.keepTrim !== true) {
+    await ui.locator('#effect-settings > summary').click();
     await ui.locator('#trim-transparent').uncheck();
+    await ui.locator('#effect-settings > summary').click();
   }
   return ui;
 }
@@ -367,15 +377,15 @@ test('nested Figma panel decodes the source, runs UnMult and returns a transpare
 
   await expect(ui.locator('#preview-wrap')).toBeHidden();
   await expect(ui.locator('#hint')).toContainText('请在画布中直接选中');
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
-  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+  await expect(ui.locator('#run-black')).toBeDisabled();
+  await expect(ui.locator('#run-white')).toBeDisabled();
 
   await postSelection(page);
   await expect(ui.locator('#preview-wrap')).toBeVisible();
   await expect(ui.locator('#source-name')).toHaveText('光效底图');
   await expect(ui.locator('#source-size')).toHaveText('源图 2 × 2 · 图层 472 × 606');
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
-  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+  await expect(ui.locator('#run-black')).toBeEnabled();
+  await expect(ui.locator('#run-white')).toBeEnabled();
 
   await runEffect(ui, '去黑底');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
@@ -390,7 +400,7 @@ test('nested Figma panel decodes the source, runs UnMult and returns a transpare
   }));
   await expect(ui.locator('#status')).toContainText('已生成');
   await expect(ui.locator('#status')).toContainText('原图未修改');
-  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+  await expect(ui.locator('#run-white')).toBeEnabled();
 
   await runEffect(ui, '去白底');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([
@@ -444,8 +454,8 @@ test('nested panel ignores selection messages from an untrusted ancestor', async
   await postSelection(page);
   await expect(ui.locator('#preview-wrap')).toBeHidden();
   await expect(ui.locator('#hint')).toContainText('请在画布中直接选中');
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
-  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+  await expect(ui.locator('#run-black')).toBeDisabled();
+  await expect(ui.locator('#run-white')).toBeDisabled();
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
 });
 
@@ -457,9 +467,9 @@ test('an unsupported selection shows the reason and disables every action', asyn
   }), message);
   await expect(ui.locator('#hint')).toHaveText(message);
   await expect(ui.locator('#preview-wrap')).toBeHidden();
-  await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeDisabled();
-  await expect(ui.getByRole('button', { name: '去白底' })).toBeDisabled();
+  await expect(ui.locator('#run-auto')).toBeDisabled();
+  await expect(ui.locator('#run-black')).toBeDisabled();
+  await expect(ui.locator('#run-white')).toBeDisabled();
   await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
 });
 
@@ -467,7 +477,8 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   const ui = await openPanel(page, TRUSTED);
 
   await expect(ui.locator('#defringe')).toBeHidden();
-  await expect(ui.getByRole('button', { name: '自动判断' })).toBeDisabled();
+  await expect(ui.locator('#run-auto')).toBeHidden();
+  await expect(ui.locator('#effect-summary')).toHaveText('自动判断');
   await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
   await expect(ui.locator('#run-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'false');
@@ -476,20 +487,31 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   await expect(ui.locator('#rebuild-alpha')).not.toBeChecked();
 
   await postSelection(page, DARK_PIXELS);
-  await expect(ui.getByRole('button', { name: '自动判断' })).toBeEnabled();
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
-  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
   await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeEnabled();
+  // 三种抠图方式平级：同一高度、同一底色与描边，任何一项都不比其它项更醒目。
+  const actionStyles = await ui.locator('.actions button').evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return [style.height, style.backgroundColor, style.borderColor, style.fontWeight].join('|');
+  }));
+  expect(actionStyles).toHaveLength(3);
+  expect(new Set(actionStyles).size).toBe(1);
 
   const effectSettings = ui.locator('#effect-settings > summary');
   await effectSettings.click();
   await expect(ui.locator('#defringe')).toBeVisible();
+  await expect(ui.locator('#run-auto')).toBeEnabled();
+  await expect(ui.locator('#run-black')).toBeEnabled();
+  await expect(ui.locator('#run-white')).toBeEnabled();
   await ui.locator('#defringe').evaluate(input => {
     input.value = '0.5';
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await expect(ui.locator('#defringe-value')).toHaveText('0.50');
   await ui.locator('#rebuild-alpha').check();
+  await ui.locator('#run-white').click();
+  await expect(ui.locator('#effect-summary')).toHaveText('去白底');
+  await ui.locator('#run-auto').click();
+  await expect(ui.locator('#effect-summary')).toHaveText('自动判断');
   await effectSettings.click();
   await expect(ui.locator('#rebuild-alpha')).toBeHidden();
 
@@ -572,7 +594,7 @@ test('a batch shows the checklist and per-item progress, then effect-mats every 
   await expect(ui.locator('#batch-summary')).toContainText('本批 3 个对象');
   await expect(ui.locator('#batch-summary')).toContainText('成功 2 张');
   await expect(ui.locator('#status')).toContainText('成功 2 张');
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.locator('#run-black')).toBeEnabled();
 });
 
 test('an offline helper still leaves the effect batch fully usable', async ({ page }) => {
@@ -731,7 +753,7 @@ test('白底抠图 is disabled without a selection, then posts mode white-bg and
   // 选中图片后启用；白底抠图不依赖本机助手。
   await postSelection(page, PURE_WHITE_PIXELS);
   await expect(whiteBg).toBeEnabled();
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.locator('#run-black')).toBeEnabled();
 
   // 点击后发出的请求模式必须是 white-bg，而不是特效的黑底/白底或智能。
   await whiteBg.click();
@@ -859,7 +881,7 @@ test('图标拆分 支持多选批量，清单逐项处理且每张各自成块'
   await ui.getByRole('tab', { name: '抠图' }).click();
   await expect(ui.locator('#panel-matting')).toBeVisible();
   await expect(ui.locator('#panel-split')).toBeHidden();
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.locator('#run-black')).toBeEnabled();
   expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
 });
 

@@ -228,7 +228,7 @@ let activeBatch: Batch | undefined;
 let lastStoppedBatch: Batch | undefined;
 
 // 以单张合图预览、圆角副本选项和助手设置全展开的布局为基准；长结果在面板内滚动。
-figma.showUI(__html__, { width: 400, height: 732, themeColors: true });
+figma.showUI(__html__, { width: 360, height: 624, themeColors: true });
 
 function validPairing(value: unknown): value is Pairing {
   if (!value || typeof value !== 'object') return false;

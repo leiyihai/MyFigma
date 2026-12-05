@@ -25,7 +25,7 @@
     --danger: var(--figma-color-text-danger, light-dark(#bd2915, #ffaaa4));
     --warn: var(--figma-color-text-warning, light-dark(#8d5100, #e3c078));
     --checker: var(--figma-color-bg-tertiary, light-dark(#e6e6e6, #444));
-    --gutter: 14px;
+    --gutter: 12px;
     --radius: 6px;
   }
   :root.figma-light { color-scheme: light; }
@@ -44,7 +44,7 @@
   :is(button, input, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button, .field {
     min-width: 0;
-    min-height: 34px;
+    min-height: 32px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
@@ -65,7 +65,7 @@
     border-bottom: 1px solid var(--line);
   }
   button.tab {
-    min-height: 42px;
+    min-height: 38px;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -81,8 +81,8 @@
     padding: 8px var(--gutter);
     scrollbar-width: thin;
   }
-  #panel-matting, #panel-split, .control-stack { display: grid; gap: 12px; min-width: 0; }
-  .selection-stage, .disclosure-body, .control-stack.compact { display: grid; gap: 8px; min-width: 0; }
+  #panel-matting, #panel-split, .control-stack { display: grid; gap: 10px; min-width: 0; }
+  .selection-stage, .disclosure-body, .control-stack.compact { display: grid; gap: 6px; min-width: 0; }
   #split-options, #split-advanced-body { gap: 6px; }
   .selection-notice, .help, .source-size, #batch-counts, #batch-progress, #batch-summary {
     margin: 0;
@@ -93,7 +93,7 @@
   .preview {
     display: grid;
     place-items: center;
-    height: 136px;
+    height: 112px;
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -127,12 +127,21 @@
   .mode-buttons button[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); color: var(--selected-ink); }
   .mode-buttons button[aria-pressed="true"]:hover:not(:disabled) { background: var(--selected-hover); }
   .actions { gap: 8px; }
-  .actions button, #run-split { min-height: 44px; }
+  .actions button, #run-split { min-height: 40px; }
+  /* 三种抠图方式平级：同一套描边、底色与悬停，不再突出其中一种。 */
+  .actions button {
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  }
+  .actions button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+    border-color: var(--accent);
+  }
   .field { width: 100%; }
   .slider-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
   #defringe { width: 100%; margin: 0; }
   input { accent-color: var(--accent); }
-  .check-row { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+  .check-row { display: flex; align-items: center; gap: 8px; min-height: 26px; cursor: pointer; }
   .check-row input { flex: none; margin: 0; }
   .utility { min-width: 0; border-top: 1px solid var(--line); }
   .disclosure, button.disclosure {
@@ -140,8 +149,8 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    min-height: 36px;
-    padding: 4px 0;
+    min-height: 32px;
+    padding: 2px 0;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -163,9 +172,9 @@
   details[open] > .disclosure::before, .disclosure[aria-expanded="true"]::before { transform: rotate(45deg); }
   .disclosure:hover:not(:disabled) { background: var(--surface); }
   .disclosure-meta { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
-  .disclosure-body { padding: 0 0 8px 16px; }
+  .disclosure-body { padding: 0 0 6px 14px; }
   .tile-metrics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
-  #helper-panel, #batch-panel { margin-top: 12px; }
+  #helper-panel, #batch-panel { margin-top: 8px; }
   .pair-row { display: flex; flex-wrap: wrap; gap: 6px; }
   .pair-row .field { width: auto; flex: 1 1 132px; }
   .pair-row button { white-space: nowrap; }
@@ -190,14 +199,14 @@
   #split-summary-text { margin-top: 4px; }
   #status {
     flex: none;
-    min-height: 36px;
-    max-height: 116px;
+    min-height: 32px;
+    max-height: 104px;
     margin-top: auto;
     overflow: auto;
     border-top: 1px solid var(--line);
     background: var(--surface);
     color: var(--muted);
-    padding: 9px var(--gutter);
+    padding: 7px var(--gutter);
     font-size: 12px;
     overflow-wrap: anywhere;
   }
@@ -228,25 +237,22 @@
       </div>
 
       <section id="options" class="control-stack compact" aria-label="抠图操作">
-        <div class="option-row">
-          <span class="option-label">特效底色</span>
-          <div class="mode-buttons" role="group" aria-label="特效底色">
-            <button id="run-auto" type="button" aria-pressed="true" disabled title="按四边亮度判断黑底或白底">自动判断</button>
-            <button id="run-black" type="button" aria-pressed="false" disabled>去黑底</button>
-            <button id="run-white" type="button" aria-pressed="false" disabled>去白底</button>
-          </div>
-        </div>
         <div class="actions">
-          <button id="run-effect" class="primary" type="button" disabled>特效抠图</button>
+          <button id="run-effect" type="button" disabled>特效抠图</button>
           <button id="run-white-bg" type="button" title="去除白底，保留被围住的内部白色" disabled>白底抠图</button>
           <button id="run-smart" type="button" title="通过本机助手识别主体或去除底色" disabled>智能抠图</button>
         </div>
-        <label class="check-row" for="trim-transparent" title="关闭时结果保持抠图原图的像素尺寸">
-          <input id="trim-transparent" type="checkbox" checked> 裁掉多余透明边
-        </label>
         <details id="effect-settings" class="utility">
-          <summary class="disclosure">特效参数<span class="disclosure-meta">去边 / Alpha</span></summary>
+          <summary class="disclosure">高级选项<span id="effect-summary" class="disclosure-meta">自动判断</span></summary>
           <div class="disclosure-body">
+            <div class="option-row">
+              <span class="option-label">特效底色</span>
+              <div class="mode-buttons" role="group" aria-label="特效底色">
+                <button id="run-auto" type="button" aria-pressed="true" disabled title="按四边亮度判断黑底或白底">自动判断</button>
+                <button id="run-black" type="button" aria-pressed="false" disabled>去黑底</button>
+                <button id="run-white" type="button" aria-pressed="false" disabled>去白底</button>
+              </div>
+            </div>
             <div class="option-row">
               <label class="option-label" for="defringe">去边强度</label>
               <div class="slider-field">
@@ -256,6 +262,9 @@
             </div>
             <label class="check-row" for="rebuild-alpha">
               <input id="rebuild-alpha" type="checkbox"> 重建 Alpha（忽略原图 Alpha）
+            </label>
+            <label class="check-row" for="trim-transparent" title="关闭时结果保持抠图原图的像素尺寸">
+              <input id="trim-transparent" type="checkbox" checked> 裁掉多余透明边
             </label>
           </div>
         </details>
@@ -283,7 +292,6 @@
             <button id="split-mode-model" type="button" aria-pressed="false">智能模型</button>
           </div>
         </div>
-        <p class="help">自动：均匀白底直接抠图，其余使用本机助手。</p>
         <div class="utility">
           <button id="split-advanced-toggle" class="disclosure" type="button" aria-expanded="false" aria-controls="split-advanced-body">
             高级选项<span class="disclosure-meta">统一尺寸副本</span>
@@ -1077,10 +1085,13 @@
       }
       return 'auto';
     }
+    var EFFECT_MODE_LABELS = { auto: '自动判断', black: '去黑底', white: '去白底' };
     function selectEffectMode(mode) {
       EFFECT_MODES.forEach(function (name) {
         el('run-' + name).setAttribute('aria-pressed', name === mode ? 'true' : 'false');
       });
+      // 底色收在「高级选项」里，收起时用摘要显示当前选择，避免看不出会按哪种底色抠图。
+      el('effect-summary').textContent = EFFECT_MODE_LABELS[mode] || EFFECT_MODE_LABELS.auto;
     }
 
     el('run-auto').addEventListener('click', function () { selectEffectMode('auto'); });

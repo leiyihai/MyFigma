@@ -128,8 +128,10 @@ async function openPanel(page, origin, options = {}) {
   }));
   await page.goto(hostUrl);
   const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
-  // 裁边默认开启（#58）；这里断言助手返回的整图尺寸，显式关掉。
+  // 裁边默认开启（#58），开关收在「高级选项」里；这里断言助手返回的整图尺寸，显式关掉。
+  await ui.locator('#effect-settings > summary').click();
   await ui.locator('#trim-transparent').uncheck();
+  await ui.locator('#effect-settings > summary').click();
   return ui;
 }
 
@@ -276,8 +278,8 @@ test('a missing model is reported separately and never starts a run', async ({ p
   await expect(ui.locator('#status')).toContainText('模型缺失');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
   // 智能不可用不影响特效抠图：选区就绪时两个特效按钮仍可用。
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
-  await expect(ui.getByRole('button', { name: '去白底' })).toBeEnabled();
+  await expect(ui.locator('#run-black')).toBeEnabled();
+  await expect(ui.locator('#run-white')).toBeEnabled();
 });
 
 test('an offline helper is actionable and still leaves effect matting usable', async ({ page }) => {
@@ -292,7 +294,7 @@ test('an offline helper is actionable and still leaves effect matting usable', a
   await ui.getByRole('button', { name: '智能抠图' }).click();
   await expect(ui.locator('#status')).toContainText('未连接');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-  await expect(ui.getByRole('button', { name: '去黑底' })).toBeEnabled();
+  await expect(ui.locator('#run-black')).toBeEnabled();
 });
 
 test('a skipped helper result shows the reason and never posts image bytes', async ({ page }) => {
