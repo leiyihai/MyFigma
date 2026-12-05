@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>选区导出 HTML</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    /* Figma 在运行时更新这些 token；独立预览没有宿主注入时跟随系统。 */
+    --bg: var(--figma-color-bg, light-dark(#fff, #2c2c2c));
+    --surface: var(--figma-color-bg-secondary, light-dark(#f5f5f5, #383838));
+    --surface-hover: var(--figma-color-bg-hover, light-dark(#ededed, #444));
+    --line: var(--figma-color-border, light-dark(#dedede, #505050));
+    --ink: var(--figma-color-text, light-dark(#222, #f5f5f5));
+    --muted: var(--figma-color-text-secondary, light-dark(#595959, #c2c2c2));
+    --action: var(--figma-color-bg-brand, #0d99ff);
+    --action-hover: color-mix(in srgb, var(--action), black 12%);
+    --on-action: var(--figma-color-text-onbrand, #fff);
+    --ok: var(--figma-color-text-success, light-dark(#008043, #98d5af));
+    --danger: var(--figma-color-text-danger, light-dark(#bd2915, #ffaaa4));
+    --gutter: 12px;
+    --radius: 6px;
+  }
+  :root.figma-light { color-scheme: light; }
+  :root.figma-dark { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  button, a { font: inherit; }
+  :is(button, a):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+  .head { flex: none; padding: 12px var(--gutter) 8px; border-bottom: 1px solid var(--line); }
+  .head h1 { margin: 0; font-size: 13px; font-weight: 650; }
+  .head-note { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  #app-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    overflow: auto;
+    padding: 10px var(--gutter);
+    scrollbar-width: thin;
+  }
+  .hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .hint::before {
+    content: '';
+    flex: none;
+    width: 13px;
+    height: 13px;
+    border: 1px dashed currentColor;
+    border-radius: 2px;
+  }
+  .hint.ready { color: var(--ink); }
+  .hint.ready::before { border-style: solid; border-color: var(--ok); }
+  button, .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled), .button:hover { background: var(--surface-hover); }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  .primary:not(:disabled) { border-color: var(--action); background: var(--action); color: var(--on-action); font-weight: 650; }
+  .primary:hover:not(:disabled) { background: var(--action-hover); }
+  #run-export { width: 100%; }
+  #result { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  #result[hidden] { display: none; }
+  #result h2 { margin: 0; font-size: 12px; font-weight: 650; }
+  .report { display: grid; gap: 6px; margin: 0; }
+  .report > div { display: flex; justify-content: space-between; gap: 8px; }
+  .report > div[hidden] { display: none; }
+  .report dt { color: var(--muted); font-size: 12px; }
+  .report dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+  #download { width: 100%; }
+  .report dd.warn { color: var(--danger); }
+  .report dd.ok { color: var(--ok); }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .actions > * { width: 100%; }
+  #status {
+    flex: none;
+    margin: 0;
+    padding: 8px var(--gutter);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  #status.error { color: var(--danger); }
+  #status.ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<header class="head">
+  <h1>选区导出 HTML</h1>
+  <p class="head-note">选中一个 Frame，导出可双击打开的单文件 HTML。</p>
+</header>
+<main id="app-scroll">
+  <p class="hint" id="hint">正在读取选区…</p>
+  <button type="button" class="primary" id="run-export" disabled>导出</button>
+  <section id="result" hidden>
+    <h2>导出完成</h2>
+    <dl class="report">
+      <div><dt>屏数</dt><dd id="report-screens">—</dd></div>
+      <div><dt>图层数</dt><dd id="report-layers">—</dd></div>
+      <div><dt>素材数</dt><dd id="report-assets">—</dd></div>
+      <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
+      <div><dt>完整性</dt><dd id="report-completeness">—</dd></div>
+      <div id="report-flat-row" hidden><dt>整块贴图</dt><dd id="report-flat">—</dd></div>
+      <div id="report-downscaled-row" hidden><dt>降采样</dt><dd id="report-downscaled">—</dd></div>
+      <div id="report-font-missing-row" hidden><dt>未匹配字族</dt><dd id="report-font-missing">—</dd></div>
+      <div id="report-missing-row" hidden><dt>缺项清单</dt><dd id="report-missing">—</dd></div>
+      <div id="report-hidden-row" hidden><dt>隐藏图层</dt><dd id="report-hidden">—</dd></div>
+      <div id="report-skipped-row" hidden><dt>跳过图层</dt><dd id="report-skipped">—</dd></div>
+      <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
+      <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
+    </dl>
+    <div class="actions">
+      <a id="download" class="button primary" download>下载 HTML</a>
+      <button type="button" id="copy-prompt">复制提示词</button>
+    </div>
+  </section>
+</main>
+<p id="status" role="status" aria-live="polite">等待选区。</p>
+<!--__FONT_PACKS__-->
+<!--__FONT_RUNTIME__-->
+<!--__EXPORT_CORE__-->
+<script>
+(function () {
+  var hint = document.getElementById('hint');
+  var runButton = document.getElementById('run-export');
+  var result = document.getElementById('result');
+  var reportScreens = document.getElementById('report-screens');
+  var reportLayers = document.getElementById('report-layers');
+  var reportAssets = document.getElementById('report-assets');
+  var reportCompleteness = document.getElementById('report-completeness');
+  var reportFlat = document.getElementById('report-flat');
+  var reportFlatRow = document.getElementById('report-flat-row');
+  var reportDownscaled = document.getElementById('report-downscaled');
+  var reportDownscaledRow = document.getElementById('report-downscaled-row');
+  var reportMissing = document.getElementById('report-missing');
+  var reportMissingRow = document.getElementById('report-missing-row');
+  var reportHidden = document.getElementById('report-hidden');
+  var reportHiddenRow = document.getElementById('report-hidden-row');
+  var reportSkipped = document.getElementById('report-skipped');
+  var reportSkippedRow = document.getElementById('report-skipped-row');
+  var reportBytes = document.getElementById('report-bytes');
+  var reportFrame = document.getElementById('report-frame');
+  var reportFonts = document.getElementById('report-fonts');
+  var reportFontMissing = document.getElementById('report-font-missing');
+  var reportFontMissingRow = document.getElementById('report-font-missing-row');
+  var download = document.getElementById('download');
+  var copyPromptButton = document.getElementById('copy-prompt');
+  var status = document.getElementById('status');
+  var busy = false;
+  var ready = false;
+  var downloadUrl = null;
+  // 最近一次导出固化的提示词正文：复制按钮直接用它，和 HTML 顶部注释同源。
+  var lastPromptText = null;
+  // 缺项种类 → 面板上的中文标签；新增填充降级（#67 评审修复）。
+  var ISSUE_KINDS = { asset: '素材', node: '节点导出', paint: '填充降级', font: '字体' };
+  // 一次导出要等两段消息：先快照，再素材字节，最后 assets-done 才开始拼 HTML。
+  var pending = null;
+
+  // 构建期注入的字体包：字体文件与 family/style 都在这里，运行时不读文件。
+  var fontPack = (function () {
+    var node = document.getElementById('font-packs');
+    if (!node || !window.SelectionHtmlFontRuntime) return { faces: [], blobs: {} };
+    return window.SelectionHtmlFontRuntime.parseFontPack(node.textContent);
+  })();
+
+  function post(message) {
+    parent.postMessage({ pluginMessage: message }, '*');
+  }
+
+  function setStatus(text, tone) {
+    status.textContent = text;
+    status.className = tone || '';
+  }
+
+  /** 体积按 KB 显示，和面板上的「文件体积」摘要一致。 */
+  function formatBytes(bytes) {
+    if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
+    return (bytes / 1024).toFixed(1) + ' KB';
+  }
+
+  /** 下载文件名取 Frame 名，去掉文件系统不允许的字符。 */
+  function fileNameFor(name) {
+    var safe = String(name || '').replace(/[\\/:*?"<>|]/g, '_').trim();
+    return (safe || '选区') + '-导出稿.html';
+  }
+
+  function clearResult() {
+    result.hidden = true;
+    lastPromptText = null;
+    if (downloadUrl) {
+      URL.revokeObjectURL(downloadUrl);
+      downloadUrl = null;
+    }
+    download.removeAttribute('href');
+  }
+
+  function setReady(isReady) {
+    ready = isReady;
+    runButton.disabled = busy || !ready;
+  }
+
+  function applySelection(message) {
+    // 选区一变，旧的导出文件就过时了：直接收起，避免下载到上一次的结果。
+    clearResult();
+    if (message.state === 'ready') {
+      var frame = message.frame;
+      hint.className = 'hint ready';
+      hint.textContent = '已选中 Frame「' + frame.name + '」 · ' + frame.width + ' × ' + frame.height;
+      setStatus('可以导出。', '');
+      setReady(true);
+      return;
+    }
+    hint.className = 'hint';
+    hint.textContent = message.message || '请只选一个 Frame。';
+    setStatus(message.message || '请只选一个 Frame。', 'error');
+    setReady(false);
+  }
+
+  function applySnapshot(message) {
+    // 快照先到；图片字节随后分批到，收到 assets-done 才开始拼 HTML。
+    pending = { root: message.root, meta: message.meta, items: [], missing: [] };
+    setStatus('正在读取图片素材…');
+  }
+
+  function applyAssets(message) {
+    if (!pending) return;
+    var items = message.items || [];
+    for (var index = 0; index < items.length; index += 1) pending.items.push(items[index]);
+  }
+
+  function applyAssetsDone(message) {
+    if (!pending) return;
+    var job = pending;
+    pending = null;
+    job.missing = (message && message.missing) || [];
+    void finishExport(job);
+  }
+
+  /** 解码图片：降采样与补测尺寸都走这里（主线程没有 canvas）。 */
+  function decodeImage(bytes) {
+    return createImageBitmap(new Blob([bytes]));
+  }
+
+  /**
+   * 超过 Figma 像素上限（4096）的素材在这里降采样：
+   * 等比缩放到上限内，用 canvas 重编码成 PNG（无损编码，不做有损压缩）。
+   */
+  async function downsampleImage(bytes, target) {
+    var bitmap = await decodeImage(bytes);
+    try {
+      var canvas = document.createElement('canvas');
+      canvas.width = target.width;
+      canvas.height = target.height;
+      var context = canvas.getContext('2d');
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, target.width, target.height);
+      var blob = await new Promise(function (resolve, reject) {
+        canvas.toBlob(function (result) {
+          if (result) resolve(result);
+          else reject(new Error('图片重编码失败'));
+        }, 'image/png');
+      });
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      if (bitmap && bitmap.close) bitmap.close();
+    }
+  }
+
+  /**
+   * 整块贴图的位图（#65）：先铺不透明底、再画位图，保证导出稿里没有半透明贴图层。
+   * 混合模式在透明底上无法还原，这一步是「不透明位图」要求的落点；
+   * 基底颜色由主线程按 boundary 自身填充算好（不是不透明纯色时是近似色），缺省用画布底色。
+   */
+  async function prepareFlatAsset(item, bytes, api) {
+    var bitmap = await decodeImage(bytes);
+    try {
+      var target = api.planDownscale(bitmap.width, bitmap.height);
+      var width = target ? target.width : bitmap.width;
+      var height = target ? target.height : bitmap.height;
+      var canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      var context = canvas.getContext('2d');
+      context.fillStyle = item.background || '#17171a';
+      context.fillRect(0, 0, width, height);
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, width, height);
+      var blob = await new Promise(function (resolve, reject) {
+        canvas.toBlob(function (result) {
+          if (result) resolve(result);
+          else reject(new Error('整块贴图重编码失败'));
+        }, 'image/png');
+      });
+      var encoded = new Uint8Array(await blob.arrayBuffer());
+      return {
+        hash: item.hash,
+        mime: 'image/png',
+        base64: api.bytesToBase64(encoded),
+        width: width,
+        height: height,
+        sourceWidth: bitmap.width,
+        sourceHeight: bitmap.height
+      };
+    } finally {
+      if (bitmap && bitmap.close) bitmap.close();
+    }
+  }
+
+  /** 一张素材 → 生成器要的输入：MIME、base64、内嵌尺寸与原始尺寸。 */
+  async function prepareAsset(item) {
+    var api = window.SelectionHtmlExport;
+    var bytes = item && item.bytes ? new Uint8Array(item.bytes) : null;
+    if (!bytes || bytes.length === 0) throw new Error('素材字节为空');
+    // 整块贴图画在 UI 线程合成为不透明 PNG，再走普通素材内嵌。
+    if (item.flat) return prepareFlatAsset(item, bytes, api);
+    var width = Number(item.width) || 0;
+    var height = Number(item.height) || 0;
+    if (!width || !height) {
+      // 主线程读不到像素尺寸时，用解码结果补上，避免降采样判断失真。
+      var measured = await decodeImage(bytes);
+      width = measured.width;
+      height = measured.height;
+      if (measured.close) measured.close();
+    }
+    var target = api.planDownscale(width, height);
+    if (!target) {
+      return {
+        hash: item.hash,
+        mime: api.mimeTypeOf(bytes),
+        base64: api.bytesToBase64(bytes),
+        width: width,
+        height: height,
+        sourceWidth: width,
+        sourceHeight: height
+      };
+    }
+    var resized = await downsampleImage(bytes, target);
+    return {
+      hash: item.hash,
+      mime: 'image/png',
+      base64: api.bytesToBase64(resized),
+      width: target.width,
+      height: target.height,
+      sourceWidth: width,
+      sourceHeight: height
+    };
+  }
+
+  function showResult(generated, root, fontInfo, meta) {
+    var api = window.SelectionHtmlExport;
+    var blob = new Blob([generated.html], { type: 'text/html;charset=utf-8' });
+    clearResult();
+    downloadUrl = URL.createObjectURL(blob);
+    download.href = downloadUrl;
+    download.download = fileNameFor(root.name);
+    var report = generated.report;
+    var issues = report.issues || [];
+    // 复制内容与文件里固化的提示词来自同一个 promptText，版本也取同一条消息。
+    lastPromptText = api.promptText((meta && meta.promptVersion) || undefined);
+
+    reportScreens.textContent = String(report.screens);
+    reportLayers.textContent = String(report.layers);
+    reportAssets.textContent = String(report.assets);
+    reportBytes.textContent = formatBytes(report.bytes);
+    reportFrame.textContent = root.name + ' · ' + root.w + ' × ' + root.h;
+    // 完整性放在最前面：一眼看出这次是完整导出还是有缺项，不用自己汇总下面几行。
+    reportCompleteness.textContent = report.complete
+      ? '完整导出'
+      : '有缺项导出 · ' + issues.length + ' 项';
+    reportCompleteness.className = report.complete ? 'ok' : 'warn';
+
+    // 整块贴图清单：面板只列数量与图层名，触发原因放进 title 供悬停核对。
+    var flatLayers = report.flatLayers || [];
+    reportFlatRow.hidden = flatLayers.length === 0;
+    reportFlat.textContent = flatLayers.length === 0
+      ? '—'
+      : flatLayers.length + ' 个 · ' + flatLayers.map(function (entry) { return entry.name; }).join('、');
+    reportFlat.title = flatLayers
+      .map(function (entry) { return entry.name + '：' + entry.reason; })
+      .join('\n');
+
+    var downscaled = report.downscaled || [];
+    reportDownscaledRow.hidden = downscaled.length === 0;
+    reportDownscaled.textContent = downscaled.length === 0
+      ? '—'
+      : downscaled.length + ' 张 · ' + downscaled.map(function (entry) {
+          return entry.name + ' ' + entry.from + ' → ' + entry.to;
+        }).join('；');
+
+    // 缺项清单汇总素材、节点导出与字体三类；具体原因放 title，面板保持可读。
+    reportMissingRow.hidden = issues.length === 0;
+    reportMissing.textContent = issues.length === 0
+      ? '—'
+      : issues.length + ' 项 · ' + issues.map(function (entry) { return entry.name; }).join('、');
+    reportMissing.title = issues
+      .map(function (entry) {
+        return (ISSUE_KINDS[entry.kind] || '缺项') + '｜' + entry.name + '：' + entry.reason;
+      })
+      .join('\n');
+
+    var hiddenLayers = report.hiddenLayers || [];
+    reportHiddenRow.hidden = hiddenLayers.length === 0;
+    reportHidden.textContent = hiddenLayers.length === 0 ? '—' : hiddenLayers.join('、');
+    var skippedLayers = report.skippedLayers || [];
+    reportSkippedRow.hidden = skippedLayers.length === 0;
+    reportSkipped.textContent = skippedLayers.length === 0
+      ? '—'
+      : skippedLayers.length + ' 个 · ' + skippedLayers.join('、');
+    reportSkipped.title = skippedLayers.length === 0 ? '' : '空容器图层没有可见内容，未写进导出稿';
+
+    // 字体报告：#64 的未匹配字族与素材缺项各自一行，互不覆盖。
+    var missingFonts = report.missingFonts || [];
+    reportFonts.textContent = fontPack.faces.length === 0
+      ? '未放置字体，使用系统字体名'
+      : '内嵌 ' + fontInfo.count + ' 个字面 · 未匹配 ' + missingFonts.length + ' 个';
+    reportFontMissingRow.hidden = missingFonts.length === 0;
+    reportFontMissing.textContent = missingFonts.length === 0
+      ? '—'
+      : missingFonts.map(function (entry) {
+          return entry.usedBy ? entry.family + '（' + entry.usedBy + '）' : entry.family;
+        }).join('、');
+    reportFontMissing.title = missingFonts
+      .map(function (entry) { return entry.family + '：' + entry.usedBy; })
+      .join('\n');
+
+    result.hidden = false;
+    // 状态栏用生成器算好的分类计数，不在面板里按 kind 重新过滤一遍（#67 评审修复）。
+    var counts = report.issueCounts || {};
+    var problems = [];
+    if (counts.asset > 0) problems.push(counts.asset + ' 张素材缺失');
+    if (counts.node > 0) problems.push(counts.node + ' 个节点导出失败');
+    if (counts.paint > 0) problems.push(counts.paint + ' 项填充降级');
+    if (counts.font > 0) problems.push(counts.font + ' 项字体缺项');
+    setStatus(
+      problems.length === 0
+        ? '导出完成（完整），可以下载。'
+        : '导出完成，但有缺项：' + problems.join('；') + '。',
+      problems.length === 0 ? 'ok' : 'error'
+    );
+  }
+
+  /** 复制固化提示词：与导出稿顶部注释里的正文逐字一致，失败时退回临时 textarea。 */
+  async function copyPrompt() {
+    if (!lastPromptText) return;
+    var copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(lastPromptText);
+        copied = true;
+      }
+    } catch (error) {
+      copied = false;
+    }
+    if (!copied) {
+      // Figma 插件 iframe 里 Clipboard API 不一定可用：退回到选中隐藏 textarea 再复制。
+      try {
+        var area = document.createElement('textarea');
+        area.value = lastPromptText;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.top = '-1000px';
+        document.body.appendChild(area);
+        area.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(area);
+      } catch (error) {
+        copied = false;
+      }
+    }
+    if (copied) setStatus('已复制固化提示词，可直接粘贴给 AI 或文档。', 'ok');
+    else setStatus('复制失败：请展开「说明与协作须知」后手动复制。', 'error');
+  }
+
+  async function finishExport(job) {
+    var api = window.SelectionHtmlExport;
+    var assets = [];
+    var missing = Array.prototype.slice.call(job.missing);
+    for (var index = 0; index < job.items.length; index += 1) {
+      var item = job.items[index];
+      try {
+        assets.push(await prepareAsset(item));
+      } catch (error) {
+        // 单张素材处理失败只记缺项，其余照常内嵌。
+        missing.push({
+          hash: item.hash,
+          name: item.name,
+          reason: '图片素材处理失败：' + (error && error.message ? error.message : error)
+        });
+      }
+    }
+
+    // 字体：按本屏实际用到的字符子集化，再把「family/style → base64」交给纯函数生成器。
+    var fonts = [];
+    var failures = [];
+    try {
+      if (fontPack.faces.length > 0 && window.SelectionHtmlFontRuntime) {
+        var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(job.root, fontPack);
+        fonts = prepared.fonts;
+        failures = prepared.failures;
+      }
+    } catch (error) {
+      failures.push({ family: '', style: '', message: String(error && error.message ? error.message : error) });
+    }
+
+    var generated;
+    try {
+      generated = api.generateExport({
+        root: job.root,
+        meta: job.meta,
+        assets: assets,
+        missingAssets: missing,
+        fonts: fonts,
+        // 字体运行时与生成器共用同一个 FontFailure 类型，这里不再手工改字段名。
+        fontFailures: failures
+      });
+    } catch (error) {
+      busy = false;
+      setReady(true);
+      setStatus('生成 HTML 失败：' + (error && error.message ? error.message : error), 'error');
+      return;
+    }
+    busy = false;
+    setReady(true);
+    showResult(generated, job.root, { count: fonts.length }, job.meta);
+  }
+
+  function applyFailure(message) {
+    busy = false;
+    pending = null;
+    setReady(ready);
+    clearResult();
+    setStatus(message.message || '导出失败。', 'error');
+  }
+
+  runButton.addEventListener('click', function () {
+    if (busy || !ready) return;
+    busy = true;
+    runButton.disabled = true;
+    setStatus('正在导出…');
+    post({ type: 'export' });
+  });
+
+  // 「复制提示词」复制的是最近一次导出的固化提示词正文，与文件里那段说明同源。
+  copyPromptButton.addEventListener('click', function () {
+    void copyPrompt();
+  });
+
+  // 只接受来自父窗口（Figma 宿主）的消息；陌生来源一律忽略。
+  window.addEventListener('message', function (event) {
+    var fromFigmaHost = event.source === top && event.origin === 'https://www.figma.com';
+    if (event.source !== parent && !fromFigmaHost) return;
+    var message = event.data && event.data.pluginMessage;
+    if (!message) return;
+    if (message.type === 'selection') applySelection(message);
+    else if (message.type === 'snapshot') applySnapshot(message);
+    else if (message.type === 'assets') applyAssets(message);
+    else if (message.type === 'assets-done') applyAssetsDone(message);
+    else if (message.type === 'export-failed') applyFailure(message);
+  });
+
+  post({ type: 'ui-ready' });
+})();
+</script>
+</body>
+</html>

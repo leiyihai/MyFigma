@@ -1,0 +1,1207 @@
+import { planFonts, styleWeight, type EmbeddedFont, type FontFailure, type FontPlan } from './fonts';
+import { PROMPT_SECTIONS, PROMPT_VERSION, promptText } from './prompt';
+import { borderRadiusCss } from './css';
+import { buildAssetTable, imageFillMarkup } from './assets';
+import type { AssetInput, AssetTable, MissingAsset } from './assets';
+
+export { PROMPT_SECTIONS, PROMPT_VERSION, promptText };
+export type { PromptSection } from './prompt';
+export type { AssetInput, MissingAsset } from './assets';
+export type { FontFailure } from './fonts';
+// 素材的纯函数助手也对外导出：UI 线程用同一份实现做 base64／降采样判断，Node 测试直接调用。
+export {
+  MAX_IMAGE_DIMENSION,
+  buildAssetTable,
+  bytesToBase64,
+  collectImageUsages,
+  imageFillMarkup,
+  mimeTypeOf,
+  planDownscale
+} from './assets';
+
+/** 图层快照的节点类型；本票只渲染几何、图层名与纯色填充。 */
+export type NodeKind = 'FRAME' | 'GROUP' | 'TEXT' | 'IMAGE' | 'VECTOR' | 'FLAT';
+
+export type SnapshotColor = { r: number; g: number; b: number };
+
+export type SnapshotRGBA = SnapshotColor & { a: number };
+
+/** Figma 的 2×3 仿射矩阵：[[a, b, tx], [c, d, ty]]，把节点归一化空间映射到渐变空间。 */
+export type SnapshotTransform = [[number, number, number], [number, number, number]];
+
+export type SnapshotGradientStop = { position: number; color: SnapshotRGBA };
+
+export type SnapshotSolidFill = {
+  type: 'SOLID';
+  color: SnapshotColor;
+  /** 填充自身的不透明度，0–1，缺省 1。 */
+  opacity?: number;
+};
+
+export type SnapshotGradientFill = {
+  type: 'GRADIENT_LINEAR' | 'GRADIENT_RADIAL';
+  gradientTransform: SnapshotTransform;
+  stops: SnapshotGradientStop[];
+  /** 填充自身的不透明度，0–1，缺省 1；会乘进每个色标。 */
+  opacity?: number;
+};
+
+export type SnapshotFill = SnapshotSolidFill | SnapshotGradientFill;
+
+/** 只还原纯色描边：Figma 的渐变描边无法用 CSS 边框表达，留给后续票。 */
+export type SnapshotStroke = {
+  paint: SnapshotSolidFill;
+  weight: number;
+  align: 'INSIDE' | 'OUTSIDE' | 'CENTER';
+  dashPattern?: number[];
+  cap?: string;
+  join?: string;
+};
+
+export type SnapshotShadowEffect = {
+  type: 'DROP_SHADOW' | 'INNER_SHADOW';
+  color: SnapshotRGBA;
+  offsetX: number;
+  offsetY: number;
+  radius: number;
+  spread: number;
+};
+
+export type SnapshotBlurEffect = {
+  type: 'LAYER_BLUR' | 'BACKGROUND_BLUR';
+  radius: number;
+};
+
+export type SnapshotEffect = SnapshotShadowEffect | SnapshotBlurEffect;
+
+/** 文本节点的排版信息（#59 数据契约）；原文始终保留在 characters 里。 */
+export type SnapshotText = {
+  characters: string;
+  fontFamily: string;
+  fontStyle?: string;
+  /** 从 fontStyle 解析出的 CSS 字重；缺省时生成器按 fontStyle 再推断。 */
+  fontWeight?: number;
+  fontSize: number;
+  lineHeight?: { unit: 'PIXELS' | 'PERCENT' | 'AUTO'; value?: number };
+  letterSpacing?: { unit: 'PIXELS' | 'PERCENT'; value: number };
+  align?: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED';
+  verticalAlign?: 'TOP' | 'CENTER' | 'BOTTOM';
+  color?: SnapshotRGBA;
+  textCase?: 'ORIGINAL' | 'UPPER' | 'LOWER' | 'TITLE';
+};
+
+/**
+ * 一个图层及其子树的可序列化快照（#59 数据契约）。
+ * 本票只填 id／name／kind／x／y／w／h／visible／fill／imageHash／children，
+ * 其余字段留给 #62 起的保真扩展。
+ */
+export type NodeSnapshot = {
+  id: string;
+  name: string;
+  kind: NodeKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  visible: boolean;
+  /** 第一个可见填充；兼容 #59 的单项契约，也是 fills 的第一项。 */
+  fill?: SnapshotFill | null;
+  /** 全部可见填充，按 Figma 数组顺序（先画的在下）。 */
+  fills?: SnapshotFill[];
+  imageHash?: string;
+  imageScaleMode?: string;
+  /** CROP 用的仿射矩阵：把图层归一化坐标映射到图片归一化坐标（#63）。 */
+  imageTransform?: SnapshotTransform;
+  /** TILE 用的缩放倍数，缺省 1（#63）。 */
+  imageScalingFactor?: number;
+  /** 图片在图层内的旋转角，90 的倍数（#63）。 */
+  imageRotation?: number;
+  /**
+   * 填充降级原因（#67 评审修复）：角度／菱形渐变无法用 CSS 还原，被按首个色标近似成
+   * 纯色时必须带这段原因，报告会把它列进「填充降级」缺项，不许静默。
+   */
+  fillDegraded?: string;
+  rotation?: number;
+  /** Frame 是否裁剪超出边界的内容（Figma 的 clipsContent）。 */
+  clipsContent?: boolean;
+  isFlat?: boolean;
+  flatReason?: string;
+  stroke?: SnapshotStroke | null;
+  /** 四角相同半径时的简写。 */
+  cornerRadius?: number;
+  /** 逐角半径，顺序为左上、右上、右下、左下；与 cornerRadius 同时存在时以它为准。 */
+  cornerRadii?: [number, number, number, number];
+  effects?: SnapshotEffect[];
+  text?: SnapshotText | null;
+  children: NodeSnapshot[];
+};
+
+/**
+ * 导出报告（#59 数据契约）。
+ *
+ * 清单字段（`flatLayers`／`downscaled`／`missingFonts`／`hiddenLayers`／`skippedLayers`
+ * 以及四类缺项清单）各自只构建一次；`issues` 与 `issueCounts` 由这些清单一次性派生，
+ * 面板直接读它们，不再按 `kind` 重数。
+ */
+export type ExportReport = {
+  screens: number;
+  layers: number;
+  assets: number;
+  bytes: number;
+  /** 这次导出是否完整：没有缺项为 true，有缺项为 false（#66）。 */
+  complete: boolean;
+  /** 缺项清单：素材、节点导出、填充降级、字体四类，逐项带原因（#66／#67）。 */
+  issues: ReportIssue[];
+  /** 各类缺项的条数；与 `issues` 同一次构建，面板的状态栏不再自己过滤。 */
+  issueCounts: Record<ReportIssueKind, number>;
+  flatLayers: { name: string; reason: string }[];
+  downscaled: { name: string; from: string; to: string }[];
+  /**
+   * 未匹配字族（#64／#59）：**只在面板报告里列出，不算缺项**——真正的缺项是
+   * 字体子集化失败或字体文件不可用（见 `issues` 里的 `font` 项）。
+   */
+  missingFonts: { family: string; usedBy: string }[];
+  /** 取字节失败的图片素材：记缺项，其余素材照常内嵌（#63）。 */
+  missingAssets: { name: string; reason: string }[];
+  /** 位图导出失败的节点：与素材缺项分开点名，避免把节点问题误报成图片问题（#66）。 */
+  nodeExportFailures: { name: string; reason: string }[];
+  /** 填充降级：CSS 还原不了的渐变被近似成纯色时逐层点名（#67）。 */
+  degradedPaints: { name: string; reason: string }[];
+  hiddenLayers: string[];
+  /** 没有任何可见内容、因此不写进导出稿的空容器图层（#66）。 */
+  skippedLayers: string[];
+};
+
+/** 缺项的种类（#66／#67）：素材、节点导出、填充降级、字体，四类都让导出变成「有缺项」。 */
+export type ReportIssueKind = 'asset' | 'node' | 'paint' | 'font';
+
+export type ReportIssue = { kind: ReportIssueKind; name: string; reason: string };
+
+/** 一次导出需要的设计稿上下文；时间由调用方注入，保证生成器是纯函数。 */
+export type ExportMeta = {
+  sourceName: string;
+  pageName: string;
+  exportedAt: string;
+  promptVersion: string;
+};
+
+export type GenerateInput = {
+  root: NodeSnapshot;
+  meta: ExportMeta;
+  /** 运行时注入的内嵌字体：family/style + 已按本屏字符子集化的 base64 字节。 */
+  fonts?: EmbeddedFont[];
+  /** 已取到的图片素材，按 hash 注入；生成器不调用 Figma，也不读文件（#63）。 */
+  assets?: AssetInput[];
+  /** 主线程取字节失败的素材，用于报告缺项原因（#63）。 */
+  missingAssets?: MissingAsset[];
+  /** UI 线程字体子集化失败的字面，用于报告字体缺项（#66）。 */
+  fontFailures?: FontFailure[];
+};
+
+export type GeneratedExport = { html: string; report: ExportReport };
+
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+};
+
+/** 图层名、页面名都是用户内容，拼进标签前一律转义。 */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, character => HTML_ESCAPES[character]);
+}
+
+/** 坐标与尺寸写死 px，最多保留两位小数，去掉无意义的尾零。 */
+function px(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+function colorChannel(value: number): number {
+  return Math.max(0, Math.min(255, Math.round(value * 255)));
+}
+
+function clampAlpha(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+/**
+ * 颜色登记表：同一颜色只分配一个变量名，值集中写进样式表顶部的 `:root`。
+ * 键用 8 位色值加三位小数的 alpha，保证「肉眼一致的颜色」只声明一次。
+ */
+type RegisteredColor = { name: string; css: string };
+type ColorRegistry = Map<string, RegisteredColor>;
+
+function rgbaKey(color: SnapshotRGBA): string {
+  return [
+    colorChannel(color.r),
+    colorChannel(color.g),
+    colorChannel(color.b),
+    Math.round(clampAlpha(color.a) * 1000) / 1000
+  ].join(',');
+}
+
+function formatRgba(color: SnapshotRGBA): string {
+  const alpha = Math.round(clampAlpha(color.a) * 1000) / 1000;
+  const channels = [color.r, color.g, color.b].map(colorChannel).join(', ');
+  return alpha >= 1 ? `rgb(${channels})` : `rgba(${channels}, ${alpha})`;
+}
+
+function colorVariable(colors: ColorRegistry, color: SnapshotRGBA): string {
+  const key = rgbaKey(color);
+  const existing = colors.get(key);
+  if (existing) return existing.name;
+  const name = `--color-${String(colors.size + 1).padStart(2, '0')}`;
+  colors.set(key, { name, css: formatRgba(color) });
+  return name;
+}
+
+function solidColorVariable(colors: ColorRegistry, fill: SnapshotSolidFill): string {
+  return colorVariable(colors, { ...fill.color, a: fill.opacity ?? 1 });
+}
+
+/** 保留固定小数位，去掉尾零，用于角度、百分比等非整像素数值。 */
+function fixed(value: number, digits: number): string {
+  const rounded = Number(value.toFixed(digits));
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function percent(value: number): string {
+  return `${fixed(value, 2)}%`;
+}
+
+/** CSS 角度规范到 [0, 360)。 */
+function cssAngle(degrees: number): string {
+  const normalized = ((degrees % 360) + 360) % 360;
+  return `${fixed(normalized, 3)}deg`;
+}
+
+function gradientStopsCss(fill: SnapshotGradientFill, colors: ColorRegistry, positions: (stop: SnapshotGradientStop) => number): string {
+  const opacity = clampAlpha(fill.opacity ?? 1);
+  return [...fill.stops]
+    .sort((left, right) => left.position - right.position)
+    .map(stop => {
+      const color = colorVariable(colors, { ...stop.color, a: stop.color.a * opacity });
+      return `var(${color}) ${percent(positions(stop))}`;
+    })
+    .join(', ');
+}
+
+/**
+ * 线性渐变：gradientTransform 的第一行定义 t = a·u + b·v + c（u／v 是节点归一化坐标）。
+ * 颜色沿 t 变化，因此把每个色标的 t 映射到 CSS 渐变线在盒内的取值范围即可。
+ */
+function linearGradientFunction(fill: SnapshotGradientFill, width: number, height: number, colors: ColorRegistry): string | null {
+  if (fill.stops.length === 0) return null;
+  const transform = fill.gradientTransform ?? [[1, 0, 0], [0, 1, 0]];
+  const [a, b, c] = transform[0];
+  if (fill.stops.length === 1) {
+    const color = colorVariable(colors, { ...fill.stops[0].color, a: fill.stops[0].color.a * (fill.opacity ?? 1) });
+    return `linear-gradient(var(${color}), var(${color}))`;
+  }
+
+  const min = c + Math.min(0, a) + Math.min(0, b);
+  const max = c + Math.max(0, a) + Math.max(0, b);
+  const span = max - min;
+  const dx = a / width;
+  const dy = b / height;
+  if (Math.abs(span) < 1e-9 || Math.hypot(dx, dy) < 1e-12) return null;
+
+  const stops = gradientStopsCss(fill, colors, stop => ((stop.position - min) / span) * 100);
+  return `linear-gradient(${cssAngle((Math.atan2(dx, -dy) * 180) / Math.PI)}, ${stops})`;
+}
+
+type RadialGeometry = {
+  centerX: number;
+  centerY: number;
+  radiusX: number;
+  radiusY: number;
+  /** 椭圆 x 轴的旋转角，弧度；屏幕坐标 y 向下，因此正值是顺时针。 */
+  angle: number;
+};
+
+/**
+ * 径向渐变的几何：Figma 的 gradientTransform 把节点归一化空间映射到渐变空间，
+ * 渐变空间里圆心是 (0.5, 0.5)、x／y 轴半径都是 0.5。反转矩阵后在像素空间取
+ * 圆心与两条轴端点，就得到 CSS 椭圆的中心、半径与旋转角。
+ */
+function radialGeometry(fill: SnapshotGradientFill, width: number, height: number): RadialGeometry | null {
+  const [[a, b, c], [d, e, f]] = fill.gradientTransform ?? [[1, 0, 0], [0, 1, 0]];
+  const det = a * e - d * b;
+  if (Math.abs(det) < 1e-12) return null;
+  const inverse = [
+    [e / det, -b / det, (b * f - e * c) / det],
+    [-d / det, a / det, (d * c - a * f) / det]
+  ];
+  const point = (gx: number, gy: number): [number, number] => [
+    (inverse[0][0] * gx + inverse[0][1] * gy + inverse[0][2]) * width,
+    (inverse[1][0] * gx + inverse[1][1] * gy + inverse[1][2]) * height
+  ];
+  const [centerX, centerY] = point(0.5, 0.5);
+  const [axisX, axisY] = point(1, 0.5);
+  const [otherX, otherY] = point(0.5, 1);
+  const radiusX = Math.hypot(axisX - centerX, axisY - centerY);
+  const radiusY = Math.hypot(otherX - centerX, otherY - centerY);
+  if (radiusX < 1e-6 || radiusY < 1e-6) return null;
+  return {
+    centerX,
+    centerY,
+    radiusX,
+    radiusY,
+    angle: Math.atan2(axisY - centerY, axisX - centerX)
+  };
+}
+
+/** 椭圆的两条轴与页面坐标轴平行（或接近正圆）时，可以直接写成 CSS 径向渐变。 */
+function radialIsAxisAligned(geometry: RadialGeometry): boolean {
+  if (Math.abs(geometry.radiusX - geometry.radiusY) < 1e-3) return true;
+  return Math.abs(Math.sin(geometry.angle)) < 1e-6;
+}
+
+function radialStopsCss(fill: SnapshotGradientFill, colors: ColorRegistry): string {
+  return gradientStopsCss(fill, colors, stop => stop.position * 100);
+}
+
+function radialGradientFunction(fill: SnapshotGradientFill, width: number, height: number, colors: ColorRegistry): string | null {
+  if (fill.stops.length === 0) return null;
+  if (fill.stops.length === 1) {
+    const color = colorVariable(colors, { ...fill.stops[0].color, a: fill.stops[0].color.a * (fill.opacity ?? 1) });
+    return `linear-gradient(var(${color}), var(${color}))`;
+  }
+  const geometry = radialGeometry(fill, width, height);
+  if (!geometry) return null;
+  return `radial-gradient(ellipse ${px(geometry.radiusX)}px ${px(geometry.radiusY)}px at ${px(geometry.centerX)}px ${px(geometry.centerY)}px, ${radialStopsCss(fill, colors)})`;
+}
+
+/** 旋转椭圆用一层被父级圆角裁切的独立填充元素表达，避免 CSS 渐变不能旋转的限制。 */
+function rotatedRadialMarkup(
+  node: NodeSnapshot,
+  fill: SnapshotGradientFill,
+  colors: ColorRegistry,
+  indent = '      '
+): { parts: string[]; markup: string } {
+  const geometry = radialGeometry(fill, node.w, node.h)!;
+  const angle = fixed((geometry.angle * 180) / Math.PI, 3);
+  const radius = borderRadiusCss(node);
+  const stop = `radial-gradient(closest-side at 50% 50%, ${radialStopsCss(fill, colors)})`;
+  const markup = [
+    `${indent}<div class="fill" aria-hidden="true" style="position:absolute;inset:0;overflow:hidden${radius ? `;${radius}` : ''}">`,
+    `${indent}  <div class="fill-gradient" style="position:absolute;left:${px(geometry.centerX - geometry.radiusX)}px;top:${px(geometry.centerY - geometry.radiusY)}px;width:${px(geometry.radiusX * 2)}px;height:${px(geometry.radiusY * 2)}px;transform:rotate(${angle}deg);background-image:${stop}"></div>`,
+    `${indent}</div>`
+  ].join('\n');
+  return { parts: [], markup };
+}
+
+/** 单个填充在 CSS background-image 里的一层。 */
+function fillLayerFunction(fill: SnapshotFill, width: number, height: number, colors: ColorRegistry): string | null {
+  if (fill.type === 'SOLID') {
+    const color = solidColorVariable(colors, fill);
+    return `linear-gradient(var(${color}), var(${color}))`;
+  }
+  if (fill.type === 'GRADIENT_LINEAR') return linearGradientFunction(fill, width, height, colors);
+  if (fill.type === 'GRADIENT_RADIAL') return radialGradientFunction(fill, width, height, colors);
+  return null;
+}
+
+type Background = { parts: string[]; markup: string | null };
+
+/** 背景声明：单色用 background-color，其余按「上层在前」写成 background-image 多层。 */
+function backgroundFor(node: NodeSnapshot, colors: ColorRegistry, indent = '      '): Background {
+  const fills = node.fills && node.fills.length > 0 ? node.fills : node.fill ? [node.fill] : [];
+  if (fills.length === 0) return { parts: [], markup: null };
+  if (fills.length === 1) {
+    const fill = fills[0];
+    if (fill.type === 'SOLID') {
+      return { parts: [`background-color:var(${solidColorVariable(colors, fill)})`], markup: null };
+    }
+    if (fill.type === 'GRADIENT_RADIAL' && fill.stops.length > 1) {
+      const geometry = radialGeometry(fill, node.w, node.h);
+      if (geometry && !radialIsAxisAligned(geometry)) return rotatedRadialMarkup(node, fill, colors, indent);
+    }
+  }
+  const layers = [...fills]
+    .reverse()
+    .map(fill => fillLayerFunction(fill, node.w, node.h, colors))
+    .filter((layer): layer is string => Boolean(layer));
+  return { parts: layers.length > 0 ? [`background-image:${layers.join(', ')}`] : [], markup: null };
+}
+
+/** 四角半径统一成 [左上, 右上, 右下, 左下]，缺省为 0。 */
+function cornerRadiiOf(node: NodeSnapshot): [number, number, number, number] {
+  if (node.cornerRadii) return node.cornerRadii;
+  const radius = typeof node.cornerRadius === 'number' ? node.cornerRadius : 0;
+  return [radius, radius, radius, radius];
+}
+
+function clampRadius(radius: number, width: number, height: number): number {
+  return Math.max(0, Math.min(radius, width / 2, height / 2));
+}
+
+/** 圆角矩形路径，供虚线描边的 SVG 使用。 */
+function roundedRectPath(x: number, y: number, width: number, height: number, radii: [number, number, number, number]): string {
+  const [tl, tr, br, bl] = radii.map(radius => clampRadius(radius, width, height));
+  const at = (value: number) => fixed(value, 3);
+  const parts = [`M ${at(x + tl)} ${at(y)}`, `L ${at(x + width - tr)} ${at(y)}`];
+  if (tr > 0) parts.push(`A ${at(tr)} ${at(tr)} 0 0 1 ${at(x + width)} ${at(y + tr)}`);
+  parts.push(`L ${at(x + width)} ${at(y + height - br)}`);
+  if (br > 0) parts.push(`A ${at(br)} ${at(br)} 0 0 1 ${at(x + width - br)} ${at(y + height)}`);
+  parts.push(`L ${at(x + bl)} ${at(y + height)}`);
+  if (bl > 0) parts.push(`A ${at(bl)} ${at(bl)} 0 0 1 ${at(x)} ${at(y + height - bl)}`);
+  parts.push(`L ${at(x)} ${at(y + tl)}`);
+  if (tl > 0) parts.push(`A ${at(tl)} ${at(tl)} 0 0 1 ${at(x + tl)} ${at(y)}`);
+  parts.push('Z');
+  return parts.join(' ');
+}
+
+function strokeCapOf(stroke: SnapshotStroke): string {
+  if (stroke.cap === 'ROUND') return 'round';
+  if (stroke.cap === 'SQUARE') return 'square';
+  return 'butt';
+}
+
+function strokeJoinOf(stroke: SnapshotStroke): string {
+  if (stroke.join === 'ROUND') return 'round';
+  if (stroke.join === 'BEVEL') return 'bevel';
+  return 'miter';
+}
+
+/** 实线描边：用 box-shadow 表达，不会挤动子层坐标，也跟随圆角。 */
+function strokeShadowValues(node: NodeSnapshot, colors: ColorRegistry): string[] {
+  const stroke = node.stroke;
+  if (!stroke || stroke.weight <= 0) return [];
+  if (stroke.dashPattern && stroke.dashPattern.length > 0) return [];
+  const color = solidColorVariable(colors, stroke.paint);
+  const weight = stroke.weight;
+  if (stroke.align === 'INSIDE') return [`inset 0 0 0 ${px(weight)}px var(${color})`];
+  if (stroke.align === 'OUTSIDE') return [`0 0 0 ${px(weight)}px var(${color})`];
+  const half = px(weight / 2);
+  return [`0 0 0 ${half}px var(${color})`, `inset 0 0 0 ${half}px var(${color})`];
+}
+
+/** 投影／内阴影：Figma 的 offset、blur、spread 与 CSS box-shadow 一一对应。 */
+function effectShadowValues(node: NodeSnapshot, colors: ColorRegistry): string[] {
+  const values: string[] = [];
+  for (const effect of node.effects ?? []) {
+    if (effect.type !== 'DROP_SHADOW' && effect.type !== 'INNER_SHADOW') continue;
+    const color = colorVariable(colors, effect.color);
+    const inset = effect.type === 'INNER_SHADOW' ? 'inset ' : '';
+    values.push(`${inset}${px(effect.offsetX)}px ${px(effect.offsetY)}px ${px(effect.radius)}px ${px(effect.spread)}px var(${color})`);
+  }
+  return values;
+}
+
+/** 描边与投影共用一个 box-shadow 属性，避免后写的覆盖先写的。 */
+function boxShadowParts(node: NodeSnapshot, colors: ColorRegistry): string[] {
+  const values = [...strokeShadowValues(node, colors), ...effectShadowValues(node, colors)];
+  return values.length > 0 ? [`box-shadow:${values.join(', ')}`] : [];
+}
+
+/** 图层模糊作用于元素与子层；背景模糊只模糊元素背后的内容。 */
+function filterParts(node: NodeSnapshot): string[] {
+  const filters = (node.effects ?? [])
+    .filter((effect): effect is SnapshotBlurEffect => effect.type === 'LAYER_BLUR' && effect.radius > 0)
+    .map(effect => `blur(${px(effect.radius)}px)`);
+  const backdrops = (node.effects ?? [])
+    .filter((effect): effect is SnapshotBlurEffect => effect.type === 'BACKGROUND_BLUR' && effect.radius > 0)
+    .map(effect => `blur(${px(effect.radius)}px)`);
+  const parts: string[] = [];
+  if (filters.length > 0) parts.push(`filter:${filters.join(' ')}`);
+  if (backdrops.length > 0) parts.push(`backdrop-filter:${backdrops.join(' ')}`);
+  return parts;
+}
+
+/** 虚线描边：CSS 边框不支持自定义虚线间隔，改用描边路径的 SVG。 */
+function dashedStrokeMarkup(node: NodeSnapshot, colors: ColorRegistry): string | null {
+  const stroke = node.stroke;
+  if (!stroke || stroke.weight <= 0 || !stroke.dashPattern || stroke.dashPattern.length === 0) return null;
+  const weight = stroke.weight;
+  const pad = stroke.align === 'CENTER' ? weight / 2 : stroke.align === 'OUTSIDE' ? weight : 0;
+  const width = node.w + pad * 2;
+  const height = node.h + pad * 2;
+  const radii = cornerRadiiOf(node).map(radius => {
+    if (stroke.align === 'INSIDE') return Math.max(0, radius - weight / 2);
+    if (stroke.align === 'OUTSIDE') return radius + weight / 2;
+    return radius;
+  });
+  // 描边路径是线宽的中心线：内描边向内缩半个线宽，外描边向外扩半个线宽。
+  const shift = stroke.align === 'INSIDE' ? weight / 2 : stroke.align === 'OUTSIDE' ? -weight / 2 : 0;
+  const pathWidth = stroke.align === 'OUTSIDE' ? node.w + weight : stroke.align === 'INSIDE' ? node.w - weight : node.w;
+  const pathHeight = stroke.align === 'OUTSIDE' ? node.h + weight : stroke.align === 'INSIDE' ? node.h - weight : node.h;
+  const path = roundedRectPath(
+    pad + shift,
+    pad + shift,
+    Math.max(0.001, pathWidth),
+    Math.max(0.001, pathHeight),
+    radii as [number, number, number, number]
+  );
+  const color = solidColorVariable(colors, stroke.paint);
+  const dash = stroke.dashPattern.map(value => fixed(value, 3)).join(' ');
+  return [
+    `      <svg class="stroke" aria-hidden="true" focusable="false" viewBox="0 0 ${fixed(width, 3)} ${fixed(height, 3)}" style="position:absolute;left:${px(-pad)}px;top:${px(-pad)}px;width:${px(width)}px;height:${px(height)}px;overflow:visible;pointer-events:none">`,
+    `        <path d="${path}" fill="none" style="stroke:var(${color})" stroke-width="${fixed(weight, 3)}" stroke-dasharray="${dash}" stroke-linecap="${strokeCapOf(stroke)}" stroke-linejoin="${strokeJoinOf(stroke)}"/>`,
+    '      </svg>'
+  ].join('\n');
+}
+
+/** 位置与尺寸写死在行内样式里：一律 px，不做流式布局。 */
+function positionParts(node: NodeSnapshot): string[] {
+  return [
+    'position:absolute',
+    `left:${px(node.x)}px`,
+    `top:${px(node.y)}px`,
+    `width:${px(node.w)}px`,
+    `height:${px(node.h)}px`
+  ];
+}
+
+/** Figma 的 rotation 是逆时针正值，CSS 的 rotate 是顺时针正值，符号相反；画布根节点不旋转。 */
+function rotationParts(node: NodeSnapshot, options: { stage?: boolean } = {}): string[] {
+  if (options.stage) return [];
+  if (typeof node.rotation !== 'number' || Math.abs(node.rotation) <= 0.001) return [];
+  return [`transform:rotate(${px(-node.rotation)}deg)`, 'transform-origin:0 0'];
+}
+
+/** 圆角与父级裁剪：普通图层与文本图层共用；圆角 CSS 只有 `src/css.ts` 一份实现。 */
+function clipParts(node: NodeSnapshot): string[] {
+  const parts: string[] = [];
+  const radius = borderRadiusCss(node);
+  if (radius) parts.push(radius);
+  if (node.clipsContent) parts.push('overflow:hidden');
+  return parts;
+}
+
+/** 普通图层的行内样式：几何、圆角／裁剪、旋转、背景、描边投影与模糊。 */
+function layerStyle(
+  node: NodeSnapshot,
+  colors: ColorRegistry,
+  options: { stage?: boolean; background?: Background } = {}
+): string {
+  const parts = [
+    ...positionParts(node),
+    ...clipParts(node),
+    ...rotationParts(node, options),
+    ...(options.background ?? backgroundFor(node, colors)).parts,
+    ...boxShadowParts(node, colors),
+    ...filterParts(node)
+  ];
+  return parts.join(';');
+}
+
+/** 隐藏层保留结构，但默认不显示；单独写属性，方便后续按图层打开。 */
+function hiddenAttribute(node: NodeSnapshot): string {
+  return node.visible ? '' : ' data-hidden="1"';
+}
+
+/**
+ * 字体变量登记表：同一个 family 只分配一个 `--font-NN`，
+ * 值集中在样式表顶部声明，文本图层只引用变量。
+ */
+type FontRegistry = Map<string, { name: string; family: string }>;
+
+function fontVariable(fonts: FontRegistry, family: string): string {
+  const key = family.trim().toLowerCase();
+  const existing = fonts.get(key);
+  if (existing) return existing.name;
+  const name = `--font-${String(fonts.size + 1).padStart(2, '0')}`;
+  fonts.set(key, { name, family });
+  return name;
+}
+
+/** CSS 字符串字面量：字体族名可能含引号或反斜杠，必须转义。 */
+function cssString(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\a ')}"`;
+}
+
+/** 行内 style 属性里的字体名用单引号，避免双引号提前闭合 HTML 属性。 */
+function cssStringSingle(value: string): string {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\a ')}'`;
+}
+
+/** Figma 的行高单位：像素写 px，百分比原样给 CSS，AUTO 用 normal。 */
+function lineHeightCss(text: SnapshotText): string {
+  const lineHeight = text.lineHeight;
+  if (!lineHeight || lineHeight.unit === 'AUTO' || typeof lineHeight.value !== 'number' || !Number.isFinite(lineHeight.value)) {
+    return 'normal';
+  }
+  return lineHeight.unit === 'PERCENT' ? `${fixed(lineHeight.value, 3)}%` : `${px(lineHeight.value)}px`;
+}
+
+/** Figma 的百分比字距是相对字号的比例，CSS 只支持长度，换算成 px。 */
+function letterSpacingCss(text: SnapshotText): string | null {
+  const spacing = text.letterSpacing;
+  if (!spacing || !Number.isFinite(spacing.value) || Math.abs(spacing.value) < 0.001) return null;
+  const value = spacing.unit === 'PERCENT' ? (spacing.value / 100) * text.fontSize : spacing.value;
+  return `letter-spacing:${px(value)}px`;
+}
+
+/** 文本颜色：优先 text.color，退化到文本节点自己的第一个纯色填充（不是背景色）。 */
+function textColorOf(node: NodeSnapshot): SnapshotRGBA | null {
+  const text = node.text;
+  if (text?.color) return text.color;
+  const fill = node.fill;
+  if (fill && fill.type === 'SOLID') return { ...fill.color, a: fill.opacity ?? 1 };
+  return null;
+}
+
+/**
+ * 文本图层：渲染成真实可选文本。
+ *
+ * 文本节点的 fills 是字色而不是盒背景，因此这里不写 background、描边与 box-shadow；
+ * 位置尺寸仍按设计稿写死，字体由字体包按 family 匹配，没匹配上时带 data-font-missing。
+ * 原文始终写进 data-text，改结构后仍能还原文案。
+ */
+function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
+  if (!node.visible) state.hiddenLayers.push(node.name);
+  state.layers += 1;
+  recordDegradedFill(node, state);
+  const text = node.text as SnapshotText;
+  const assignment = state.fontPlan.assignments[node.id];
+  const parts = [
+    ...positionParts(node),
+    'overflow:visible',
+    'white-space:pre-wrap',
+    ...rotationParts(node)
+  ];
+
+  if (assignment?.embedded) {
+    parts.push(`font-family:var(${fontVariable(state.fontVariables, assignment.family)}), sans-serif`);
+  } else {
+    const family = assignment?.family || text.fontFamily || 'sans-serif';
+    parts.push(`font-family:${cssStringSingle(family)}, sans-serif`);
+  }
+  if (Number.isFinite(text.fontSize) && text.fontSize > 0) parts.push(`font-size:${px(text.fontSize)}px`);
+  parts.push(`line-height:${lineHeightCss(text)}`);
+  parts.push(`font-weight:${assignment?.weight ?? styleWeight(text.fontStyle ?? '')}`);
+  if (assignment?.italic) parts.push('font-style:italic');
+  const letterSpacing = letterSpacingCss(text);
+  if (letterSpacing) parts.push(letterSpacing);
+  if (text.align === 'CENTER') parts.push('text-align:center');
+  else if (text.align === 'RIGHT') parts.push('text-align:right');
+  else if (text.align === 'JUSTIFIED') parts.push('text-align:justify');
+  // Figma 的垂直对齐只有 TOP／CENTER／BOTTOM；默认 TOP 不需要 flex。
+  if (text.verticalAlign === 'CENTER' || text.verticalAlign === 'BOTTOM') {
+    parts.push('display:flex');
+    parts.push('flex-direction:column');
+    parts.push(`justify-content:${text.verticalAlign === 'CENTER' ? 'center' : 'flex-end'}`);
+  }
+  if (text.textCase === 'UPPER') parts.push('text-transform:uppercase');
+  else if (text.textCase === 'LOWER') parts.push('text-transform:lowercase');
+  else if (text.textCase === 'TITLE') parts.push('text-transform:capitalize');
+  const color = textColorOf(node);
+  if (color) parts.push(`color:var(${colorVariable(state.colors, color)})`);
+
+  const missing =
+    assignment?.missingFamily !== undefined ? ` data-font-missing="${escapeHtml(assignment.missingFamily)}"` : '';
+  return renderElement({
+    node,
+    depth,
+    className: 'layer layer-text',
+    style: parts.join(';'),
+    attributes: `${missing} data-text="${escapeHtml(text.characters)}"`,
+    rawText: escapeHtml(text.characters)
+  });
+}
+
+type RenderState = {
+  /** 实际写进 HTML 的图层元素数（含 stage 与隐藏层）。 */
+  layers: number;
+  /** 保留结构但不显示的图层；顺序与 DOM 一致。 */
+  hiddenLayers: string[];
+  /** 没有任何可见内容、不写进导出稿的空容器（#66）；顺序与图层树一致。 */
+  skippedLayers: string[];
+  /** 被整块贴图的图层与触发原因（#65）。 */
+  flatLayers: { name: string; reason: string }[];
+  /** CSS 还原不了的填充被近似时逐层点名（#67）。 */
+  degradedPaints: { name: string; reason: string }[];
+  /** 渲染过程中登记的颜色变量。 */
+  colors: ColorRegistry;
+  /** 文本节点的字面分配与未匹配字族（#64）。 */
+  fontPlan: FontPlan;
+  /** 渲染过程中登记的字体变量（#64）。 */
+  fontVariables: FontRegistry;
+  /** 这一屏内嵌的图片素材表（#63）。 */
+  assets: AssetTable;
+};
+
+/**
+ * 空容器图层：FRAME／GROUP 没有任何子层，自己也没有填充、图片、描边、效果或文本，
+ * 写进导出稿只会得到一个空 div，对观感没有任何贡献。
+ *
+ * 只跳过「可见的空容器」：不可见图层要保留结构（之后做交互时可直接打开），
+ * 有子层的容器即使自己没有填充也要保留（子层可能溢出容器显示）。
+ */
+function isEmptyContainer(node: NodeSnapshot): boolean {
+  if (!node.visible) return false;
+  if (node.kind !== 'FRAME' && node.kind !== 'GROUP') return false;
+  if (node.isFlat) return false;
+  if (node.children.length > 0) return false;
+  if (node.fill || (node.fills && node.fills.length > 0)) return false;
+  if (node.imageHash || node.stroke || node.text) return false;
+  return !(node.effects && node.effects.length > 0);
+}
+
+/** 整块贴图的报告原因；缺省时也不能让报告里出现空字符串。 */
+function flatReasonOf(node: NodeSnapshot): string {
+  return node.flatReason && node.flatReason.trim() ? node.flatReason : '整块贴图';
+}
+
+/** 整块贴图层的标记：AI 与人在导出稿里都能看出这里内部不可拆。 */
+function flatAttributes(node: NodeSnapshot): string {
+  if (!node.isFlat) return '';
+  return ` data-flat="1" data-flat-reason="${escapeHtml(flatReasonOf(node))}"`;
+}
+
+function layerClass(node: NodeSnapshot, base: string): string {
+  return node.isFlat ? `${base} ${base}-flat` : base;
+}
+
+/** 统一组装一个图层元素：opening、行内样式、内部标记与 closing（stage／图层／文本共用）。 */
+function renderElement(options: {
+  node: NodeSnapshot;
+  depth: number;
+  className: string;
+  style: string;
+  /** 文本层额外属性：`data-font-missing` 与 `data-text`。 */
+  attributes?: string;
+  /** 元素内部的标记：背景、图片、虚线、子层。 */
+  inner?: string[];
+  /** 文本正文；直接拼在 opening 之后，避免换行被 `pre-wrap` 渲染出来。 */
+  rawText?: string;
+}): string {
+  const indent = '  '.repeat(options.depth);
+  const opening = `${indent}<div class="${options.className}" data-layer="${escapeHtml(options.node.name)}" data-node-id="${escapeHtml(options.node.id)}"${hiddenAttribute(options.node)}${flatAttributes(options.node)}${options.attributes ?? ''} style="${options.style}">`;
+  if (options.rawText !== undefined) return `${opening}${options.rawText}</div>`;
+  const inner = options.inner ?? [];
+  if (inner.length === 0) return `${opening}</div>`;
+  return [opening, ...inner, `${indent}</div>`].join('\n');
+}
+
+/** 普通图层与 stage 共用的内部标记：背景、图片填充、虚线描边、子层。 */
+function elementInnerMarkup(
+  node: NodeSnapshot,
+  depth: number,
+  state: RenderState,
+  background: Background
+): string[] {
+  const indent = '  '.repeat(depth + 1);
+  const image = imageFillMarkup(node, state.assets, indent);
+  // 整块贴图的子树已经烘进位图；虚线描边对整块贴图层没有意义（位图里已经画好）。
+  const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
+  const children = node.isFlat ? [] : node.children.map(child => renderLayer(child, depth + 1, state)).filter(Boolean);
+  return [
+    ...(background.markup ? [background.markup] : []),
+    ...(image ? [image] : []),
+    ...(dashed ? [dashed] : []),
+    ...children
+  ];
+}
+
+/** 填充降级必须进报告，不许静默；隐藏层没有观感，不记缺项。 */
+function recordDegradedFill(node: NodeSnapshot, state: RenderState): void {
+  if (!node.fillDegraded || !node.visible) return;
+  state.degradedPaints.push({ name: node.name, reason: node.fillDegraded });
+}
+
+function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
+  // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
+  if (isEmptyContainer(node)) {
+    state.skippedLayers.push(node.name);
+    return '';
+  }
+  // 真实文本是 #64 的主路径；整块贴图优先于逐层还原（#65）。
+  if (!node.isFlat && node.text) return renderTextLayer(node, depth, state);
+  if (!node.visible) state.hiddenLayers.push(node.name);
+  if (node.isFlat) state.flatLayers.push({ name: node.name, reason: flatReasonOf(node) });
+  state.layers += 1;
+  recordDegradedFill(node, state);
+  const background = backgroundFor(node, state.colors, '  '.repeat(depth + 1));
+  return renderElement({
+    node,
+    depth,
+    className: layerClass(node, 'layer'),
+    style: layerStyle(node, state.colors, { background }),
+    inner: elementInnerMarkup(node, depth, state, background)
+  });
+}
+
+/** 一屏：固定设计尺寸的 stage 加它下面的全部图层。 */
+function renderStage(root: NodeSnapshot, state: RenderState): string {
+  state.layers += 1;
+  if (!root.visible) state.hiddenLayers.push(root.name);
+  if (root.isFlat) state.flatLayers.push({ name: root.name, reason: flatReasonOf(root) });
+  // stage 的位置固定为 0,0，其余字段（名字、节点 ID、可见性、整块贴图）与选区帧一致。
+  const stage = { ...root, x: 0, y: 0 };
+  const depth = 2;
+  const background = backgroundFor(stage, state.colors, '  '.repeat(depth + 1));
+  return renderElement({
+    node: stage,
+    depth,
+    className: layerClass(root, 'stage'),
+    style: layerStyle(stage, state.colors, { stage: true, background }),
+    inner: elementInnerMarkup(stage, depth, state, background)
+  });
+}
+
+/**
+ * 顶部注释：整段固化提示词的纯文本原样写进一个 HTML 注释块。
+ *
+ * 注释里不能出现两个连续连字符，因此文案由测试守着（`promptText` 不能含 `--`）；
+ * 面板「复制提示词」复用的是同一个 `promptText`，复制内容与这里逐字一致。
+ */
+function renderPromptComment(version: string): string {
+  return [
+    `<!-- ================ 固化提示词 ${version} 开始 ================ -->`,
+    '<!--',
+    promptText(version),
+    '-->',
+    `<!-- ================ 固化提示词 ${version} 结束 ================ -->`
+  ].join('\n');
+}
+
+/** 页面内浮层：同一份说明，默认折叠，给人看。 */
+function renderPromptOverlay(version: string): string {
+  const sections = PROMPT_SECTIONS.map(section => [
+    '      <section class="prompt-section">',
+    `        <h2>${escapeHtml(section.title)}</h2>`,
+    '        <ul>',
+    ...section.lines.map(line => `          <li>${escapeHtml(line)}</li>`),
+    '        </ul>',
+    '      </section>'
+  ].join('\n'));
+  return [
+    '  <div class="prompt" id="prompt-overlay">',
+    '    <button type="button" class="prompt-toggle" id="prompt-toggle" aria-expanded="false" aria-controls="prompt-body">',
+    `      <span>说明与协作须知（固化提示词 ${escapeHtml(version)}）</span>`,
+    '    </button>',
+    '    <div class="prompt-body" id="prompt-body" hidden>',
+    ...sections,
+    '    </div>',
+    '  </div>'
+  ].join('\n');
+}
+
+/** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
+function renderMetadata(
+  root: NodeSnapshot,
+  meta: ExportMeta,
+  layers: number,
+  fonts: EmbeddedFont[],
+  assets: number,
+  flatLayers: { name: string; reason: string }[],
+  hiddenLayers: string[],
+  skippedLayers: string[],
+  complete: boolean
+): string {
+  const metadata = {
+    schemaVersion: 1,
+    promptVersion: meta.promptVersion,
+    sourceName: meta.sourceName,
+    pageName: meta.pageName,
+    frame: { name: root.name, width: root.w, height: root.h },
+    exportedAt: meta.exportedAt,
+    // 接手文件的人不用回 Figma 也能知道这次导出是不是完整、哪些层没画出来。
+    complete,
+    layers,
+    assets,
+    // 整块贴图层：告诉接手的人哪些元素内部不可拆，以及为什么。
+    flatLayers: flatLayers.map(layer => ({ name: layer.name, reason: layer.reason })),
+    // 隐藏层保留结构但默认不显示；跳过层是没有可见输出、根本没写进稿子的空容器。
+    hiddenLayers,
+    skippedLayers,
+    // 字体清单只写 family/style 与是否兜底，不写字体文件来源路径。
+    fonts: fonts.map(font => ({ family: font.family, style: font.style, fallback: font.fallback === true }))
+  };
+  // JSON 里把 < 转义，避免出现 </script> 提前结束标签。
+  const json = JSON.stringify(metadata, null, 2).replace(/</g, '\\u003c');
+  const indented = json.split('\n').map(line => `  ${line}`).join('\n');
+  return `  <script type="application/json" id="export-metadata">\n${indented}\n  </script>`;
+}
+
+/** 同一 family + style 只声明一次 @font-face；字体字节来自运行时子集化结果。 */
+function embeddedFontFaces(fonts: EmbeddedFont[]): string {
+  const seen = new Set<string>();
+  const rules: string[] = [];
+  for (const font of fonts) {
+    const key = `${font.family.trim().toLowerCase()}\u0000${font.style.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rules.push(
+      [
+        '  @font-face {',
+        `    font-family: ${cssString(font.family)};`,
+        `    src: url(data:font/ttf;base64,${font.base64}) format("truetype");`,
+        `    font-weight: ${Math.max(1, Math.min(1000, Math.round(font.weight || 400)))};`,
+        `    font-style: ${font.italic ? 'italic' : 'normal'};`,
+        '  }'
+      ].join('\n')
+    );
+  }
+  return rules.join('\n');
+}
+
+function styleSheet(
+  width: number,
+  height: number,
+  colors: ColorRegistry,
+  fontVariables: FontRegistry,
+  fonts: EmbeddedFont[],
+  assetDeclarations: string[] = []
+): string {
+  const colorDeclarations = [...colors.values()]
+    .map(({ name, css }) => `    ${name}: ${css};`)
+    .join('\n');
+  const fontDeclarations = [...fontVariables.values()]
+    .map(({ name, family }) => `    ${name}: ${cssString(family)};`)
+    .join('\n');
+  const fontFaces = embeddedFontFaces(fonts);
+  return `
+  :root {
+    color-scheme: dark;
+    /* 设计尺寸：这一屏的基准分辨率，缩放脚本按它换算。 */
+    --design-width: ${px(width)}px;
+    --design-height: ${px(height)}px;
+${assetDeclarations.length > 0 ? `    /* 内嵌素材：同一张图只声明一次，元素只通过变量引用。 */\n${assetDeclarations.join('\n')}` : ''}
+    /* 设计稿颜色：同一颜色只声明一次，元素只通过变量引用。 */
+${colorDeclarations ? colorDeclarations : '    /* 这屏没有用到需要变量化的颜色。 */'}
+    /* 设计稿字体：文本图层只引用字体变量，变量指向内嵌的字体家族。 */
+${fontDeclarations ? fontDeclarations : '    /* 这屏没有内嵌字体，文本用系统字体名渲染。 */'}
+    --canvas: #17171a;
+    --ink: #f2f2f4;
+    --muted: #a3a3ac;
+    --panel: rgba(22, 22, 26, .94);
+    --line: rgba(255, 255, 255, .16);
+    --accent: #80caff;
+    /* 画布边框与悬浮态的颜色也只在变量里声明一次。 */
+    --stage-ring: rgba(255, 255, 255, .08);
+    --stage-shadow: rgba(0, 0, 0, .35);
+    --hover: rgba(255, 255, 255, .1);
+    --hover-soft: rgba(255, 255, 255, .06);
+  }
+${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font: 13px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  /* 画布：等比缩放后的 stage 在窗口内居中；1:1 时超出可滚动。 */
+  .viewport { position: fixed; inset: 0; display: flex; overflow: auto; padding: 16px; }
+  .screen { position: relative; flex: none; margin: auto; }
+  .stage {
+    position: absolute; top: 0; left: 0; transform-origin: 0 0;
+    /* 画布底色和页面底色可能很接近，用一圈描边标出设计稿边界（阴影不占布局）。 */
+    box-shadow: 0 0 0 1px var(--stage-ring), 0 18px 48px var(--stage-shadow);
+  }
+  /* 隐藏图层保留结构、默认不显示；移除 data-hidden 即可重新显示。 */
+  [data-hidden="1"] { display: none; }
+  /* 右下角工具条：只负责「适应窗口」与「1:1」，不生成任何业务交互。 */
+  .toolbar {
+    position: fixed; right: 16px; bottom: 16px; display: flex; gap: 6px;
+    padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+  }
+  .toolbar button {
+    min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px;
+    background: transparent; color: var(--ink); font: inherit; cursor: pointer;
+  }
+  .toolbar button:hover { background: var(--hover); }
+  .toolbar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  /* 说明浮层：默认折叠，展开后在浮层内部滚动，不遮住整块设计稿。 */
+  .prompt {
+    position: fixed; top: 16px; right: 16px; z-index: 2;
+    display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px); overflow: hidden;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink);
+  }
+  .prompt-toggle {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-height: 0;
+    padding: 8px 12px; border: 0; background: transparent; color: inherit;
+    font: inherit; font-weight: 650; text-align: left; cursor: pointer;
+  }
+  .prompt-toggle::before {
+    content: ''; flex: none; width: 6px; height: 6px;
+    border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+  }
+  .prompt-toggle[aria-expanded="true"] { border-bottom: 1px solid var(--line); }
+  .prompt-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+  .prompt-toggle:hover { background: var(--hover-soft); }
+  .prompt-body {
+    flex: 1 1 auto; min-height: 0; overflow: auto;
+    padding: 2px 16px 14px; font-size: 12px; scrollbar-width: thin;
+  }
+  .prompt-body h2 { margin: 14px 0 6px; font-size: 12px; color: var(--accent); }
+  .prompt-body ul { margin: 0; padding-left: 18px; }
+  .prompt-body li { margin: 3px 0; }
+`;
+}
+
+const SCRIPT = `
+(function () {
+  var FIT = 'fit';
+  var ACTUAL = 'actual';
+  var viewport = document.getElementById('viewport');
+  var buttons = {
+    fit: document.getElementById('scale-fit'),
+    actual: document.getElementById('scale-actual')
+  };
+  var screens = Array.prototype.slice.call(document.querySelectorAll('.screen'));
+  var mode = FIT;
+
+  function availableSize() {
+    var style = window.getComputedStyle(viewport);
+    return {
+      width: viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      height: viewport.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+    };
+  }
+
+  function fitScale(width, height) {
+    var available = availableSize();
+    var scale = Math.min(available.width / width, available.height / height);
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
+
+  function layout() {
+    screens.forEach(function (screen) {
+      var stage = screen.querySelector('.stage');
+      if (!stage) return;
+      var width = stage.offsetWidth || 1;
+      var height = stage.offsetHeight || 1;
+      var scale = mode === ACTUAL ? 1 : fitScale(width, height);
+      screen.style.width = width * scale + 'px';
+      screen.style.height = height * scale + 'px';
+      stage.style.transform = 'scale(' + scale + ')';
+    });
+    buttons.fit.setAttribute('aria-pressed', String(mode === FIT));
+    buttons.actual.setAttribute('aria-pressed', String(mode === ACTUAL));
+  }
+
+  function setMode(next) {
+    mode = next;
+    layout();
+  }
+
+  buttons.fit.addEventListener('click', function () { setMode(FIT); });
+  buttons.actual.addEventListener('click', function () { setMode(ACTUAL); });
+  window.addEventListener('resize', function () { if (mode === FIT) layout(); });
+  layout();
+
+  // 说明浮层默认折叠；展开后浮层内部滚动，可随时收起。
+  var promptToggle = document.getElementById('prompt-toggle');
+  var promptBody = document.getElementById('prompt-body');
+  function setPromptOpen(open) {
+    promptBody.hidden = !open;
+    promptToggle.setAttribute('aria-expanded', String(open));
+  }
+  promptToggle.addEventListener('click', function () {
+    setPromptOpen(promptToggle.getAttribute('aria-expanded') !== 'true');
+  });
+})();
+`.trim();
+
+export function generateExport(input: GenerateInput): GeneratedExport {
+  const { root, meta } = input;
+  const fontPlan = planFonts(root, input.fonts ?? []);
+  const assets = buildAssetTable(root, input.assets, input.missingAssets);
+  const state: RenderState = {
+    layers: 0,
+    hiddenLayers: [],
+    skippedLayers: [],
+    flatLayers: [],
+    degradedPaints: [],
+    colors: new Map(),
+    fontPlan,
+    fontVariables: new Map(),
+    assets
+  };
+  const version = meta.promptVersion || PROMPT_VERSION;
+
+  // 先渲染图层：颜色变量、字体变量与填充降级都在渲染过程中收集。
+  const stageHtml = renderStage(root, state);
+
+  // 缺项由四份清单一次性派生：素材、节点导出、填充降级、字体子集化失败。
+  // 「未匹配字族」只在面板报告里列出（#59），不算缺项；同一批数据不再反复过滤。
+  const issueCounts: Record<ReportIssueKind, number> = { asset: 0, node: 0, paint: 0, font: 0 };
+  const issues: ReportIssue[] = [];
+  const addIssue = (kind: ReportIssueKind, name: string, reason: string): void => {
+    issues.push({ kind, name, reason });
+    issueCounts[kind] += 1;
+  };
+  for (const item of assets.missingAssets) addIssue('asset', item.name, item.reason);
+  for (const item of assets.nodeExportFailures) addIssue('node', item.name, item.reason);
+  for (const item of state.degradedPaints) addIssue('paint', item.name, item.reason);
+  for (const failure of input.fontFailures ?? []) {
+    addIssue(
+      'font',
+      failure.family || failure.style || '字体',
+      `字体子集化失败，已降级为系统字体：${failure.reason}`
+    );
+  }
+  const complete = issues.length === 0;
+
+  const usedFamilies = new Set([...state.fontVariables.values()].map(entry => entry.family.trim().toLowerCase()));
+  const usedFonts = (input.fonts ?? []).filter(font => usedFamilies.has(font.family.trim().toLowerCase()));
+  const style = styleSheet(root.w, root.h, state.colors, state.fontVariables, usedFonts, assets.declarations);
+
+  const html = [
+    '<!DOCTYPE html>',
+    '<html lang="zh-CN">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(root.name)} · 选区导出 HTML</title>`,
+    renderPromptComment(version),
+    `<style>\n${style}\n</style>`,
+    '</head>',
+    '<body>',
+    '  <main class="viewport" id="viewport">',
+    `    <section class="screen" data-screen-name="${escapeHtml(root.name)}" data-screen-index="1">`,
+    stageHtml,
+    '    </section>',
+    '  </main>',
+    renderPromptOverlay(version),
+    '  <nav class="toolbar" id="toolbar">',
+    '    <button type="button" id="scale-fit" data-scale="fit" aria-pressed="true">适应窗口</button>',
+    '    <button type="button" id="scale-actual" data-scale="actual" aria-pressed="false">1:1</button>',
+    '  </nav>',
+    '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
+    `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
+    `<script>\n${SCRIPT}\n</script>`,
+    renderMetadata(
+      root,
+      meta,
+      state.layers,
+      usedFonts,
+      assets.count,
+      state.flatLayers,
+      state.hiddenLayers,
+      state.skippedLayers,
+      complete
+    ),
+    '</body>',
+    '</html>',
+    ''
+  ].join('\n');
+
+  return {
+    html,
+    report: {
+      screens: 1,
+      layers: state.layers,
+      assets: assets.count,
+      bytes: new TextEncoder().encode(html).length,
+      complete,
+      issues,
+      issueCounts,
+      flatLayers: state.flatLayers,
+      downscaled: assets.downscaled,
+      // 未匹配字族只在面板报告里列出，不算缺项（#59 口径）。
+      missingFonts: fontPlan.missingFonts,
+      missingAssets: assets.missingAssets,
+      nodeExportFailures: assets.nodeExportFailures,
+      degradedPaints: state.degradedPaints,
+      hiddenLayers: state.hiddenLayers,
+      skippedLayers: state.skippedLayers
+    }
+  };
+}
