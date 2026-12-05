@@ -12,6 +12,7 @@ import type {
 } from './src/generator';
 import { styleWeight } from './src/fonts';
 import { collectImageUsages } from './src/assets';
+import { planFlatten, type FlatEffectFacts, type FlatNodeFacts, type FlatPaintFacts } from './src/flat';
 import { PROMPT_VERSION } from './src/prompt';
 
 /**
@@ -28,8 +29,13 @@ import { PROMPT_VERSION } from './src/prompt';
  * 图片字节也在主线程取（`figma.getImageByHash(hash).getBytesAsync()`）：按 hash 去重后
  * 分批把 `Uint8Array` 发给 UI，单张失败只记缺项（#63）。解码、降采样与 base64 编码需要
  * 浏览器能力，留在 UI 线程。文本节点在这里拍成 `text` 快照（原文、字体、字号、行高、字距、
- * 对齐、字色，见 #64），字体匹配与子集化在 UI 线程完成；整块贴图留给 #65。导出不写
- * plugin data、不建对象、不改选区。
+ * 对齐、字色，见 #64），字体匹配与子集化在 UI 线程完成。
+ *
+ * 整块贴图（#65）：先按 `src/flat.ts` 的纯函数规则决定哪些图层整体成位图，命中的子树在
+ * 快照里收成一个 `FLAT` 节点（带 `isFlat`／`flatReason`／合成用的 `imageHash`），子树不再
+ * 展开；位图由 `node.exportAsync({ format: 'PNG', contentsOnly: false })` 连同父级背景导出，
+ * 以 `flat:<node id>` 的假 hash 混进 #63 的素材管线。最终合成不透明底由 UI 线程用 canvas
+ * 完成。导出不写 plugin data、不建对象、不改选区。
  */
 
 type PluginMessage = { type?: string };
@@ -56,7 +62,14 @@ type AssetMessageItem = {
   width: number;
   height: number;
   bytes: Uint8Array;
+  /** 整块贴图的位图（#65）；UI 要在 canvas 上铺不透明底后重编码。 */
+  flat?: boolean;
+  /** 整块贴图的合成底色，十六进制；父级没有可读颜色时用画布底色。 */
+  background?: string;
 };
+
+/** 一次整块贴图导出任务：目标节点、假 hash 与合成底色（#65）。 */
+type FlatAssetTask = { hash: string; node: SceneNode; background: string };
 
 type MissingAssetMessage = { hash: string; name: string; reason: string };
 
@@ -65,6 +78,12 @@ const ASSET_BATCH_BYTES = 2 * 1024 * 1024;
 const ASSET_BATCH_ITEMS = 16;
 
 const INVALID_SELECTION = '请只选一个 Frame';
+
+/** 整块贴图位图的假 hash 前缀；真实图片 hash 不会带这个前缀。 */
+const FLAT_HASH_PREFIX = 'flat:';
+
+/** 父级没有任何可读颜色时，用导出稿画布底色合成整块位图。 */
+const DEFAULT_FLAT_BACKGROUND = '#17171a';
 
 figma.showUI(__html__, { width: 360, height: 620, themeColors: true });
 
@@ -84,6 +103,139 @@ function errorMessage(error: unknown): string {
 function childrenOf(node: SceneNode): SceneNode[] {
   const children = (node as Partial<ChildrenMixin>).children;
   return Array.isArray(children) ? children : [];
+}
+
+/** 父级场景节点；页面与文档不算图层，到根 Frame 就停。 */
+function parentSceneNode(node: SceneNode): SceneNode | null {
+  const parent = (node as { parent?: unknown }).parent;
+  if (!parent || typeof parent !== 'object') return null;
+  const type = (parent as { type?: unknown }).type;
+  if (type === 'PAGE' || type === 'DOCUMENT') return null;
+  return parent as SceneNode;
+}
+
+/** 颜色转 `#rrggbb`；合成整块位图时只关心底色，不写 alpha。 */
+function hexColor(color: RGB | RGBA): string {
+  const channel = (value: number): string =>
+    Math.max(0, Math.min(255, Math.round(finite(value) * 255))).toString(16).padStart(2, '0');
+  return `#${channel(color.r)}${channel(color.g)}${channel(color.b)}`;
+}
+
+/** 单个填充的代表色：纯色取自己，渐变取第一个色标；图片与视频没有单一底色。 */
+function paintHexColor(paint: Paint): string | null {
+  if (paint.type === 'SOLID') return hexColor(paint.color);
+  if (
+    paint.type === 'GRADIENT_LINEAR' ||
+    paint.type === 'GRADIENT_RADIAL' ||
+    paint.type === 'GRADIENT_ANGULAR' ||
+    paint.type === 'GRADIENT_DIAMOND'
+  ) {
+    const stop = paint.gradientStops[0];
+    return stop ? hexColor(stop.color) : null;
+  }
+  return null;
+}
+
+/** 图层自身第一个可见填充的代表色。 */
+function firstBackgroundColor(node: SceneNode): string | null {
+  const paints = (node as Partial<GeometryMixin>).fills;
+  if (!Array.isArray(paints)) return null;
+  for (const paint of paints) {
+    if (paint.visible === false) continue;
+    const color = paintHexColor(paint);
+    if (color) return color;
+  }
+  return null;
+}
+
+/**
+ * 整块贴图的合成底色：优先取父级链上第一个可读填充色（位图圆角外侧露出的就是它），
+ * 其次取自己的填充色；都没有就用导出稿画布底色。UI 用它铺一层不透明底再画位图。
+ */
+function flatBackground(node: SceneNode): string {
+  let current = parentSceneNode(node);
+  while (current) {
+    const color = firstBackgroundColor(current);
+    if (color) return color;
+    current = parentSceneNode(current);
+  }
+  return firstBackgroundColor(node) ?? DEFAULT_FLAT_BACKGROUND;
+}
+
+/** 这一层的填充能否完全不透明地铺满自身，用来判断它能不能当整块贴图边界。 */
+function hasOpaqueBackground(node: SceneNode): boolean {
+  if (node.type !== 'FRAME') return false;
+  const paints = (node as Partial<GeometryMixin>).fills;
+  if (!Array.isArray(paints)) return false;
+  return paints.some((paint: Paint) => {
+    if (paint.visible === false) return false;
+    if (paint.type === 'SOLID') return (paint.opacity ?? 1) >= 0.999;
+    if (
+      paint.type === 'GRADIENT_LINEAR' ||
+      paint.type === 'GRADIENT_RADIAL' ||
+      paint.type === 'GRADIENT_ANGULAR' ||
+      paint.type === 'GRADIENT_DIAMOND'
+    ) {
+      return (
+        (paint.opacity ?? 1) >= 0.999 &&
+        paint.gradientStops.length > 0 &&
+        paint.gradientStops.every(stop => stop.color.a >= 0.999)
+      );
+    }
+    return false;
+  });
+}
+
+/**
+ * 把 Figma 节点压成整块贴图判定需要的最小事实树（#65）：填充有哪几种、效果有哪些、
+ * 混合模式／蒙版／旋转／不透明背景。判定规则本身在 `src/flat.ts` 里，是纯函数。
+ */
+function collectFlatFacts(node: SceneNode, nodesById: Map<string, SceneNode>): FlatNodeFacts {
+  nodesById.set(node.id, node);
+
+  const paints: FlatPaintFacts[] = [];
+  const fills = (node as Partial<GeometryMixin>).fills;
+  if (Array.isArray(fills)) {
+    for (const paint of fills) {
+      if (paint.visible === false) continue;
+      const fact: FlatPaintFacts = { type: paint.type };
+      if (typeof paint.blendMode === 'string' && paint.blendMode !== 'NORMAL' && paint.blendMode !== 'PASS_THROUGH') {
+        fact.blendMode = paint.blendMode;
+      }
+      if (paint.type === 'IMAGE' && Array.isArray(paint.filters) && paint.filters.length > 0) fact.hasFilters = true;
+      paints.push(fact);
+    }
+  }
+
+  const effects: FlatEffectFacts[] = [];
+  const rawEffects = (node as Partial<BlendMixin>).effects;
+  if (Array.isArray(rawEffects)) {
+    for (const effect of rawEffects) {
+      if (effect.visible === false) continue;
+      const fact: FlatEffectFacts = { type: effect.type };
+      if (effect.type === 'LAYER_BLUR' || effect.type === 'BACKGROUND_BLUR') {
+        if (effect.blurType === 'NORMAL' || effect.blurType === 'PROGRESSIVE') fact.blurType = effect.blurType;
+      }
+      effects.push(fact);
+    }
+  }
+
+  const facts: FlatNodeFacts = {
+    id: node.id,
+    name: node.name,
+    type: node.type,
+    visible: node.visible !== false,
+    paints,
+    effects,
+    opaque: hasOpaqueBackground(node),
+    children: childrenOf(node).map(child => collectFlatFacts(child, nodesById))
+  };
+  const blendMode = (node as Partial<BlendMixin>).blendMode;
+  if (typeof blendMode === 'string') facts.blendMode = blendMode;
+  if ((node as { isMask?: unknown }).isMask === true) facts.isMask = true;
+  const rotation = finite((node as Partial<LayoutMixin>).rotation);
+  if (Math.abs(rotation) > 0.001) facts.rotation = rotation;
+  return facts;
 }
 
 function readRgba(color: RGBA | RGB): SnapshotRGBA {
@@ -205,7 +357,7 @@ function readCorners(node: SceneNode): { cornerRadius?: number; cornerRadii?: [n
 
 /**
  * 效果：投影、内阴影与普通模糊转快照。
- * 噪点、纹理、玻璃、着色器与渐进模糊无法用 CSS 表达，本票不还原（#65 再处理整块贴图）。
+ * 噪点、纹理、玻璃与渐进模糊无法用 CSS 表达，本票不还原：#65 会让它们整块贴图。
  */
 function readEffects(node: SceneNode): SnapshotEffect[] {
   const effects = (node as Partial<BlendMixin>).effects;
@@ -333,8 +485,43 @@ function readText(node: SceneNode): SnapshotText | null {
   return snapshot;
 }
 
-/** 把一个图层拍成快照；坐标相对父图层，几何写死 px。 */
-function snapshotNode(node: SceneNode): NodeSnapshot {
+/**
+ * 整块贴图节点的快照（#65）：子树收成一个 FLAT 节点，位图走 `flat:<id>` 的素材 hash。
+ * 不保留填充与效果——它们已经烘进位图；圆角、旋转与裁剪仍保留，位图外侧露出的部分交给
+ * 导出稿的父级背景。
+ */
+function flatSnapshot(node: SceneNode, reason: string): NodeSnapshot {
+  const snapshot: NodeSnapshot = {
+    id: node.id,
+    name: node.name,
+    kind: 'FLAT',
+    x: finite(node.x),
+    y: finite(node.y),
+    w: finite(node.width),
+    h: finite(node.height),
+    visible: node.visible !== false,
+    fill: null,
+    fills: [],
+    isFlat: true,
+    flatReason: reason,
+    imageHash: `${FLAT_HASH_PREFIX}${node.id}`,
+    imageScaleMode: 'FILL',
+    children: []
+  };
+  const rotation = finite((node as Partial<LayoutMixin>).rotation);
+  if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
+  if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
+  const corners = readCorners(node);
+  if (corners.cornerRadii) snapshot.cornerRadii = corners.cornerRadii;
+  if (corners.cornerRadius !== undefined) snapshot.cornerRadius = corners.cornerRadius;
+  return snapshot;
+}
+
+/** 把一个图层拍成快照；坐标相对父图层，几何写死 px。命中整块贴图时只拍一层。 */
+function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSnapshot {
+  const flatReason = flatReasons.get(node.id);
+  if (flatReason !== undefined) return flatSnapshot(node, flatReason);
+
   const { fills, fill, imageHash, imageScaleMode, imageTransform, imageScalingFactor, imageRotation } = readFills(node);
   const snapshot: NodeSnapshot = {
     id: node.id,
@@ -347,7 +534,7 @@ function snapshotNode(node: SceneNode): NodeSnapshot {
     visible: node.visible !== false,
     fill,
     fills,
-    children: childrenOf(node).map(child => snapshotNode(child))
+    children: childrenOf(node).map(child => snapshotNode(child, flatReasons))
   };
   if (imageHash) snapshot.imageHash = imageHash;
   if (imageScaleMode) snapshot.imageScaleMode = imageScaleMode;
@@ -418,8 +605,11 @@ function exportMeta(): ExportMeta {
   };
 }
 
-/** 主线程读图片字节：按 hash 去重，分批把 Uint8Array 发给 UI，单张失败只记缺项。 */
-async function postImageAssets(root: NodeSnapshot): Promise<void> {
+/**
+ * 主线程取素材字节：图片按 hash 去重、分批发给 UI；整块贴图的位图在这里用
+ * `exportAsync` 现场导出（#65）。单张失败只记缺项，不中断整次导出。
+ */
+async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAssetTask>): Promise<void> {
   const missing: MissingAssetMessage[] = [];
   let batch: AssetMessageItem[] = [];
   let batchBytes = 0;
@@ -429,8 +619,46 @@ async function postImageAssets(root: NodeSnapshot): Promise<void> {
     batch = [];
     batchBytes = 0;
   };
+  const enqueue = (item: AssetMessageItem): void => {
+    batch.push(item);
+    batchBytes += item.bytes.byteLength;
+    if (batchBytes >= ASSET_BATCH_BYTES || batch.length >= ASSET_BATCH_ITEMS) flush();
+  };
 
   for (const usage of collectImageUsages(root)) {
+    const flat = flatTasks.get(usage.hash);
+    if (flat) {
+      try {
+        // contentsOnly: false 让 Figma 连同同一区域的重叠图层（父级背景）一起导出；
+        // 混合模式在透明位图上无法还原，因此位图最后还要由 UI 铺不透明底（#65）。
+        const bytes = await flat.node.exportAsync({
+          format: 'PNG',
+          constraint: { type: 'SCALE', value: 1 },
+          contentsOnly: false
+        });
+        if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength === 0) {
+          missing.push({ hash: usage.hash, name: usage.name, reason: '整块贴图导出结果为空' });
+          continue;
+        }
+        enqueue({
+          hash: usage.hash,
+          name: usage.name,
+          width: finite(flat.node.width),
+          height: finite(flat.node.height),
+          bytes,
+          flat: true,
+          background: flat.background
+        });
+      } catch (error) {
+        missing.push({
+          hash: usage.hash,
+          name: usage.name,
+          reason: `整块贴图导出失败：${errorMessage(error)}`
+        });
+      }
+      continue;
+    }
+
     try {
       const image = figma.getImageByHash(usage.hash);
       if (!image) {
@@ -452,9 +680,7 @@ async function postImageAssets(root: NodeSnapshot): Promise<void> {
       } catch {
         // 读不到像素尺寸时交给 UI 解码测量，不影响内嵌。
       }
-      batch.push({ hash: usage.hash, name: usage.name, width, height, bytes });
-      batchBytes += bytes.byteLength;
-      if (batchBytes >= ASSET_BATCH_BYTES || batch.length >= ASSET_BATCH_ITEMS) flush();
+      enqueue({ hash: usage.hash, name: usage.name, width, height, bytes });
     } catch (error) {
       const reason = errorMessage(error);
       missing.push({ hash: usage.hash, name: usage.name, reason: `取图片字节失败：${reason}` });
@@ -488,8 +714,20 @@ async function exportSelection(): Promise<void> {
     return;
   }
   let snapshot: NodeSnapshot;
+  const flatTasks = new Map<string, FlatAssetTask>();
   try {
-    snapshot = snapshotNode(node);
+    // 先抽判定事实、跑纯函数规则，再拍快照：命中的子树收成 FLAT 节点，不再递归子层。
+    const nodesById = new Map<string, SceneNode>();
+    const facts = collectFlatFacts(node, nodesById);
+    const plan = planFlatten(facts);
+    const flatReasons = new Map(plan.targets.map(target => [target.id, target.reason]));
+    for (const target of plan.targets) {
+      const targetNode = nodesById.get(target.id);
+      if (!targetNode) continue;
+      const hash = `${FLAT_HASH_PREFIX}${target.id}`;
+      flatTasks.set(hash, { hash, node: targetNode, background: flatBackground(targetNode) });
+    }
+    snapshot = snapshotNode(node, flatReasons);
     figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta() });
   } catch (error) {
     const reason = errorMessage(error);
@@ -497,7 +735,7 @@ async function exportSelection(): Promise<void> {
     return;
   }
   // 快照之后单独发素材字节：UI 收到 assets-done 才开始拼 HTML。
-  await postImageAssets(snapshot);
+  await postImageAssets(snapshot, flatTasks);
 }
 
 figma.on('selectionchange', () => { postSelection(); });

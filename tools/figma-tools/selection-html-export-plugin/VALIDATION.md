@@ -2,7 +2,7 @@
 
 本文件只记录**本机实际执行过**的命令与结果。没有执行过的项目列在文末「未验证项」，不写成通过。
 
-本记录覆盖 [#63 图片素材内嵌](https://github.com/leiyihai/MyFigma/issues/63) 与 [#64 文本与字体](https://github.com/leiyihai/MyFigma/issues/64) 两票；两票基于同一个基线 `b5454e7`（集成分支 `selection-html-export`，已含 #60／#62），#63 先合入集成分支（`7611050`），#64 最后合并并复跑。
+本记录覆盖 [#63 图片素材内嵌](https://github.com/leiyihai/MyFigma/issues/63)、[#64 文本与字体](https://github.com/leiyihai/MyFigma/issues/64) 与 [#65 整块贴图层](https://github.com/leiyihai/MyFigma/issues/65) 三票；三票基于同一个基线 `b5454e7`（集成分支 `selection-html-export`，已含 #60／#62），#63 先合入集成分支（`7611050`），#64 最后合并并复跑。#65 基于 `1dab1c0`（集成分支，已含 #60／#62／#63／#64）。
 
 ## 环境
 
@@ -169,6 +169,53 @@ Running 17 tests using 1 worker
   - `README.md`／`VALIDATION.md`：两边内容都保留，合并成一份同时覆盖 #63 与 #64 的文档。
 - 合并后按同一组命令复跑：`npm run typecheck` 通过；`npm test` 为 **Node 71 / 0、浏览器 17 / 0**，全绿。合并提交为 `Merge branch 'selection-html-export' into ticket-64-text`（本分支最新一次提交）。
 
+## #65 整块贴图层
+
+### 范围与改动分区
+
+- 本票：`ticket-65-flat`，工作树 `.agents/worktrees/t65-flat`；基线 `1dab1c0`（集成分支 `selection-html-export`，已含 #60／#62／#63／#64）。
+- 新模块 `src/flat.ts`：整块贴图判定纯函数（触发原因、最小可完整渲染祖先、`#flat`／`#dom` 覆盖、实例 400 节点阈值、目标合并），`build.mjs` 额外产出 `dist/flat.cjs` 供 Node 测试直接调用。
+- `code.ts`：把节点压成判定事实、跑 `planFlatten`、命中子树在快照里收成 `FLAT` 节点；位图用 `node.exportAsync` 导出后以 `flat:<id>` 的假 hash 混进 #63 素材管线，并计算 UI 合成用的父级底色。导出仍只读画布。
+- `src/generator.ts`：`FLAT` 节点渲染成单个 `layer-flat` 元素（根帧是 `stage-flat`），带 `data-flat`／`data-flat-reason`，子树不再展开；报告与元数据写 `flatLayers`。
+- `ui.html`：新增「整块贴图」报告行；`prepareAsset` 对 `flat:true` 的素材先用 canvas 铺不透明底再重编码 PNG（超过 4096 像素沿用 #63 降采样）。
+- `build.mjs`：新增 `dist/flat.cjs`。
+
+### TDD 过程（实际观察到的失败）
+
+| 切片 | 实测的失败信息（原文摘要） | 最终结果 |
+| --- | --- | --- |
+| 判定纯函数 | 首跑 `Cannot find module '../dist/flat.cjs'`；补实现后 4 项失败：同一目标被后一个条目覆盖（蒙版／布尔与 MULTIPLY 原因丢失）、`0 !== 1`（同面板多问题未合并）、`2 !== 1`（祖先目标未吸收后代）、实例目标退成根 `'1:0' !== '2:0'` | `flat.test.cjs` 18 项通过 |
+| 生成器整块贴图 | 5 项失败：`class="layer"` 不含 `layer-flat`、缺 `data-flat`、stage 没有整块标记、元数据没有 `flatLayers` | `flat-export.test.cjs` 6 项通过 |
+| 主线程判定与导出 | 5 项失败（快照没有 `isFlat`、没有 `exportAsync` 素材）；另 `deepStrictEqual` 在跨 vm realm 比较 settings 对象时因原型不同失败；`tsc` 报 `stop` 隐式 any 与 `Partial<SceneNode>` 上没有 `isMask` | `plugin.test.cjs` 21 项通过（含 #63／#64 既有项） |
+| 浏览器产物与面板 | 2 项失败：`#report-flat-row` 不存在；位图层 `boundingBox` 受画布等比缩放影响（`Expected difference: < 0.05`，实际差 156px，改为读布局像素） | `flat.spec.cjs` 3 项通过 |
+
+测试过程中修正的**实现**问题：
+
+- 合并阶段先查「同一目标」再查「祖先目标」：否则同一面板里的多个问题会互相覆盖，只剩最后一个原因。
+- 实例规模保护改成「硬目标」：后代触发向上找边界时先在实例处截断，否则实例内部的混合模式会把目标推到外层 Frame，整棵实例反而不贴。
+- 不可见图层不参与判定、也不能当位图边界，避免隐藏层触发多余位图。
+- `hasOpaqueBackground` 的回调参数显式标注为 `Paint`，`isMask` 用结构化断言读取（`SceneNode` 联合里并非每个成员都有该属性）。
+
+### #65 最终验收
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm install`（插件目录） | 通过，14 个包，0 漏洞 |
+| `npm run typecheck` | 通过，无输出 |
+| `npm run build`（空 `fonts/`） | 通过；插件产物 0.89 MB（code 0.03 + ui 0.86），上限 40.00 MB；新增 `dist/flat.cjs` |
+| `node --test tests/*.test.cjs` | 102 项通过，0 失败，0 skip |
+| `npx playwright test` | 20 项通过，0 失败 |
+| `npm test` | 全部通过：Node 102 / 0，浏览器 20 / 0 |
+
+用例分布：`generator.test.cjs` 16、`assets.test.cjs` 12、`plugin.test.cjs` 21、`text.test.cjs` 7、`fonts.test.cjs` 7、`subset.test.cjs` 5、`font-runtime.test.cjs` 4、`build.test.cjs` 4、`manifest.test.cjs` 2、`flat.test.cjs` 18、`flat-export.test.cjs` 6，合计 102；浏览器 `export.spec.cjs` 8、`assets.spec.cjs` 4、`text.spec.cjs` 5、`flat.spec.cjs` 3，合计 20。
+
+### #65 关键断言与证据
+
+- **判定**：混合模式命中「最近的不透明 Frame」而不是问题层本身；没有不透明 Frame 时退到根；旋转 Frame 与半透明 Frame 不作边界；蒙版／布尔组合、噪点／纹理／玻璃、图案／视频／角度渐变／图片滤镜／填充混合模式／图片与其它填充叠加／多张图片各自触发；普通模糊不触发，模糊叠加混合模式／蒙版与渐进模糊触发；`#flat` 目标为自身、`#dom` 取消自身触发、`#dom` 祖先把目标压回问题层；401 节点实例整块而含自己 400 个节点不触发；同一祖先合并原因并去重；祖先目标吸收后代条目；隐藏图层不触发。
+- **主线程**：`#flat`／`#dom` 后缀分别进入快照与保持 DOM；401 节点实例的快照 `children` 为空；`exportAsync` 收到 `{format:'PNG', constraint:{type:'SCALE',value:1}, contentsOnly:false}`；整块素材带 `flat:true` 与父级填充色 `#336699`；导出失败只写 `assets-done.missing`（`整块贴图导出失败：boom`），快照照常。
+- **生成器**：位图层是 `div.layer-flat`，带 `data-flat="1"` 与转义后的 `data-flat-reason`，子层节点不再出现；`--asset-01` 只声明一次、两处引用共用；没有触发时无 `data-flat`／无 `--asset-`；根帧整块时 stage 带 `stage-flat`，图层数为 1；缺位图时图层与 `flatLayers` 仍保留，缺项进 `missingAssets`；元数据 `flatLayers` 与报告一致。
+- **浏览器**：整块位图层保持 100×60 设计尺寸、data URI 只在样式表、元数据可解析；面板收到全透明 RGBA PNG 后内嵌的是重编码 PNG，逐像素最小 alpha 为 255、左上角为 `[51,102,153,255]`（父级底色），报告显示「1 个 · 叠加面板」；未触发时报告行隐藏。
+
 ## fontkit 最终跑在哪里
 
 - **UI 线程（Figma null-origin iframe）**：导出时按本屏字符子集化，`fontkit` 与 `src/subset.ts` 一起打成 `SelectionHtmlFontRuntime` 注入 `ui.html`。
@@ -187,6 +234,7 @@ Running 17 tests using 1 worker
 - **字体授权**：内嵌字体子集等于对外分发字体文件，商用字体可能有授权限制；插件不拦截。
 - **clone 后无字体**：`fonts/` 不入库，clone 后必须自备字体才能导出带字体的 HTML；空目录降级路径已验证。
 - **#63 图片遗留**：CROP 矩阵方向、图片旋转方向、TILE 平铺原点与 `scalingFactor` 缺省值、图片 `filters`／填充不透明度／混合模式、降采样画质、整屏大图的体积与 UI 内存峰值，均未在真实客户端核对。
-- **其余 #62 遗留**：auto-layout 坐标、旋转稿 `relativeTransform`、渐变/描边边界、模糊效果、上万个节点的规模、报告 `flatLayers／skippedLayers` 仍为空（等 #65）。
+- **#65 整块贴图遗留**：`contentsOnly:false` 在真实 Figma 里是否只并入父级背景、会不会带上同区域上层兄弟，未核对；界外阴影／外扩描边是否需要 `useAbsoluteBounds`、旋转节点被强制 `#flat` 时位图朝向、遮罩图层导出结果、导出 PNG 的实际 alpha 分布、位图尺寸与快照宽高是否始终一致，均未核对。蒙版只按 `isMask`／布尔组合识别，更多「填充组合」可能漏判。大位图在 UI 线程解码／合成／重编码的耗时与内存峰值、整帧贴图后的 HTML 体积没有压测；`#dom` 覆盖与被忽略的触发条件没有写进报告，`skippedLayers` 仍为空。
+- **其余 #62 遗留**：auto-layout 坐标、旋转稿 `relativeTransform`、渐变/描边边界、模糊效果、上万个节点的规模（#65 的实例阈值只按节点数截断，未在真实大实例上验证性能）。
 
 

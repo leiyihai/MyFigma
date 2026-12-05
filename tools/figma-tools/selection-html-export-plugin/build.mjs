@@ -122,6 +122,13 @@ async function main() {
   });
   await writeFile(`${DIST_DIR}/fonts.cjs`, fontsForNode.outputFiles[0].text);
 
+  // 整块贴图判定也是主线程与 Node 测试共用的纯函数；单独给测试一份 CJS。
+  const flatForNode = await build({
+    entryPoints: ['src/flat.ts'],
+    bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2020'
+  });
+  await writeFile(`${DIST_DIR}/flat.cjs`, flatForNode.outputFiles[0].text);
+
   // 字体子集化与运行时只在 UI 线程执行；各给 Node 测试一份 CJS。
   // 用 browser 构建（fontkit 的 unicode 数据内联，不读 node:fs），保证测试跑的就是 UI 里那份代码。
   const subsetForNode = await build({

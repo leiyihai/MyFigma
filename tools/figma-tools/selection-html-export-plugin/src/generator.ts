@@ -664,6 +664,8 @@ type RenderState = {
   layers: number;
   /** 保留结构但不显示的图层；顺序与 DOM 一致。 */
   hiddenLayers: string[];
+  /** 被整块贴图的图层与触发原因（#65）。 */
+  flatLayers: { name: string; reason: string }[];
   /** 渲染过程中登记的颜色变量。 */
   colors: ColorRegistry;
   /** 文本节点的字面分配与未匹配字族（#64）。 */
@@ -674,18 +676,35 @@ type RenderState = {
   assets: AssetTable;
 };
 
+/** 整块贴图的报告原因；缺省时也不能让报告里出现空字符串。 */
+function flatReasonOf(node: NodeSnapshot): string {
+  return node.flatReason && node.flatReason.trim() ? node.flatReason : '整块贴图';
+}
+
+/** 整块贴图层的标记：AI 与人在导出稿里都能看出这里内部不可拆。 */
+function flatAttributes(node: NodeSnapshot): string {
+  if (!node.isFlat) return '';
+  return ` data-flat="1" data-flat-reason="${escapeHtml(flatReasonOf(node))}"`;
+}
+
+function layerClass(node: NodeSnapshot, base: string): string {
+  return node.isFlat ? `${base} ${base}-flat` : base;
+}
+
 function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
-  // 真实文本是 #64 的主路径；其余图层仍走逐层还原。
-  if (node.text) return renderTextLayer(node, depth, state);
+  // 真实文本是 #64 的主路径；整块贴图优先于逐层还原（#65）。
+  if (!node.isFlat && node.text) return renderTextLayer(node, depth, state);
   if (!node.visible) state.hiddenLayers.push(node.name);
+  if (node.isFlat) state.flatLayers.push({ name: node.name, reason: flatReasonOf(node) });
   state.layers += 1;
   const indent = '  '.repeat(depth);
   const background = backgroundFor(node, state.colors);
   const image = imageFillMarkup(node, state.assets, `${indent}  `);
-  const dashed = dashedStrokeMarkup(node, state.colors);
-  const opening = `${indent}<div class="layer" data-layer="${escapeHtml(node.name)}" data-node-id="${escapeHtml(node.id)}"${hiddenAttribute(node)} style="${layerStyle(node, state.colors, { background })}">`;
-  if (node.children.length === 0 && !background.markup && !image && !dashed) return `${opening}</div>`;
-  const children = node.children.map(child => renderLayer(child, depth + 1, state));
+  const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
+  const opening = `${indent}<div class="${layerClass(node, 'layer')}" data-layer="${escapeHtml(node.name)}" data-node-id="${escapeHtml(node.id)}"${hiddenAttribute(node)}${flatAttributes(node)} style="${layerStyle(node, state.colors, { background })}">`;
+  // 整块贴图的子树已经烘进位图，不再展开成 DOM。
+  const children = node.isFlat ? [] : node.children.map(child => renderLayer(child, depth + 1, state));
+  if (children.length === 0 && !background.markup && !image && !dashed) return `${opening}</div>`;
   return [
     opening,
     ...(background.markup ? [background.markup] : []),
@@ -700,17 +719,18 @@ function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): str
 function renderStage(root: NodeSnapshot, state: RenderState): string {
   state.layers += 1;
   if (!root.visible) state.hiddenLayers.push(root.name);
+  if (root.isFlat) state.flatLayers.push({ name: root.name, reason: flatReasonOf(root) });
   const stage = { ...root, x: 0, y: 0 };
   const background = backgroundFor(stage, state.colors);
   const image = imageFillMarkup(stage, state.assets, '      ');
-  const dashed = dashedStrokeMarkup(stage, state.colors);
+  const dashed = root.isFlat ? null : dashedStrokeMarkup(stage, state.colors);
   const opening = [
-    '    <div class="stage"',
+    `    <div class="${layerClass(root, 'stage')}"`,
     `      data-layer="${escapeHtml(root.name)}"`,
-    `      data-node-id="${escapeHtml(root.id)}"${hiddenAttribute(root)}`,
+    `      data-node-id="${escapeHtml(root.id)}"${hiddenAttribute(root)}${flatAttributes(root)}`,
     `      style="${layerStyle(stage, state.colors, { stage: true, background })}">`
   ].join('\n');
-  const children = root.children.map(child => renderLayer(child, 3, state));
+  const children = root.isFlat ? [] : root.children.map(child => renderLayer(child, 3, state));
   return [
     opening,
     ...(background.markup ? [background.markup] : []),
@@ -756,7 +776,14 @@ function renderPromptOverlay(version: string): string {
 }
 
 /** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
-function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number, fonts: EmbeddedFont[], assets: number): string {
+function renderMetadata(
+  root: NodeSnapshot,
+  meta: ExportMeta,
+  layers: number,
+  fonts: EmbeddedFont[],
+  assets: number,
+  flatLayers: { name: string; reason: string }[]
+): string {
   const metadata = {
     schemaVersion: 1,
     promptVersion: meta.promptVersion,
@@ -766,6 +793,8 @@ function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number, fo
     exportedAt: meta.exportedAt,
     layers,
     assets,
+    // 整块贴图层：告诉接手的人哪些元素内部不可拆，以及为什么。
+    flatLayers: flatLayers.map(layer => ({ name: layer.name, reason: layer.reason })),
     // 字体清单只写 family/style 与是否兜底，不写字体文件来源路径。
     fonts: fonts.map(font => ({ family: font.family, style: font.style, fallback: font.fallback === true }))
   };
@@ -963,6 +992,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   const state: RenderState = {
     layers: 0,
     hiddenLayers: [],
+    flatLayers: [],
     colors: new Map(),
     fontPlan,
     fontVariables: new Map(),
@@ -1000,7 +1030,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,
-    renderMetadata(root, meta, state.layers, usedFonts, assets.count),
+    renderMetadata(root, meta, state.layers, usedFonts, assets.count, state.flatLayers),
     '</body>',
     '</html>',
     ''
@@ -1013,7 +1043,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       layers: state.layers,
       assets: assets.count,
       bytes: new TextEncoder().encode(html).length,
-      flatLayers: [],
+      flatLayers: state.flatLayers,
       downscaled: assets.downscaled,
       missingFonts: fontPlan.missingFonts,
       missingAssets: assets.missing,
