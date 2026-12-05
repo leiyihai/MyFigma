@@ -173,7 +173,7 @@ Running 17 tests using 1 worker
 
 ### 范围与改动分区
 
-- 本票：`ticket-65-flat`，工作树 `.agents/worktrees/t65-flat`；基线 `1dab1c0`（集成分支 `selection-html-export`，已含 #60／#62／#63／#64）。
+- 本票：`ticket-65-flat`，工作树 `.agents/worktrees/t65-flat`；基线 `1dab1c0`（集成分支 `selection-html-export`，已含 #60／#62／#63／#64）；功能提交 `672493a`。
 - 新模块 `src/flat.ts`：整块贴图判定纯函数（触发原因、最小可完整渲染祖先、`#flat`／`#dom` 覆盖、实例 400 节点阈值、目标合并），`build.mjs` 额外产出 `dist/flat.cjs` 供 Node 测试直接调用。
 - `code.ts`：把节点压成判定事实、跑 `planFlatten`、命中子树在快照里收成 `FLAT` 节点；位图用 `node.exportAsync` 导出后以 `flat:<id>` 的假 hash 混进 #63 素材管线，并计算 UI 合成用的父级底色。导出仍只读画布。
 - `src/generator.ts`：`FLAT` 节点渲染成单个 `layer-flat` 元素（根帧是 `stage-flat`），带 `data-flat`／`data-flat-reason`，子树不再展开；报告与元数据写 `flatLayers`。
