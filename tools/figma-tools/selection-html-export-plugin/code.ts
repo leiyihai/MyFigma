@@ -7,8 +7,10 @@ import type {
   SnapshotGradientFill,
   SnapshotRGBA,
   SnapshotStroke,
+  SnapshotText,
   SnapshotTransform
 } from './src/generator';
+import { styleWeight } from './src/fonts';
 import { PROMPT_VERSION } from './src/prompt';
 
 /**
@@ -199,6 +201,99 @@ function kindOf(node: SceneNode, imageHash?: string): NodeKind {
   return 'VECTOR';
 }
 
+/** 混合样式时取第一段的排版值；getStyledTextSegments 只在确实出现 mixed 时调用。 */
+type StyledSegment = {
+  fontName?: FontName;
+  fontSize?: number;
+  lineHeight?: LineHeight;
+  letterSpacing?: LetterSpacing;
+  textCase?: TextCase;
+};
+
+function firstStyledSegment(text: TextNode): StyledSegment | null {
+  try {
+    const segments = text.getStyledTextSegments([
+      'fontName',
+      'fontSize',
+      'lineHeight',
+      'letterSpacing',
+      'textCase'
+    ]) as unknown as StyledSegment[];
+    return segments[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 文本颜色取第一个可见纯色填充；文本节点的 fills 是字色，不是盒背景。 */
+function readTextColor(text: TextNode): SnapshotRGBA | null {
+  const paints = (text as Partial<GeometryMixin>).fills;
+  if (!Array.isArray(paints)) return null;
+  for (const paint of paints) {
+    if (paint.visible === false || paint.type !== 'SOLID') continue;
+    const color = readRgba(paint.color);
+    return { ...color, a: color.a * (paint.opacity ?? 1) };
+  }
+  return null;
+}
+
+/**
+ * 文本节点快照（#64）：原文、字体、字号、行高、字距、对齐、字色与大小写。
+ * 字体属性可能是 figma.mixed（同一文本里多种样式），此时取第一段的样式，原文保持不变。
+ */
+function readText(node: SceneNode): SnapshotText | null {
+  if (node.type !== 'TEXT') return null;
+  const text = node;
+  const mixed = figma.mixed;
+  const needsSegment =
+    text.fontName === mixed ||
+    text.fontSize === mixed ||
+    text.lineHeight === mixed ||
+    text.letterSpacing === mixed ||
+    text.textCase === mixed;
+  const segment = needsSegment ? firstStyledSegment(text) : null;
+
+  // Figma 的混合样式用 unique symbol 表达，TS 不会跨属性比较自动收窄，这里显式断言。
+  const fontName = (text.fontName === mixed ? segment?.fontName : text.fontName) as FontName | undefined;
+  const fontStyle = fontName?.style ?? '';
+  const fontSizeRaw = (text.fontSize === mixed ? segment?.fontSize : text.fontSize) as number | undefined;
+  const lineHeightRaw = (text.lineHeight === mixed ? segment?.lineHeight : text.lineHeight) as LineHeight | undefined;
+  const letterSpacingRaw = (text.letterSpacing === mixed ? segment?.letterSpacing : text.letterSpacing) as
+    | LetterSpacing
+    | undefined;
+  const textCaseRaw = (text.textCase === mixed ? segment?.textCase : text.textCase) as TextCase | undefined;
+
+  const snapshot: SnapshotText = {
+    characters: typeof text.characters === 'string' ? text.characters : '',
+    fontFamily: fontName?.family ?? '',
+    fontStyle,
+    fontWeight: styleWeight(fontStyle),
+    fontSize: typeof fontSizeRaw === 'number' && Number.isFinite(fontSizeRaw) ? fontSizeRaw : 0
+  };
+
+  if (lineHeightRaw) {
+    snapshot.lineHeight =
+      lineHeightRaw.unit === 'AUTO'
+        ? { unit: 'AUTO' }
+        : { unit: lineHeightRaw.unit, value: finite(lineHeightRaw.value) };
+  }
+  if (letterSpacingRaw && (letterSpacingRaw.unit === 'PIXELS' || letterSpacingRaw.unit === 'PERCENT')) {
+    snapshot.letterSpacing = { unit: letterSpacingRaw.unit, value: finite(letterSpacingRaw.value) };
+  }
+  if (text.textAlignHorizontal === 'LEFT' || text.textAlignHorizontal === 'CENTER' || text.textAlignHorizontal === 'RIGHT' || text.textAlignHorizontal === 'JUSTIFIED') {
+    snapshot.align = text.textAlignHorizontal;
+  }
+  if (text.textAlignVertical === 'TOP' || text.textAlignVertical === 'CENTER' || text.textAlignVertical === 'BOTTOM') {
+    snapshot.verticalAlign = text.textAlignVertical;
+  }
+  if (textCaseRaw === 'ORIGINAL' || textCaseRaw === 'UPPER' || textCaseRaw === 'LOWER' || textCaseRaw === 'TITLE') {
+    snapshot.textCase = textCaseRaw;
+  }
+  const color = readTextColor(text);
+  if (color) snapshot.color = color;
+  return snapshot;
+}
+
 /** 把一个图层拍成快照；坐标相对父图层，几何写死 px。 */
 function snapshotNode(node: SceneNode): NodeSnapshot {
   const { fills, fill, imageHash, imageScaleMode } = readFills(node);
@@ -217,6 +312,9 @@ function snapshotNode(node: SceneNode): NodeSnapshot {
   };
   if (imageHash) snapshot.imageHash = imageHash;
   if (imageScaleMode) snapshot.imageScaleMode = imageScaleMode;
+
+  const text = readText(node);
+  if (text) snapshot.text = text;
 
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;

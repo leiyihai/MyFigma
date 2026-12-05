@@ -2,11 +2,11 @@
 
 独立的 Figma 开发插件：选中**恰好一个 Frame**，在面板点「导出」，得到一个**单文件自包含 HTML**，双击即可打开、无需联网、无需本地服务器。导出稿有固定设计尺寸的 stage、等比缩放居中、可在 1:1 与适应窗口之间切换、顶部固化提示词、页面内默认折叠的中文说明浮层，以及文件末尾的 JSON 元数据。
 
-本插件从 [#60](https://github.com/leiyihai/MyFigma/issues/60) 的骨架起步；[#62](https://github.com/leiyihai/MyFigma/issues/62) 把导出稿从「纯色块」提升到可按图层树还原设计观感：纯色／线性渐变／径向渐变、描边（含虚线）、逐角圆角、投影与模糊、图层旋转、父级裁剪、隐藏层保留结构、颜色变量化与嵌套坐标换算。图片素材仍只带 hash，真实文本与字体内嵌留给 [#64](https://github.com/leiyihai/MyFigma/issues/64)，整块贴图判定留给 [#65](https://github.com/leiyihai/MyFigma/issues/65)。规格见[选区导出 HTML 规格 #59](https://github.com/leiyihai/MyFigma/issues/59)。
+本插件从 [#60](https://github.com/leiyihai/MyFigma/issues/60) 的骨架起步；[#62](https://github.com/leiyihai/MyFigma/issues/62) 把导出稿从「纯色块」提升到可按图层树还原设计观感：纯色／线性渐变／径向渐变、描边（含虚线）、逐角圆角、投影与模糊、图层旋转、父级裁剪、隐藏层保留结构、颜色变量化与嵌套坐标换算。[#64](https://github.com/leiyihai/MyFigma/issues/64) 让文本变成**真实可选文本**：原文、字号、行高、字重、字距、对齐与字色按设计稿还原，始终带 `data-text`；字体在构建期从插件目录的 `fonts/` 读入并打进插件产物，导出期按本屏实际用到的字符子集化后内嵌；匹配不上的字族用兜底字体渲染并标 `data-font-missing`。图片素材仍只带 hash（[#63](https://github.com/leiyihai/MyFigma/issues/63)），整块贴图判定留给 [#65](https://github.com/leiyihai/MyFigma/issues/65)。规格见[选区导出 HTML 规格 #59](https://github.com/leiyihai/MyFigma/issues/59)。
 
 ## 构建、测试与导入
 
-依赖安装在本插件目录（不在 `tools/figma-tools/node_modules`），首次安装需要联网。
+依赖安装在本插件目录（不在 `tools/figma-tools/node_modules`），首次安装需要联网。字体文件不入库，需要自己放到 `fonts/`。
 
 ```sh
 npm ci
@@ -15,8 +15,24 @@ npm run typecheck
 npm test
 ```
 
-- `npm run build`（`build.mjs`）：esbuild 打包 `code.ts` 为 `dist/code.js`；把 `src/generator.ts` 这份唯一的 HTML 拼装源码打两份——IIFE 注入 `ui.html` 的 `<!--__EXPORT_CORE__-->`（UI 线程拼 HTML），CJS 写成 `dist/generator.cjs`（Node 测试直接 `require` 同一份实现）；再复制出带缓存破坏后缀的 `dist/code-v1.js` 与 `dist/ui-v1.html`，并删掉 `dist/manifest.json`。
+- `npm run build`（`build.mjs`）：esbuild 打包 `code.ts` 为 `dist/code.js`；把 `src/generator.ts` 这份唯一的 HTML 拼装源码打两份——IIFE 注入 `ui.html` 的 `<!--__EXPORT_CORE__-->`（UI 线程拼 HTML），CJS 写成 `dist/generator.cjs`（Node 测试直接 `require` 同一份实现）；把字体运行时（`src/font-runtime.ts` + fontkit）打成 IIFE 注入 UI；把构建期读到的字体包 JSON 注入 `<script id="font-packs">`；再复制出带缓存破坏后缀的 `dist/code-v1.js` 与 `dist/ui-v1.html`，并删掉 `dist/manifest.json`。
 - `npm test` = `npm run build && node --test tests/*.test.cjs && playwright test`；Node 测试用内置 test runner，浏览器测试用 Playwright 自带的 Chromium。
+
+### 字体怎么放、怎么构建
+
+1. 在插件目录新建 `fonts/`，把要内嵌的字体文件放进去，支持 `.ttf`／`.otf`／`.ttc`／`.woff`／`.woff2`。字体文件已在 `.gitignore` 里，**不会进版本库**；clone 仓库后需要自备字体才能导出带字体的 HTML。
+2. 约定：`fonts/` 里 **family 名或文件名含 `fallback`** 的字体是兜底字体（建议命名为 `fallback-*.ttf` 便于识别）。文本节点的 family 匹配不上时，用它渲染并标出原字族名。
+3. 构建时用 fontkit 读出每个字体的 family/style，逐个打印，例如：
+   ```
+   字体：fallback-simhei.ttf → SimHei / Regular · 9.29 MB（兜底）
+   插件产物：13.25 MB（code 0.01 MB + ui 13.23 MB），字体 1 个字面，上限 40.00 MB。
+   ```
+4. 插件产物 = `dist/code.js` + `dist/ui.html`（带版本后缀的副本内容相同，不重复计入）。**超过 40MB 构建直接失败**，并列出占用最大的字体文件，避免 Figma 加载时卡死。
+5. `fonts/` 不存在或为空时构建仍成功，导出稿里的文本用系统字体名渲染，报告会列出未匹配字族。
+6. 字体在**导出期**才子集化：UI 线程按这一屏文本实际用到的字符调用 fontkit，只把用到的字形写进 `@font-face`（缺的字形会被跳过，交给浏览器逐字回退）。CFF/OTF 暂不支持子集化，构建期跳过并提示。
+7. 字体授权由使用者判断：内嵌字体子集等于对外分发字体文件，商用字体可能有授权限制。本插件定位是设计参考稿，不做拦截。
+
+`FONTS_DIR`／`DIST_DIR`／`FONT_LIMIT_BYTES` 三个环境变量只给测试覆盖用（默认 `fonts`／`dist`／40MB）。
 
 Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest.json`**；其中 `main`／`ui` 指向构建后的 `dist/code-v1.js` 与 `dist/ui-v1.html`，因此必须先构建。manifest 固定 `id: "figma-project-assets-selection-html"`、`name: "选区导出 HTML"`、`api: "1.0.0"`、`documentAccess: "dynamic-page"`、`editorType: ["figma"]`、`networkAccess.allowedDomains: ["none"]`。Figma 会按 `main`／`ui` 路径缓存旧 bundle：更新构建产物后请重新导入 `manifest.json`，必要时移除该开发插件或重启 Figma。
 
@@ -24,12 +40,13 @@ Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest
 
 1. 在画布上**只选中一个 Frame**。不要选组、组件、实例、Section 或普通图层，也不要多选——插件不做包围盒合成，也不递归找 Frame。
 2. 面板显示「已选中 Frame「名字」 · 宽 × 高」并启用「导出」；选区不合法时只提示「请只选一个 Frame」，导出按钮保持禁用。
-3. 点「导出」。面板显示基础摘要：**图层数**、**文件体积**、Frame 名称与尺寸。
+3. 点「导出」。面板显示摘要：**图层数**、**文件体积**、Frame 名称与尺寸、**内嵌字体与未匹配字族数**；有未匹配字族时单独列出「字族（用它的图层）」。
 4. 点「下载 HTML」保存为 `Frame名-导出稿.html`。
 5. 双击打开导出稿：默认等比缩放并居中；右下角「适应窗口 / 1:1」切换真实像素与适应窗口；右上角「说明与协作须知」浮层默认折叠，展开可读七段中文说明。
 6. 每个图层元素都带 `data-layer`（Figma 图层名）与 `data-node-id`（Figma 节点 ID），位置与尺寸是写死的 px，可对着设计稿逐个定位；渐变、圆角、描边、投影与旋转按设计稿换算，颜色集中在样式表顶部声明为 `--color-NN`。
-7. Figma 里隐藏的图层会保留结构但默认不显示，带 `data-hidden="1"`；移除该属性即可在导出稿里打开它。
-8. 导出不修改 Figma 文件：不写 plugin data、不创建或修改任何对象、不改选区。可以反复导出。
+7. 文本是真实文字，可直接选中、复制：字号、行高、字重、字距、对齐与字色按设计稿还原；每个文本节点都带 `data-text` 原文，改结构后仍能还原文案。字体族名匹配不上时，该节点带 `data-font-missing="原字族名"`，用兜底字体渲染。
+8. Figma 里隐藏的图层会保留结构但默认不显示，带 `data-hidden="1"`；移除该属性即可在导出稿里打开它。
+9. 导出不修改 Figma 文件：不写 plugin data、不创建或修改任何对象、不改选区。可以反复导出。
 
 ## 当前能力与边界
 
@@ -46,23 +63,32 @@ Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest
 - **圆角**：逐角半径写进 `border-radius`（左上／右上／右下／左下），四角相同时退化成单值。`cornerSmoothing`（超椭圆）不还原。
 - **裁剪**：Frame 的 `clipsContent` 写成 `overflow: hidden`，子层超出容器的部分被裁掉；圆角容器的裁剪也跟随圆角。
 - **隐藏层**：`visible=false` 的图层保留在 DOM 结构里、带 `data-layer`／`data-node-id`／`data-hidden="1"`，默认 `display: none`；移除 `data-hidden` 即可显示。隐藏层仍计入图层数，并单独记入报告 `hiddenLayers`。
+- **文本**：文本节点导出为真实文字（`div.layer-text`，正文即原文），可直接选中、复制。字号写 px；行高支持 `PIXELS`／`PERCENT`／`AUTO`（`normal`）；字距像素直出、百分比按字号换算成 px；字重从 Figma 的 fontStyle 解析（Thin 100…Black 900），斜体写 `font-style: italic`；水平对齐 `LEFT／CENTER／RIGHT／JUSTIFIED`、垂直对齐 `TOP／CENTER／BOTTOM`、大小写 `textCase` 都换算成 CSS；字色走 `--color-NN` 变量。`data-text` 始终保留原文（HTML 转义，换行用 `white-space: pre-wrap` 保留，不改写成 `<br>`），文本节点的 `fills` 只当字色、不当盒背景。
+- **字体匹配**：文本节点的 family 名与 `fonts/` 里的 family 比较（忽略大小写与首尾空白）；同一 family 优先 style 精确匹配，其次 Regular，再退到该 family 的第一张。匹配不上时用 family 名或文件名含 `fallback` 的兜底字体，并在节点上写 `data-font-missing="原字族名"`。**字体目录为空或没有兜底字体时导出仍能完成**：文本用系统字体名渲染，报告 `missingFonts` 列出未匹配字族与使用它的图层（同族合并），“没有兜底”和“没有匹配”都不会中断导出。
+- **字体子集化**：构建期把字体字节以 base64 打进 UI 产物；导出时 UI 线程按本屏文本实际用到的字符分组，用 fontkit 子集化，只把用到的字形写进 `@font-face`（同一字面只子集化一次）。子集输出补回 `cmap`／`name`／`OS/2`／`post` 并重算 sfnt 校验和，浏览器能直接加载；字体在三处集中：`--font-NN` 变量、`font-family` 引用、`@font-face` 声明。字体目录为空时产物里没有 `@font-face`，文本退回 `"系统字体名", sans-serif`。
 - **效果**：投影与内阴影换算成 `box-shadow`（Figma 的 offset／blur／spread 与 CSS 同量级）；图层模糊写成 `filter: blur()`，背景模糊写成 `backdrop-filter: blur()`。噪点、纹理、玻璃、着色器、渐进模糊与混合模式不还原，按 #59 的规则留给 #65 整块贴图。
 - **颜色变量**：这一屏用到的设计颜色在样式表顶部的 `:root` 里声明为 `--color-01`、`--color-02`……，同一个 RGBA 只声明一次；检查器、描边、渐变、投影都只引用变量。画布边框等界面自身的颜色也用变量集中声明，样式表其余位置不出现裸色值。
-- **范围外（后续票）**：整块贴图判定与混合模式（#65）、图片素材内嵌（#63）、真实文本与字体子集化（#64）、复杂蒙版与可编辑矢量、面板报告里的整块贴图／降采样／未匹配字族清单、「复制提示词」按钮。
+- **范围外（后续票）**：整块贴图判定与混合模式（#65）、图片素材内嵌（#63）、复杂蒙版与可编辑矢量、面板报告里的整块贴图／降采样清单、「复制提示词」按钮。
 - **图层数口径**：等于带 `data-node-id` 的元素数，**含选区帧本身与隐藏层**（面板摘要与元数据用同一口径）。
 - **固化提示词**：七段中文说明写两处——HTML 顶部注释（给 AI）与页面内浮层（给人），内容同源；版本号 `v1` 同时写进元数据。改文案必须升版本号，否则旧文件无法追溯。
-- **元数据**：文件末尾的 `<script type="application/json" id="export-metadata">` 记录 `schemaVersion`、`promptVersion`、源文件显示名、页面名、Frame 名称与尺寸、导出时间、图层数；**不含 Figma URL**（对拿到文件的人是死链）。JSON 里的 `<` 转义为 `\u003c`，不会提前闭合标签。
-- **自包含**：无 CDN、无外链字体、无远程图片、无任何网络请求；HTML 内脚本只做三件事——适应窗口、1:1 切换、说明浮层开关（浮层默认折叠，用 `aria-expanded` 表达展开状态）。
-- **转义**：图层名、页面名、Frame 名都是用户内容，拼进属性前一律 HTML 转义；说明浮层的正文也走同一套转义，不存在 `innerHTML` 直拼未转义内容。
-- **线程分工**：主线程只读 Figma 并产出可序列化快照（`NodeSnapshot`）；HTML 拼装、渐变换算、颜色去重、提示词、元数据与报告在 UI 线程的纯函数生成器里完成，因此可在 Node 直接单测，生成器不调用任何 Figma API。
+- **元数据**：文件末尾的 `<script type="application/json" id="export-metadata">` 记录 `schemaVersion`、`promptVersion`、源文件显示名、页面名、Frame 名称与尺寸、导出时间、图层数与字体清单（family／style／是否兜底）；**不含 Figma URL**（对拿到文件的人是死链）。JSON 里的 `<` 转义为 `\u003c`，不会提前闭合标签。
+- **自包含**：无 CDN、无外链字体、无远程图片、无任何网络请求；字体以 `data:font/ttf;base64` 内嵌；HTML 内脚本只做三件事——适应窗口、1:1 切换、说明浮层开关（浮层默认折叠，用 `aria-expanded` 表达展开状态）。
+- **转义**：图层名、页面名、Frame 名、文本正文与 `data-text` 都是用户内容，拼进属性前一律 HTML 转义；说明浮层的正文也走同一套转义，不存在 `innerHTML` 直拼未转义内容。
+- **线程分工**：主线程只读 Figma 并产出可序列化快照（`NodeSnapshot`，文本带 `text` 字段）；UI 线程先按本屏字符把字体子集化成「family/style → base64」，再交给纯函数生成器。HTML 拼装、渐变换算、颜色去重、字体匹配、提示词、元数据与报告都在生成器里完成，因此可在 Node 直接单测，生成器不读文件、不调 Figma API。
 
 ## 验证
 
-`npm test` 覆盖三条接缝，当前为 **Node 25 项 + Playwright 8 项**：
+`npm test` 覆盖三条接缝，当前为 **Node 54 项 + Playwright 13 项**：
 
 - `tests/generator.test.cjs`（生成器纯函数接缝）：单屏结构与 stage 固定尺寸、绝对定位几何与三层嵌套相对坐标、纯色填充、线性／径向渐变的 transform 与色标换算、旋转椭圆填充、描边内／外／居中与虚线 SVG、逐角圆角、裁剪、投影／内阴影／模糊、隐藏层结构、颜色变量去重、图层名 HTML 转义（含 `<script>` 注入）、顶部七段固化提示词与页面内浮层默认折叠、末尾元数据与报告计数、不可见图层的报告。
-- `tests/plugin.test.cjs`（主线程接缝）：用 `node:vm` 加载 `dist/code-v1.js` + 伪造 `figma`，通过 `figma.ui.onmessage` 驱动；覆盖 `figma.showUI` 以 360 × 620 打开、空选／多选／Group／普通图层四种非法选区、合法选区的快照与导出上下文回包、渐变／描边／逐角圆角／效果／旋转／裁剪字段进入可序列化快照，以及「导出只读画布」——图层属性 setter、`setPluginData`、`appendChild`、`remove`、`resize` 全被记录，断言一次都没被调用。
-- `tests/browser/export.spec.cjs`（产物接缝）：Playwright 打开真实生成的 HTML 文件，断言加载过程无任何 http(s) 请求、单屏与 `data-layer`／`data-node-id`、缩放与 1:1、浮层开关、元数据解析；保真夹具在 Chromium 里核对渐变、投影、旋转矩阵、逐角圆角、裁剪后的命中测试、三层嵌套坐标、虚线间隔、隐藏层与颜色变量只声明一次；面板部分在 360 × 620 视口里断言四种非法选区都不出现下载入口，合法选区导出后能**真实下载**文件且内容与生成器输出逐字节一致。
+- `tests/text.test.cjs`（生成器文本接缝）：真实文本与 `data-text`、字号／行高（px、%、AUTO）／字重／字距（px、%）／水平与垂直对齐／大小写／字色变量、原文与 data-text 的 HTML 转义与换行保留、family 匹配与 `data-font-missing`、兜底字体、未引用字体不进产物、只有 Regular 时 Bold 仍按 700 渲染、字体清单写入元数据。
+- `tests/fonts.test.cjs`（字体匹配纯函数）：family 大小写／空白归一、style 精确匹配与 Regular 回退、兜底约定、同族 missingFonts 合并与 usedBy 图层名、字体目录为空时的降级、字符分组只含用到的字、隐藏层字符也计入、样式名 → 字重／斜体。
+- `tests/subset.test.cjs`（子集化，真实字体）：子集只含用到的字符、补回 cmap 后能重新解析、体积远小于整包、缺字不中断、`.ttc` 按 PostScript 选面、空文本仍产出可解析字体；本机没有 `C:\Windows\Fonts\simhei.ttf`／`simsun.ttc` 时相应用例 skip。
+- `tests/font-runtime.test.cjs`（UI 字体运行时）：损坏字体包 JSON 退化为空包、按本屏字符分组子集化、未匹配字族归到兜底、单字面失败只记录不中断。
+- `tests/build.test.cjs`（构建接缝）：`fonts/` 进 `.gitignore` 且仓库无字体文件、字体目录为空仍构建成功且注入空字体包、构建日志打印 family 与体积、字体字节打进 UI 产物、超过体积上限构建失败并指出字体文件。
+- `tests/plugin.test.cjs`（主线程接缝）：用 `node:vm` 加载 `dist/code-v1.js` + 伪造 `figma`，通过 `figma.ui.onmessage` 驱动；覆盖 `figma.showUI` 以 360 × 620 打开、空选／多选／Group／普通图层四种非法选区、合法选区的快照与导出上下文回包、渐变／描边／逐角圆角／效果／旋转／裁剪字段进入可序列化快照、文本原文与排版进入 `text` 快照（含混合样式取第一段），以及「导出只读画布」——图层属性 setter、`setPluginData`、`appendChild`、`remove`、`resize` 全被记录，断言一次都没被调用。
+- `tests/browser/export.spec.cjs`（产物接缝）：Playwright 打开真实生成的 HTML 文件，断言加载过程无任何 http(s) 请求、单屏与 `data-layer`／`data-node-id`、缩放与 1:1、浮层开关、元数据解析；保真夹具在 Chromium 里核对渐变、投影、旋转矩阵、逐角圆角、裁剪后的命中测试、三层嵌套坐标、虚线间隔、隐藏层与颜色变量只声明一次；面板部分在 360 × 620 视口里断言四种非法选区都不出现下载入口，合法选区导出后能**真实下载**文件且内容与生成器输出逐字节一致，并显示「未放置字体」。
+- `tests/browser/text.spec.cjs`（文本与字体产物接缝）：Chromium 里文本可选中复制、字号／行高／字重／字距／对齐／字色与设计稿一致、`data-text` 保留；子集字体真的加载并渲染真实字形（Canvas 度量与 fontkit advance 对照）；兜底字体渲染并标出原字族名；面板在字体目录为空时的说明；把真实字体包注入构建产物后，面板导出会按本屏字符子集化并内嵌字体（下载的 HTML 也能加载该字体）。
 - `tests/manifest.test.cjs`：清单 `id`／`name`／`api`／`documentAccess`／`editorType`／`networkAccess`，以及 `main`／`ui` 指向存在的缓存破坏产物。
 
 实际执行的命令、通过数与未验证项见[验证记录](VALIDATION.md)。
@@ -76,7 +102,11 @@ Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest
 - **渐变的边界情况**：CSS 色标位置允许超出 0–100%，但把 Figma 的极端 transform（强烈剪切、负缩放、色标越界）导出后没有逐像素比对；角度／菱形渐变只做首色标兜底，不保证观感。
 - **描边的边界情况**：逐边不同线宽取平均值；渐变描边不还原；自身 `clipsContent` 的层如果又有外扩虚线描边，SVG 外扩部分会被这层自己的 `overflow: hidden` 裁掉（实线用 `box-shadow` 不受影响）。
 - **模糊与效果**：图层模糊用 CSS `filter`、背景模糊用 `backdrop-filter`，与 Figma 的半径量级按经验对齐，没有做像素级核对；噪点／纹理／玻璃／着色器效果与混合模式留给 #65。
-- **文本与图片**：文本图层只渲染成同尺寸的空 `div`（不写文字、不带字体）；图片填充只带 hash 不渲染。两者都要等 #64／#63。
-- **规模**：未实测上万个节点的 Frame；快照是一次性 `postMessage`，没有分批，超大设计稿的消息体积与耗时未知。
-- **导出报告的完整性标记**：本票报告字段齐全但只用得上 `screens／layers／assets／bytes／hiddenLayers`；`flatLayers／downscaled／missingFonts／skippedLayers` 恒为空，等后续票填充。「这次是完整导出还是有缺项」的判定也还没有入口。
-- **字体授权**：字体文件内嵌等于对外分发字体子集，商用字体可能有授权限制（#64 起才有内嵌；本票不涉及）。
+- **文本与图片**：文本已还原为真实文字并内嵌字体；图片填充仍只带 hash 不渲染（#63）。文本的混合字体/混合字号取第一段样式，同一文本内多种字体不会逐段还原；富文本的删除线、下划线、链接、列表与超链接样式不还原。
+- **文本排版观感**：字号、行高、字距、对齐与字色有单测和 Chromium 断言，但没有与真实 Figma 设计稿逐像素比对；Figma 的文本自动换行、字符间距/字偶距微调与 CSS 的差异未核对。字重方面，字体包里只有 Regular 时 Bold 由浏览器合成粗体，未与 Figma 的真实 Bold 字面比对；垂直对齐用 flex 实现，与 Figma 基线的细微差异未核对。
+- **字体的边界情况**：只支持 TrueType 轮廓（glyf）的 `.ttf`／`.ttc` 子集化，CFF/OTF 在构建期跳过；`.woff`／`.woff2` 与可变字体、彩色字体没有实测。`.ttc` 按 PostScript 名选面，`simsun.ttc` 的子集函数已验证，但 `msyh.ttc` 等多字面集合没有走完整 UI 链路。字体里没有字形的字符（emoji、生僻字）会被跳过并交给浏览器逐字回退，实际回退结果未逐字核对。
+- **字体包体积与内存**：本机实测 9.29MB 的 SimHei 构建后插件产物 13.25MB、UI 解析并子集化约 1 秒；40MB 上限拦截有构建测试，但没有用接近上限的多套中文字体压测内存与 Figma UI 加载耗时。
+- **规模**：未实测上万个节点的 Frame；快照是一次性 `postMessage`，没有分批，超大设计稿的消息体积与耗时未知；字体子集化在 UI 线程同步执行，超大字符集会阻塞面板的时长未知。
+- **导出报告的完整性标记**：报告字段齐全，本票已让 `missingFonts` 真实反映未匹配字族与使用图层；但 `flatLayers／downscaled／skippedLayers` 仍恒为空，「这次是完整导出还是有缺项」的判定也还没有入口（等 #63／#65）。
+- **字体授权**：字体文件内嵌等于对外分发字体子集，商用字体可能有授权限制；插件不加拦截，由使用者判断。
+- **字体不入库的副作用**：别人 clone 仓库后必须自己往 `fonts/` 放字体才能导出带字体的 HTML；没有字体时导出会用系统字体名渲染，报告会列出未匹配字族。

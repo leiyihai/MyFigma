@@ -326,6 +326,9 @@ test.describe('面板', () => {
     await expect(page.locator('#report-layers')).toHaveText(String(LAYERS));
     await expect(page.locator('#report-bytes')).toHaveText(/\d+(\.\d)? (B|KB)/);
     await expect(page.locator('#report-frame')).toHaveText('主界面 · 800 × 600');
+    // 构建产物里没有字体包时，面板说明用系统字体名渲染。
+    await expect(page.locator('#report-fonts')).toHaveText('未放置字体，使用系统字体名');
+    await expect(page.locator('#report-missing-row')).toBeHidden();
     await expect(page.locator('#status')).toContainText('导出完成');
     await expect(runButton).toBeEnabled();
 

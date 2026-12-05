@@ -94,6 +94,7 @@
   #result h2 { margin: 0; font-size: 12px; font-weight: 650; }
   .report { display: grid; gap: 6px; margin: 0; }
   .report > div { display: flex; justify-content: space-between; gap: 8px; }
+  #report-missing-row[hidden] { display: none; }
   .report dt { color: var(--muted); font-size: 12px; }
   .report dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
   #download { width: 100%; }
@@ -124,11 +125,15 @@
       <div><dt>图层数</dt><dd id="report-layers">—</dd></div>
       <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
       <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
+      <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
+      <div id="report-missing-row" hidden><dt>未匹配字族</dt><dd id="report-missing">—</dd></div>
     </dl>
     <a id="download" class="button primary" download>下载 HTML</a>
   </section>
 </main>
 <p id="status" role="status" aria-live="polite">等待选区。</p>
+<!--__FONT_PACKS__-->
+<!--__FONT_RUNTIME__-->
 <!--__EXPORT_CORE__-->
 <script>
 (function () {
@@ -138,11 +143,21 @@
   var reportLayers = document.getElementById('report-layers');
   var reportBytes = document.getElementById('report-bytes');
   var reportFrame = document.getElementById('report-frame');
+  var reportFonts = document.getElementById('report-fonts');
+  var reportMissingRow = document.getElementById('report-missing-row');
+  var reportMissing = document.getElementById('report-missing');
   var download = document.getElementById('download');
   var status = document.getElementById('status');
   var busy = false;
   var ready = false;
   var downloadUrl = null;
+
+  // 构建期注入的字体包：字体文件与 family/style 都在这里，运行时不读文件。
+  var fontPack = (function () {
+    var node = document.getElementById('font-packs');
+    if (!node || !window.SelectionHtmlFontRuntime) return { faces: [], blobs: {} };
+    return window.SelectionHtmlFontRuntime.parseFontPack(node.textContent);
+  })();
 
   function post(message) {
     parent.postMessage({ pluginMessage: message }, '*');
@@ -200,8 +215,16 @@
     busy = false;
     setReady(true);
     var generated;
+    var fonts = [];
+    var failures = [];
     try {
-      generated = window.SelectionHtmlExport.generateExport({ root: message.root, meta: message.meta });
+      // 先按本屏实际用到的字符子集化，再把「family/style → base64」交给纯函数生成器。
+      if (fontPack.faces.length > 0 && window.SelectionHtmlFontRuntime) {
+        var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(message.root, fontPack);
+        fonts = prepared.fonts;
+        failures = prepared.failures;
+      }
+      generated = window.SelectionHtmlExport.generateExport({ root: message.root, meta: message.meta, fonts: fonts });
     } catch (error) {
       setStatus('生成 HTML 失败：' + (error && error.message ? error.message : error), 'error');
       return;
@@ -214,8 +237,29 @@
     reportLayers.textContent = String(generated.report.layers);
     reportBytes.textContent = formatBytes(generated.report.bytes);
     reportFrame.textContent = message.root.name + ' · ' + message.root.w + ' × ' + message.root.h;
+
+    var missing = generated.report.missingFonts || [];
+    reportFonts.textContent = fontPack.faces.length === 0
+      ? '未放置字体，使用系统字体名'
+      : '内嵌 ' + fonts.length + ' 个字面 · 未匹配 ' + missing.length + ' 个';
+    if (missing.length > 0) {
+      reportMissingRow.hidden = false;
+      reportMissing.textContent = missing.map(function (entry) {
+        return entry.usedBy ? entry.family + '（' + entry.usedBy + '）' : entry.family;
+      }).join('、');
+      reportMissing.title = missing.map(function (entry) { return entry.family + '：' + entry.usedBy; }).join('\n');
+    } else {
+      reportMissingRow.hidden = true;
+      reportMissing.textContent = '—';
+    }
+
     result.hidden = false;
-    setStatus('导出完成，可以下载。', 'ok');
+    setStatus(
+      failures.length > 0
+        ? '导出完成（' + failures.length + ' 个字体子集化失败，已降级为系统字体）。'
+        : '导出完成，可以下载。',
+      'ok'
+    );
   }
 
   function applyFailure(message) {
