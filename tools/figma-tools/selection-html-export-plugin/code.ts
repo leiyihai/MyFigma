@@ -9,6 +9,7 @@ import type {
   SnapshotStroke,
   SnapshotTransform
 } from './src/generator';
+import { collectImageUsages } from './src/assets';
 import { PROMPT_VERSION } from './src/prompt';
 
 /**
@@ -18,12 +19,14 @@ import { PROMPT_VERSION } from './src/prompt';
  *「请只选一个 Frame」，不做包围盒合成、也不递归找 Frame。
  *
  * 合法选区时把 Frame 子树拍成可序列化快照交给 UI：几何（相对父图层的 x／y／w／h）、
- * 图层名、节点 ID、可见性、第一个可见纯色填充（图片填充只带 hash 与缩放模式）。
+ * 图层名、节点 ID、可见性、填充（图片填充只带 hash、缩放模式、裁切矩阵与平铺倍数）。
  * HTML 拼装、缩放脚本、提示词与元数据都在 UI 线程的纯函数生成器里完成
  *（`src/generator.ts`），主线程不碰 DOM，也不写任何 Figma 数据。
  *
- * 本票只还原几何、图层名与纯色填充；渐变、描边、圆角、阴影、旋转、裁剪与隐藏层的
- * 显示控制留给 #62，素材与字体留给 #64。导出不写 plugin data、不建对象、不改选区。
+ * 图片字节也在主线程取（`figma.getImageByHash(hash).getBytesAsync()`）：按 hash 去重后
+ * 分批把 `Uint8Array` 发给 UI，单张失败只记缺项（#63）。解码、降采样与 base64 编码需要
+ * 浏览器能力，留在 UI 线程。字体留给 #64，整块贴图留给 #65。导出不写 plugin data、
+ * 不建对象、不改选区。
  */
 
 type PluginMessage = { type?: string };
@@ -37,7 +40,26 @@ type FillInfo = {
   fill: SnapshotFill | null;
   imageHash?: string;
   imageScaleMode?: string;
+  /** CROP 的裁切矩阵、TILE 的缩放倍数与图片旋转角（#63）。 */
+  imageTransform?: SnapshotTransform;
+  imageScalingFactor?: number;
+  imageRotation?: number;
 };
+
+/** 分批发给 UI 的一张素材：消息里只放纯对象与 Uint8Array。 */
+type AssetMessageItem = {
+  hash: string;
+  name: string;
+  width: number;
+  height: number;
+  bytes: Uint8Array;
+};
+
+type MissingAssetMessage = { hash: string; name: string; reason: string };
+
+/** 单个素材批次的上限：超大的设计稿也不会把几兆字节塞进一条消息。 */
+const ASSET_BATCH_BYTES = 2 * 1024 * 1024;
+const ASSET_BATCH_ITEMS = 16;
 
 const INVALID_SELECTION = '请只选一个 Frame';
 
@@ -45,6 +67,15 @@ figma.showUI(__html__, { width: 360, height: 620, themeColors: true });
 
 function finite(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/** 跨线程／跨运行时的错误也能拿到可读原因，不依赖 `instanceof Error`。 */
+function errorMessage(error: unknown): string {
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message) return message;
+  }
+  return String(error);
 }
 
 function childrenOf(node: SceneNode): SceneNode[] {
@@ -92,26 +123,33 @@ function paintToFill(paint: Paint): SnapshotFill | null {
   return null;
 }
 
-/** 全部可见填充：图片只留 hash 与缩放模式（#63 处理），其余按 Figma 数组顺序保留。 */
+/** 全部可见填充：图片只留 hash、缩放模式与裁切参数（#63 负责内嵌），其余按 Figma 数组顺序保留。 */
 function readFills(node: SceneNode): FillInfo {
   const paints = (node as Partial<GeometryMixin>).fills;
   if (!Array.isArray(paints)) return { fills: [], fill: null };
   const fills: SnapshotFill[] = [];
-  let imageHash: string | undefined;
-  let imageScaleMode: string | undefined;
+  const info: FillInfo = { fills, fill: null };
   for (const paint of paints) {
     if (paint.visible === false) continue;
     if (paint.type === 'IMAGE') {
-      if (!imageHash) {
-        imageHash = paint.imageHash ?? undefined;
-        imageScaleMode = paint.scaleMode;
+      if (!info.imageHash) {
+        info.imageHash = paint.imageHash ?? undefined;
+        info.imageScaleMode = paint.scaleMode;
+        info.imageTransform = paint.imageTransform ? readTransform(paint.imageTransform) : undefined;
+        if (typeof paint.scalingFactor === 'number' && Number.isFinite(paint.scalingFactor)) {
+          info.imageScalingFactor = paint.scalingFactor;
+        }
+        if (typeof paint.rotation === 'number' && Number.isFinite(paint.rotation)) {
+          info.imageRotation = paint.rotation;
+        }
       }
       continue;
     }
     const fill = paintToFill(paint);
     if (fill) fills.push(fill);
   }
-  return { fills, fill: fills[0] ?? null, imageHash, imageScaleMode };
+  info.fill = fills[0] ?? null;
+  return info;
 }
 
 /** 描边粗细：逐边不同（mixed）时取四边的平均值，避免整条描边消失。 */
@@ -201,7 +239,7 @@ function kindOf(node: SceneNode, imageHash?: string): NodeKind {
 
 /** 把一个图层拍成快照；坐标相对父图层，几何写死 px。 */
 function snapshotNode(node: SceneNode): NodeSnapshot {
-  const { fills, fill, imageHash, imageScaleMode } = readFills(node);
+  const { fills, fill, imageHash, imageScaleMode, imageTransform, imageScalingFactor, imageRotation } = readFills(node);
   const snapshot: NodeSnapshot = {
     id: node.id,
     name: node.name,
@@ -217,6 +255,9 @@ function snapshotNode(node: SceneNode): NodeSnapshot {
   };
   if (imageHash) snapshot.imageHash = imageHash;
   if (imageScaleMode) snapshot.imageScaleMode = imageScaleMode;
+  if (imageTransform) snapshot.imageTransform = imageTransform;
+  if (imageScalingFactor !== undefined) snapshot.imageScalingFactor = imageScalingFactor;
+  if (imageRotation !== undefined) snapshot.imageRotation = imageRotation;
 
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
@@ -278,6 +319,53 @@ function exportMeta(): ExportMeta {
   };
 }
 
+/** 主线程读图片字节：按 hash 去重，分批把 Uint8Array 发给 UI，单张失败只记缺项。 */
+async function postImageAssets(root: NodeSnapshot): Promise<void> {
+  const missing: MissingAssetMessage[] = [];
+  let batch: AssetMessageItem[] = [];
+  let batchBytes = 0;
+  const flush = (): void => {
+    if (batch.length === 0) return;
+    figma.ui.postMessage({ type: 'assets', items: batch });
+    batch = [];
+    batchBytes = 0;
+  };
+
+  for (const usage of collectImageUsages(root)) {
+    try {
+      const image = figma.getImageByHash(usage.hash);
+      if (!image) {
+        missing.push({ hash: usage.hash, name: usage.name, reason: 'Figma 里找不到这张图片' });
+        continue;
+      }
+      const bytes = await image.getBytesAsync();
+      // 消息里只允许 Uint8Array／纯对象；字节为空按缺项处理，避免产出空 data URI。
+      if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength === 0) {
+        missing.push({ hash: usage.hash, name: usage.name, reason: '图片字节为空' });
+        continue;
+      }
+      let width = 0;
+      let height = 0;
+      try {
+        const size = await image.getSizeAsync();
+        width = finite(size?.width);
+        height = finite(size?.height);
+      } catch {
+        // 读不到像素尺寸时交给 UI 解码测量，不影响内嵌。
+      }
+      batch.push({ hash: usage.hash, name: usage.name, width, height, bytes });
+      batchBytes += bytes.byteLength;
+      if (batchBytes >= ASSET_BATCH_BYTES || batch.length >= ASSET_BATCH_ITEMS) flush();
+    } catch (error) {
+      const reason = errorMessage(error);
+      missing.push({ hash: usage.hash, name: usage.name, reason: `取图片字节失败：${reason}` });
+    }
+  }
+  flush();
+  // 无论有没有素材都发结束标记：UI 靠它决定何时拼 HTML。
+  figma.ui.postMessage({ type: 'assets-done', missing });
+}
+
 async function exportSelection(): Promise<void> {
   const preview = inspectSelection();
   if (preview.state !== 'ready') {
@@ -300,12 +388,17 @@ async function exportSelection(): Promise<void> {
     });
     return;
   }
+  let snapshot: NodeSnapshot;
   try {
-    figma.ui.postMessage({ type: 'snapshot', root: snapshotNode(node), meta: exportMeta() });
+    snapshot = snapshotNode(node);
+    figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta() });
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = errorMessage(error);
     figma.ui.postMessage({ type: 'export-failed', message: `读取图层时出错：${reason}` });
+    return;
   }
+  // 快照之后单独发素材字节：UI 收到 assets-done 才开始拼 HTML。
+  await postImageAssets(snapshot);
 }
 
 figma.on('selectionchange', () => { postSelection(); });

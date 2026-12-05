@@ -80,12 +80,29 @@ function setup(options = {}) {
   };
   let uiHtml = null;
   let uiOptions = null;
+  const images = options.images ?? {};
   const figma = {
     root: { type: 'DOCUMENT', name: options.sourceName ?? '示例文件' },
     currentPage: page,
     mixed: Symbol('mixed'),
     showUI(html, options) { uiHtml = html; uiOptions = options; },
     on(name, handler) { events[name] = handler; },
+    // 图片素材替身：`getBytesAsync` 返回源文件字节，失败时抛出（主线程要记缺项而不是整次失败）。
+    getImageByHash(hash) {
+      const entry = images[hash];
+      if (!entry) return null;
+      return {
+        hash,
+        async getBytesAsync() {
+          if (entry.fail) throw new Error(entry.fail);
+          return entry.bytes ?? Uint8Array.from([1, 2, 3]);
+        },
+        async getSizeAsync() {
+          if (entry.sizeFails) throw new Error('size unavailable');
+          return { width: entry.width ?? 0, height: entry.height ?? 0 };
+        }
+      };
+    },
     ui: {
       postMessage(message) { messages.push(message); },
       onmessage: null
@@ -333,4 +350,174 @@ test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，�
   // 导出只读画布：没有写图层、没有改选区。
   assert.deepEqual(env.writes, []);
   assert.deepEqual(env.page.selection, [env.frame]);
+});
+
+/** 把 `assets` 批次摊平成素材清单，保持消息顺序。 */
+function assetItems(env) {
+  return env.messages
+    .filter(message => message.type === 'assets')
+    .flatMap(message => message.items);
+}
+
+function imageFrame(writes, images, overrides = {}) {
+  const children = images.map((image, index) => makeNode({
+    id: image.id ?? `1:${20 + index}`,
+    name: image.name ?? `图片 ${index + 1}`,
+    x: index * 60,
+    y: 0,
+    width: 60,
+    height: 60,
+    fills: [{
+      type: 'IMAGE',
+      imageHash: image.hash,
+      scaleMode: image.scaleMode ?? 'FILL',
+      imageTransform: image.imageTransform,
+      scalingFactor: image.scalingFactor,
+      rotation: image.rotation
+    }]
+  }, writes));
+  const frame = makeNode({
+    type: 'FRAME', id: '1:2', name: '图片界面', x: 0, y: 0, width: 800, height: 600, fills: []
+  }, writes, children);
+  for (const child of children) child.parent = frame;
+  return { ...frame, ...overrides };
+}
+
+test('图片字节按 hash 去重后分批交给 UI，顺序是先快照、再素材、最后 assets-done', async () => {
+  const writes = [];
+  const frame = imageFrame(writes, [
+    { id: '1:20', name: '背景图', hash: 'hash-a' },
+    { id: '1:21', name: '缩略图', hash: 'hash-b' },
+    { id: '1:22', name: '背景图 再用', hash: 'hash-a' }
+  ]);
+  const env = setup({
+    frame,
+    images: {
+      'hash-a': { bytes: Uint8Array.from([1, 2, 3, 4]), width: 800, height: 600 },
+      'hash-b': { bytes: Uint8Array.from([9, 8, 7]), width: 320, height: 240 }
+    }
+  });
+
+  const { failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+
+  const types = env.messages.map(message => message.type);
+  assert.ok(types.indexOf('snapshot') < types.indexOf('assets'), '先发快照再发素材');
+  assert.ok(types.indexOf('assets') < types.indexOf('assets-done'), '素材发完再结束');
+
+  const items = assetItems(env);
+  assert.deepEqual(items.map(item => item.hash), ['hash-a', 'hash-b'], '同一 hash 只取一次，按首次出现顺序');
+  assert.deepEqual([...items[0].bytes], [1, 2, 3, 4]);
+  assert.deepEqual([...items[1].bytes], [9, 8, 7]);
+  assert.deepEqual([items[0].width, items[0].height], [800, 600]);
+  assert.deepEqual([items[1].width, items[1].height], [320, 240]);
+
+  const done = latest(env, 'assets-done');
+  assert.deepEqual(Array.from(done.missing), []);
+  assert.deepEqual(env.writes, []);
+});
+
+test('素材数量多时分成多个批次，避免一次性搬运超大字节', async () => {
+  const writes = [];
+  const nodes = Array.from({ length: 20 }, (_, index) => ({
+    id: `1:${30 + index}`,
+    name: `图 ${index}`,
+    hash: `hash-${index}`
+  }));
+  const env = setup({ frame: imageFrame(writes, nodes), images: {} });
+  env.figma.getImageByHash = hash => ({
+    hash,
+    getBytesAsync: async () => Uint8Array.from([1]),
+    getSizeAsync: async () => ({ width: 10, height: 10 })
+  });
+
+  const { snapshot } = await exportOnce(env);
+  assert.ok(snapshot, '导出不因分批而失败');
+  const batches = env.messages.filter(message => message.type === 'assets');
+  assert.ok(batches.length >= 2, `20 张素材应拆成多批，实际 ${batches.length} 批`);
+  assert.equal(batches.flatMap(batch => batch.items).length, 20);
+  assert.equal(latest(env, 'assets-done').missing.length, 0);
+});
+
+test('单张素材取字节失败只记缺项，其余素材照常发出、导出仍继续', async () => {
+  const writes = [];
+  const frame = imageFrame(writes, [
+    { id: '1:20', name: '坏图', hash: 'hash-bad' },
+    { id: '1:21', name: '好图', hash: 'hash-good' }
+  ]);
+  const env = setup({
+    frame,
+    images: {
+      'hash-bad': { fail: 'boom' },
+      'hash-good': { bytes: Uint8Array.from([5, 5]), width: 100, height: 100 }
+    }
+  });
+
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined, '单张素材失败不算整次导出失败');
+  assert.ok(snapshot, '快照照常产出');
+  assert.deepEqual(assetItems(env).map(item => item.hash), ['hash-good']);
+
+  const done = latest(env, 'assets-done');
+  assert.equal(done.missing.length, 1);
+  assert.equal(done.missing[0].hash, 'hash-bad');
+  assert.equal(done.missing[0].name, '坏图');
+  assert.match(done.missing[0].reason, /取图片字节失败：boom/);
+});
+
+test('图片素材不存在或字节为空时也记缺项，不中断导出', async () => {
+  const writes = [];
+  const frame = imageFrame(writes, [
+    { id: '1:20', name: '不存在的图', hash: 'hash-none' },
+    { id: '1:21', name: '空字节', hash: 'hash-empty' }
+  ]);
+  const env = setup({
+    frame,
+    images: { 'hash-empty': { bytes: Uint8Array.from([]), width: 10, height: 10 } }
+  });
+
+  const { snapshot } = await exportOnce(env);
+  assert.ok(snapshot, '缺素材不影响快照');
+  assert.deepEqual(assetItems(env), []);
+  const missing = Array.from(latest(env, 'assets-done').missing);
+  assert.deepEqual(missing.map(item => item.name), ['不存在的图', '空字节']);
+  assert.match(missing[0].reason, /找不到这张图片/);
+  assert.match(missing[1].reason, /图片字节为空/);
+});
+
+test('快照带上图片的裁切矩阵、平铺倍数与旋转角', async () => {
+  const writes = [];
+  const frame = imageFrame(writes, [
+    {
+      id: '1:20',
+      name: '裁切图',
+      hash: 'hash-crop',
+      scaleMode: 'CROP',
+      imageTransform: [[0.5, 0, 0.25], [0, 0.5, 0.1]]
+    },
+    {
+      id: '1:21',
+      name: '平铺图',
+      hash: 'hash-tile',
+      scaleMode: 'TILE',
+      scalingFactor: 0.25,
+      rotation: 90
+    }
+  ]);
+  const env = setup({ frame, images: {} });
+
+  const { snapshot: delivered } = await exportOnce(env);
+  const snapshot = JSON.parse(JSON.stringify(delivered)).root;
+  const [crop, tile] = snapshot.children;
+
+  assert.equal(crop.imageScaleMode, 'CROP');
+  assert.deepEqual(crop.imageTransform, [[0.5, 0, 0.25], [0, 0.5, 0.1]]);
+  assert.equal(tile.imageScaleMode, 'TILE');
+  assert.equal(tile.scalingFactor, undefined, '相机字段不串位');
+  assert.equal(tile.imageScalingFactor, 0.25);
+  assert.equal(tile.imageRotation, 90);
+  // 图片填充仍然不落到 fills 里（由 imageHash 单独表达）。
+  assert.equal(crop.fill, null);
+  assert.deepEqual(crop.fills, []);
+  assert.deepEqual(env.writes, []);
 });

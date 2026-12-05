@@ -1,7 +1,20 @@
 import { PROMPT_SECTIONS, PROMPT_VERSION } from './prompt';
+import { buildAssetTable, imageFillMarkup } from './assets';
+import type { AssetInput, AssetTable, MissingAsset } from './assets';
 
 export { PROMPT_SECTIONS, PROMPT_VERSION };
 export type { PromptSection } from './prompt';
+export type { AssetInput, MissingAsset } from './assets';
+// 素材的纯函数助手也对外导出：UI 线程用同一份实现做 base64／降采样判断，Node 测试直接调用。
+export {
+  MAX_IMAGE_DIMENSION,
+  buildAssetTable,
+  bytesToBase64,
+  collectImageUsages,
+  imageFillMarkup,
+  mimeTypeOf,
+  planDownscale
+} from './assets';
 
 /** 图层快照的节点类型；本票只渲染几何、图层名与纯色填充。 */
 export type NodeKind = 'FRAME' | 'GROUP' | 'TEXT' | 'IMAGE' | 'VECTOR' | 'FLAT';
@@ -78,6 +91,12 @@ export type NodeSnapshot = {
   fills?: SnapshotFill[];
   imageHash?: string;
   imageScaleMode?: string;
+  /** CROP 用的仿射矩阵：把图层归一化坐标映射到图片归一化坐标（#63）。 */
+  imageTransform?: SnapshotTransform;
+  /** TILE 用的缩放倍数，缺省 1（#63）。 */
+  imageScalingFactor?: number;
+  /** 图片在图层内的旋转角，90 的倍数（#63）。 */
+  imageRotation?: number;
   rotation?: number;
   /** Frame 是否裁剪超出边界的内容（Figma 的 clipsContent）。 */
   clipsContent?: boolean;
@@ -102,6 +121,8 @@ export type ExportReport = {
   flatLayers: { name: string; reason: string }[];
   downscaled: { name: string; from: string; to: string }[];
   missingFonts: { family: string; usedBy: string }[];
+  /** 取字节失败的图片素材：记缺项，其余素材照常内嵌（#63）。 */
+  missingAssets: { name: string; reason: string }[];
   hiddenLayers: string[];
   skippedLayers: string[];
 };
@@ -117,6 +138,10 @@ export type ExportMeta = {
 export type GenerateInput = {
   root: NodeSnapshot;
   meta: ExportMeta;
+  /** 已取到的图片素材，按 hash 注入；生成器不调用 Figma，也不读文件（#63）。 */
+  assets?: AssetInput[];
+  /** 主线程取字节失败的素材，用于报告缺项原因（#63）。 */
+  missingAssets?: MissingAsset[];
 };
 
 export type GeneratedExport = { html: string; report: ExportReport };
@@ -511,6 +536,8 @@ type RenderState = {
   hiddenLayers: string[];
   /** 渲染过程中登记的颜色变量。 */
   colors: ColorRegistry;
+  /** 这一屏内嵌的图片素材表（#63）。 */
+  assets: AssetTable;
 };
 
 function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
@@ -518,13 +545,15 @@ function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): str
   state.layers += 1;
   const indent = '  '.repeat(depth);
   const background = backgroundFor(node, state.colors);
+  const image = imageFillMarkup(node, state.assets, `${indent}  `);
   const dashed = dashedStrokeMarkup(node, state.colors);
   const opening = `${indent}<div class="layer" data-layer="${escapeHtml(node.name)}" data-node-id="${escapeHtml(node.id)}"${hiddenAttribute(node)} style="${layerStyle(node, state.colors, { background })}">`;
-  if (node.children.length === 0 && !background.markup && !dashed) return `${opening}</div>`;
+  if (node.children.length === 0 && !background.markup && !image && !dashed) return `${opening}</div>`;
   const children = node.children.map(child => renderLayer(child, depth + 1, state));
   return [
     opening,
     ...(background.markup ? [background.markup] : []),
+    ...(image ? [image] : []),
     ...(dashed ? [dashed] : []),
     ...children,
     `${indent}</div>`
@@ -537,6 +566,7 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
   if (!root.visible) state.hiddenLayers.push(root.name);
   const stage = { ...root, x: 0, y: 0 };
   const background = backgroundFor(stage, state.colors);
+  const image = imageFillMarkup(stage, state.assets, '      ');
   const dashed = dashedStrokeMarkup(stage, state.colors);
   const opening = [
     '    <div class="stage"',
@@ -548,6 +578,7 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
   return [
     opening,
     ...(background.markup ? [background.markup] : []),
+    ...(image ? [image] : []),
     ...(dashed ? [dashed] : []),
     ...children,
     '    </div>'
@@ -589,7 +620,7 @@ function renderPromptOverlay(version: string): string {
 }
 
 /** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
-function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number): string {
+function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number, assets: number): string {
   const metadata = {
     schemaVersion: 1,
     promptVersion: meta.promptVersion,
@@ -597,7 +628,8 @@ function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number): s
     pageName: meta.pageName,
     frame: { name: root.name, width: root.w, height: root.h },
     exportedAt: meta.exportedAt,
-    layers
+    layers,
+    assets
   };
   // JSON 里把 < 转义，避免出现 </script> 提前结束标签。
   const json = JSON.stringify(metadata, null, 2).replace(/</g, '\\u003c');
@@ -605,7 +637,7 @@ function renderMetadata(root: NodeSnapshot, meta: ExportMeta, layers: number): s
   return `  <script type="application/json" id="export-metadata">\n${indented}\n  </script>`;
 }
 
-function styleSheet(width: number, height: number, colors: ColorRegistry): string {
+function styleSheet(width: number, height: number, colors: ColorRegistry, assetDeclarations: string[] = []): string {
   const colorDeclarations = [...colors.values()]
     .map(({ name, css }) => `    ${name}: ${css};`)
     .join('\n');
@@ -615,6 +647,7 @@ function styleSheet(width: number, height: number, colors: ColorRegistry): strin
     /* 设计尺寸：这一屏的基准分辨率，缩放脚本按它换算。 */
     --design-width: ${px(width)}px;
     --design-height: ${px(height)}px;
+${assetDeclarations.length > 0 ? `    /* 内嵌素材：同一张图只声明一次，元素只通过变量引用。 */\n${assetDeclarations.join('\n')}` : ''}
     /* 设计稿颜色：同一颜色只声明一次，元素只通过变量引用。 */
 ${colorDeclarations ? colorDeclarations : '    /* 这屏没有用到需要变量化的颜色。 */'}
     --canvas: #17171a;
@@ -752,12 +785,13 @@ const SCRIPT = `
 
 export function generateExport(input: GenerateInput): GeneratedExport {
   const { root, meta } = input;
-  const state: RenderState = { layers: 0, hiddenLayers: [], colors: new Map() };
+  const assets = buildAssetTable(root, input.assets, input.missingAssets);
+  const state: RenderState = { layers: 0, hiddenLayers: [], colors: new Map(), assets };
   const version = meta.promptVersion || PROMPT_VERSION;
 
   // 先渲染图层，收集这一屏真正用到的颜色，再生成样式表顶部的变量声明。
   const stageHtml = renderStage(root, state);
-  const style = styleSheet(root.w, root.h, state.colors);
+  const style = styleSheet(root.w, root.h, state.colors, assets.declarations);
 
   const html = [
     '<!DOCTYPE html>',
@@ -783,7 +817,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,
-    renderMetadata(root, meta, state.layers),
+    renderMetadata(root, meta, state.layers, assets.count),
     '</body>',
     '</html>',
     ''
@@ -794,11 +828,12 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     report: {
       screens: 1,
       layers: state.layers,
-      assets: 0,
+      assets: assets.count,
       bytes: new TextEncoder().encode(html).length,
       flatLayers: [],
-      downscaled: [],
+      downscaled: assets.downscaled,
       missingFonts: [],
+      missingAssets: assets.missing,
       hiddenLayers: state.hiddenLayers,
       skippedLayers: []
     }
