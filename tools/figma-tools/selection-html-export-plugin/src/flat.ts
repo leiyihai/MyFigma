@@ -12,12 +12,14 @@
  *   模式；渐进模糊；普通模糊与混合模式或蒙版叠加。
  * - 普通图层模糊／背景模糊本身不触发：#62 已经用 filter／backdrop-filter 还原。
  * - 粒度：问题图层的最近祖先里，第一个「不旋转、混合模式普通、不是蒙版、且有不透明
- *   背景」的 Frame；找不到就用选区帧（根）。#dom 祖先会把边界压回问题图层本身，
- *   保证该祖先仍是 DOM。
+ *   背景」的 Frame；找不到就用选区帧（根）。路径上有 `#dom` 祖先时，边界取该祖先的
+ *   **下一层**（路径上最高的允许贴图祖先），不再退化成「只贴问题那一层」，原因里写明
+ *   「#dom 祖先迫使以子树为单位贴图」。
  * - 覆盖：#flat 强制把该图层自己整块；#dom 取消该图层自己的触发。
  * - 实例：单棵子树节点数超过 400 时整块贴图（实例自身为目标，保住规模上限）。
  * - 多个问题落到同一祖先时合并成一次贴图，原因去重。
  */
+import { isAbnormalBlendMode, isUnsupportedGradient, paintCategory } from './paint';
 
 /** 单棵实例子树的节点数上限；超过就整块贴图，避免一屏生成上万个元素。 */
 export const FLAT_INSTANCE_NODE_LIMIT = 400;
@@ -99,11 +101,6 @@ export function isForcedDom(name: string): boolean {
   return typeof name === 'string' && FORCED_DOM.test(name);
 }
 
-/** 混合模式是否不是普通模式；缺省按 NORMAL 处理。 */
-function abnormalBlend(blendMode: string | undefined): boolean {
-  return typeof blendMode === 'string' && blendMode !== 'NORMAL' && blendMode !== 'PASS_THROUGH';
-}
-
 function isBlurEffect(effect: FlatEffectFacts): boolean {
   return effect.type === 'LAYER_BLUR' || effect.type === 'BACKGROUND_BLUR';
 }
@@ -117,7 +114,7 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
     if (reasons.indexOf(reason) === -1) reasons.push(reason);
   };
 
-  if (abnormalBlend(node.blendMode)) add(`图层混合模式「${node.blendMode}」`);
+  if (isAbnormalBlendMode(node.blendMode)) add(`图层混合模式「${node.blendMode}」`);
   if (node.isMask === true) add('图层蒙版');
   if (node.type === 'BOOLEAN_OPERATION') add('布尔组合形状');
 
@@ -131,7 +128,7 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
     else if (effect.type === 'GLASS') add('玻璃效果');
   }
   if (blurs.length > 0) {
-    if (abnormalBlend(node.blendMode)) add('模糊与混合模式叠加');
+    if (isAbnormalBlendMode(node.blendMode)) add('模糊与混合模式叠加');
     if (node.isMask === true) add('模糊与蒙版叠加');
   }
 
@@ -139,8 +136,8 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
   for (const paint of paints) {
     if (paint.type === 'PATTERN') add('图案填充');
     else if (paint.type === 'VIDEO') add('视频填充');
-    else if (paint.type === 'GRADIENT_ANGULAR' || paint.type === 'GRADIENT_DIAMOND') add('角度／菱形渐变');
-    if (abnormalBlend(paint.blendMode)) add(`填充混合模式「${paint.blendMode}」`);
+    else if (isUnsupportedGradient(paintCategory(paint.type))) add('角度／菱形渐变');
+    if (isAbnormalBlendMode(paint.blendMode)) add(`填充混合模式「${paint.blendMode}」`);
     if (paint.type === 'IMAGE' && paint.hasFilters === true) add('图片滤镜');
   }
   const images = paints.filter(paint => paint.type === 'IMAGE');
@@ -156,7 +153,7 @@ function canBeBoundary(node: FlatNodeFacts): boolean {
   if (node.visible === false) return false;
   if (node.opaque !== true) return false;
   if (Math.abs(node.rotation ?? 0) > 0.001) return false;
-  if (abnormalBlend(node.blendMode)) return false;
+  if (isAbnormalBlendMode(node.blendMode)) return false;
   if (node.isMask === true) return false;
   return true;
 }
@@ -254,6 +251,9 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
     if (own.length === 0) continue;
 
     let boundary = root;
+    // below 始终是「当前 cursor 的下一层」：遇到 #dom 祖先时，它就是路径上最高的允许贴图祖先。
+    let below: FlatNodeFacts = node;
+    let domAncestor: FlatNodeFacts | null = null;
     let cursor = parents.get(node.id) ?? null;
     while (cursor) {
       if (hardTargets.has(cursor.id)) {
@@ -262,17 +262,24 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
         break;
       }
       if (isForcedDom(cursor.name)) {
-        // 祖先被设计者要求保持 DOM：不再向上，把问题图层自己贴成位图。
-        boundary = node;
+        // 设计者要求这个祖先保持 DOM：边界取它的下一层，以子树为单位贴图，
+        // 不再退化成「只贴出问题那一层」——#65 要求粒度是最小可完整渲染的祖先。
+        boundary = below;
+        domAncestor = cursor;
         break;
       }
       if (canBeBoundary(cursor)) {
         boundary = cursor;
         break;
       }
+      below = cursor;
       cursor = parents.get(cursor.id) ?? null;
     }
-    entries.push({ node: boundary, reasons: unique(own), index: depths.get(boundary.id) ?? 0 });
+    const reasons = unique(own);
+    if (domAncestor) {
+      reasons.push(`#dom 祖先迫使以子树为单位贴图（${domAncestor.name} 保持 DOM）`);
+    }
+    entries.push({ node: boundary, reasons, index: depths.get(boundary.id) ?? 0 });
   }
 
   // 先处理更浅的目标：祖先目标吸收后代目标的原因。

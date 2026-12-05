@@ -13,6 +13,13 @@ import type {
 import { styleWeight } from './src/fonts';
 import { collectImageUsages } from './src/assets';
 import { planFlatten, type FlatEffectFacts, type FlatNodeFacts, type FlatPaintFacts } from './src/flat';
+import {
+  isCssGradient,
+  isGradientCategory,
+  isNormalBlendMode,
+  isUnsupportedGradient,
+  paintCategory
+} from './src/paint';
 import { PROMPT_VERSION } from './src/prompt';
 
 /**
@@ -53,6 +60,8 @@ type FillInfo = {
   imageTransform?: SnapshotTransform;
   imageScalingFactor?: number;
   imageRotation?: number;
+  /** 角度／菱形渐变被近似成纯色时的降级原因；报告里要写明，不许静默。 */
+  fillDegraded?: string;
 };
 
 /** 分批发给 UI 的一张素材：消息里只放纯对象与 Uint8Array。 */
@@ -64,13 +73,12 @@ type AssetMessageItem = {
   bytes: Uint8Array;
   /** 整块贴图的位图（#65）；UI 要在 canvas 上铺不透明底后重编码。 */
   flat?: boolean;
-  /** 整块贴图的合成底色，十六进制；父级没有可读颜色时用画布底色。 */
+  /** 整块贴图的合成底色，十六进制；从 boundary 自身填充推导，不是不透明纯色时是近似色。 */
   background?: string;
 };
 
 /** 一次整块贴图导出任务：目标节点、假 hash 与合成底色（#65）。 */
 type FlatAssetTask = { hash: string; node: SceneNode; background: string };
-
 /**
  * 缺项消息（#66）：素材取字节失败与节点位图导出失败分开标，
  * 让面板与报告能说清「缺的是一张图」还是「这个节点没导出成功」。
@@ -114,15 +122,6 @@ function childrenOf(node: SceneNode): SceneNode[] {
   return Array.isArray(children) ? children : [];
 }
 
-/** 父级场景节点；页面与文档不算图层，到根 Frame 就停。 */
-function parentSceneNode(node: SceneNode): SceneNode | null {
-  const parent = (node as { parent?: unknown }).parent;
-  if (!parent || typeof parent !== 'object') return null;
-  const type = (parent as { type?: unknown }).type;
-  if (type === 'PAGE' || type === 'DOCUMENT') return null;
-  return parent as SceneNode;
-}
-
 /** 颜色转 `#rrggbb`；合成整块位图时只关心底色，不写 alpha。 */
 function hexColor(color: RGB | RGBA): string {
   const channel = (value: number): string =>
@@ -130,66 +129,68 @@ function hexColor(color: RGB | RGBA): string {
   return `#${channel(color.r)}${channel(color.g)}${channel(color.b)}`;
 }
 
+/** 图层的可见填充；判定与取值都只看可见项。 */
+function visibleFills(node: SceneNode): Paint[] {
+  const paints = (node as Partial<GeometryMixin>).fills;
+  if (!Array.isArray(paints)) return [];
+  return paints.filter((paint: Paint) => paint.visible !== false);
+}
+
+/** 四种渐变的联合类型；用于让 TS 在分类判定后能读到 `gradientStops`。 */
+type GradientPaintOf = Extract<
+  Paint,
+  { type: 'GRADIENT_LINEAR' | 'GRADIENT_RADIAL' | 'GRADIENT_ANGULAR' | 'GRADIENT_DIAMOND' }
+>;
+
+function isGradientPaint(paint: Paint): paint is GradientPaintOf {
+  return isGradientCategory(paintCategory(paint.type));
+}
+
 /** 单个填充的代表色：纯色取自己，渐变取第一个色标；图片与视频没有单一底色。 */
 function paintHexColor(paint: Paint): string | null {
   if (paint.type === 'SOLID') return hexColor(paint.color);
-  if (
-    paint.type === 'GRADIENT_LINEAR' ||
-    paint.type === 'GRADIENT_RADIAL' ||
-    paint.type === 'GRADIENT_ANGULAR' ||
-    paint.type === 'GRADIENT_DIAMOND'
-  ) {
+  if (isGradientPaint(paint)) {
     const stop = paint.gradientStops[0];
     return stop ? hexColor(stop.color) : null;
   }
   return null;
 }
 
-/** 图层自身第一个可见填充的代表色。 */
-function firstBackgroundColor(node: SceneNode): string | null {
-  const paints = (node as Partial<GeometryMixin>).fills;
-  if (!Array.isArray(paints)) return null;
-  for (const paint of paints) {
-    if (paint.visible === false) continue;
-    const color = paintHexColor(paint);
-    if (color) return color;
-  }
-  return null;
-}
+/** 角度／菱形渐变被近似成纯色时，报告里必须写明的降级原因。 */
+const GRADIENT_DEGRADED_REASON = '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色';
+
+/** 整块贴图的合成底色，以及它是不是近似色。 */
+type FlatBackground = { color: string; approximate: boolean };
 
 /**
- * 整块贴图的合成底色：优先取父级链上第一个可读填充色（位图圆角外侧露出的就是它），
- * 其次取自己的填充色；都没有就用导出稿画布底色。UI 用它铺一层不透明底再画位图。
+ * 整块贴图的合成底色：**从 boundary 节点自身的填充推导**，不再取父级链的第一个填充色。
+ *
+ * 整块位图连同节点自身的背景一起导出，位图圆角／旋转外侧露出的就是这一层自己的底色；
+ * 父级的颜色由导出稿的父元素负责，混进来反而会让四周颜色出错。自身不是不透明纯色时，
+ * 取可解析的近似色并标记出来，报告里写明「背景为近似色」，不静默。
  */
-function flatBackground(node: SceneNode): string {
-  let current = parentSceneNode(node);
-  while (current) {
-    const color = firstBackgroundColor(current);
-    if (color) return color;
-    current = parentSceneNode(current);
+function flatBackground(node: SceneNode): FlatBackground {
+  const paints = visibleFills(node);
+  for (const paint of paints) {
+    if (paint.type === 'SOLID' && (paint.opacity ?? 1) >= 0.999) {
+      return { color: hexColor(paint.color), approximate: false };
+    }
   }
-  return firstBackgroundColor(node) ?? DEFAULT_FLAT_BACKGROUND;
+  for (const paint of paints) {
+    const color = paintHexColor(paint);
+    if (color) return { color, approximate: true };
+  }
+  return { color: DEFAULT_FLAT_BACKGROUND, approximate: true };
 }
 
 /** 这一层的填充能否完全不透明地铺满自身，用来判断它能不能当整块贴图边界。 */
 function hasOpaqueBackground(node: SceneNode): boolean {
   if (node.type !== 'FRAME') return false;
-  const paints = (node as Partial<GeometryMixin>).fills;
-  if (!Array.isArray(paints)) return false;
-  return paints.some((paint: Paint) => {
-    if (paint.visible === false) return false;
-    if (paint.type === 'SOLID') return (paint.opacity ?? 1) >= 0.999;
-    if (
-      paint.type === 'GRADIENT_LINEAR' ||
-      paint.type === 'GRADIENT_RADIAL' ||
-      paint.type === 'GRADIENT_ANGULAR' ||
-      paint.type === 'GRADIENT_DIAMOND'
-    ) {
-      return (
-        (paint.opacity ?? 1) >= 0.999 &&
-        paint.gradientStops.length > 0 &&
-        paint.gradientStops.every(stop => stop.color.a >= 0.999)
-      );
+  return visibleFills(node).some((paint: Paint) => {
+    if ((paint.opacity ?? 1) < 0.999) return false;
+    if (paint.type === 'SOLID') return true;
+    if (isGradientPaint(paint)) {
+      return paint.gradientStops.length > 0 && paint.gradientStops.every(stop => stop.color.a >= 0.999);
     }
     return false;
   });
@@ -208,9 +209,8 @@ function collectFlatFacts(node: SceneNode, nodesById: Map<string, SceneNode>): F
     for (const paint of fills) {
       if (paint.visible === false) continue;
       const fact: FlatPaintFacts = { type: paint.type };
-      if (typeof paint.blendMode === 'string' && paint.blendMode !== 'NORMAL' && paint.blendMode !== 'PASS_THROUGH') {
-        fact.blendMode = paint.blendMode;
-      }
+      // 混合模式判定与整块贴图共用 `src/paint.ts` 的同一份谓词。
+      if (!isNormalBlendMode(paint.blendMode)) fact.blendMode = paint.blendMode;
       if (paint.type === 'IMAGE' && Array.isArray(paint.filters) && paint.filters.length > 0) fact.hasFilters = true;
       paints.push(fact);
     }
@@ -260,25 +260,28 @@ function readTransform(transform: Transform): SnapshotTransform {
 }
 
 /**
- * 单个 Figma 填充转快照：
- * 纯色、线性渐变、径向渐变原样保留；角度／菱形渐变暂不支持，用首个色标兜底为纯色。
+ * 单个 Figma 填充转快照。
+ *
+ * 纯色、线性渐变、径向渐变原样保留；角度／菱形渐变无法用 CSS 还原，按首个色标
+ * 近似成纯色，但调用方必须把降级原因写进报告（`readFills` 会置 `fillDegraded`），
+ * 不许静默降级。
  */
 function paintToFill(paint: Paint): SnapshotFill | null {
   if (paint.type === 'SOLID') {
     const { r, g, b } = paint.color;
     return { type: 'SOLID', color: { r, g, b }, opacity: paint.opacity ?? 1 };
   }
-  if (paint.type === 'GRADIENT_LINEAR' || paint.type === 'GRADIENT_RADIAL') {
+  if (isGradientPaint(paint) && isCssGradient(paintCategory(paint.type))) {
     if (paint.gradientStops.length === 0) return null;
     const gradient: SnapshotGradientFill = {
-      type: paint.type,
+      type: paint.type === 'GRADIENT_RADIAL' ? 'GRADIENT_RADIAL' : 'GRADIENT_LINEAR',
       gradientTransform: readTransform(paint.gradientTransform),
       stops: paint.gradientStops.map(stop => ({ position: finite(stop.position), color: readRgba(stop.color) })),
       opacity: paint.opacity ?? 1
     };
     return gradient;
   }
-  if (paint.type === 'GRADIENT_ANGULAR' || paint.type === 'GRADIENT_DIAMOND') {
+  if (isGradientPaint(paint) && isUnsupportedGradient(paintCategory(paint.type))) {
     const stop = paint.gradientStops[0];
     if (!stop) return null;
     const color = readRgba(stop.color);
@@ -309,6 +312,9 @@ function readFills(node: SceneNode): FillInfo {
       }
       continue;
     }
+    // 角度／菱形渐变无法用 CSS 还原：即便这一层因为 #dom 覆盖没被整块贴图，
+    // 也要把「按首色标近似」的降级记进报告，绝不静默。
+    if (isUnsupportedGradient(paintCategory(paint.type))) info.fillDegraded = GRADIENT_DEGRADED_REASON;
     const fill = paintToFill(paint);
     if (fill) fills.push(fill);
   }
@@ -531,7 +537,8 @@ function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSn
   const flatReason = flatReasons.get(node.id);
   if (flatReason !== undefined) return flatSnapshot(node, flatReason);
 
-  const { fills, fill, imageHash, imageScaleMode, imageTransform, imageScalingFactor, imageRotation } = readFills(node);
+  const { fills, fill, imageHash, imageScaleMode, imageTransform, imageScalingFactor, imageRotation, fillDegraded } =
+    readFills(node);
   const snapshot: NodeSnapshot = {
     id: node.id,
     name: node.name,
@@ -550,6 +557,7 @@ function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSn
   if (imageTransform) snapshot.imageTransform = imageTransform;
   if (imageScalingFactor !== undefined) snapshot.imageScalingFactor = imageScalingFactor;
   if (imageRotation !== undefined) snapshot.imageRotation = imageRotation;
+  if (fillDegraded) snapshot.fillDegraded = fillDegraded;
 
   const text = readText(node);
   if (text) snapshot.text = text;
@@ -638,12 +646,14 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
     const flat = flatTasks.get(usage.hash);
     if (flat) {
       try {
-        // contentsOnly: false 让 Figma 连同同一区域的重叠图层（父级背景）一起导出；
+        // contentsOnly: false 让 Figma 连同同一区域的重叠图层一起导出；
+        // useAbsoluteBounds: true 保证界外投影／外扩描边不被裁掉（#67 评审修复）。
         // 混合模式在透明位图上无法还原，因此位图最后还要由 UI 铺不透明底（#65）。
         const bytes = await flat.node.exportAsync({
           format: 'PNG',
           constraint: { type: 'SCALE', value: 1 },
-          contentsOnly: false
+          contentsOnly: false,
+          useAbsoluteBounds: true
         });
         if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength === 0) {
           missing.push({ hash: usage.hash, name: usage.name, reason: '整块贴图导出结果为空', kind: 'node' });
@@ -730,12 +740,23 @@ async function exportSelection(): Promise<void> {
     const nodesById = new Map<string, SceneNode>();
     const facts = collectFlatFacts(node, nodesById);
     const plan = planFlatten(facts);
-    const flatReasons = new Map(plan.targets.map(target => [target.id, target.reason]));
+    const flatReasons = new Map<string, string>();
     for (const target of plan.targets) {
       const targetNode = nodesById.get(target.id);
-      if (!targetNode) continue;
+      if (!targetNode) {
+        flatReasons.set(target.id, target.reason);
+        continue;
+      }
       const hash = `${FLAT_HASH_PREFIX}${target.id}`;
-      flatTasks.set(hash, { hash, node: targetNode, background: flatBackground(targetNode) });
+      // 合成底色从 boundary 自身填充推导；不是不透明纯色时，原因里必须写明「背景为近似色」。
+      const background = flatBackground(targetNode);
+      flatTasks.set(hash, { hash, node: targetNode, background: background.color });
+      flatReasons.set(
+        target.id,
+        background.approximate
+          ? `${target.reason}；背景为近似色（图层自身不是不透明纯色，用 ${background.color} 铺底）`
+          : target.reason
+      );
     }
     snapshot = snapshotNode(node, flatReasons);
     figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta() });

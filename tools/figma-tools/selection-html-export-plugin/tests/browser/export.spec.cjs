@@ -442,18 +442,21 @@ test.describe('面板', () => {
       missing: [{ hash: 'photo-x', name: '背景图', reason: '取图片字节失败：boom', kind: 'asset' }]
     });
 
-    // 素材缺项 + 未匹配字族 = 2 项，面板直接说清是有缺项导出。
-    await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 2 项');
+    // 只有素材缺项算缺项；未匹配字族单独列在「未匹配字族」行，不算「有缺项」。
+    await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 1 项');
     await expect(page.locator('#report-completeness')).toHaveClass(/\bwarn\b/);
     await expect(page.locator('#report-missing-row')).toBeVisible();
     await expect(page.locator('#report-missing')).toContainText('背景图');
-    await expect(page.locator('#report-missing')).toContainText('Microsoft YaHei');
+    await expect(page.locator('#report-missing')).not.toContainText('Microsoft YaHei');
+    // 未匹配字族仍然出现在面板报告里（只是不构成缺项）。
+    await expect(page.locator('#report-font-missing-row')).toBeVisible();
+    await expect(page.locator('#report-font-missing')).toContainText('Microsoft YaHei');
     await expect(page.locator('#report-hidden-row')).toBeVisible();
     await expect(page.locator('#report-hidden')).toHaveText('隐藏角标');
     await expect(page.locator('#report-skipped-row')).toBeVisible();
     await expect(page.locator('#report-skipped')).toContainText('空占位帧');
     await expect(page.locator('#status')).toContainText('素材缺失');
-    await expect(page.locator('#status')).toContainText('字体缺项');
+    await expect(page.locator('#status')).not.toContainText('字体缺项');
 
     // 有缺项也照常产出下载稿：跳过层不写进文件，隐藏层保留结构。
     const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);

@@ -4,7 +4,7 @@ const { mkdtemp, readFile, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { builtPath } = require('../built-plugin.cjs');
+const { openPanel, postToUI, postAsset } = require('./panel.cjs');
 const { makePng, makeRgbaPng } = require('../png.cjs');
 const { generateExport } = require('../../dist/generator.cjs');
 
@@ -113,43 +113,6 @@ test('整块贴图在导出稿里是不可拆的位图层，结构标记与素�
   expect(metadata.flatLayers).toEqual([{ name: '叠加面板', reason: FLAT_REASON }]);
 });
 
-function openPanel(page) {
-  return page.addInitScript(() => {
-    window.pluginMessages = [];
-    window.addEventListener('message', event => {
-      const message = event.data && event.data.pluginMessage;
-      if (message) window.pluginMessages.push(message);
-    });
-  }).then(() => page.goto(pathToFileURL(builtPath('ui')).href));
-}
-
-function postToUI(page, message) {
-  return page.evaluate(payload => window.postMessage({ pluginMessage: payload }, '*'), message);
-}
-
-/** 主线程消息形状的整块贴图素材：带 flat 标记与合成底色。 */
-function postFlatAsset(page, item) {
-  return page.evaluate(payload => {
-    const binary = atob(payload.base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    window.postMessage({
-      pluginMessage: {
-        type: 'assets',
-        items: [{
-          hash: payload.hash,
-          name: payload.name,
-          width: payload.width,
-          height: payload.height,
-          flat: true,
-          background: payload.background,
-          bytes
-        }]
-      }
-    }, '*');
-  }, item);
-}
-
 function flatSnapshot() {
   return {
     type: 'snapshot',
@@ -191,11 +154,12 @@ test.describe('面板整块贴图', () => {
     });
     await page.locator('#run-export').click();
     await postToUI(page, flatSnapshot());
-    await postFlatAsset(page, {
+    await postAsset(page, {
       hash: 'flat:5:1',
       name: '叠加面板',
       width: 100,
       height: 60,
+      flat: true,
       background: '#336699',
       base64: TRANSPARENT_BITMAP.toString('base64')
     });
@@ -254,5 +218,49 @@ test.describe('面板整块贴图', () => {
     await expect(page.locator('#result')).toBeVisible();
     await expect(page.locator('#report-flat-row')).toBeHidden();
     await expect(page.locator('#report-assets')).toHaveText('0');
+  });
+
+  test('填充降级在面板缺项清单里标为「填充降级」，不再静默', async ({ page }) => {
+    await openPanel(page);
+    await postToUI(page, {
+      type: 'selection',
+      state: 'ready',
+      frame: { id: '5:0', name: '贴图演示', width: 400, height: 300 }
+    });
+    await page.locator('#run-export').click();
+    await postToUI(page, {
+      type: 'snapshot',
+      root: {
+        id: '5:0',
+        name: '贴图演示',
+        kind: 'FRAME',
+        x: 0,
+        y: 0,
+        w: 400,
+        h: 300,
+        visible: true,
+        fill: { type: 'SOLID', color: { r: 0.1, g: 0.1, b: 0.12 } },
+        children: [{
+          id: '5:3',
+          name: '角度渐变',
+          kind: 'VECTOR',
+          x: 0,
+          y: 0,
+          w: 80,
+          h: 40,
+          visible: true,
+          fill: { type: 'SOLID', color: { r: 1, g: 0, b: 0 } },
+          fillDegraded: '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色',
+          children: []
+        }]
+      },
+      meta: META
+    });
+    await postToUI(page, { type: 'assets-done', missing: [] });
+
+    await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 1 项');
+    await expect(page.locator('#report-missing')).toContainText('角度渐变');
+    await expect(page.locator('#report-missing')).toHaveAttribute('title', /填充降级/);
+    await expect(page.locator('#status')).toContainText('填充降级');
   });
 });

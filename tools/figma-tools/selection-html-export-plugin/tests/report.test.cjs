@@ -3,22 +3,21 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  generateExport,
+  META,
+  PIXEL_PNG,
+  solid,
+  layer,
+  flatLayer,
+  textLayer,
+  pngAsset,
+  exportWith,
+  promptFromHtml
+} = require('./fixtures.cjs');
+const {
   promptText,
   PROMPT_SECTIONS,
   PROMPT_VERSION
 } = require('../dist/generator.cjs');
-
-const META = {
-  sourceName: '报告文件',
-  pageName: '主页面',
-  exportedAt: '2026-12-05T08:00:00.000Z',
-  promptVersion: 'v1'
-};
-
-// 生成器只拼 data URI，不解码图片，字节内容不必真实。
-const PIXEL_PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3P9wAAAABJRU5ErkJggg==';
 
 const PROMPT_TITLES = [
   '1. 这是什么',
@@ -30,133 +29,12 @@ const PROMPT_TITLES = [
   '7. 元数据指引'
 ];
 
-function solid(r, g, b) {
-  return { type: 'SOLID', color: { r, g, b } };
-}
-
-function root(children = [], overrides = {}) {
-  return {
-    id: '1:2',
-    name: '报告界面',
-    kind: 'FRAME',
-    x: 0,
-    y: 0,
-    w: 400,
-    h: 300,
-    visible: true,
-    fill: solid(0.1, 0.1, 0.12),
-    children,
-    ...overrides
-  };
-}
-
-function layer(overrides = {}) {
-  return {
-    id: '1:3',
-    name: '普通层',
-    kind: 'VECTOR',
-    x: 0,
-    y: 0,
-    w: 100,
-    h: 40,
-    visible: true,
-    fill: null,
-    children: [],
-    ...overrides
-  };
-}
-
-/** 一个已经被主线程判定为整块贴图的快照：位图以 flat:<id> 的素材注入。 */
-function flatLayer(overrides = {}) {
-  const id = overrides.id ?? '1:6';
-  return {
-    id,
-    name: '叠加面板',
-    kind: 'FLAT',
-    x: 20,
-    y: 20,
-    w: 200,
-    h: 100,
-    visible: true,
-    fill: null,
-    fills: [],
-    isFlat: true,
-    flatReason: '图层混合模式「MULTIPLY」',
-    imageHash: `flat:${id}`,
-    imageScaleMode: 'FILL',
-    children: [],
-    ...overrides
-  };
-}
-
-function textLayer(overrides = {}) {
-  return {
-    id: '1:7',
-    name: '标题文本',
-    kind: 'TEXT',
-    x: 24,
-    y: 16,
-    w: 320,
-    h: 48,
-    visible: true,
-    fill: null,
-    children: [],
-    text: {
-      characters: '你好',
-      fontFamily: 'Microsoft YaHei',
-      fontStyle: 'Regular',
-      fontWeight: 400,
-      fontSize: 24
-    },
-    ...overrides
-  };
-}
-
-function pngAsset(hash, overrides = {}) {
-  return {
-    hash,
-    mime: 'image/png',
-    base64: PIXEL_PNG,
-    width: 200,
-    height: 100,
-    sourceWidth: 200,
-    sourceHeight: 100,
-    ...overrides
-  };
-}
-
-function exportWith({
-  children = [],
-  rootOverrides = {},
-  assets = [],
-  missingAssets = [],
-  fonts = [],
-  fontFailures = []
-} = {}) {
-  return generateExport({
-    root: root(children, rootOverrides),
-    meta: META,
-    assets,
-    missingAssets,
-    fonts,
-    fontFailures
-  });
-}
-
-/** 从导出稿顶部注释里取出固化提示词正文，用于证明「复制」与文件内容同源。 */
-function promptFromHtml(html) {
-  const match = html.match(
-    /固化提示词 v\d+ 开始 =+ -->\s*<!--\n([\s\S]*?)\n-->\s*<!-- =+ 固化提示词 v\d+ 结束/
-  );
-  assert.ok(match, '导出稿顶部必须有固化提示词注释块');
-  return match[1];
-}
-
 test('完整导出：complete 为 true，所有缺项与清单为空', () => {
   const { html, report } = exportWith({ children: [layer({ id: '1:3', fill: solid(1, 0, 0) })] });
 
   assert.equal(report.complete, true);
   assert.deepEqual(report.issues, []);
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 0 });
   assert.equal(report.screens, 1);
   assert.equal(report.layers, 2);
   assert.equal(report.assets, 0);
@@ -166,6 +44,7 @@ test('完整导出：complete 为 true，所有缺项与清单为空', () => {
   assert.deepEqual(report.missingFonts, []);
   assert.deepEqual(report.missingAssets, []);
   assert.deepEqual(report.nodeExportFailures, []);
+  assert.deepEqual(report.degradedPaints, []);
   assert.deepEqual(report.hiddenLayers, []);
   assert.deepEqual(report.skippedLayers, []);
 });
@@ -186,12 +65,8 @@ test('素材取字节失败只记一项缺项：导出照常产出，报告标�
   });
 
   assert.equal(report.complete, false);
-  assert.equal(report.issues.length, 1);
-  assert.deepEqual(report.issues[0], {
-    kind: 'asset',
-    name: '背景图',
-    reason: '取图片字节失败：boom'
-  });
+  assert.deepEqual(report.issues, [{ kind: 'asset', name: '背景图', reason: '取图片字节失败：boom' }]);
+  assert.deepEqual(report.issueCounts, { asset: 1, node: 0, paint: 0, font: 0 });
   assert.deepEqual(report.missingAssets, [{ name: '背景图', reason: '取图片字节失败：boom' }]);
   assert.deepEqual(report.nodeExportFailures, []);
 
@@ -208,7 +83,7 @@ test('节点导出失败记为节点缺项，不混进素材缺项', () => {
   const { html, report } = exportWith({
     children: [flat],
     missingAssets: [
-      { hash: 'flat:1:6', name: '叠加面板', reason: '整块贴图导出失败：boom', kind: 'node' }
+      { hash: 'flat:1:5', name: '叠加面板', reason: '整块贴图导出失败：boom', kind: 'node' }
     ]
   });
 
@@ -216,6 +91,7 @@ test('节点导出失败记为节点缺项，不混进素材缺项', () => {
   assert.deepEqual(report.issues, [
     { kind: 'node', name: '叠加面板', reason: '整块贴图导出失败：boom' }
   ]);
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 1, paint: 0, font: 0 });
   assert.deepEqual(report.missingAssets, []);
   assert.deepEqual(report.nodeExportFailures, [
     { name: '叠加面板', reason: '整块贴图导出失败：boom' }
@@ -225,33 +101,18 @@ test('节点导出失败记为节点缺项，不混进素材缺项', () => {
   assert.deepEqual(report.flatLayers, [{ name: '叠加面板', reason: '图层混合模式「MULTIPLY」' }]);
 });
 
-test('字体缺项：未匹配字族与子集化失败都标为 font 缺项', () => {
-  const { report } = exportWith({
-    children: [textLayer()],
-    fontFailures: [{ family: 'SimHei', style: 'Regular', reason: '坏字体' }]
-  });
+test('未匹配字族只在报告里列出，不算缺项：只有它时仍是完整导出', () => {
+  const { html, report } = exportWith({ children: [textLayer()] });
 
-  assert.equal(report.complete, false);
-  assert.deepEqual(report.issues.map(issue => issue.kind), ['font', 'font']);
-  assert.equal(report.issues[0].name, 'Microsoft YaHei');
-  assert.match(report.issues[0].reason, /系统字体/);
-  assert.match(report.issues[0].reason, /标题文本/);
-  assert.equal(report.issues[1].name, 'SimHei');
-  assert.match(report.issues[1].reason, /字体子集化失败，已降级为系统字体：坏字体/);
+  // #59 口径：未匹配字族进面板「未匹配字族」清单，不构成「有缺项导出」。
+  assert.deepEqual(report.missingFonts, [{ family: 'Microsoft YaHei', usedBy: '标题文本' }]);
+  assert.equal(report.complete, true);
+  assert.deepEqual(report.issues, []);
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 0 });
+  assert.match(html, /data-font-missing="Microsoft YaHei"/);
 });
 
-test('同一字族的子集化失败只记一条更具体的字体缺项', () => {
-  const { report } = exportWith({
-    children: [textLayer()],
-    fontFailures: [{ family: 'Microsoft YaHei', style: 'Regular', reason: '坏字体' }]
-  });
-
-  assert.equal(report.missingFonts.length, 1, '未匹配清单仍保留字族与使用它的图层');
-  assert.equal(report.issues.length, 1, '同一字族不重复记「未匹配」与「子集化失败」两条');
-  assert.match(report.issues[0].reason, /字体子集化失败/);
-});
-
-test('有兜底字体时，未匹配字族的缺项写明已用兜底字体', () => {
+test('有兜底字体时，未匹配字族同样不算缺项', () => {
   const fallback = {
     family: 'Fallback Sans',
     style: 'Regular',
@@ -262,20 +123,109 @@ test('有兜底字体时，未匹配字族的缺项写明已用兜底字体', ()
   };
   const { report } = exportWith({ children: [textLayer()], fonts: [fallback] });
 
-  assert.equal(report.complete, false);
   assert.deepEqual(report.missingFonts, [{ family: 'Microsoft YaHei', usedBy: '标题文本' }]);
-  assert.equal(report.issues.length, 1);
-  assert.equal(report.issues[0].kind, 'font');
-  assert.match(report.issues[0].reason, /兜底字体/);
+  assert.equal(report.complete, true, '用兜底字体渲染不是缺项，只是需要在报告里知道');
+  assert.deepEqual(report.issues, []);
 });
 
-test('报告各清单真实反映输入：整块贴图、降采样、未匹配字族、隐藏层与跳过层', () => {
+test('字体子集化失败或字体文件不可用才算字体缺项', () => {
+  const { report } = exportWith({
+    children: [textLayer()],
+    fontFailures: [{ family: 'SimHei', style: 'Regular', reason: '坏字体' }]
+  });
+
+  assert.equal(report.complete, false);
+  assert.deepEqual(report.issues, [
+    { kind: 'font', name: 'SimHei', reason: '字体子集化失败，已降级为系统字体：坏字体' }
+  ]);
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 1 });
+});
+
+test('同一字族同时未匹配与子集化失败时，只记一条更具体的字体缺项', () => {
+  const { report } = exportWith({
+    children: [textLayer()],
+    fontFailures: [{ family: 'Microsoft YaHei', style: 'Regular', reason: '坏字体' }]
+  });
+
+  assert.equal(report.missingFonts.length, 1, '未匹配清单仍保留字族与使用它的图层');
+  assert.equal(report.issues.length, 1, '同一字族不重复记「未匹配」与「子集化失败」两条');
+  assert.match(report.issues[0].reason, /字体子集化失败/);
+});
+
+test('填充降级（#dom 覆盖导致角度／菱形渐变被近似）记为 paint 缺项', () => {
+  const degraded = layer({
+    id: '1:4',
+    name: '角度渐变',
+    fill: solid(1, 0, 0),
+    fillDegraded: '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色'
+  });
+  const { html, report } = exportWith({ children: [degraded] });
+
+  assert.equal(report.complete, false);
+  assert.deepEqual(report.degradedPaints, [
+    { name: '角度渐变', reason: '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色' }
+  ]);
+  assert.deepEqual(report.issues, [
+    {
+      kind: 'paint',
+      name: '角度渐变',
+      reason: '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色'
+    }
+  ]);
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 1, font: 0 });
+  assert.match(html, /data-layer="角度渐变"/, '降级不等于整层丢弃，图层仍照常产出');
+});
+
+test('隐藏图层的填充降级不记缺项：它本来就不显示', () => {
+  const hidden = layer({
+    id: '1:8',
+    name: '隐藏渐变',
+    visible: false,
+    fill: solid(1, 0, 0),
+    fillDegraded: '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色'
+  });
+  const { report } = exportWith({ children: [hidden] });
+
+  assert.deepEqual(report.degradedPaints, []);
+  assert.equal(report.complete, true);
+});
+
+test('四类缺项同时存在时，issueCounts 与 issues 由同一批清单一致派生', () => {
+  const { report } = exportWith({
+    children: [
+      layer({ id: '1:4', name: '背景图', kind: 'IMAGE', imageHash: 'img-a' }),
+      flatLayer({ id: '1:5', name: '叠加面板' }),
+      layer({ id: '1:6', name: '角度渐变', fill: solid(1, 0, 0), fillDegraded: '角度／菱形渐变已近似' }),
+      textLayer()
+    ],
+    missingAssets: [
+      { hash: 'img-a', name: '背景图', reason: '取图片字节失败：boom', kind: 'asset' },
+      { hash: 'flat:1:5', name: '叠加面板', reason: '整块贴图导出失败：boom', kind: 'node' }
+    ],
+    fontFailures: [{ family: 'SimHei', style: 'Regular', reason: '坏字体' }]
+  });
+
+  assert.deepEqual(report.issueCounts, { asset: 1, node: 1, paint: 1, font: 1 });
+  assert.deepEqual(report.issues.map(issue => issue.kind), ['asset', 'node', 'paint', 'font']);
+  const counted = { asset: 0, node: 0, paint: 0, font: 0 };
+  for (const issue of report.issues) counted[issue.kind] += 1;
+  assert.deepEqual(counted, report.issueCounts, 'issueCounts 必须与 issues 完全一致');
+  assert.equal(report.complete, false);
+});
+
+test('报告各清单真实反映输入：整块贴图、降采样、未匹配字族、降级填充、隐藏层与跳过层', () => {
   const hidden = layer({ id: '1:8', name: '隐藏角标', visible: false, fill: solid(1, 0, 0) });
   const empty = layer({ id: '1:9', name: '空占位帧', kind: 'FRAME', fill: null });
   const image = layer({ id: '1:10', name: '大图', kind: 'IMAGE', imageHash: 'img-big' });
+  const degraded = layer({
+    id: '1:11',
+    name: '渐变层',
+    fill: solid(0, 1, 0),
+    fillDegraded: '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色'
+  });
 
   const { html, report } = exportWith({
-    children: [flatLayer(), image, hidden, empty, textLayer()],
+    children: [flatLayer({ id: '1:6' }), image, hidden, empty, textLayer(), degraded],
     assets: [
       pngAsset('flat:1:6'),
       pngAsset('img-big', { width: 4096, height: 2048, sourceWidth: 8192, sourceHeight: 4096 })
@@ -285,12 +235,13 @@ test('报告各清单真实反映输入：整块贴图、降采样、未匹配�
   assert.deepEqual(report.flatLayers, [{ name: '叠加面板', reason: '图层混合模式「MULTIPLY」' }]);
   assert.deepEqual(report.downscaled, [{ name: '大图', from: '8192×4096', to: '4096×2048' }]);
   assert.deepEqual(report.missingFonts, [{ family: 'Microsoft YaHei', usedBy: '标题文本' }]);
+  assert.deepEqual(report.degradedPaints.map(entry => entry.name), ['渐变层']);
   assert.deepEqual(report.hiddenLayers, ['隐藏角标']);
   assert.deepEqual(report.skippedLayers, ['空占位帧']);
   // 跳过层不写进 DOM、也不计入图层数；隐藏层保留结构并计入。
   assert.doesNotMatch(html, /data-layer="空占位帧"/);
   assert.match(html, /data-layer="隐藏角标"/);
-  assert.equal(report.layers, 5, 'stage + 位图层 + 大图 + 隐藏层 + 文本');
+  assert.equal(report.layers, 6, 'stage + 位图层 + 大图 + 隐藏层 + 文本 + 降级层');
   assert.equal(report.assets, 2);
   assert.equal(report.screens, 1);
 });
@@ -375,4 +326,11 @@ test('有缺项时末尾元数据也标 complete:false，报告与文件口径�
     html.match(/<script type="application\/json" id="export-metadata">([\s\S]*?)<\/script>/)[1]
   );
   assert.equal(metadata.complete, false);
+});
+
+// META 由共享夹具提供；这里只做一次形状校验，避免夹具被改坏时报告时间字段失真。
+test('共享夹具的导出上下文保持固定，报告可复现', () => {
+  assert.equal(META.promptVersion, 'v1');
+  const { report } = exportWith({ children: [layer({ fill: solid(1, 0, 0) })] });
+  assert.equal(report.screens, 1);
 });

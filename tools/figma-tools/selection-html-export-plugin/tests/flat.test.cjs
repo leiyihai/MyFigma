@@ -215,14 +215,28 @@ test('#dom 取消本层的整块触发，并记录被忽略的原因', () => {
   assert.match(result.skipped[0].reason, /MULTIPLY/);
 });
 
-test('#dom 祖先保持 DOM，问题层就近贴成位图而不吞掉祖先', () => {
+test('#dom 祖先保持 DOM：以它的下一层（子树）为位图边界，而不是只贴问题那一层', () => {
+  // 路径：#dom 面板 → 卡片（GROUP，不能当边界）→ 混合模式图层。
+  // 边界必须是 #dom 面板的下一层「卡片」，整棵子树一起贴图，否则叠加效果仍会错。
   const leaf = node({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY' });
-  const panel = frame('1:2', '面板 #dom', [leaf]);
+  const card = node({ id: '1:4', name: '卡片', type: 'GROUP', children: [leaf] });
+  const panel = frame('1:2', '面板 #dom', [card]);
   const root = frame('1:0', '根', [panel]);
 
   const result = plan(root);
   assert.equal(result.targets.length, 1);
-  assert.equal(result.targets[0].id, '1:3');
+  assert.equal(result.targets[0].id, '1:4', '贴图粒度取 #dom 祖先的下一层');
+  assert.equal(result.targets[0].name, '卡片');
+  assert.match(result.targets[0].reason, /MULTIPLY/);
+  assert.match(result.targets[0].reason, /#dom 祖先迫使以子树为单位贴图/);
+
+  // 问题层直接挂在 #dom 祖先下时退无可退，边界就是它自己（不是它的祖先）。
+  const direct = node({ id: '1:5', name: '直接叠加', blendMode: 'SCREEN' });
+  const directPanel = frame('1:6', '直接面板 #dom', [direct]);
+  const directResult = plan(frame('1:7', '根', [directPanel]));
+  assert.equal(directResult.targets.length, 1);
+  assert.equal(directResult.targets[0].id, '1:5');
+  assert.match(directResult.targets[0].reason, /#dom 祖先迫使以子树为单位贴图/);
 });
 
 test('超过 400 个节点的实例子树整块贴图，400 及以下不触发', () => {

@@ -100,5 +100,6 @@ test('单个字面失败只记入 failures，不影响其它字面', { skip: ski
   assert.equal(fonts[0].family, 'SimHei');
   assert.equal(failures.length, 1);
   assert.equal(failures[0].family, 'Broken');
-  assert.match(failures[0].message, /缺少字体文件/);
+  // 字体运行时与生成器共用 FontFailure 类型：字段是 reason，不再靠面板手工改名。
+  assert.match(failures[0].reason, /缺少字体文件/);
 });

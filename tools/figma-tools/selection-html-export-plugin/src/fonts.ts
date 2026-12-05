@@ -36,6 +36,15 @@ export type FontAssignment = {
 
 export type MissingFont = { family: string; usedBy: string };
 
+/**
+ * 字体缺项：**子集化失败或字体文件不可用**（#59／#66 的口径）。
+ * 「未匹配字族」不在其中——它只在面板报告里列出，不构成缺项。
+ *
+ * 运行时（`font-runtime.ts`）产出它，生成器直接消费同一个类型，
+ * 不再在 `ui.html` 里从 `message` 手工改写成 `reason`。
+ */
+export type FontFailure = { family: string; style: string; reason: string };
+
 export type FontPlan = {
   assignments: Record<string, FontAssignment>;
   missingFonts: MissingFont[];
