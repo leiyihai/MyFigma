@@ -10,6 +10,12 @@ export {
   type WhiteBackgroundColor
 } from './white-background.js';
 export {
+  CONTENT_ALPHA_THRESHOLD,
+  contentBounds,
+  cropToContent,
+  type ContentBounds
+} from './content-bounds.js';
+export {
   ICON_ALPHA_THRESHOLD,
   ICON_GAP_MIN_WIDTH,
   ICON_GAP_PEAK_RATIO,

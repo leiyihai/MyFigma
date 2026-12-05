@@ -127,7 +127,10 @@ async function openPanel(page, origin, options = {}) {
     contentType: 'text/html; charset=utf-8', body: hostBody(origin, options)
   }));
   await page.goto(hostUrl);
-  return page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  // 裁边默认开启（#58）；这里断言助手返回的整图尺寸，显式关掉。
+  await ui.locator('#trim-transparent').uncheck();
+  return ui;
 }
 
 function corsHeaders(origin) {

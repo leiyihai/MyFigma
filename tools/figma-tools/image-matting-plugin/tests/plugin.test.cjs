@@ -335,17 +335,31 @@ test('a result from an earlier run is ignored once a new run starts', async () =
   assert.match(env.created[0].name, /白底/);
 });
 
-test('a result that does not match the source pixel size is rejected', async () => {
+test('a result whose size and offset fall outside the source is rejected', async () => {
   const env = setup();
   const { process } = await start(env, 'black');
   await env.figma.ui.onmessage({
-    type: 'result', token: process.token, width: 640, height: 360, bytes: RESULT_BYTES
+    type: 'result', token: process.token, width: 640, height: 360, offsetX: 700, offsetY: 0, bytes: RESULT_BYTES
   });
   await flush();
   assert.equal(env.created.length, 0);
   const done = env.messages.filter(message => message.type === 'done').at(-1);
   assert.equal(done.ok, false);
-  assert.match(done.message, /尺寸/);
+  assert.match(done.message, /偏移/);
+});
+
+test('a trimmed result keeps its offset inside the source rectangle', async () => {
+  const env = setup();
+  const { process } = await start(env, 'black');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, width: 640, height: 360, offsetX: 100, offsetY: 50, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].width, 640);
+  assert.equal(env.created[0].height, 360);
+  assert.equal(env.created[0].x, 120 + 472 + 40 + 100);
+  assert.equal(env.created[0].y, 80 + 50);
 });
 
 test('starting a run after the selection changed is rejected without writing', async () => {

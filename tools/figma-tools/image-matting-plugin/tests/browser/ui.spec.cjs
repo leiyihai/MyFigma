@@ -40,6 +40,7 @@ function hostBody(origin, options = {}) {
     'window.resultInfo = null;' +
     'window.resultFailure = null;' +
     'window.resultMessages = [];' +
+    'window.resultOffsets = [];' +
     'window.sourceBytes = null;' +
     'window.pairingStorage = null;' +
     'window.splitSource = null;' +
@@ -119,7 +120,7 @@ function hostBody(origin, options = {}) {
     '  var bytes = await window.makePng(item.pixels);' +
     '  window.batchIndex += 1;' +
     '  window.postToUI({ type: "process", token: window.batchToken, itemToken: 100 + index, itemIndex: index,' +
-    '    total: plan.total, mode: plan.mode, defringeStrength: plan.defringeStrength || 0, rebuildAlpha: false,' +
+    '    total: plan.total, mode: plan.mode, defringeStrength: plan.defringeStrength || 0, rebuildAlpha: false, trim: window.startTrim,' +
     '    source: { id: item.id, name: item.name, layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
     '    bytes: bytes });' +
     '};' +
@@ -145,7 +146,7 @@ function hostBody(origin, options = {}) {
     '  var entry = list[index];' +
     '  window.splitBatchIndex += 1;' +
     '  window.postToUI({ type: "process", token: window.splitBatchToken, itemToken: 200 + index,' +
-    '    itemIndex: index, total: list.length, mode: "split", splitMode: window.splitMode,' +
+    '    itemIndex: index, total: list.length, mode: "split", splitMode: window.splitMode, trim: window.startTrim,' +
     '    tiles: window.splitTiles || undefined, source: entry.source, bytes: entry.bytes });' +
     '};' +
     'addEventListener("message", async function (event) {' +
@@ -155,8 +156,9 @@ function hostBody(origin, options = {}) {
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
     '    window.lastStartIds = msg.sourceIds || null;' +
+    '    window.startTrim = msg.trim;' +
     '    window.lastStartMessage = { sourceId: msg.sourceId, mode: msg.mode,' +
-    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha };' +
+    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha, trim: msg.trim };' +
     '    if (msg.mode === "split") {' +
     '      window.splitStarts.push({ sourceId: msg.sourceId || null, sourceIds: msg.sourceIds || null,' +
     '        splitMode: msg.splitMode || null, tiles: msg.tiles || null });' +
@@ -190,11 +192,12 @@ function hostBody(origin, options = {}) {
     '      return;' +
     '    }' +
     '    window.postToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
-    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha,' +
+    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha, trim: msg.trim,' +
     '      source: { id: "panel-art", name: "光效底图", layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
     '      bytes: window.sourceBytes });' +
     '  }' +
     '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
+    '  if (msg.type === "result") window.resultOffsets.push({ width: msg.width || 0, height: msg.height || 0, offsetX: msg.offsetX || 0, offsetY: msg.offsetY || 0 });' +
     '  if (msg.type === "result" && window.splitSources) {' +
     '    if (msg.type === "result" && msg.failed) window.resultFailure = msg.message;' +
     '    if (msg.icons) {' +
@@ -274,7 +277,12 @@ async function openPanel(page, origin, options = {}) {
     contentType: 'text/html; charset=utf-8', body: hostBody(origin, options)
   }));
   await page.goto(hostUrl);
-  return page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  // 裁边默认开启（#58）；断言整图尺寸的旧用例显式关掉，保持原期望。
+  if (options.keepTrim !== true) {
+    await ui.locator('#trim-transparent').uncheck();
+  }
+  return ui;
 }
 
 async function postSelection(page, pixels = SOURCE_PIXELS) {
@@ -288,6 +296,20 @@ async function postSelection(page, pixels = SOURCE_PIXELS) {
       bytes
     });
   }, pixels);
+}
+
+async function postSizedSelection(page, width, height, pixels) {
+  await page.evaluate(async payload => {
+    const bytes = await window.makePngSized(payload.width, payload.height, payload.pixels);
+    window.splitSources = null;
+    window.sourceBytes = bytes;
+    window.postToUI({
+      type: 'selection', state: 'ready',
+      source: { id: 'panel-art', name: '稀疏图', layerWidth: payload.width, layerHeight: payload.height,
+        imageWidth: payload.width, imageHeight: payload.height },
+      bytes
+    });
+  }, { width, height, pixels });
 }
 
 async function postBatchSelection(page, sources, skipped) {
@@ -384,6 +406,38 @@ test('nested Figma panel decodes the source, runs UnMult and returns a transpare
   await expect(ui.locator('#status')).toContainText('白底');
 });
 
+// 2×2 里只有一个红像素：抠图后只有它能越过 alpha 阈值，内容包围盒是 1×1。
+const SPARSE_PIXELS = [[0, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 255], [0, 0, 0, 255]];
+
+test('results are trimmed to their content by default', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await expect(ui.locator('#trim-transparent')).toBeChecked();
+  await postSelection(page, SPARSE_PIXELS);
+  await expect(ui.locator('#preview-wrap')).toBeVisible();
+
+  await runEffect(ui, '去黑底');
+  await expect.poll(() => page.evaluate(() => window.lastStartMessage && window.lastStartMessage.trim)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && [window.resultInfo.width, window.resultInfo.height]))
+    .toEqual([1, 1]);
+  await expect.poll(() => page.evaluate(() => window.resultOffsets.at(-1))).toMatchObject({
+    offsetX: 1, offsetY: 0
+  });
+});
+
+test('turning the trim option off keeps the source pixel size', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page, SPARSE_PIXELS);
+  await expect(ui.locator('#preview-wrap')).toBeVisible();
+
+  await runEffect(ui, '去黑底');
+  await expect.poll(() => page.evaluate(() => window.lastStartMessage && window.lastStartMessage.trim)).toBe(false);
+  await expect.poll(() => page.evaluate(() => window.resultInfo && [window.resultInfo.width, window.resultInfo.height]))
+    .toEqual([2, 2]);
+  await expect.poll(() => page.evaluate(() => window.resultOffsets.at(-1))).toMatchObject({
+    offsetX: 0, offsetY: 0
+  });
+});
+
 test('nested panel ignores selection messages from an untrusted ancestor', async ({ page }) => {
   const ui = await openPanel(page, UNTRUSTED);
 
@@ -441,7 +495,7 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
 
   await runEffect(ui, '自动判断');
   await expect.poll(() => page.evaluate(() => window.lastStartMessage)).toEqual({
-    sourceId: 'panel-art', mode: 'auto', defringeStrength: 0.5, rebuildAlpha: true
+    sourceId: 'panel-art', mode: 'auto', defringeStrength: 0.5, rebuildAlpha: true, trim: false
   });
   await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
     .toEqual({ token: 1, failed: false, background: 'black' });
@@ -630,7 +684,7 @@ test('live Figma theme tokens override the system theme without resetting contro
   await page.emulateMedia({ colorScheme: 'dark' });
   const ui = await openPanel(page, TRUSTED);
   await postSelection(page);
-  await ui.getByRole('button', { name: '去黑底' }).click();
+  await runEffect(ui, '去黑底');
   await page.mouse.move(0, 0);
   const applyTheme = (name, palette) => ui.locator('html').evaluate((root, theme) => {
     root.classList.remove('figma-light', 'figma-dark');
@@ -1013,4 +1067,13 @@ test('图标拆分 可选智能模型，显式选择后按模型路径请求并�
   await expect(ui.locator('#status')).toContainText('启动本机智能抠图助手');
   await expect(splitButton).toBeEnabled();
 });
+
+
+
+
+
+
+
+
+
 

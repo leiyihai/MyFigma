@@ -241,6 +241,9 @@
           <button id="run-white-bg" type="button" title="去除白底，保留被围住的内部白色" disabled>白底抠图</button>
           <button id="run-smart" type="button" title="通过本机助手识别主体或去除底色" disabled>智能抠图</button>
         </div>
+        <label class="check-row" for="trim-transparent" title="关闭时结果保持抠图原图的像素尺寸">
+          <input id="trim-transparent" type="checkbox" checked> 裁掉多余透明边
+        </label>
         <details id="effect-settings" class="utility">
           <summary class="disclosure">特效参数<span class="disclosure-meta">去边 / Alpha</span></summary>
           <div class="disclosure-body">
@@ -642,11 +645,34 @@
       if (!context) throw new Error('无法创建透明图片画布。');
       // Encode straight RGBA directly; a 2D canvas would premultiply partial
       // alpha and round the foreground colours UnMult just recovered.
-      var bitmap = await createImageBitmap(new ImageData(data, width, height), { premultiplyAlpha: 'none' });
+      var clamped = data instanceof Uint8ClampedArray ? data : new Uint8ClampedArray(data);
+      var bitmap = await createImageBitmap(new ImageData(clamped, width, height), { premultiplyAlpha: 'none' });
       context.transferFromImageBitmap(bitmap);
       var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, 'image/png'); });
       if (!blob) throw new Error('透明 PNG 编码失败。');
       return new Uint8Array(await blob.arrayBuffer());
+    }
+
+    /**
+     * 抠图结果的裁边（#58）：默认裁到 alpha 内容包围盒，关闭时保留抠图原图尺寸。
+     * 返回裁后像素、尺寸与相对原图的偏移，主线程据此把结果贴回原来的相对位置。
+     */
+    function trimResultPixels(width, height, data, trim) {
+      if (!trim) {
+        return { data: data, width: width, height: height, offsetX: 0, offsetY: 0, trimmed: false, empty: false };
+      }
+      var cropped = ImageMatting.cropToContent(data, width, height);
+      if (!cropped) {
+        return { data: data, width: width, height: height, offsetX: 0, offsetY: 0, trimmed: false, empty: true };
+      }
+      return {
+        data: cropped.data, width: cropped.width, height: cropped.height,
+        offsetX: cropped.bounds.x, offsetY: cropped.bounds.y, trimmed: true, empty: false
+      };
+    }
+
+    async function encodeResult(result) {
+      return encodePng(result.width, result.height, result.data);
     }
 
     function ensureBatchForProcess(msg) {
@@ -734,10 +760,15 @@
             rebuildAlpha: msg.rebuildAlpha === true
           });
         }
-        var png = await encodePng(decoded.width, decoded.height, output);
+        var trimmed = trimResultPixels(decoded.width, decoded.height, output, msg.trim !== false);
+        var png = await encodeResult(trimmed);
         parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, itemToken: msg.itemToken,
-          width: decoded.width, height: decoded.height, bytes: png, background: background } }, '*');
-        setStatus('已生成透明图片，正在回贴到画布…');
+          width: trimmed.width, height: trimmed.height,
+          offsetX: trimmed.offsetX, offsetY: trimmed.offsetY,
+          bytes: png, background: background, trimEmpty: trimmed.empty } }, '*');
+        setStatus(trimmed.empty
+          ? '整张几乎全透明，已保留抠图原图尺寸，正在回贴到画布…'
+          : '已生成透明图片，正在回贴到画布…');
       } catch (error) {
         console.error('抠图像素处理失败', error);
         var text = (error && error.message ? error.message : '像素处理失败') + '；原图未修改。';
@@ -1026,7 +1057,8 @@
       var ids = state.sources.map(function (entry) { return entry.id; });
       var message = {
         type: 'start', sourceIds: ids, mode: mode,
-        defringeStrength: strength, rebuildAlpha: el('rebuild-alpha').checked
+        defringeStrength: strength, rebuildAlpha: el('rebuild-alpha').checked,
+        trim: el('trim-transparent').checked
       };
       if (mode === 'split') {
         message.splitMode = selectedSplitMode();
@@ -1092,7 +1124,20 @@
     window.ImageMattingPanel = {
       start: start,
       isBusy: function () { return state.busy; },
-      isBatchRunning: function () { return !!(state.batch && state.batch.running); }
+      isBatchRunning: function () { return !!(state.batch && state.batch.running); },
+      // 智能抠图的 PNG 来自助手：在同一套解码/裁边/编码里收尾，保证三种方式结果规则一致。
+      trimPng: async function (bytes, width, height, trim) {
+        var decoded = await decode(new Blob([bytes], { type: 'image/png' }));
+        if (width && height && (decoded.width !== width || decoded.height !== height)) {
+          throw new Error('助手返回的图片尺寸与请求不一致。');
+        }
+        var trimmed = trimResultPixels(decoded.width, decoded.height, decoded.data, trim);
+        var png = await encodeResult(trimmed);
+        return {
+          bytes: png, width: trimmed.width, height: trimmed.height,
+          offsetX: trimmed.offsetX, offsetY: trimmed.offsetY, empty: trimmed.empty
+        };
+      }
     };
 
     parent.postMessage({ pluginMessage: { type: 'ui-ready' } }, '*');
@@ -1262,8 +1307,13 @@
           return;
         }
         setStatus('已生成透明图片，正在回贴到画布…');
-        post({ type: 'result', token: msg.token, itemToken: msg.itemToken,
-          width: result.width, height: result.height, bytes: result.png });
+        var panel = window.ImageMattingPanel;
+        return panel.trimPng(result.png, result.width, result.height, msg.trim !== false).then(function (final) {
+          post({ type: 'result', token: msg.token, itemToken: msg.itemToken,
+            width: final.width, height: final.height,
+            offsetX: final.offsetX, offsetY: final.offsetY, trimEmpty: final.empty,
+            bytes: final.bytes });
+        });
       }).catch(function (error) {
         var message = helperClient.describeHelperError(error);
         state.health = null;

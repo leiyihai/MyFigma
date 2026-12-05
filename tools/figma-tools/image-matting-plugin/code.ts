@@ -191,6 +191,8 @@ type Batch = {
   mode: RunMode;
   defringeStrength: number;
   rebuildAlpha: boolean;
+  /** 结果是否裁到内容包围盒；关闭时保持抠图原图的像素尺寸。 */
+  trim: boolean;
   /** 图标拆分的抠图方式；其它模式固定为 auto。 */
   splitMode: SplitMode;
   /** 图标拆分的统一尺寸副本参数；未勾选高级选项时为 undefined。 */
@@ -532,7 +534,7 @@ function parseSplitTiles(value: unknown): { ok: true; tiles?: SplitTiles } | { o
 /** 用户点击自动判断/黑底/白底/白底抠图/智能抠图/图标拆分：快照选区与参数，开始一批处理。 */
 async function startRun(message: {
   sourceId?: string; sourceIds?: string[]; mode?: RunMode; defringeStrength?: number;
-  rebuildAlpha?: boolean; splitMode?: string; tiles?: SplitTilesPayload;
+  rebuildAlpha?: boolean; trim?: boolean; splitMode?: string; tiles?: SplitTilesPayload;
 }): Promise<void> {
   const mode = message.mode;
   if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart'
@@ -547,6 +549,7 @@ async function startRun(message: {
   }
   const defringeStrength = Math.min(1, Math.max(0, requestedDefringe));
   const rebuildAlpha = message.rebuildAlpha === true;
+  const trim = message.trim !== false;
   const splitMode: SplitMode = message.splitMode === undefined ? 'auto' : message.splitMode as SplitMode;
   if (mode === 'split' && !SPLIT_MODES.has(splitMode)) {
     postRunFailure('未知的图标拆分抠图方式，请重新选择自动、白底抠图或智能模型。');
@@ -647,7 +650,7 @@ async function startRun(message: {
   const token = ++runSequence;
   for (const item of items) item.itemToken = ++runSequence;
   const batch: Batch = {
-    token, page, pageEpoch: pageVersion, mode, defringeStrength, rebuildAlpha,
+    token, page, pageEpoch: pageVersion, mode, defringeStrength, rebuildAlpha, trim,
     splitMode: mode === 'split' ? splitMode : 'auto',
     tiles,
     total: items.length + skipped.length, items, skipped,
@@ -734,6 +737,7 @@ async function advanceBatch(batch: Batch): Promise<void> {
       mode: batch.mode,
       defringeStrength: batch.defringeStrength,
       rebuildAlpha: batch.rebuildAlpha,
+      trim: batch.trim,
       ...(batch.mode === 'split'
         ? { splitMode: batch.splitMode, ...(batch.tiles ? { tiles: batch.tiles } : {}) }
         : {}),
@@ -784,6 +788,7 @@ function resultModeLabel(mode: UnmultMode, background?: 'black' | 'white'): stri
 /** UI 回传单张透明 PNG 或跳过/失败原因：页面未变才创建该结果图层，然后派发下一项。 */
 async function applyResult(message: {
   token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
+  offsetX?: number; offsetY?: number; trimEmpty?: boolean;
   background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string;
   icons?: SplitIconPayload[];
 }): Promise<void> {
@@ -840,8 +845,13 @@ async function applyResult(message: {
     await failItem('结果尺寸无效，未生成图层；原图未修改。');
     return;
   }
-  if (message.width !== item.source.imageWidth || message.height !== item.source.imageHeight) {
-    await failItem('结果尺寸与源图像素尺寸不一致，未生成图层；原图未修改。');
+  // 裁边后的结果只占抠图原图的一部分：尺寸加偏移必须仍在原图范围内。
+  const offsetX = message.offsetX == null ? 0 : message.offsetX;
+  const offsetY = message.offsetY == null ? 0 : message.offsetY;
+  if (!Number.isInteger(offsetX) || !Number.isInteger(offsetY) || offsetX < 0 || offsetY < 0
+    || message.width + offsetX > item.source.imageWidth
+    || message.height + offsetY > item.source.imageHeight) {
+    await failItem('结果尺寸或偏移超出抠图原图范围，未生成图层；原图未修改。');
     return;
   }
   const bytes = message.bytes;
@@ -873,15 +883,19 @@ async function applyResult(message: {
     created.setPluginData(RESULT_MARKER_KEY, RESULT_MARKER_VALUE);
     batch.page.appendChild(created);
     // 固定槽位：批次开始时算好的列锚点，按结果高度 + 间距推进，结果之间不会重叠。
-    created.x = batch.columnX;
-    created.y = batch.slotY;
-    batch.slotY += height + RESULT_GAP;
+    // 裁边后加上抠掉的偏移，让结果仍停在它在原图里的相对位置。
+    created.x = batch.columnX + offsetX;
+    created.y = batch.slotY + offsetY;
+    batch.slotY += offsetY + height + RESULT_GAP;
     batch.created.push(created);
     batch.succeeded += 1;
     try { figma.notify(`✅ 已生成「${created.name}」，原图未修改。`); } catch (error) { console.error('提示抠图结果失败', error); }
     postItemOutcome(batch, item, true,
-      `✅ 已生成「${created.name}」，尺寸 ${width} × ${height}，位于原图右侧；原图未修改。`, {
-        outcome: 'success', name: created.name, width, height
+      `✅ 已生成「${created.name}」，尺寸 ${width} × ${height}` +
+      (message.trimEmpty ? '（整张几乎全透明，保留原尺寸）' : '') +
+      '，位于原图右侧；原图未修改。', {
+        outcome: 'success', name: created.name, width, height,
+        ...(message.trimEmpty ? { trimEmpty: true } : {})
       });
   } catch (error) {
     console.error('生成抠图结果失败', error);
@@ -1085,3 +1099,4 @@ figma.ui.onmessage = async (message: PluginMessage) => {
     return;
   }
 };
+
