@@ -11,6 +11,7 @@
   --fpd-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
   --fpd-radius: 12px;
   --fpd-right-offset: 248px;
+  --fpd-top-offset: 56px;
   position: fixed;
   inset: 0;
   z-index: 2147483000;
@@ -65,22 +66,21 @@
 
 .fpd-dock {
   position: fixed;
-  top: 50%;
+  top: var(--fpd-top-offset);
   right: var(--fpd-right-offset);
-  transform: translateY(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
   width: 48px;
-  max-height: calc(100vh - 148px);
+  max-height: calc(100vh - var(--fpd-top-offset) - 24px);
   padding: 6px 4px;
   pointer-events: auto;
   background: var(--fpd-surface);
   border: 1px solid var(--fpd-border);
   border-radius: var(--fpd-radius);
   box-shadow: var(--fpd-shadow);
-  transition: opacity 140ms ease, transform 140ms ease;
+  transition: opacity 140ms ease;
 }
 
 .fpd-list {
@@ -223,9 +223,8 @@
 
 .fpd-handle {
   position: fixed;
-  top: 50%;
+  top: calc(var(--fpd-top-offset) + 12px);
   right: 0;
-  transform: translateY(-50%);
   display: none;
   align-items: center;
   justify-content: center;
@@ -262,13 +261,12 @@
 
 .fpd-panel {
   position: fixed;
-  top: 50%;
+  top: var(--fpd-top-offset);
   right: calc(var(--fpd-right-offset) + 56px);
-  transform: translateY(-50%);
   display: flex;
   flex-direction: column;
   width: 300px;
-  max-height: min(540px, calc(100vh - 96px));
+  max-height: min(540px, calc(100vh - var(--fpd-top-offset) - 24px));
   pointer-events: auto;
   background: var(--fpd-surface);
   border: 1px solid var(--fpd-border);
