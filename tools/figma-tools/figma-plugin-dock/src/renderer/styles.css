@@ -11,7 +11,8 @@
   --fpd-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
   --fpd-radius: 12px;
   --fpd-right-offset: 248px;
-  --fpd-top-offset: 56px;
+  /* Matches the gap updateOffset() leaves between the dock and the properties panel. */
+  --fpd-top-offset: 8px;
   position: fixed;
   inset: 0;
   z-index: 2147483000;
