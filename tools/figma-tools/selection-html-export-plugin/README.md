@@ -55,7 +55,7 @@ Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest
 - **结构（多屏已预留）**：一屏一个 `section.screen`，`data-screen-index="1"`；屏切换器只在存在多屏时渲染，当前只产出一屏。每个 screen 里是一个 stage，宽高等于 Frame 尺寸。
 - **stage 与缩放**：stage 的几何写死在行内样式里，`--design-width`／`--design-height` 记录这一屏的设计尺寸；外层按窗口等比缩放（`Math.min` 取两边比例，不设上限）并居中，1:1 时恢复真实像素、超出窗口可滚动。
 - **图层与坐标**：按几何渲染成绝对定位 `div`，坐标相对父图层；`position／left／top／width／height` 全部写死 px，刻意不用流式布局。三层及以上嵌套也逐级相对，不做绝对坐标摊平。
-- **旋转**：读取 Figma 的 `rotation`（−180～180，逆时针为正），换算成 CSS `rotate(-rotation)`，`transform-origin: 0 0` 与 Figma 的左上角原点一致。画布根节点不旋转。
+- **旋转**：读取 Figma 的 `rotation`（−180～180，逆时针为正），换算成 CSS `rotate(-rotation)`。Figma 的 `x`／`y` 是节点**旋转后包围盒**的左上角，而 CSS 元素仍按未旋转的宽高布局，所以绕自身中心旋转（`transform-origin: 50% 50%`）并补上包围盒与自身的中心差（`translate`）；绕左上角旋转会让 θ=180° 的图层整整偏移一个自身尺寸。画布根节点不旋转。
 - **填充**：支持纯色、线性渐变、径向渐变，多个可见填充按 Figma 数组顺序（先画的在下）叠成 CSS 背景层。
   - 线性渐变取 `gradientTransform` 第一行 `t = a·u + b·v + c`，按像素空间方向换算 CSS 角度，并把色标位置映射到盒内渐变线范围；`gradientTransform` 的平移因此也会体现在色标百分比上。
   - 径向渐变反转 `gradientTransform`，得到圆心、椭圆两轴半径与旋转角。轴对齐椭圆直接写 `radial-gradient(ellipse …)`；单个旋转椭圆用一层被圆角裁切的独立填充元素还原，避免 CSS 径向渐变不能旋转的限制（与其它填充叠放时退化为轴对齐近似）。

@@ -134,12 +134,12 @@ test('圆角逐角、父级裁剪与旋转按 Figma 约定换算', () => {
   assert.match(card, /overflow:hidden/);
   assert.match(card, /border-radius:12px 0px 8px 4px/);
   // Figma 的 rotation 是逆时针正值；CSS rotate 是顺时针正值，因此要取反。
-  assert.match(card, /transform:rotate\(30deg\)/);
-  assert.match(card, /transform-origin:0 0/);
+  assert.match(card, /transform:translate\([-\d.]+px, [-\d.]+px\) rotate\(30deg\)/);
+  assert.match(card, /transform-origin:50% 50%/);
   assert.match(tagOf(html, '1:8'), /left:-40px;top:10px;width:320px;height:40px/);
 
   assert.match(tagOf(html, '1:9'), /border-radius:6px/);
-  assert.match(tagOf(html, '1:9'), /transform:rotate\(-90deg\)/);
+  assert.match(tagOf(html, '1:9'), /rotate\(-90deg\)/);
 });
 
 test('线性渐变按 gradientTransform 换算方向与色标位置', () => {

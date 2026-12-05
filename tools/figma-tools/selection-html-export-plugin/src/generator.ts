@@ -555,11 +555,28 @@ function positionParts(node: NodeSnapshot): string[] {
   ];
 }
 
-/** Figma 的 rotation 是逆时针正值，CSS 的 rotate 是顺时针正值，符号相反；画布根节点不旋转。 */
+/**
+ * Figma 的 rotation 是逆时针正值，CSS 的 rotate 是顺时针正值，符号相反；画布根节点不旋转。
+ *
+ * 两点必须一起处理，否则看起来像"整个图层被翻到别处去了"：
+ * 1. Figma 的 x/y 是节点**旋转后包围盒**的左上角，CSS 元素仍按未旋转的宽高布局，
+ *    所以先按包围盒尺寸算出中心差，用 translate 补回去；
+ * 2. 绕自身中心旋转（`transform-origin: 50% 50%`）。绕左上角旋转在 θ=180° 时
+ *    会整整偏移一个自身尺寸，这也是"位置和方向都对不上"的典型症状。
+ */
 function rotationParts(node: NodeSnapshot, options: { stage?: boolean } = {}): string[] {
   if (options.stage) return [];
-  if (typeof node.rotation !== 'number' || Math.abs(node.rotation) <= 0.001) return [];
-  return [`transform:rotate(${px(-node.rotation)}deg)`, 'transform-origin:0 0'];
+  const rotation = node.rotation;
+  if (typeof rotation !== 'number' || Math.abs(rotation) <= 0.001) return [];
+  const radians = (Math.abs(rotation) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+  const boxWidth = node.w * cos + node.h * sin;
+  const boxHeight = node.w * sin + node.h * cos;
+  const dx = (boxWidth - node.w) / 2;
+  const dy = (boxHeight - node.h) / 2;
+  const shift = Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01 ? `translate(${px(dx)}px, ${px(dy)}px) ` : '';
+  return [`transform:${shift}rotate(${px(-rotation)}deg)`, 'transform-origin:50% 50%'];
 }
 
 /** 圆角与父级裁剪：普通图层与文本图层共用；圆角 CSS 只有 `src/css.ts` 一份实现。 */
