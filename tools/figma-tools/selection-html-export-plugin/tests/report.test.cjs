@@ -295,7 +295,8 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
   assert.equal(promptText(), promptText(PROMPT_VERSION));
   for (const title of PROMPT_TITLES) {
     assert.ok(body.includes(`【${title}】`), `提示词正文缺少「${title}」`);
-    assert.equal(html.split(title).length - 1, 2, `「${title}」应同时出现在注释与浮层里`);
+    // 提示词只出现在顶部注释里，页面上不再有浮层。
+    assert.equal(html.split(title).length - 1, 1, `「${title}」只应出现在顶部注释里`);
   }
   // 文案里不能出现连续连字符，否则顶部注释会被提前截断。
   assert.doesNotMatch(body, /--/);

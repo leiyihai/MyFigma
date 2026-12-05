@@ -601,15 +601,15 @@ const PROMPT_TITLES = [
   '7. 元数据指引'
 ];
 
-test('顶部固化提示词 v1 分七段，页面内说明浮层默认折叠', () => {
+test('顶部固化提示词 v1 分七段，且页面里不显示说明浮层与操作条', () => {
   const { html } = sampleExport();
   const head = html.slice(0, html.indexOf('<style>'));
 
   assert.match(head, /固化提示词 v1/);
   for (const title of PROMPT_TITLES) {
     assert.ok(head.includes(`【${title}】`), `顶部注释缺少「${title}」`);
-    // 同一份说明也在页面内浮层里，供人阅读。
-    assert.equal(html.split(title).length - 1, 2, `「${title}」应同时出现在注释与浮层里`);
+    // 提示词只写进顶部注释，页面上不显示。
+    assert.equal(html.split(title).length - 1, 1, `「${title}」只应出现在顶部注释里`);
   }
 
   // HTML 注释的正文里不能出现两个连续连字符，也不能以连字符开头或结尾，否则注释会被提前截断。
@@ -627,13 +627,15 @@ test('顶部固化提示词 v1 分七段，页面内说明浮层默认折叠', (
     assert.ok(promptBlock.includes(`【${title}】`), `顶部注释缺少「${title}」`);
   }
 
-  const toggle = html.match(/<button [^>]*id="prompt-toggle"[^>]*>/)[0];
-  assert.match(toggle, /class="prompt-toggle"/);
-  assert.match(toggle, /aria-expanded="false"/, '说明浮层默认折叠');
-  assert.match(toggle, /aria-controls="prompt-body"/);
-  assert.match(html, /<button [^>]*id="prompt-toggle"[^>]*>\s*<span>说明与协作须知/);
-  assert.match(html, /<div class="prompt-body" id="prompt-body" hidden>/);
-  assert.match(html, /<h2>1\. 这是什么<\/h2>/);
+  // 导出稿不显示任何操作条或说明浮层：观感就是设计稿本身。
+  const body = html.slice(html.indexOf('<body>'));
+  assert.doesNotMatch(body, /id="prompt-toggle"/, '不应再有说明浮层按钮');
+  assert.doesNotMatch(body, /class="prompt/, '不应再有说明浮层容器');
+  assert.doesNotMatch(body, /class="toolbar"/, '不应再有缩放操作条');
+  assert.doesNotMatch(body, /适应窗口/, '不应再有「适应窗口」按钮');
+  assert.doesNotMatch(body, /1:1/, '不应再有「1:1」按钮');
+  // 缩放脚本仍然保留，保证 stage 等比缩放居中。
+  assert.match(body, /querySelectorAll\('\.screen'\)/);
 });
 
 test('末尾元数据记录源文件、页面、Frame、导出时间与图层数，且不含 Figma 链接', () => {

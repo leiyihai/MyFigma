@@ -91,7 +91,7 @@ test('产物双击可打开：无外部请求，单屏结构、图层名与节�
   await expect(page.locator('[data-node-id="1:5"]')).toHaveCSS('background-color', 'rgb(0, 128, 255)');
 });
 
-test('默认等比缩放并居中，1:1 与适应窗口可以来回切换', async ({ page }) => {
+test('默认等比缩放并居中，窗口变化时重新排布', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 480 });
   await page.goto(exportUrl);
 
@@ -100,7 +100,6 @@ test('默认等比缩放并居中，1:1 与适应窗口可以来回切换', asyn
   const expected = Math.min((640 - 32) / DESIGN.width, (480 - 32) / DESIGN.height);
   expect(fit).toBeLessThan(1);
   expect(fit).toBeCloseTo(expected, 3);
-  await expect(page.locator('#scale-fit')).toHaveAttribute('aria-pressed', 'true');
 
   const stageBox = await page.locator('.stage').boundingBox();
   expect(stageBox.width).toBeCloseTo(DESIGN.width * fit, 1);
@@ -117,45 +116,31 @@ test('默认等比缩放并居中，1:1 与适应窗口可以来回切换', asyn
   expect(Math.abs(centered.x)).toBeLessThan(1);
   expect(Math.abs(centered.y)).toBeLessThan(1);
 
-  // 切到 1:1：缩放为 1，尺寸回到真实像素。
-  await page.locator('#scale-actual').click();
-  expect(await readScale(page)).toBe(1);
-  await expect(page.locator('#scale-actual')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#scale-fit')).toHaveAttribute('aria-pressed', 'false');
-  const actualBox = await page.locator('.stage').boundingBox();
-  expect(actualBox.width).toBeCloseTo(DESIGN.width, 1);
-  expect(actualBox.height).toBeCloseTo(DESIGN.height, 1);
+  // 放大窗口后自动重排，等比缩放仍然成立，stage 的设计尺寸不变。
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const larger = Math.min((1200 - 32) / DESIGN.width, (900 - 32) / DESIGN.height);
+  await expect.poll(() => readScale(page)).toBeCloseTo(larger, 3);
   expect(await stageDesignSize(page)).toEqual(DESIGN);
-
-  // 切回适应窗口。
-  await page.locator('#scale-fit').click();
-  expect(await readScale(page)).toBeCloseTo(expected, 3);
 });
 
-test('说明浮层默认折叠，可展开、可收起', async ({ page }) => {
+test('导出稿不显示说明浮层与缩放操作条，观感就是设计稿本身', async ({ page }) => {
   await page.goto(exportUrl);
 
-  const toggle = page.locator('#prompt-toggle');
-  const body = page.locator('.prompt-body');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(body).toBeHidden();
+  await expect(page.locator('#prompt-toggle')).toHaveCount(0);
+  await expect(page.locator('.prompt')).toHaveCount(0);
+  await expect(page.locator('.toolbar')).toHaveCount(0);
+  await expect(page.locator('#scale-fit')).toHaveCount(0);
+  await expect(page.locator('#scale-actual')).toHaveCount(0);
 
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(body).toBeVisible();
-  await expect(page.locator('.prompt-section')).toHaveCount(7);
-  await expect(page.locator('.prompt-section h2').first()).toHaveText('1. 这是什么');
-  // 展开后浮层不超出窗口，长正文在浮层内部滚动。
-  const viewport = page.viewportSize();
-  const box = await page.locator('#prompt-overlay').boundingBox();
-  expect(box.y).toBeGreaterThanOrEqual(0);
-  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-  const scrollable = await body.evaluate(node => node.scrollHeight > node.clientHeight);
-  expect(scrollable).toBe(true);
+  // 页面上看不到提示词正文与按钮文案；它们只保留在 HTML 注释里。
+  const visibleText = await page.locator('body').innerText();
+  expect(visibleText).not.toContain('固化提示词');
+  expect(visibleText).not.toContain('适应窗口');
+  expect(visibleText).not.toContain('1:1');
 
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(body).toBeHidden();
+  // 注释里的固化提示词仍在，AI 读到的是这份。
+  const source = await page.content();
+  expect(source).toContain('固化提示词');
 });
 
 test('末尾元数据可在浏览器里解析，且不含 Figma 链接', async ({ page }) => {

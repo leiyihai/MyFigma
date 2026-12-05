@@ -344,7 +344,7 @@ test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，�
 
   assert.equal(delivered.meta.sourceName, '示例文件');
   assert.equal(delivered.meta.pageName, '主页面');
-  assert.equal(delivered.meta.promptVersion, 'v1');
+  assert.equal(delivered.meta.promptVersion, 'v2');
   assert.match(delivered.meta.exportedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
   // 导出只读画布：没有写图层、没有改选区。

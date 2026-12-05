@@ -934,28 +934,6 @@ function renderPromptComment(version: string): string {
   ].join('\n');
 }
 
-/** 页面内浮层：同一份说明，默认折叠，给人看。 */
-function renderPromptOverlay(version: string): string {
-  const sections = PROMPT_SECTIONS.map(section => [
-    '      <section class="prompt-section">',
-    `        <h2>${escapeHtml(section.title)}</h2>`,
-    '        <ul>',
-    ...section.lines.map(line => `          <li>${escapeHtml(line)}</li>`),
-    '        </ul>',
-    '      </section>'
-  ].join('\n'));
-  return [
-    '  <div class="prompt" id="prompt-overlay">',
-    '    <button type="button" class="prompt-toggle" id="prompt-toggle" aria-expanded="false" aria-controls="prompt-body">',
-    `      <span>说明与协作须知（固化提示词 ${escapeHtml(version)}）</span>`,
-    '    </button>',
-    '    <div class="prompt-body" id="prompt-body" hidden>',
-    ...sections,
-    '    </div>',
-    '  </div>'
-  ].join('\n');
-}
-
 /** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
 function renderMetadata(
   root: NodeSnapshot,
@@ -1073,57 +1051,15 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   /* 图片填充层铺满所属图层：图层靠行内绝对定位，填充层没有尺寸就会整张不可见。
      旋转或矩阵填充的内层元素自带行内定位，这里只管外层。 */
   .fill-image { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-  /* 右下角工具条：只负责「适应窗口」与「1:1」，不生成任何业务交互。 */
-  .toolbar {
-    position: fixed; right: 16px; bottom: 16px; display: flex; gap: 6px;
-    padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
-  }
-  .toolbar button {
-    min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px;
-    background: transparent; color: var(--ink); font: inherit; cursor: pointer;
-  }
-  .toolbar button:hover { background: var(--hover); }
-  .toolbar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-  /* 说明浮层：默认折叠，展开后在浮层内部滚动，不遮住整块设计稿。 */
-  .prompt {
-    position: fixed; top: 16px; right: 16px; z-index: 2;
-    display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px));
-    max-height: calc(100vh - 32px); overflow: hidden;
-    border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink);
-  }
-  .prompt-toggle {
-    display: flex; align-items: center; gap: 8px; width: 100%; min-height: 0;
-    padding: 8px 12px; border: 0; background: transparent; color: inherit;
-    font: inherit; font-weight: 650; text-align: left; cursor: pointer;
-  }
-  .prompt-toggle::before {
-    content: ''; flex: none; width: 6px; height: 6px;
-    border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
-  }
-  .prompt-toggle[aria-expanded="true"] { border-bottom: 1px solid var(--line); }
-  .prompt-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
-  .prompt-toggle:hover { background: var(--hover-soft); }
-  .prompt-body {
-    flex: 1 1 auto; min-height: 0; overflow: auto;
-    padding: 2px 16px 14px; font-size: 12px; scrollbar-width: thin;
-  }
-  .prompt-body h2 { margin: 14px 0 6px; font-size: 12px; color: var(--accent); }
-  .prompt-body ul { margin: 0; padding-left: 18px; }
-  .prompt-body li { margin: 3px 0; }
 `;
 }
 
 const SCRIPT = `
 (function () {
-  var FIT = 'fit';
-  var ACTUAL = 'actual';
+  // 只做一件事：把 stage 等比缩放并居中，窗口变化时重排。
+  // 导出稿不显示任何操作条或说明浮层，观感就是设计稿本身。
   var viewport = document.getElementById('viewport');
-  var buttons = {
-    fit: document.getElementById('scale-fit'),
-    actual: document.getElementById('scale-actual')
-  };
   var screens = Array.prototype.slice.call(document.querySelectorAll('.screen'));
-  var mode = FIT;
 
   function availableSize() {
     var style = window.getComputedStyle(viewport);
@@ -1133,47 +1069,23 @@ const SCRIPT = `
     };
   }
 
-  function fitScale(width, height) {
-    var available = availableSize();
-    var scale = Math.min(available.width / width, available.height / height);
-    return Number.isFinite(scale) && scale > 0 ? scale : 1;
-  }
-
   function layout() {
+    var available = availableSize();
     screens.forEach(function (screen) {
       var stage = screen.querySelector('.stage');
       if (!stage) return;
       var width = stage.offsetWidth || 1;
       var height = stage.offsetHeight || 1;
-      var scale = mode === ACTUAL ? 1 : fitScale(width, height);
+      var scale = Math.min(available.width / width, available.height / height);
+      if (!Number.isFinite(scale) || scale <= 0) scale = 1;
       screen.style.width = width * scale + 'px';
       screen.style.height = height * scale + 'px';
       stage.style.transform = 'scale(' + scale + ')';
     });
-    buttons.fit.setAttribute('aria-pressed', String(mode === FIT));
-    buttons.actual.setAttribute('aria-pressed', String(mode === ACTUAL));
   }
 
-  function setMode(next) {
-    mode = next;
-    layout();
-  }
-
-  buttons.fit.addEventListener('click', function () { setMode(FIT); });
-  buttons.actual.addEventListener('click', function () { setMode(ACTUAL); });
-  window.addEventListener('resize', function () { if (mode === FIT) layout(); });
+  window.addEventListener('resize', layout);
   layout();
-
-  // 说明浮层默认折叠；展开后浮层内部滚动，可随时收起。
-  var promptToggle = document.getElementById('prompt-toggle');
-  var promptBody = document.getElementById('prompt-body');
-  function setPromptOpen(open) {
-    promptBody.hidden = !open;
-    promptToggle.setAttribute('aria-expanded', String(open));
-  }
-  promptToggle.addEventListener('click', function () {
-    setPromptOpen(promptToggle.getAttribute('aria-expanded') !== 'true');
-  });
 })();
 `.trim();
 
@@ -1268,11 +1180,6 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     stageHtml,
     '    </section>',
     '  </main>',
-    renderPromptOverlay(version),
-    '  <nav class="toolbar" id="toolbar">',
-    '    <button type="button" id="scale-fit" data-scale="fit" aria-pressed="true">适应窗口</button>',
-    '    <button type="button" id="scale-actual" data-scale="actual" aria-pressed="false">1:1</button>',
-    '  </nav>',
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,
