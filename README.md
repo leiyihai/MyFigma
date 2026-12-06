@@ -4,6 +4,8 @@
 
 ## 从这里开始
 
+换到另一台 Windows 电脑时，按 [Windows 换机指南](docs/windows-workflow-restore.md) 导出私有备份、克隆后恢复项目工作流。备份只迁移插件启动栏布局和智能抠图模型；`需求/`、`交付/` 仍由你自行处理。
+
 这是服务游戏 UI 的**技能包 + 工具包**。技能按任务决定产出和停止点，工具负责预览、测量或编辑；没有某个客户端的专用面板，也可以交付原型，并如实说明验证缺口。
 
 ### 技能入口
@@ -47,7 +49,7 @@ Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能
 AI / MCP 客户端 → Figwright MCP → 本地桥接 → Figma 插件 → Figma 设计稿
 ```
 
-1. 按 [Figwright 官方说明](https://github.com/awdr74100/figwright#setup) 配置兼容的 MCP 服务，在 Figma 桌面端从[本仓库的 v0.8.1 清单](tools/figma-tools/figwright-plugin-v0.8.1/manifest.json)导入插件。
+1. Pi + Windows 使用[换机恢复入口](docs/windows-workflow-restore.md)准备项目级 Figwright MCP；其他客户端按 [Figwright 官方说明](https://github.com/awdr74100/figwright#setup) 配置兼容服务。在 Figma 桌面端从[本仓库的 v0.8.1 清单](tools/figma-tools/figwright-plugin-v0.8.1/manifest.json)导入插件。
 2. 保持服务与插件版本兼容，在目标文件运行插件，确认 Connected。
 3. 在可写的 Figma Design 中打开目标文件，提供文件、页面和修改范围；多文件连接时确认绑定正确目标。
 

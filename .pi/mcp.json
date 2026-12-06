@@ -1,0 +1,11 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "figwright": {
+      "command": "node",
+      "args": [".myfigma-local/figwright/node_modules/@figwright/mcp/dist/index.mjs"],
+      "exposure": "codemode",
+      "description": "通过本地 Figma 插件读取和编辑 Figma 画布"
+    }
+  }
+}
