@@ -1273,7 +1273,9 @@ const SCRIPT = `
       writeGeometry(base, x, y, w, h, childScaleX, childScaleY);
       if (child.getAttribute('data-kind') === 'GROUP') {
         scaleGroup(child, childScaleX, childScaleY);
-      } else if (childScaleX !== 1 || childScaleY !== 1) {
+      } else {
+        // 无论父级变大还是变回原始尺寸，都要往下递归：子层永远从基准几何重算，
+        // 否则从 4:3 切回 16:9 时嵌套的九宫格切片会停在放大后的尺寸（#68 反馈）。
         relayout(child, w - base.w, h - base.h, scaleX * childScaleX, scaleY * childScaleY);
       }
     });

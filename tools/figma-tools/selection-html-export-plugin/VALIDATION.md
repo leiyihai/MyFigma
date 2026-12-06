@@ -526,3 +526,24 @@ Running 17 tests using 1 worker
 回归：`tests/browser/constraints.spec.cjs` 增加断言「切到 21:9 后 stage 必须贴住画布左上角（left/top 为 0，尺寸等于画布）」。
 
 复跑：`npm run typecheck` 通过；`node --test` 132 通过 / 0 失败；Playwright 31 通过 / 0 失败。
+
+## 修：切比例后九宫格拉伸带变形与切回不还原（#68 反馈）
+
+使用者用两个导出复现：`比例测试-导出稿修复展示版.html`（只设纵向九宫格的底板切 4:3 变形）、`九宫格拉伸 测试-导出稿.html`（双向九宫格切 4:3 再切回 16:9 与初始不同）。
+
+两个独立原因：
+
+**一、九宫格切片的背景用 px 写死。** Power-Slice 把九宫格做成「1 个 Frame + 9 个带 `CROP` 图片填充的切片」，切片约束是 `MIN/STRETCH/MAX` 网格。导出时 `background-size` 按 `imageTransform` 反算成 px（实测出现 `240159px` 这种值），图层被约束拉伸后图片仍是旧尺寸，拉伸带就露出错位的图。
+
+修复：`CROP` 的比例分支改用百分比——`background-size` 取 `100/a`，`background-position` 取 `-100·tx/(a-1)`，两个式子都与元素尺寸无关，图片随盒子一起缩放。数学上与原 px 值在基准尺寸下等价（测试用「百分比 × 方框尺寸 = 素材原始像素」守住）。
+
+**二、递归只在「变大」时往下走。** 切回原始尺寸时父级缩放回到 1，`childScaleX !== 1` 不成立，嵌套的九宫格切片就停在放大后的尺寸。改成**每次都往下递归**：子层永远从基准几何重算，恢复是幂等的。
+
+新增用例：
+
+- `tests/browser/constraints.spec.cjs`：切到 21:9 再切回，所有 `[data-node-id]` 图层的几何与 transform 必须与初始完全一致（含嵌套子层）。
+- `tests/assets.test.cjs` 与 `tests/browser/assets.spec.cjs` 的 `CROP` 断言改成百分比，并换算回像素验证仍是素材原始尺寸。
+
+复跑：`npm run typecheck` 通过；`node --test` 132 通过 / 0 失败；Playwright 32 通过 / 0 失败。
+
+未验证：九宫格结论来自合成夹具（40px 边距、160×160 素材）与两张真实导出稿的几何数据，未在真实客户端重新导出后与 Figma 逐像素比对。

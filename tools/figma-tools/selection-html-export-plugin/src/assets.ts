@@ -368,14 +368,21 @@ export function imageFillMarkup(node: NodeSnapshot, table: AssetTable, indent = 
       const scaleOnly =
         a > 1e-6 && e > 1e-6 && Math.abs(b) <= 1e-6 && Math.abs(d) <= 1e-6;
       if (scaleOnly) {
-        const displayWidth = width / a;
-        const displayHeight = height / e;
+        // 用百分比而不是 px：切比例时图层会被约束拉伸，图片必须跟着盒子一起缩放，
+        // 否则九宫格拉伸带会露出旧尺寸的图（#68 反馈）。
+        // 图片宽 = 元素宽 / a，偏移 = -tx × 图片宽；换成 CSS 百分比后与元素尺寸无关。
+        const pct = (value: number): string => `${Math.round(value * 100) / 100}%`;
+        const px = (value: number): string => `${Math.round(value * 100) / 100}px`;
+        const horizontal = Math.abs(a - 1) > 1e-6;
+        const vertical = Math.abs(e - 1) > 1e-6;
         return fillMarkup(
           styleOf([
             radius,
             background,
-            `background-size:${num(displayWidth)}px ${num(displayHeight)}px`,
-            `background-position:${num(-tx * displayWidth)}px ${num(-ty * displayHeight)}px`,
+            `background-size:${horizontal ? pct(100 / a) : px(width)} ${vertical ? pct(100 / e) : px(height)}`,
+            `background-position:${
+              horizontal ? pct((-100 * tx) / (a - 1)) : px(-tx * width)
+            } ${vertical ? pct((-100 * ty) / (e - 1)) : px(-ty * height)}`,
             'background-repeat:no-repeat'
           ]),
           null,

@@ -148,3 +148,29 @@ test('画布变大后整幅仍然完整显示在展示区里', async ({ page }) 
   expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(viewportBox.x + viewportBox.width + 1);
   expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(viewportBox.y + viewportBox.height + 1);
 });
+
+test('切到 21:9 再切回来，所有图层几何完全还原（含嵌套子层）', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(exportUrl);
+
+  // 只比较几何与变换：浏览器会重写 style 的序列化格式，那不算变化。
+  const readStyles = () => page.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-node-id]'))
+      .filter(node => !node.classList.contains('stage'))
+      .map(node => [
+        node.getAttribute('data-node-id'),
+        node.offsetLeft, node.offsetTop, node.offsetWidth, node.offsetHeight,
+        getComputedStyle(node).transform
+      ].join('|'))
+  );
+
+  const before = await readStyles();
+  await page.locator('[data-ratio="21:9"]').click();
+  await page.waitForTimeout(150);
+  const during = await readStyles();
+  expect(during).not.toEqual(before);
+
+  await page.locator('[data-ratio="21:9"]').click();
+  await page.waitForTimeout(150);
+  expect(await readStyles()).toEqual(before);
+});
