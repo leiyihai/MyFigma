@@ -1288,6 +1288,9 @@ const SCRIPT = `
       if (!stage) return;
       stage.style.width = width + 'px';
       stage.style.height = height + 'px';
+      // stage 已经等于画布大小，不能再按「画布比设计稿大」去居中，否则会整体偏移半个差值。
+      stage.style.left = '0px';
+      stage.style.top = '0px';
       relayout(stage, width - DESIGN_W, height - DESIGN_H, DESIGN_W > 0 ? width / DESIGN_W : 1, DESIGN_H > 0 ? height / DESIGN_H : 1);
     });
     layout();

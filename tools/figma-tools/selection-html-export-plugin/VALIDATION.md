@@ -514,3 +514,15 @@ Running 17 tests using 1 worker
 复跑：`npm run typecheck` 通过；`node --test` 132 通过 / 0 失败；Playwright 31 通过 / 0 失败。
 
 未验证：没有在真实 Figma 客户端重新导出后与 `测试效果/` 三个文件逐像素比对；`SCALE`、组缩放、文字在拉伸框里的重新换行为按 Figma 语义实现，未与真实稿核对。
+
+## 修：切比例后 stage 仍按旧规则居中（#68 反馈）
+
+现象：21:9 左侧空出一条深色底、右侧内容被裁；4:3 顶部空出一条、底部被裁。空出的宽度正好是 `(画布 - 设计) / 2`。
+
+原因：`.stage` 的 CSS 是 `left: calc((--canvas-width - --design-width) / 2)`，那是「画布变大、内容不动」那一版的居中式。改成约束重排后，切比例时 stage 已经被设成画布大小，却还保留这个居中偏移，于是整体往右下推了半个差值。
+
+修复：切比例时把 stage 的 `left`／`top` 一起归零（stage 已等于画布，不能再居中）。
+
+回归：`tests/browser/constraints.spec.cjs` 增加断言「切到 21:9 后 stage 必须贴住画布左上角（left/top 为 0，尺寸等于画布）」。
+
+复跑：`npm run typecheck` 通过；`node --test` 132 通过 / 0 失败；Playwright 31 通过 / 0 失败。

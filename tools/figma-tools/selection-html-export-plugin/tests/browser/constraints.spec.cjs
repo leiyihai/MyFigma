@@ -85,6 +85,15 @@ test('切到 21:9：画布变宽，各图层按约束重排', async ({ page }) =
   const canvas = await page.locator('.canvas').evaluate(node => ({ w: node.offsetWidth, h: node.offsetHeight }));
   expect(canvas).toEqual({ w: 1400, h: 600 });
 
+  // stage 必须贴住画布左上角：切比例后 stage 已经等于画布大小，不能再居中偏移。
+  const stage = await page.locator('.stage').evaluate(node => ({
+    left: node.offsetLeft,
+    top: node.offsetTop,
+    w: node.offsetWidth,
+    h: node.offsetHeight
+  }));
+  expect(stage).toEqual({ left: 0, top: 0, w: 1400, h: 600 });
+
   // 背景四边拉伸，铺满新画布。
   expect(await geometry(page, '1:2')).toEqual({ x: 0, y: 0, w: 1400, h: 600 });
   // 左上角不动。
