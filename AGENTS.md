@@ -14,7 +14,7 @@
 
 ## UI 任务入口
 
-游戏 UI 方案讨论用 `ui-design-align`，HTML 原型或组件画布制作／修改用 `ui-design-prototype`，只读检查界面或组件拆分结果用 `ui-design-review`，Figma 搭建／修改用 `ui-design-figma`，游戏切图整理／导出用 `ui-design-assets`。用户主动选择 `ui-design` 时串联全流程；技能与工具导航见 [README](README.md)。
+游戏 UI 功能需求与主题包装对齐、方案讨论用 `ui-design-align`，HTML 原型或组件画布制作／修改用 `ui-design-prototype`，只读检查界面或组件拆分结果用 `ui-design-review`，Figma 搭建／修改用 `ui-design-figma`，游戏切图整理／导出用 `ui-design-assets`。用户主动选择 `ui-design` 时串联全流程；技能与工具导航见 [README](README.md)。
 
 ## 工程任务入口
 

@@ -1,6 +1,6 @@
 # Game UI Design
 
-用可交互灰阶 HTML 原型和组件画布沟通界面与拆分；确认后通过 **Figwright 桥接 Figma**，先搭一个代表性主界面和够用的可复用组件。设计者完成本批换皮后，AI 再复用成果扩展指定界面与状态。
+先对齐功能需求和主题包装，再用可交互灰阶 HTML 验证界面与演出，组件画布按需制作。确认后通过 **Figwright 桥接 Figma** 搭建代表界面与够用组件；设计者换皮后再扩展指定界面与状态。
 
 ## 从这里开始
 
@@ -11,7 +11,7 @@
 | 技能 | 做什么 | 交付与停止点 |
 | --- | --- | --- |
 | [ui-design](.agents/skills/ui-design/SKILL.md) | 用户主动选择的全流程入口 | 串联 HTML 沟通与 Figma 搭建，写入前集中核对 |
-| [ui-design-align](.agents/skills/ui-design-align/SKILL.md) | 对齐需求、布局、控件与交互 | 方案摘要及确认状态，不制作界面 |
+| [ui-design-align](.agents/skills/ui-design-align/SKILL.md) | 先对齐功能，再确认主题包装 | 两项通过后进入原型；未定则继续讨论 |
 | [ui-design-prototype](.agents/skills/ui-design-prototype/SKILL.md) | 制作／修改灰阶交互原型或组件画布，并自查 | 当前 HTML 与必要验证缺口，等待反馈 |
 | [ui-design-review](.agents/skills/ui-design-review/SKILL.md) | 只读检查 HTML、Figma 或组件拆分结果 | 按影响排序的问题、位置和证据，不修稿 |
 | [ui-design-figma](.agents/skills/ui-design-figma/SKILL.md) | 首批搭建或基于换皮成果增量补齐 | 按本批交付；有换皮工作时暂停，不重建整套稿 |
@@ -37,7 +37,7 @@ Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能
 - **Figma 工具箱**：集中存放 Figwright、独立九宫格、图片抠图、选区导出 HTML 插件及配套工具；没有统一启动器，在 Figma 内使用。见[Figma 工具箱说明](tools/figma-tools/README.md)。
 - **占位资源工具**：现有脚本生成、合成和内联 PNG；使用方法见[占位资源脚本](.agents/skills/ui-design/references/layout-preview.md#占位资源脚本)。
 
-全流程是：用 HTML 原型和组件画布边看边改 → 用户请求进入 Figma，集中核对原型版本、拆分方案、目标和本批范围 → 分批搭建、检查并暂停等换皮。只有会让原型做错方向的歧义才先问，不要求先签字确认文字方案。独立任务不强制重跑之前阶段；已有认可的静态稿也能直接交给 Figma 技能。只读检查不写入任何产物。
+全流程是：[功能对齐 → 主题包装确认](.agents/skills/ui-design/references/ui-alignment.md) → HTML 原型边看边改（组件画布按需）→ 用户请求进入 Figma，核对认可版本、已定复用关系、目标和本批范围 → 分批搭建并等待换皮。需求只有功能或包装偏弱时，先比较包装方向，未选定就不制作新原型。已有稿局改沿用已定方案，不重跑无关讨论；后续换皮以实际 Figma 为准，跨产物同步按本次范围处理。只读检查不写入任何产物。
 
 渲染、尺寸测量、实际操作分别记验证状态。静态代码、截图或无报错不能证明点击路径通过；工具缺失时仍可交付 HTML，但不将未做的检查说成通过。
 
@@ -56,9 +56,9 @@ AI / MCP 客户端 → Figwright MCP → 本地桥接 → Figma 插件 → Figma
 ## 文档以哪个为准？
 
 - [共同约定](.agents/skills/ui-design/references/common.md)：基准尺寸、接手现有成果、版本确认与交付边界。
-- [界面对齐](.agents/skills/ui-design/references/ui-alignment.md)：需求分层、何时先问、何时用原型讨论。
+- [原型前对齐](.agents/skills/ui-design/references/ui-alignment.md)：功能与主题包装的完成标准、方案比较及进入 HTML 的关卡。
 - [HTML 制作](.agents/skills/ui-design/references/layout-preview.md)与[原型工艺](.agents/skills/ui-design/references/prototype-craft.md)：制作、状态模拟和自查。
-- [Figma 换皮维护](.agents/skills/ui-design/references/figma-ui.md)：必要复用、替换和成果保护约束，不另起视觉布局教程；[首批](.agents/skills/ui-design/references/figma-initial.md)与[增量](.agents/skills/ui-design/references/figma-expand.md)按任务二选一。
+- [Figma 技能入口](.agents/skills/ui-design-figma/SKILL.md)：直接区分局部修改、首批搭建与增量补齐；[换皮维护](.agents/skills/ui-design/references/figma-ui.md)集中约束复用、替换和成果保护。
 - [组件拆分与验收](.agents/skills/ui-design/references/component-decomposition.md)：拆分判断、组件画布和反馈方式。
 - [公开技能研究](docs/research/figma-building-skills.md)：一手来源、借鉴点与不适用范围，按需查阅。
 - [讨论记录与 Skill 选择](docs/ui-design-discussion-summary.md)：最终决定、已完成／未验证项及后续技能路线；是状态快照，不替代执行规范。
@@ -66,11 +66,13 @@ AI / MCP 客户端 → Figwright MCP → 本地桥接 → Figma 插件 → Figma
 
 单项入口按分支读取参考，参考暂集中存放在总入口目录，便于共享并保留现有脚本路径；这不意味着每个任务要读完整套规范。策划需求仍放在具体功能文档中。
 
-## Figma：一个入口，两种任务
+## Figma：一个入口，按本批范围执行
 
-- **首批搭建**：代表主界面 + 够用的换皮源，检查并保留原貌参考后，停下来等你换皮。
-- **增量补齐**：换皮就绪后读取实际成果，保留你的美术与组件关联，补齐指定页面／状态。没有新增独立源就不要求再换一遍皮；新增源先说明并确认。
-- **换皮维护优先**：布局沿用确认稿，不强制根 Frame 或每层组件使用 Auto Layout；列表等流式区域按收益使用，叠放美术可以用普通 Frame 和必要定位约束。操作标准集中在[Figma 换皮维护](.agents/skills/ui-design/references/figma-ui.md)。
+- **局部修改**：直接修改指定美术、属性、组件或布局，检查改变项与保持项，不补做无关原型或画布。
+- **首批搭建**：起始只建「组件、设计稿、素材」三个顶层分区。界面放设计稿，主组件／组件集放组件，素材留给后续换皮美术；组件化时机按[搭建规范](.agents/skills/ui-design/references/figma-ui.md#组件按实际需要调整)处理。不制作换皮前对照图。
+- **增量补齐**：换皮就绪后复用实际成果补齐指定页面／状态；后续新建和调整的本地组件也归组件区，变体只用原生组件集，不套展示分区或添加辅助说明。没有新增源就不要求再换一遍皮；新增源先说明并确认。
+- **手游适配**：HTML 与 Figma 共用布局原则；适配检查何时触发、覆盖哪些尺寸及如何记录，统一见[共同约定](.agents/skills/ui-design/references/common.md#手游适配html-与-figma-共用)。
+- **切图另做**：明确要求整理游戏切图时，另建「切图素材」区，与换皮用「素材」区分开。现有页面迁移及旧对照图清理由用户另行指定；正常验收截图仍保留。
 
 自然语言即可分流，无需新增技能名或固定参数：
 

@@ -1,12 +1,12 @@
 ---
 name: ui-design-align
-description: 只讨论游戏 UI 方案，或澄清会让 HTML 原型做错方向的歧义；不制作界面。
+description: 对齐游戏 UI 的功能需求与主题包装，或讨论已有方案；包装缺失、偏弱或方向未定时先讨论，不制作界面。
 ---
 
 # 对齐游戏 UI
 
-本任务只讨论方案，不创建 HTML 或写入 Figma；需要看稿才能判断时，交由 `ui-design-prototype` 展示。
+本任务只讨论，不创建 HTML 或写入 Figma。
 
-1. 读[共同约定](../ui-design/references/common.md)和[界面对齐](../ui-design/references/ui-alignment.md)，按需查[术语](../ui-design/references/GLOSSARY.md)。读取用户指定需求、参考和当前产物，复用已确认答案。
-2. 按依赖分轮讨论影响布局、控件、状态或操作路径的歧义；只问查不到的决定。明确局部调整不重做无关访谈。
-3. 在对话中简述已定选择、仍阻塞原型的问题及适合用 HTML 比较的选项；不另建交接文件。若方向未定就先问；方向足够明确时，无需等待独立的文字方案签字。
+1. 读[共同约定](../ui-design/references/common.md)和[原型前对齐](../ui-design/references/ui-alignment.md)，读取指定需求、参考和当前产物，复用已确认答案。
+2. 按参考中的先后次序完成**功能对齐 → 主题包装对齐**；只追问缺失决定，包装不足时用对比方案帮助用户选择。
+3. 在对话简述两项的依据、已定选择及剩余问题。任一关卡未通过就停在讨论；两项通过后交给 `ui-design-prototype`，具体完成标准以参考为准。已有稿局部调整只处理受影响部分。
