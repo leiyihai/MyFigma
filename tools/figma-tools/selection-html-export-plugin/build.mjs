@@ -193,8 +193,8 @@ async function main() {
   // 只保留插件根目录这一份 canonical manifest；缓存破坏副本见下。
   await rm(`${DIST_DIR}/manifest.json`, { force: true });
   // Figma 会按路径缓存旧 bundle，重新导入同一 manifest 时仍加载旧代码，因此带版本后缀。
-  await copyFile(`${DIST_DIR}/code.js`, `${DIST_DIR}/code-v12.js`);
-  await copyFile(`${DIST_DIR}/ui.html`, `${DIST_DIR}/ui-v12.html`);
+  await copyFile(`${DIST_DIR}/code.js`, `${DIST_DIR}/code-v13.js`);
+  await copyFile(`${DIST_DIR}/ui.html`, `${DIST_DIR}/ui-v13.html`);
 
   const fontSummary = fontPack.faces.length > 0 ? `${fontPack.faces.length} 个字面` : '未内嵌字体';
   console.log(`插件产物：${megabytes(totalBytes)} MB（code ${megabytes(codeBytes)} MB + ui ${megabytes(uiBytes)} MB），` +

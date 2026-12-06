@@ -1244,16 +1244,6 @@ const SCRIPT = `
     el.style.height = base.autoH ? 'auto' : h + 'px';
   }
 
-  /** 组在 Figma 里整体缩放：子层按同比例缩放，不再逐个套约束。 */
-  function scaleGroup(parent, scaleX, scaleY) {
-    Array.prototype.forEach.call(parent.children, function (child) {
-      var base = typeof child.__baseIndex === 'number' ? BASE[child.__baseIndex] : null;
-      if (!base) return;
-      writeGeometry(base, base.x * scaleX, base.y * scaleY, base.w * scaleX, base.h * scaleY, scaleX, scaleY);
-      scaleGroup(child, scaleX, scaleY);
-    });
-  }
-
   /** 把 parent 的子层按 delta 重排；尺寸变了的子层继续往下递归。 */
   function relayout(parent, dw, dh, scaleX, scaleY) {
     Array.prototype.forEach.call(parent.children, function (child) {
@@ -1276,11 +1266,10 @@ const SCRIPT = `
       var childScaleX = base.w > 0 ? w / base.w : 1;
       var childScaleY = base.h > 0 ? h / base.h : 1;
       writeGeometry(base, x, y, w, h, childScaleX, childScaleY);
-      if (child.getAttribute('data-kind') === 'GROUP') {
-        scaleGroup(child, childScaleX, childScaleY);
-      } else {
-        // 无论父级变大还是变回原始尺寸，都要往下递归：子层永远从基准几何重算，
-        // 否则从 4:3 切回 16:9 时嵌套的九宫格切片会停在放大后的尺寸（#68 反馈）。
+      // 从 BASE（初始基准）重算每个子层，所以递归是幂等的：无论当前 DOM 停在哪个
+      // 中间状态，最终几何只由根 stage 的画布差决定。子层尺寸没变时 dw/dh = 0，孙层
+      // 重算结果等于基准（等于整体跟随平移），不会双重位移。
+      if (child.children && child.children.length > 0) {
         relayout(child, w - base.w, h - base.h, scaleX * childScaleX, scaleY * childScaleY);
       }
     });

@@ -573,3 +573,40 @@ Running 17 tests using 1 worker
 复跑：`npm run typecheck` 通过；`node --test` 133 通过 / 0 失败；Playwright 32 通过 / 0 失败。
 
 未验证：真实 Figma 客户端未重导；九宫格识别依赖「切片 行-列」这个 Power-Slice 自有的命名约定，若设计者改名就认不出来了。
+
+## 修：约束递归语义错误（用 Figwright 精确读取真实约束树，v13）
+
+使用者反馈 v12「更糟」：图片拉伸、九宫格失效、TAB 拉伸、头像框变形、圣诞老人被裁。并准备了「测试页面」3 个 frame（1280×720 / 1680×720 / 1280×960）作为验收基准。
+
+### 诊断过程（feedback loop）
+
+1. 建立红回路：用「修复效果版.html」切 4:3，对比基准「测试效果/1280x960.html」，**224 个图层里 203 个几何偏差 >1px**（量化证据）。
+2. 挂载 Figwright MCP（在 profile 的 cordis.patch.yml 给内置 mcp-manager 加 servers.figwright，stdio 方式），用它精确读取每个图层的真实 constraints。
+3. 真实约束树揭示根因：约束只对「直接父 Frame 的直接子层」生效，且只在父级尺寸变化时触发。父级平移时子孙层整体跟随，不各自重算。
+
+### 根因
+
+relayout 把约束递归到了每一层，导致嵌套子层被「双重位移」。具体两处错误：
+
+- scaleGroup（组整体缩放）本就不该存在——Group 无 constraints，官方文档明确「resize frame 时约束作用在 Group 的子节点上」。
+- 递归里 scaleX × childScaleX 的累积 + 无条件把 dw 传给孙层，让嵌套 STRETCH 链的每一层都按自己的约束重算，叠加出错误位移。
+
+### 修复
+
+- 删除 scaleGroup。
+- 递归改为**无条件、幂等**：每个子层永远从 BASE（初始基准）重算，最终几何只由根 stage 的画布差唯一决定。子层尺寸没变时 dw/dh = 0，孙层重算结果等于基准（等价于整体跟随平移），不会双重位移。
+
+### 回归测试
+
+新增 tests/browser/real-constraints.spec.cjs，复刻「测试页面」真实约束树（6 个根子层 + 右侧功能区里 win/board/open 三层嵌套 STRETCH 链），断言值全部来自 Figwright 读取的真实数据：
+
+- 切 4:3 后：背景 1280×960、圣诞树奖励区 y 39→159、底部装饰 y 551→791、右侧功能区 617→857、win 349→589、board 339→579、open y 383→623。
+- 切回 16:9 后所有图层几何与初始完全一致（幂等）。
+
+复跑：npm run typecheck 通过；node --test 133 通过 / 0 失败；Playwright 34 通过 / 0 失败。
+
+### 仍未验证
+
+- 未在真实 Figma 客户端重新导出后与「测试效果/」三份基准逐像素比对（本次只用了 Figwright 读的几何约束值 + 合成 fixture）。
+- SCALE 约束在本稿里没有父级真正触发（无父级既 SCALE 又变尺寸），SCALE 分支未在真实稿验证。
+- Group 语义（约束作用在 Group 子节点）本稿无 Group，未验证。
