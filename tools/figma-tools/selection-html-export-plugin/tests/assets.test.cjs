@@ -165,15 +165,40 @@ test('CROP 按 imageTransform 反算背景尺寸与偏移，只裁不拉伸', ()
   });
 
   const fill = fillMarkupOf(html, '1:3')[0];
-  // 改用百分比：图层被约束拉伸时图片跟着盒子一起缩放（#68 反馈），
-  // 400 宽的图层上图片占 200%，即 800px，与原始像素 1:1。
-  assert.match(fill, /background-size:200% 200%/, '图片宽是图层宽的 2 倍，用百分比表达');
-  assert.match(fill, /background-position:50% 20%/, '偏移 = -平移 /(缩放-1)，换成百分比后与尺寸无关');
+  // 普通图片填充用 px：拉伸时只改裁剪窗口，不拉伸图片本身。
+  assert.match(fill, /background-size:800px 400px/, '图片按 1:1 原始像素显示，不做二次缩放');
+  assert.match(fill, /background-position:-200px -40px/, '平移量 = -transform 平移 × 显示尺寸');
   assert.match(fill, /background-repeat:no-repeat/);
-  // 百分比换算回像素后与图片原始尺寸一致（800:400），说明没有被拉伸。
-  const [, sizeWidth, sizeHeight] = fill.match(/background-size:(-?[\d.]+)% (-?[\d.]+)%/).map(Number);
-  assert.equal((400 * sizeWidth) / 100, 800);
-  assert.equal((200 * sizeHeight) / 100, 400);
+  // 背景尺寸与图片原始宽高比一致（800:400），说明没有被拉伸。
+  const [, sizeWidth, sizeHeight] = fill.match(/background-size:(-?[\d.]+)px (-?[\d.]+)px/).map(Number);
+  assert.equal(sizeWidth / sizeHeight, 800 / 400);
+});
+
+test('九宫格切片的图片用百分比，跟着切片一起缩放', () => {
+  const { html } = exportWith({
+    children: [
+      imageNode({
+        id: '1:3',
+        name: '切片 2-2',
+        x: 0,
+        y: 0,
+        w: 400,
+        h: 200,
+        imageScaleMode: 'CROP',
+        nineSlice: true,
+        imageTransform: [[0.5, 0, 0.25], [0, 0.5, 0.1]]
+      })
+    ],
+    assets: [pngAsset({ width: 800, height: 400, sourceWidth: 800, sourceHeight: 400 })]
+  });
+
+  const fill = fillMarkupOf(html, '1:3')[0];
+  // 400 宽的切片上图片占 200%（= 800px）；写成百分比后随切片同比缩放。
+  assert.match(fill, /background-size:200% 200%/);
+  assert.match(fill, /background-position:50% 20%/);
+  const [, percentX, percentY] = fill.match(/background-size:(-?[\d.]+)% (-?[\d.]+)%/).map(Number);
+  assert.equal((400 * percentX) / 100, 800);
+  assert.equal((200 * percentY) / 100, 400);
 });
 
 test('CROP 的 imageTransform 带旋转时用矩阵内层还原，不靠背景尺寸硬拼', () => {

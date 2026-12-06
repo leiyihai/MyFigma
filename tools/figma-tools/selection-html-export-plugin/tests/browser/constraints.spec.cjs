@@ -42,7 +42,12 @@ function fixture() {
       { id: '1:5', name: '居中', kind: 'FRAME', x: 340, y: 270, w: 120, h: 60, visible: true,
         fill: { type: 'SOLID', color: { r: 0.3, g: 0.3, b: 0.4 } },
         constraintH: 'CENTER', constraintV: 'CENTER', children: [] },
-      // 嵌套：父级四边拉伸，子层靠右，验证递归。
+      // 自适应宽度的文本：重排时必须保留 width:auto，不能被改成 0。
+      { id: '1:8', name: '自适应文本', kind: 'TEXT', x: 40, y: 520, w: 96, h: 24, visible: true, fill: null,
+        constraintH: 'MIN', constraintV: 'MAX', children: [],
+        text: { characters: '自适应文本', fontFamily: 'Noto Sans SC', fontStyle: 'Bold', fontWeight: 700, fontSize: 16,
+          lineHeight: { unit: 'PIXELS', value: 24 }, align: 'LEFT', verticalAlign: 'TOP',
+          color: { r: 1, g: 1, b: 1, a: 1 }, autoResize: 'WIDTH_AND_HEIGHT' } },      // 嵌套：父级四边拉伸，子层靠右，验证递归。
       { id: '1:6', name: '右侧栏', kind: 'FRAME', x: 560, y: 0, w: 240, h: 600, visible: true,
         fill: { type: 'SOLID', color: { r: 0.15, g: 0.16, b: 0.2 } },
         constraintH: 'STRETCH', constraintV: 'STRETCH', children: [

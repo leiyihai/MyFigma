@@ -135,6 +135,8 @@ export type NodeSnapshot = {
    */
   fillDegraded?: string;
   rotation?: number;
+  /** Power-Slice 造出来的九宫格切片：切比例时图片要跟着切片一起缩放。 */
+  nineSlice?: boolean;
   /** 子图层在父 Frame 里被拉伸时的对齐方式（Figma constraints）。 */
   constraintH?: 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'SCALE';
   constraintV?: 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'SCALE';
@@ -1213,6 +1215,9 @@ const SCRIPT = `
       y: parseFloat(el.style.top) || 0,
       w: parseFloat(el.style.width) || 0,
       h: parseFloat(el.style.height) || 0,
+      // 自适应宽度的文本写的是 width:auto；重排时必须原样保留，否则会被改成 0px。
+      autoW: el.style.width === 'auto',
+      autoH: el.style.height === 'auto',
       transform: el.style.transform || ''
     });
   });
@@ -1235,8 +1240,8 @@ const SCRIPT = `
     }
     el.style.left = x + 'px';
     el.style.top = y + 'px';
-    el.style.width = w + 'px';
-    el.style.height = h + 'px';
+    el.style.width = base.autoW ? 'auto' : w + 'px';
+    el.style.height = base.autoH ? 'auto' : h + 'px';
   }
 
   /** 组在 Figma 里整体缩放：子层按同比例缩放，不再逐个套约束。 */

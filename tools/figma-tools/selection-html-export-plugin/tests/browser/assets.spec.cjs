@@ -134,15 +134,16 @@ test('图片填充的导出稿仍是单文件：data URI 只在样式表里，�
   await expect(page.locator('[data-node-id="3:1"] .fill-image')).toHaveCSS('background-repeat', 'no-repeat');
   await expect(page.locator('[data-node-id="3:2"] .fill-image')).toHaveCSS('background-size', 'contain');
 
-  // CROP：图片按原始像素 64×32 显示并被框裁切，用百分比表达，随盒子一起缩放。
+  // CROP：普通图片填充用 px，拉伸时只改裁剪窗口，图片本身不被拉伸。
   const crop = page.locator('[data-node-id="3:3"] .fill-image');
-  await expect(crop).toHaveCSS('background-size', '64% 40%');
-  await expect(crop).toHaveCSS('background-position', '-17.78% -13.33%');
+  await expect(crop).toHaveCSS('background-size', '64px 32px');
+  await expect(crop).toHaveCSS('background-position', '-6.4px -6.4px');
   const cropSize = await crop.evaluate(node => {
-    // 用布局尺寸而不是 getBoundingClientRect：后者带着画布的缩放。
     const parts = getComputedStyle(node).backgroundSize.split(' ').map(parseFloat);
-    return { width: (node.offsetWidth * parts[0]) / 100, height: (node.offsetHeight * parts[1]) / 100 };
+    return { width: parts[0], height: parts[1] };
   });
+  expect(cropSize.width).toBeCloseTo(64, 1);
+  expect(cropSize.height).toBeCloseTo(32, 1);
   // 100 × 80 的图层：图片换算回像素正好是素材原始 64 × 32，没有被拉伸。
   expect(cropSize.width).toBeCloseTo(64, 1);
   expect(cropSize.height).toBeCloseTo(32, 1);

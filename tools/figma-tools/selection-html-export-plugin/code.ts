@@ -507,6 +507,19 @@ function readText(node: SceneNode): SnapshotText | null {
   return snapshot;
 }
 
+const NINE_SLICE_SLICE_NAME = /^切片 \d+-\d+$/;
+
+/**
+ * 认出 Power-Slice 生成的九宫格切片：一个 Frame 下按「切片 行-列」命名的 9 个子层。
+ * 这类切片的图片要跟着切片一起缩放，普通图片填充不用（#68 反馈）。
+ */
+function markNineSliceChildren(snapshot: NodeSnapshot): void {
+  if (snapshot.children.length < 9) return;
+  const slices = snapshot.children.filter(child => NINE_SLICE_SLICE_NAME.test(child.name));
+  if (slices.length < 9) return;
+  for (const slice of slices) slice.nineSlice = true;
+}
+
 const CONSTRAINT_VALUES = new Set(['MIN', 'CENTER', 'MAX', 'STRETCH', 'SCALE']);
 
 /** 图层在父 Frame 里的对齐方式；读不到就当 MIN（Figma 的默认值）。 */
@@ -579,6 +592,7 @@ function flatSnapshot(node: SceneNode, reason: string): NodeSnapshot {
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
   const matrix = readCssTransform(node);
   applyConstraints(node, snapshot);
+  markNineSliceChildren(snapshot);
   if (matrix) snapshot.transform = matrix;
   if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
   const corners = readCorners(node);
@@ -621,6 +635,7 @@ function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSn
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
   const matrix = readCssTransform(node);
   applyConstraints(node, snapshot);
+  markNineSliceChildren(snapshot);
   if (matrix) snapshot.transform = matrix;
   if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
 
