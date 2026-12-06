@@ -20,4 +20,4 @@
 
 创建或更新 Issue、发布规格、分流任务时，阅读 [Issue 跟踪约定](docs/agents/issue-tracker.md) 和 [分流标签](docs/agents/triage-labels.md)。
 
-开发图集导入工具时，遵循 [工具开发约定](tools/figma-tools/AGENTS.md)。
+开发 Figma 工具时，遵循 [工具开发约定](tools/figma-tools/AGENTS.md)。

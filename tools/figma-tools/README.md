@@ -5,67 +5,27 @@
 | 插件或配套工具 | 用途与入口 |
 | --- | --- |
 | Figwright v0.8.1 | [导入清单](figwright-plugin-v0.8.1/manifest.json)，用于 AI 搭建 Figma 界面；见[原始仓库](https://github.com/awdr74100/figwright)和[发布校验与许可](figwright-plugin-v0.8.1/UPSTREAM.md)。MCP 服务需按[搭建准备](../../README.md#figma-搭建前的环境准备)单独配置。 |
-| 资源导入器 | [导入清单](atlas-import-plugin/manifest.json)，将项目素材整理为 Figma 主组件。 |
 | Power-Slice | [导入清单](nine-slice-plugin/manifest.json)，独立生成、升级和编辑九宫格。 |
 | 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，支持智能抠图、特效抠图与白底抠图（泛洪保洞），可把图标合图按连通域与白缝拆成多个图标；支持批量处理与统一尺寸副本。抠图结果按抠图原图像素尺寸回贴，图标散图按内容裁到原始像素、按图层缩放摆在合图右侧；见[插件说明](image-matting-plugin/README.md)。 |
 | 选区导出 HTML | [导入清单](selection-html-export-plugin/manifest.json)，把选中的**一个 Frame** 导出为可双击打开的单文件自包含 HTML：固定设计尺寸的 stage、等比缩放居中、1:1 切换、固化提示词与末尾元数据。按图层还原几何、渐变、描边、圆角、投影、裁剪、图片填充、真实文本与子集字体；无法用 CSS 还原的图层整块贴图为不透明位图。导出后面板显示完整报告（屏数、图层数、素材数、体积、完整性、缺项、整块贴图／降采样／未匹配字族／隐藏／跳过清单），并可「复制提示词」；见[插件说明](selection-html-export-plugin/README.md)。 |
-| 本地资源助手 | [启动和配对](local-helper/README.md)，负责资源扫描，不是 Figwright 的 MCP 服务。 |
 | 智能抠图助手 | [启动、自启、配对与模型配置](matting-helper/README.md)，为「图片抠图」插件提供本机 ISNet 智能抠图；默认手动启动、可安装登录自启，不下载模型。 |
 | 插件启动栏 | [安装与使用](figma-plugin-dock/README.md)，常驻编辑器右侧，固定并快速运行普通 Figma 插件。 |
 
-目录改名后，已导入的开发插件如果仍指向旧路径，请在 Figma 从新位置重新导入相应清单；资源导入器设置中保存的助手文件夹也需重选。插件 ID 和已有设计数据不变。
-
-## 资源导入器
-
-把游戏项目的私有图集和独立图片整理成 Figma 唯一主组件库，支持九宫格、原位增量更新、页面级用途分类和人工标签整理。Windows Rust 助手与两个 Figma 插件分别构建，均不依赖 ui-studio；两个插件运行时互不依赖，资源导入器的扫描和样本提交依赖本地助手。
+目录改名后，已导入的开发插件如果仍指向旧路径，请在 Figma 从新位置重新导入相应清单。插件 ID 和已有设计数据不变。
 
 ## 文档入口
 
 | 要查什么 | 入口 |
 | --- | --- |
-| 资源导入器基线、Power-Slice 变更 | [整合规格 #22](https://github.com/leiyihai/MyFigma/issues/22) · [独立九宫格规格 #43](https://github.com/leiyihai/MyFigma/issues/43)（以 #44 的脱钩规则为准） |
+| Power-Slice 规格 | [独立九宫格规格 #43](https://github.com/leiyihai/MyFigma/issues/43)（以 #44 的脱钩规则为准） |
 | 领域术语 | [GLOSSARY.md](../../GLOSSARY.md) |
-| 启动、配对、扫描协议及本机安全 | [本地助手](local-helper/README.md) |
-| 导入、分类、撤销、训练样本和命名规律 | [资源导入器插件](atlas-import-plugin/README.md) |
 | 普通图片转换、普通单图组件手动九宫格升级、原位修改边距 | [Power-Slice](nine-slice-plugin/README.md) |
 | 九宫格图片精简、生成组件与缩放后边距修复规格 | [九宫格图片精简规格](docs/compact-nine-slice.md) |
-| 共用切片规划、Figma 适配与几何换算 | [九宫格核心](packages/nine-slice/README.md) |
+| 切片规划、Figma 适配与几何换算 | [九宫格核心](packages/nine-slice/README.md) |
 | 选区导出 HTML 的用法、导出稿结构、导出报告与真实客户端验收步骤 | [选区导出 HTML 插件](selection-html-export-plugin/README.md) · [规格 #59](https://github.com/leiyihai/MyFigma/issues/59) · [验证记录](selection-html-export-plugin/VALIDATION.md) |
 | 真实客户端自动化与平台问题排查 | [真实 Figma 测试指南](docs/real-figma-testing.md) |
-| 三个真实游戏的数量、性能和覆盖限制 | [历史验收记录](docs/real-project-acceptance.md) |
-| 模型实验与规则基线口径 | [模型实验记录](docs/model-experiment.md) |
-| 访谈与旧版 UI 反馈经过 | 本机 `需求/项目图集导入插件.md`（按仓库约定不入库）；可共享确认见整合规格及关联 Issue |
 
 后续需求变更以关联 Issue 的最新确认为准。规格说明应有行为，README 说明如何使用，验收记录只证明当时实际执行的范围。
-
-## 资源导入器：启动与最小使用
-
-1. 在 `local-helper` 执行 `cargo build --release --locked`，双击 `target\release\resource-helper.exe`，或用 `cargo run --release --locked` 启动。助手驻留托盘；正常退出会关闭端口，不安装服务或自启动项。
-2. 两个插件各自执行 `npm ci`、`npm run build`，分别在 Figma 导入其根目录 `manifest.json`。这些是本地构建步骤，代理安装或更新依赖仍需事先获准。
-3. 资源导入器首次使用时，从本机令牌文件配对 `http://localhost:38473`；成功后自动记住，可在设置中忘记。令牌不要贴到聊天、Issue、日志或文档。
-4. 在管理项目中登记游戏根或私有图集目录，默认下拉只列长期维护项目；全部登记项目通过管理弹窗维护。可先登记助手的 `examples` 目录，得到恢复透明留白的红色和绿色两张散图。
-5. 在对应游戏的独立 Figma 文件中选择空白页，扫描并核对摘要后导入。再次扫描按身份原位更新；错误名称、错绑或非空未绑定页会被拒绝。
-
-插件只能协助打开助手文件夹或复制路径，不能保证从 Figma 直接启动 exe。若断连，先检查托盘中的助手进程，再重新连接；首次配对始终需要手动复制令牌。
-
-## 当前工作流
-
-- 扫描全部项目私有图集帧及未打包独立 PNG，不按布局引用过滤；布局只提供来源引用和九宫格统计。不完整扫描可导入成功部分，但不据此标记源缺失。
-- 分类资源页维护唯一主组件；增量保留身份和人工覆盖，源删除只标记，取消与单项失败保留已成功结果，再次执行补齐。
-- 用途默认七类，页面可自定义。分类顺序是「人工覆盖 > 页面命名规律 > 通用前缀 > 关键词 > 尺寸 > 未分类」，九宫格只表示拉伸属性。
-- 主面板为 350×600，彩色标签点击即批量分类，最多四行、超出内部滚动；类别管理支持新增、改名和删除，另有会话内撤销和提交人工训练样本。详细行为与限制见插件说明。
-- 图集导入器与 Power-Slice 各自使用私有九宫格记录；导入不采纳 Power-Slice 的边距为人工覆盖，也不读取或清理历史联动数据。需要核对图集时手动创建或更新实例对照页，普通导入不维护其结构。
-- 正式分类没有接入视觉模型；训练样本只保存人工覆盖的来源身份和类别，不上传图片或访问远端。
-
-## 实现与任务状态
-
-| 任务 | 远端状态 | 当前结论 |
-| --- | --- | --- |
-| #1–#12 | 已关闭 | 基础导入、增量、取消补齐、九宫格、分类、对照页、托盘和三个真实项目验收已有交付 |
-| #14–#18、#21 | 已关闭 | 新类别配置/标签、类别管理含改名、撤销、训练样本、命名规律已实现；不能据此视为新版界面已完成真实客户端验收 |
-| [#13](https://github.com/leiyihai/MyFigma/issues/13) | 开放 | 分类与模型方向父规格，代理子任务完成不等于整体完成 |
-| [#19](https://github.com/leiyihai/MyFigma/issues/19) | 开放，ready-for-human | g1048 完整人工分类未完成；现有 920 / 4166 条标签仅覆盖 22.1%，非随机 |
-| [#20](https://github.com/leiyihai/MyFigma/issues/20) | 开放，ready-for-agent | 仍待标签与接入提升门槛；不能把旧实验或 #21 的规则评估算作本任务完成 |
 
 ## 验证方式
 
@@ -75,30 +35,20 @@
 | --- | --- | --- |
 | `packages/nine-slice` | `npm run typecheck && npm test` | 切片规划、像素处理与几何换算 |
 | `nine-slice-plugin` | `npm run typecheck && npm test` | 公开插件消息入口、构建后的浏览器预览 |
-| `local-helper` | `cargo fmt --check && cargo check --locked && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked && npm test` | Rust 构建检查、真实子进程 HTTP/像素/持久化/托盘退出 |
-| `atlas-import-plugin` | `npm run test:all` | 真实助手 → Workflow → 平台入口的流程与构建后 UI 交互 |
 | `selection-html-export-plugin` | `npm run typecheck && npm test` | 生成器纯函数（含报告完整性与跳过层）、伪造 `figma` 的主线程行为（含缺项分类）、真实导出稿与面板下载／复制提示词 |
 
-Node 测试钩子会构建相关产物。九宫格浏览器回归使用 Playwright Chromium，导入器使用系统 Chrome；未安装时先取得安装许可。Rust 原生测试目前没有单元用例，不能把 `cargo test` 的构建通过当作全部行为验证。
+Node 测试钩子会构建相关产物。九宫格浏览器回归使用 Playwright Chromium；未安装时先取得安装许可。Figma API 替身和浏览器消息宿主不证明真实裁剪、约束传播、实例尺寸或渲染。历史结果及尚未覆盖项见各插件验证记录。
 
-#21 完成评论记录导入器 88 个 Node、10 个浏览器用例通过，助手记录 27 个 Node 用例；这些是此前运行结果，具体平台跳过项以当次日志为准。Figma API 替身和浏览器消息宿主不证明真实裁剪、约束传播、实例尺寸或渲染。
+## 归档记录
 
-### 历史真实客户端证据
+资源导入器及其 Rust 本地资源助手已于 2026-12-06 停用，从 main 移除代码、构建产物和使用入口；智能抠图助手与 Power-Slice 保留。
 
-以下记录只证明当时版本与素材范围，不是 #44 脱钩后的客户端验收。
+归档标签：`archive/resource-importer-2026-12-06`，对应提交 `a8a8732316b29e80c22ec01a93f06604b644b121`。标签保留停用前的完整已跟踪源码、说明、测试和历史验收记录；不收录本机令牌、缓存或构建目录。既有 Issue 和其他插件中的历史验证记录保留，不代表导入器仍在维护。
 
-- 独立小样验证过插件加载、localhost 配对、页面保护、拆图像素、原生搜索插入与实例交换；增量小样验证过原位更新、实例设计尺寸保持、源缺失保留及 63 项任务取消后补齐。
-- 九宫格小样验证过预览拖线、普通图片单张/批量生成、已有九宫格组件原位编辑及不同尺寸拉伸。不透明样本导出逐像素一致；关闭消缝的半透明样本 alpha 128、RGB 最大误差 1，不代表开启消缝时全部素材兼容。
-- #7 最新完成评论记录不同插件身份下共享参数、原位编辑、恢复项目参数和实例关联的人工验收，仅属旧版联动，相关行为已由 #44 移除。
-- #24 在 Figma 126.10.7 测试文件中用实际 API 和构建后主线程 bundle 验证普通图片主组件升级保留 ID/画布、实例关联、240×180→300×220 拉伸、四角/边/中心约束、导出像素，以及同一 `Scan` 重新导入 `unchanged:1`。新版面板未在真实客户端重新加载，UI 仍只由浏览器回归覆盖。
-- #25 取消来源标记门槛并支持唯一完整铺满的图片子层；Figma 126.10.7 当时的开发插件面板已真实验收无标记根填充和图片子层两种结构：组件 ID/当前宽高/实例保留、旧子层替换为 9 切片、升级后面板立即进入更新状态，已有 9 切片可继续编辑。实例逐像素导出和父级变换/极端回滚仍未覆盖。
-- #27/#28 在 Figma 126.10.7 当时的开发插件面板验证：放大 9 切片组件后边距仍按原图坐标；普通图片 A 生成 `85×81` 新图片并保留 `256×256` 原图；B 生成 `85×81` 九宫格组件、原图保留、记录 `imageSize/current` 与实例关联正确。实例逐像素导出、非 FILL 模式和批量精简仍未覆盖。
-- #8 最新完成评论补充资源面板搜索/插入和重新整理验收；三个实际游戏的首次导入、无变化扫描、受控增量与像素抽样见 #12 历史记录。该记录保留旧六类分布，不自动证明新版标签和命名规律已全量验收。
+查阅归档（不切换当前工作区）：
 
-### 尚未完成或未覆盖
-
-- 新版标签点击、类别新增/删除/改名、撤销、训练样本提交、清空规律及大项目规律命中的真实 Figma 串行验收。
-- #25 的实例逐像素导出、父级变换/缩放下的图片子层几何和真实失败回滚极端场景；#24 的旧面板节点级记录不能替代这些新增结构验收。
-- 托盘真实鼠标点击和打开数据目录拉起资源管理器；真实单项失败注入、人工结构保护的客户端复测。
-- g1108 的 `gameloading.json/block_mods_bg` 超过当前单帧限制，历史扫描未拆出；未知图集格式不承诺兼容。不得将“导入失败 0”写成全部源帧已覆盖。
-- g1048 完整人工标注和 #20 模型留出评估。规则基线已改为 #21 的页面命名规律，应在相同标签与切分下重算，不能与 g1108 旧小样本的 74.3% 直接横比。
+```sh
+git show archive/resource-importer-2026-12-06:tools/figma-tools/atlas-import-plugin/README.md
+git show archive/resource-importer-2026-12-06:tools/figma-tools/local-helper/README.md
+git show archive/resource-importer-2026-12-06:tools/figma-tools/README.md
+```
