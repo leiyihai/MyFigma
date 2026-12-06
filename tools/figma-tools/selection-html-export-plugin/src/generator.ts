@@ -1223,7 +1223,7 @@ const SCRIPT = `
   });
 
   function matrixOf(text) {
-    var hit = /matrix\(([^)]+)\)/.exec(text || '');
+    var hit = /matrix\\(([^)]+)\\)/.exec(text || '');
     if (!hit) return null;
     var parts = hit[1].split(',').map(function (value) { return parseFloat(value) || 0; });
     return parts.length === 6 ? parts : null;
@@ -1270,7 +1270,8 @@ const SCRIPT = `
       // 中间状态，最终几何只由根 stage 的画布差决定。子层尺寸没变时 dw/dh = 0，孙层
       // 重算结果等于基准（等于整体跟随平移），不会双重位移。
       if (child.children && child.children.length > 0) {
-        relayout(child, w - base.w, h - base.h, scaleX * childScaleX, scaleY * childScaleY);
+        // SCALE 相对直接父层；祖先的比例不能继续累乘到未变尺寸的后代。
+        relayout(child, w - base.w, h - base.h, childScaleX, childScaleY);
       }
     });
   }

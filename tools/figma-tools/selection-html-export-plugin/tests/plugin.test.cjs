@@ -134,6 +134,22 @@ async function exportOnce(env) {
   return { snapshot: latest(env, 'snapshot'), failed: latest(env, 'export-failed') };
 }
 
+for (const positions of [['1-2', '2-2', '3-2'], ['2-1', '2-2', '2-3']]) {
+  test(`快照识别退化为三片的九宫格 ${positions.join('/')}`, async () => {
+    const writes = [];
+    const slices = positions.map((position, index) => makeNode({
+      id: `slice-${index}`, name: `切片 ${position}`,
+      fills: [{ type: 'IMAGE', imageHash: 'shared', scaleMode: 'CROP', imageTransform: [[1, 0, 0], [0, 1, 0]] }]
+    }, writes));
+    const frame = makeNode({ type: 'FRAME', id: 'root', name: '底板' }, writes, slices);
+    const env = setup({ frame });
+    const { snapshot } = await exportOnce(env);
+    assert.ok(snapshot);
+    assert.ok(snapshot.root.children.every(child => child.nineSlice === true));
+    assert.deepEqual(writes, []);
+  });
+}
+
 test('面板以工具箱尺寸打开，并把 UI 的 HTML 交给 Figma', async () => {
   const env = setup();
   assert.equal(env.uiHtml, '<html>panel</html>');

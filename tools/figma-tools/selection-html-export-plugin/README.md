@@ -4,6 +4,16 @@
 
 本插件从 [#60](https://github.com/leiyihai/MyFigma/issues/60) 的骨架起步；[#62](https://github.com/leiyihai/MyFigma/issues/62) 把导出稿从「纯色块」提升到可按图层树还原设计观感：纯色／线性渐变／径向渐变、描边（含虚线）、逐角圆角、投影与模糊、图层旋转、父级裁剪、隐藏层保留结构、颜色变量化与嵌套坐标换算。[#63](https://github.com/leiyihai/MyFigma/issues/63) 补上图片填充：图片字节从主线程按 hash 去重取出、分批交给 UI，以 data URI 集中声明成 `--asset-NN`，四种缩放模式按设计稿语义换算，超过 Figma 像素上限的图片降采样并记入报告。[#64](https://github.com/leiyihai/MyFigma/issues/64) 让文本变成**真实可选文本**：原文、字号、行高、字重、字距、对齐与字色按设计稿还原，始终带 `data-text`；字体在构建期从插件目录的 `fonts/` 读入并打进插件产物，导出期按本屏实际用到的字符子集化后内嵌；匹配不上的字族用兜底字体渲染并标 `data-font-missing`。[#65](https://github.com/leiyihai/MyFigma/issues/65) 补上**整块贴图层**：混合模式、复杂蒙版、噪点／图案／纹理等 CSS 无法可靠还原的图层，从最近的可完整渲染祖先开始整块导出为**不透明位图**，走 #63 的素材管线内嵌；图层名后缀 `#flat`／`#dom` 可强制覆盖，实例子树超过 400 个节点自动贴图，报告与元数据列出每个被贴图的图层及触发原因。[#66](https://github.com/leiyihai/MyFigma/issues/66) 把导出结果变成**可判断、可交付**的东西：面板报告新增屏数、完整性与缺项清单（素材取字节失败／节点导出失败／字体缺失降级），隐藏图层与跳过图层分开列出，「复制提示词」复制的内容与导出稿顶部固化提示词逐字一致；同时补齐构建、导入、使用、边界与未验证项文档。此后按两轴代码评审（#67）收敛了重复实现：填充分类与混合模式谓词收进 `src/paint.ts`、圆角 CSS 收进 `src/css.ts`、生成器的图层／stage／文本组装走同一条路径、报告清单一次构建、字体缺项只有一个类型，并修正 `#dom` 贴图粒度、未匹配字族的口径、整块贴图底色与角度渐变的静默降级。规格见[选区导出 HTML 规格 #59](https://github.com/leiyihai/MyFigma/issues/59)。
 
+## v14 比例切换修复
+
+修复祖先 SCALE 比例累乘、三片九宫格漏识别、翻转矩阵解析归零。已通过真实 Figma 插件 UI 重新导出测试稿，与用户提供的 1280×720／1680×720／1280×960 三份 HTML 基准逐层比对：每档 223 个子层，几何差超过 0.2px 的数量均为 0；截图仍有少量栅格化差异，详见 [验证记录](VALIDATION.md)。
+
+可重复运行真实导出差分（截图只含界面 UI；测试素材需自行提供）：
+
+```sh
+node tests/compare-real-exports.cjs <导出稿.html> <三份基准所在目录> <报告和截图输出目录>
+```
+
 ## 构建、测试与导入
 
 依赖安装在本插件目录（不在 `tools/figma-tools/node_modules`），首次安装需要联网。仓库已提交 `package-lock.json`，因此**一律用 `npm ci`** 安装锁定版本；只有首次安装或 `package-lock.json` 变更（新增／升级依赖）时才先跑一次 `npm install` 更新锁文件，再回到 `npm ci`。字体文件不入库，需要自己放到 `fonts/`。
@@ -15,7 +25,7 @@ npm run typecheck
 npm test
 ```
 
-- `npm run build`（`build.mjs`）：esbuild 打包 `code.ts` 为 `dist/code.js`；把 `src/generator.ts` 这份唯一的 HTML 拼装源码打两份——IIFE 注入 `ui.html` 的 `<!--__EXPORT_CORE__-->`（UI 线程拼 HTML），CJS 写成 `dist/generator.cjs`（Node 测试直接 `require` 同一份实现）；把字体运行时（`src/font-runtime.ts` + fontkit）打成 IIFE 注入 UI；把构建期读到的字体包 JSON 注入 `<script id="font-packs">`；再复制出带缓存破坏后缀的 `dist/code-v1.js` 与 `dist/ui-v1.html`，并删掉 `dist/manifest.json`。
+- `npm run build`（`build.mjs`）：esbuild 打包 `code.ts` 为 `dist/code.js`；把 `src/generator.ts` 这份唯一的 HTML 拼装源码打两份——IIFE 注入 `ui.html` 的 `<!--__EXPORT_CORE__-->`（UI 线程拼 HTML），CJS 写成 `dist/generator.cjs`（Node 测试直接 `require` 同一份实现）；把字体运行时（`src/font-runtime.ts` + fontkit）打成 IIFE 注入 UI；把构建期读到的字体包 JSON 注入 `<script id="font-packs">`；再复制出带缓存破坏后缀的 `dist/code-v14.js` 与 `dist/ui-v14.html`，并删掉 `dist/manifest.json`。
 - `npm test` = `npm run build && node --test tests/*.test.cjs && playwright test`；Node 测试用内置 test runner，浏览器测试用 Playwright 自带的 Chromium。
 
 ### 字体怎么放、怎么构建
@@ -34,7 +44,7 @@ npm test
 
 `FONTS_DIR`／`DIST_DIR`／`FONT_LIMIT_BYTES` 三个环境变量只给测试覆盖用（默认 `fonts`／`dist`／40MB）。
 
-Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest.json`**；其中 `main`／`ui` 指向构建后的 `dist/code-v1.js` 与 `dist/ui-v1.html`，因此必须先构建。manifest 固定 `id: "figma-project-assets-selection-html"`、`name: "选区导出 HTML"`、`api: "1.0.0"`、`documentAccess: "dynamic-page"`、`editorType: ["figma"]`、`networkAccess.allowedDomains: ["none"]`。Figma 会按 `main`／`ui` 路径缓存旧 bundle：更新构建产物后请重新导入 `manifest.json`，必要时移除该开发插件或重启 Figma。
+Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest.json`**；其中 `main`／`ui` 指向构建后的 `dist/code-v14.js` 与 `dist/ui-v14.html`，因此必须先构建。manifest 固定 `id: "figma-project-assets-selection-html"`、`name: "选区导出 HTML"`、`api: "1.0.0"`、`documentAccess: "dynamic-page"`、`editorType: ["figma"]`、`networkAccess.allowedDomains: ["none"]`。Figma 会按 `main`／`ui` 路径缓存旧 bundle：更新构建产物后请重新导入 `manifest.json`，必要时移除该开发插件或重启 Figma。
 
 ## 使用
 
@@ -55,7 +65,7 @@ Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest
 - **结构（多屏已预留）**：一屏一个 `section.screen`，`data-screen-index="1"`；屏切换器只在存在多屏时渲染，当前只产出一屏。每个 screen 里是一个 stage，宽高等于 Frame 尺寸。
 - **画布与缩放**：`--design-width`／`--design-height` 记录设计尺寸，`--canvas-width`／`--canvas-height` 记录当前比例的画布尺寸（默认等于设计尺寸）。切换比例时两者一起变，stage 里的图层按约束重排，所以画布总是被内容铺满。整幅 canvas 按展示区可用尺寸等比缩放居中（`Math.min` 取两边比例）。
 - **工具区**：右侧 `aside#tool-rail`，宽度 320px（窗口 < 900px 收窄到 240px，< 700px 折叠成图标条），内部分 `[data-rail="meta"]`（比例按钮 + 说明）与 `[data-rail="tools"]`（留给 AI 与后续交互，默认空、空时不占位）。收起后 `body.rail-collapsed` 隐藏整条工具区，比例保持不变。
-- **画布比例**：按钮把 canvas 与 stage 一起改成目标尺寸，并**按每个图层在 Figma 里设置的约束重排**，效果等同在 Figma 里改根节点尺寸。约束读 `constraints`，写成 `data-ch`／`data-cv`（`MIN` 保持左边距、`CENTER` 保持中心、`MAX` 保持右边距、`STRETCH` 拉伸、`SCALE` 按比例）；没有标记的图层按 `MIN` 处理，位置尺寸不变。`data-kind="GROUP"` 的组按 Figma 的行为整体缩放子层。设计稿 800×600 时：16:9 → 1067×600，21:9 → 1400×600，4:3 → 800×600；再点当前档位回到原始尺寸。竖屏设计稿自动镜像成 9:16／9:21／3:4。
+- **画布比例**：按钮把 canvas 与 stage 一起改成目标尺寸，并**按每个图层在 Figma 里设置的约束重排**，效果等同在 Figma 里改根节点尺寸。约束读 `constraints`，写成 `data-ch`／`data-cv`（`MIN` 保持左边距、`CENTER` 保持中心、`MAX` 保持右边距、`STRETCH` 拉伸、`SCALE` 按比例）；没有标记的图层按 `MIN` 处理，位置尺寸不变。SCALE 仅取直接父层的尺寸比例，不沿祖先链累乘。Group 的普遍保真尚未验证。设计稿 800×600 时：16:9 → 1067×600，21:9 → 1400×600，4:3 → 800×600；再点当前档位回到原始尺寸。竖屏设计稿自动镜像成 9:16／9:21／3:4。
 - **图层与坐标**：按几何渲染成绝对定位 `div`，坐标相对父图层；`position／left／top／width／height` 全部写死 px，刻意不用流式布局。三层及以上嵌套也逐级相对，不做绝对坐标摊平。
 - **变换（旋转／翻转）**：优先读 `relativeTransform`，按 CSS `matrix(a, b, c, d, e, f)` 原样写出——它同时带旋转、水平／垂直翻转与位移，只读 `rotation` 会丢掉翻转（被翻转过的实例 `rotation` 可能仍是 0，导出后方向就反了）。没有非恒等变换时才退回 `left`／`top` + `rotation` 的方式。旋转说明：（−180～180，逆时针为正），换算成 CSS `rotate(-rotation)`。Figma 的 `x`／`y` 是节点**旋转后包围盒**的左上角，而 CSS 元素仍按未旋转的宽高布局，所以绕自身中心旋转（`transform-origin: 50% 50%`）并补上包围盒与自身的中心差（`translate`）；绕左上角旋转会让 θ=180° 的图层整整偏移一个自身尺寸。画布根节点不旋转。
 - **填充**：支持纯色、线性渐变、径向渐变，多个可见填充按 Figma 数组顺序（先画的在下）叠成 CSS 背景层。
@@ -160,7 +170,7 @@ Figma 桌面端通过「开发插件 → 导入」选择本目录的 **`manifest
 - `tests/subset.test.cjs`（子集化，真实字体，#64）：子集只含用到的字符、补回 cmap 后能重新解析、体积远小于整包、缺字不中断、`.ttc` 按 PostScript 选面、空文本仍产出可解析字体；本机没有 `C:\Windows\Fonts\simhei.ttf`／`simsun.ttc` 时相应用例 skip。
 - `tests/font-runtime.test.cjs`（UI 字体运行时，#64）：损坏字体包 JSON 退化为空包、按本屏字符分组子集化、未匹配字族归到兜底、单字面失败只记录不中断（失败项与生成器共用 `FontFailure`，字段为 `reason`）。
 - `tests/build.test.cjs`（构建接缝，#64）：`fonts/` 进 `.gitignore` 且仓库无字体文件、字体目录为空仍构建成功且注入空字体包、构建日志打印 family 与体积、字体字节打进 UI 产物、超过体积上限构建失败并指出字体文件。
-- `tests/plugin.test.cjs`（主线程接缝）：用 `node:vm` 加载 `dist/code-v1.js` + 伪造 `figma`，通过 `figma.ui.onmessage` 驱动；覆盖 `figma.showUI` 以 360 × 620 打开、空选／多选／Group／普通图层四种非法选区、合法选区的快照与导出上下文回包、渐变／描边／逐角圆角／效果／旋转／裁剪字段进入可序列化快照、文本原文与排版进入 `text` 快照（含混合样式取第一段），以及「导出只读画布」——图层属性 setter、`setPluginData`、`appendChild`、`remove`、`resize` 全被记录，断言一次都没被调用。新增图片部分（#63）：按 hash 去重取字节、消息顺序（快照 → 素材批次 → `assets-done`）、素材多时分批、单张取字节失败／素材不存在／字节为空只记缺项且快照照常、快照带 `imageTransform`／`imageScalingFactor`／`imageRotation`。新增整块贴图部分（#65）：混合模式命中最近不透明 Frame 后快照收成 `FLAT` 节点、`exportAsync` 设置（PNG／1x／`contentsOnly:false`／`useAbsoluteBounds:true`）、素材带 `flat:true` 与 boundary 自身合成底色、`#flat` 强制与 `#dom` 取消、401 节点实例整块且子树不展开、位图导出失败只记缺项、选区帧自身整块、不可见图层不触发；缺项消息按 `kind` 分成素材与节点导出两类（#66）。评审修复部分（#67）：`#dom` 祖先迫使**以它的下一层子树**为边界并把原因写进快照、整块底色取 boundary 自身填充、近似底色写进原因、角度渐变被 `#dom` 覆盖时快照带 `fillDegraded` 不再静默。
+- `tests/plugin.test.cjs`（主线程接缝）：用 `node:vm` 加载 `dist/code-v14.js` + 伪造 `figma`，通过 `figma.ui.onmessage` 驱动；覆盖 `figma.showUI` 以 360 × 620 打开、空选／多选／Group／普通图层四种非法选区、合法选区的快照与导出上下文回包、渐变／描边／逐角圆角／效果／旋转／裁剪字段进入可序列化快照、文本原文与排版进入 `text` 快照（含混合样式取第一段），以及「导出只读画布」——图层属性 setter、`setPluginData`、`appendChild`、`remove`、`resize` 全被记录，断言一次都没被调用。新增图片部分（#63）：按 hash 去重取字节、消息顺序（快照 → 素材批次 → `assets-done`）、素材多时分批、单张取字节失败／素材不存在／字节为空只记缺项且快照照常、快照带 `imageTransform`／`imageScalingFactor`／`imageRotation`。新增整块贴图部分（#65）：混合模式命中最近不透明 Frame 后快照收成 `FLAT` 节点、`exportAsync` 设置（PNG／1x／`contentsOnly:false`／`useAbsoluteBounds:true`）、素材带 `flat:true` 与 boundary 自身合成底色、`#flat` 强制与 `#dom` 取消、401 节点实例整块且子树不展开、位图导出失败只记缺项、选区帧自身整块、不可见图层不触发；缺项消息按 `kind` 分成素材与节点导出两类（#66）。评审修复部分（#67）：`#dom` 祖先迫使**以它的下一层子树**为边界并把原因写进快照、整块底色取 boundary 自身填充、近似底色写进原因、角度渐变被 `#dom` 覆盖时快照带 `fillDegraded` 不再静默。
 - `tests/browser/export.spec.cjs`（产物接缝）：Playwright 打开真实生成的 HTML 文件，断言加载过程无任何 http(s) 请求、单屏与 `data-layer`／`data-node-id`、缩放与 1:1、浮层开关、元数据解析；保真夹具在 Chromium 里核对渐变、投影、旋转矩阵、逐角圆角、裁剪后的命中测试、三层嵌套坐标、虚线间隔、隐藏层与颜色变量只声明一次；面板部分在 360 × 620 视口里断言四种非法选区都不出现下载入口，合法选区导出后能**真实下载**文件且内容与生成器输出逐字节一致，并显示「未放置字体」；#66 起还断言面板的屏数、完整性与缺项清单、隐藏／跳过图层行，以及「复制提示词」的内容与下载稿顶部固化提示词逐字一致；#67 起断言未匹配字族只出现在「未匹配字族」行、不算进「有缺项导出」，素材缺项时完整性计数为 1 项。`tests/browser/panel.cjs` 提供面板用例共用的 `openPanel`／`postToUI`／`postAsset`。
 - `tests/browser/assets.spec.cjs`（产物接缝，#63）：用真实可解码的 PNG 生成导出稿，在 Chromium 里断言 data URI 只出现在样式表、两张素材只声明两次、四个图层的 `background-size`／`background-position`／`background-repeat` 与设计稿语义一致（含 CROP 的 64×32 等比与 TILE 的 32×16）、data URI 能解码出正确像素尺寸、图层几何不被图片填充改变；面板部分真实回传图片字节，断言下载稿里小图字节级原样内嵌、4200×8 的图片被降采样成 4096×8（读 PNG IHDR 验证）并显示在报告里、缺项时面板显示缺图且导出稿不含素材声明。
 - `tests/browser/text.spec.cjs`（文本与字体产物接缝，#64）：Chromium 里文本可选中复制、字号／行高／字重／字距／对齐／字色与设计稿一致、`data-text` 保留；子集字体真的加载并渲染真实字形（Canvas 度量与 fontkit advance 对照）；兜底字体渲染并标出原字族名；面板在字体目录为空时的说明；把真实字体包注入构建产物后，面板导出会按本屏字符子集化并内嵌字体（下载的 HTML 也能加载该字体）。

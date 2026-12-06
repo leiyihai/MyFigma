@@ -507,16 +507,20 @@ function readText(node: SceneNode): SnapshotText | null {
   return snapshot;
 }
 
-const NINE_SLICE_SLICE_NAME = /^切片 \d+-\d+$/;
+const NINE_SLICE_SLICE_NAME = /^切片 ([1-3])-([1-3])$/;
 
-/**
- * 认出 Power-Slice 生成的九宫格切片：一个 Frame 下按「切片 行-列」命名的 9 个子层。
- * 这类切片的图片要跟着切片一起缩放，普通图片填充不用（#68 反馈）。
- */
+/** Power-Slice 可能保留九片，也可能在单轴拉伸时只生成中间行／列的三片。 */
 function markNineSliceChildren(snapshot: NodeSnapshot): void {
-  if (snapshot.children.length < 9) return;
-  const slices = snapshot.children.filter(child => NINE_SLICE_SLICE_NAME.test(child.name));
-  if (slices.length < 9) return;
+  const slices = snapshot.children.filter(child =>
+    NINE_SLICE_SLICE_NAME.test(child.name) && child.imageHash && child.imageScaleMode === 'CROP'
+  );
+  if (slices.length !== 3 && slices.length !== 9) return;
+  if (!slices.every(child => child.imageHash === slices[0].imageHash)) return;
+  const positions = new Set(slices.map(child => child.name.replace('切片 ', '')));
+  const fullGrid = positions.size === 9;
+  const middleRow = ['2-1', '2-2', '2-3'].every(position => positions.has(position));
+  const middleColumn = ['1-2', '2-2', '3-2'].every(position => positions.has(position));
+  if (!fullGrid && !middleRow && !middleColumn) return;
   for (const slice of slices) slice.nineSlice = true;
 }
 

@@ -30,8 +30,15 @@ function fixture() {
     fill: { type: 'SOLID', color: { r: 0.125, g: 0.125, b: 0.125 } },
     children: [
       frame('bg', '背景', 0, 0, 1280, 720, 'STRETCH', 'STRETCH'),
-      frame('tree', '圣诞树奖励区', 192, 39, 736, 604, 'CENTER', 'CENTER'),
-      frame('bottom', '底部场景装饰', 0, 551, 1280, 169, 'STRETCH', 'MAX'),
+      frame('tree', '圣诞树奖励区', 192, 39, 736, 604, 'CENTER', 'CENTER', [
+        frame('gift', '礼盒实例', 318, 75, 100, 108, 'MIN', 'MIN', [
+          frame('gift-image', 'SCALE 图片', 0, 0, 100, 97, 'SCALE', 'SCALE')
+        ])
+      ]),
+      frame('bottom', '底部场景装饰', 0, 551, 1280, 169, 'STRETCH', 'MAX', [
+        { ...frame('flipped', '翻转装饰', 100, 0, 100, 100, 'MAX', 'MAX'),
+          transform: [-1, 0, 0, 1, 200, 0] }
+      ]),
       frame('right', '右侧功能区', 890, 77, 366, 617, 'MAX', 'STRETCH', [
         // 中奖动态：MIN/STRETCH，纵向跟着右侧功能区拉伸
         frame('win', '中奖动态', 0, 0, 366, 349, 'MIN', 'STRETCH', [
@@ -77,6 +84,16 @@ test('切到 4:3（1280×960）：嵌套 STRETCH 链逐层递归，与 Figma 真
   expect(await geo(page, 'right')).toEqual({ x: 890, y: 77, w: 366, h: 857 });  // MAX/STRETCH（617→857）
   expect(await geo(page, 'nav')).toEqual({ x: 0, y: 0, w: 182, h: 960 });       // MIN/STRETCH（720→960）
   expect(await geo(page, 'hud')).toEqual({ x: 0, y: 0, w: 1280, h: 76 });       // STRETCH/MIN（高不变）
+
+  // 实际生成的脚本必须保留翻转矩阵首项 -1，不能因模板转义错误解析成 0。
+  const flip = await page.locator('[data-node-id="flipped"]').evaluate(node => {
+    const matrix = new DOMMatrix(getComputedStyle(node).transform);
+    return { a: matrix.a, d: matrix.d };
+  });
+  expect(flip).toEqual({ a: -1, d: 1 });
+
+  // 祖先画布变高、CENTER 父层仅平移，深层 SCALE 图片必须保持原尺寸。
+  expect(await geo(page, 'gift-image')).toEqual({ x: 0, y: 0, w: 100, h: 97 });
 
   // 右侧功能区里嵌套的 STRETCH 链（这是之前 bug 的重灾区）
   expect(await geo(page, 'win')).toEqual({ x: 0, y: 0, w: 366, h: 589 });       // MIN/STRETCH（349→589）
