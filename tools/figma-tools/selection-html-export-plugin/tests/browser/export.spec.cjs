@@ -164,11 +164,11 @@ test('工具区在右侧，说明默认折叠，两个区块各就各位', async
   await expect(page.locator('[data-rail="tools"]')).toHaveCount(1);
 });
 
-test('比例切换只改画布尺寸：设计稿居中、内容不重排也不缩放', async ({ page }) => {
+test('比例切换把画布和内容一起按约束重排，再点回到原始尺寸', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(exportUrl);
 
-  // 800 × 600 的设计稿切到 21:9：画布 1400 × 600，左右各留 300。
+  // 800 × 600 的设计稿切到 21:9：画布与 stage 都变成 1400 × 600。
   await page.locator('[data-ratio="21:9"]').click();
   await expect(page.locator('[data-ratio="21:9"]')).toHaveAttribute('aria-pressed', 'true');
   const canvas = await page.locator('.canvas').evaluate(node => ({
@@ -176,15 +176,16 @@ test('比例切换只改画布尺寸：设计稿居中、内容不重排也不�
     height: node.offsetHeight
   }));
   expect(canvas).toEqual({ width: 1400, height: 600 });
+  expect(await stageDesignSize(page)).toEqual({ width: 1400, height: 600 });
 
-  const stage = await page.locator('.stage').evaluate(node => ({
-    width: node.offsetWidth,
-    height: node.offsetHeight,
+  // 这份样例没有任何非默认约束（全是 MIN/MIN），所以图层坐标原样保留。
+  const panel = await page.locator('[data-node-id="1:4"]').evaluate(node => ({
     left: node.offsetLeft,
-    top: node.offsetTop
+    top: node.offsetTop,
+    width: node.offsetWidth,
+    height: node.offsetHeight
   }));
-  // 设计稿尺寸与坐标一律不动，只是在画布里居中。
-  expect(stage).toEqual({ width: DESIGN.width, height: DESIGN.height, left: 300, top: 0 });
+  expect(panel).toEqual({ left: 40, top: 80, width: 400, height: 240 });
 
   // 再点一次当前档位回到原始尺寸。
   await page.locator('[data-ratio="21:9"]').click();
@@ -194,6 +195,7 @@ test('比例切换只改画布尺寸：设计稿居中、内容不重排也不�
     height: node.offsetHeight
   }));
   expect(restored).toEqual({ width: DESIGN.width, height: DESIGN.height });
+  expect(await stageDesignSize(page)).toEqual(DESIGN);
 
   // 4:3 与这份设计稿同比例，画布不变。
   await page.locator('[data-ratio="4:3"]').click();

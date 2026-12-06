@@ -47,9 +47,10 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
     title: '3. 结构怎么读',
     lines: [
       '一屏一个 section.screen；当前只有一屏，屏切换器只在存在多屏时才渲染。',
-      '每个 screen 里先是 canvas：宽高由 canvas 的两个 CSS 变量（canvas-width、canvas-height）决定，代表当前比例下的画布。',
-      'canvas 里是 stage：宽高等于设计尺寸（design-width、design-height 两个变量），并在画布里居中；画布比设计稿大的部分就是画布底色。',
-      '工具区的比例按钮只改 canvas 的两个变量；图层坐标、设计尺寸与 stage 大小始终不变，所以切换比例不会重排也不会缩放内容。',
+      '每个 screen 里是 canvas：宽高由 canvas 的两个 CSS 变量（canvas-width、canvas-height）决定，代表当前比例下的画布；canvas 里是 stage，承载这一屏的全部图层。',
+      '工具区的比例按钮会把 canvas 与 stage 一起改成目标尺寸，并按每个图层自己的约束重排子层，等价于在设计稿里改根节点尺寸。',
+      '约束写在图层的 data-ch／data-cv 上：MIN 保持左边距、CENTER 保持中心、MAX 保持右边距、STRETCH 跟着拉伸、SCALE 按比例缩放；没有这两个属性的图层按左上对齐，位置与尺寸不变。',
+      '带 data-kind="GROUP" 的组按 Figma 的行为整体缩放子层，而不是逐个套约束。',
       '每个图层是一个绝对定位元素，带 data-layer（Figma 图层名）与 data-node-id（Figma 节点 ID）；子图层坐标相对父图层。',
       '位置与尺寸一律写死的 px，不用流式布局，也不要换成百分比。',
       '根元素上声明了设计宽度与设计高度两个 CSS 自定义属性，缩放脚本按它们换算。'
@@ -69,7 +70,7 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
     lines: [
       '断网打开文件，确认界面完整，开发者工具的 Network 里没有任何请求。',
       '缩放浏览器窗口，确认 stage 始终等比缩放并居中，界面不出现滚动条。',
-      '依次点工具区的 16:9 / 21:9 / 4:3，确认画布完整显示、设计稿始终居中，再点一次当前档位回到原始尺寸。',
+      '依次点工具区的 16:9 / 21:9 / 4:3，确认画布与内容一起按约束重排、没有溢出或错位，再点一次当前档位回到原始尺寸。',
       '按 data-layer 逐个核对设计稿图层，确认没有多出或缺失的元素。',
       '把改动后的稿与原始导出稿并排对比，视觉差异只应出现在被要求修改的地方。'
     ]

@@ -507,6 +507,25 @@ function readText(node: SceneNode): SnapshotText | null {
   return snapshot;
 }
 
+const CONSTRAINT_VALUES = new Set(['MIN', 'CENTER', 'MAX', 'STRETCH', 'SCALE']);
+
+/** 图层在父 Frame 里的对齐方式；读不到就当 MIN（Figma 的默认值）。 */
+function readConstraint(value: unknown): 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'SCALE' | undefined {
+  return typeof value === 'string' && CONSTRAINT_VALUES.has(value)
+    ? (value as 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'SCALE')
+    : undefined;
+}
+
+/** 把 Figma 的 constraints 写进快照：切画布比例时按它重排子层。 */
+function applyConstraints(node: SceneNode, snapshot: NodeSnapshot): void {
+  const constraints = (node as Partial<{ constraints: { horizontal?: unknown; vertical?: unknown } }>).constraints;
+  if (!constraints) return;
+  const horizontal = readConstraint(constraints.horizontal);
+  const vertical = readConstraint(constraints.vertical);
+  if (horizontal) snapshot.constraintH = horizontal;
+  if (vertical) snapshot.constraintV = vertical;
+}
+
 /**
  * 图层的相对变换矩阵（#67 反馈）：Figma 把旋转、翻转与位移都放在 `relativeTransform` 里，
  * 只读 `rotation` 会丢掉水平／垂直翻转——被翻转过的实例 `rotation` 可能仍是 0，
@@ -559,6 +578,7 @@ function flatSnapshot(node: SceneNode, reason: string): NodeSnapshot {
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
   const matrix = readCssTransform(node);
+  applyConstraints(node, snapshot);
   if (matrix) snapshot.transform = matrix;
   if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
   const corners = readCorners(node);
@@ -600,6 +620,7 @@ function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSn
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
   const matrix = readCssTransform(node);
+  applyConstraints(node, snapshot);
   if (matrix) snapshot.transform = matrix;
   if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
 

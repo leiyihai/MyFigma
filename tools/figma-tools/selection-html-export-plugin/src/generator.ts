@@ -135,6 +135,9 @@ export type NodeSnapshot = {
    */
   fillDegraded?: string;
   rotation?: number;
+  /** 子图层在父 Frame 里被拉伸时的对齐方式（Figma constraints）。 */
+  constraintH?: 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'SCALE';
+  constraintV?: 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'SCALE';
   /** 相对变换矩阵（含翻转）；有它就优先于 rotation。 */
   transform?: CssMatrix;
   /** Frame 是否裁剪超出边界的内容（Figma 的 clipsContent）。 */
@@ -831,6 +834,16 @@ function layerClass(node: NodeSnapshot, base: string): string {
   return node.isFlat ? `${base} ${base}-flat` : base;
 }
 
+/** 图层在父 Frame 里的对齐方式；MIN/MIN 是默认值，不写进 HTML。 */
+function constraintAttributes(node: NodeSnapshot): string {
+  const parts: string[] = [];
+  if (node.constraintH && node.constraintH !== 'MIN') parts.push(`data-ch="${node.constraintH}"`);
+  if (node.constraintV && node.constraintV !== 'MIN') parts.push(`data-cv="${node.constraintV}"`);
+  // 组按 Figma 的行为整体缩放子层，而不是逐个套约束。
+  if (node.kind === 'GROUP') parts.push('data-kind="GROUP"');
+  return parts.length > 0 ? ` ${parts.join(' ')}` : '';
+}
+
 /** 统一组装一个图层元素：opening、行内样式、内部标记与 closing（stage／图层／文本共用）。 */
 function renderElement(options: {
   node: NodeSnapshot;
@@ -845,7 +858,7 @@ function renderElement(options: {
   rawText?: string;
 }): string {
   const indent = '  '.repeat(options.depth);
-  const opening = `${indent}<div class="${options.className}" data-layer="${escapeHtml(options.node.name)}" data-node-id="${escapeHtml(options.node.id)}"${hiddenAttribute(options.node)}${flatAttributes(options.node)}${options.attributes ?? ''} style="${options.style}">`;
+  const opening = `${indent}<div class="${options.className}" data-layer="${escapeHtml(options.node.name)}" data-node-id="${escapeHtml(options.node.id)}"${hiddenAttribute(options.node)}${flatAttributes(options.node)}${constraintAttributes(options.node)}${options.attributes ?? ''} style="${options.style}">`;
   if (options.rawText !== undefined) return `${opening}${options.rawText}</div>`;
   const inner = options.inner ?? [];
   if (inner.length === 0) return `${opening}</div>`;
@@ -1190,9 +1203,93 @@ const SCRIPT = `
     });
   }
 
-  function setCanvas(width, height) {
+  // Figma 的约束：切比例时按每个图层自己的对齐方式重排，等价于在 Figma 里改根节点尺寸。
+  var BASE = [];
+  Array.prototype.forEach.call(document.querySelectorAll('[data-node-id]'), function (el) {
+    el.__baseIndex = BASE.length;
+    BASE.push({
+      el: el,
+      x: parseFloat(el.style.left) || 0,
+      y: parseFloat(el.style.top) || 0,
+      w: parseFloat(el.style.width) || 0,
+      h: parseFloat(el.style.height) || 0,
+      transform: el.style.transform || ''
+    });
+  });
+
+  function matrixOf(text) {
+    var hit = /matrix\(([^)]+)\)/.exec(text || '');
+    if (!hit) return null;
+    var parts = hit[1].split(',').map(function (value) { return parseFloat(value) || 0; });
+    return parts.length === 6 ? parts : null;
+  }
+
+  function writeGeometry(base, x, y, w, h, scaleX, scaleY) {
+    var el = base.el;
+    var matrix = base.transform ? matrixOf(base.transform) : null;
+    if (matrix) {
+      el.style.transform =
+        'matrix(' + matrix[0] * scaleX + ', ' + matrix[1] + ', ' + matrix[2] + ', ' +
+        matrix[3] * scaleY + ', ' + (matrix[4] + x) + ', ' + (matrix[5] + y) + ')';
+      return;
+    }
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.style.width = w + 'px';
+    el.style.height = h + 'px';
+  }
+
+  /** 组在 Figma 里整体缩放：子层按同比例缩放，不再逐个套约束。 */
+  function scaleGroup(parent, scaleX, scaleY) {
+    Array.prototype.forEach.call(parent.children, function (child) {
+      var base = typeof child.__baseIndex === 'number' ? BASE[child.__baseIndex] : null;
+      if (!base) return;
+      writeGeometry(base, base.x * scaleX, base.y * scaleY, base.w * scaleX, base.h * scaleY, scaleX, scaleY);
+      scaleGroup(child, scaleX, scaleY);
+    });
+  }
+
+  /** 把 parent 的子层按 delta 重排；尺寸变了的子层继续往下递归。 */
+  function relayout(parent, dw, dh, scaleX, scaleY) {
+    Array.prototype.forEach.call(parent.children, function (child) {
+      var base = typeof child.__baseIndex === 'number' ? BASE[child.__baseIndex] : null;
+      if (!base) return;
+      var ch = child.getAttribute('data-ch') || 'MIN';
+      var cv = child.getAttribute('data-cv') || 'MIN';
+      var x = base.x;
+      var y = base.y;
+      var w = base.w;
+      var h = base.h;
+      if (ch === 'STRETCH') w = base.w + dw;
+      else if (ch === 'MAX') x = base.x + dw;
+      else if (ch === 'CENTER') x = base.x + dw / 2;
+      else if (ch === 'SCALE') { x = base.x * scaleX; w = base.w * scaleX; }
+      if (cv === 'STRETCH') h = base.h + dh;
+      else if (cv === 'MAX') y = base.y + dh;
+      else if (cv === 'CENTER') y = base.y + dh / 2;
+      else if (cv === 'SCALE') { y = base.y * scaleY; h = base.h * scaleY; }
+      var childScaleX = base.w > 0 ? w / base.w : 1;
+      var childScaleY = base.h > 0 ? h / base.h : 1;
+      writeGeometry(base, x, y, w, h, childScaleX, childScaleY);
+      if (child.getAttribute('data-kind') === 'GROUP') {
+        scaleGroup(child, childScaleX, childScaleY);
+      } else if (childScaleX !== 1 || childScaleY !== 1) {
+        relayout(child, w - base.w, h - base.h, scaleX * childScaleX, scaleY * childScaleY);
+      }
+    });
+  }
+
+  /** 切到目标画布：画布与 stage 一起变成目标尺寸，内容按约束重排。 */
+  function applyCanvas(width, height) {
     document.documentElement.style.setProperty('--canvas-width', width + 'px');
     document.documentElement.style.setProperty('--canvas-height', height + 'px');
+    screens.forEach(function (screen) {
+      var stage = screen.querySelector('.stage');
+      if (!stage) return;
+      stage.style.width = width + 'px';
+      stage.style.height = height + 'px';
+      relayout(stage, width - DESIGN_W, height - DESIGN_H, DESIGN_W > 0 ? width / DESIGN_W : 1, DESIGN_H > 0 ? height / DESIGN_H : 1);
+    });
     layout();
   }
 
@@ -1211,7 +1308,7 @@ const SCRIPT = `
       activeRatio = activeRatio === name ? null : name;
       var canvas = canvasFor(activeRatio ? ratioValue(activeRatio) : 0);
       syncRatioButtons();
-      setCanvas(canvas.w, canvas.h);
+      applyCanvas(canvas.w, canvas.h);
     });
   });
   syncRatioButtons();
