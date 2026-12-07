@@ -21,7 +21,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-workflow.ps1 Res
 ```
 
 - 校验两个备份文件后才恢复；已有同内容文件直接跳过，已有不同模型或 Dock 布局则先询问，确认后保留目标机旧文件的 `*.before-restore-*.bak`。不合并固定项。Figma 没有完全退出时只跳过 Dock 布局，不阻塞模型和其他工具。
-- 你确认后，脚本安装项目内 Figwright MCP `0.7.0`，按锁文件安装和构建四个开发插件，同时构建 Dock 安装器所需产物。在项目内的 Python 虚拟环境中安装智能抠图依赖（CPU 版），不会改全局 npm/Python 环境、运行 Dock 安装器或设置助手自启。
+- 你确认后，脚本安装项目内 Figwright MCP `0.8.1`，按锁文件安装和构建四个开发插件，同时构建 Dock 安装器所需产物。在项目内的 Python 虚拟环境中安装智能抠图依赖（CPU 版），不会改全局 npm/Python 环境、运行 Dock 安装器或设置助手自启。
 - 有缺项时脚本继续做可用部分，并报告警告；`Restore` 退出码为 `1` 表示至少一项自动恢复未完成。`Check` 可以只查看基础环境、文件和插件构建状态，不做安装或恢复；显示 `READY` 只代表 manifest 引用的入口文件已存在。
 - 若只需重试备份恢复，在 `Restore` 命令末尾加 `-DataOnly`；不重跑依赖安装。若本机设有 `MYFIGMA_MATTING_MODEL`，脚本使用该位置；如用 `-ModelPath` 恢复到其他位置，后续启动助手也传同一个参数。
 

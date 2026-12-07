@@ -14,7 +14,7 @@ if ($env:OS -ne 'Windows_NT') { throw 'This entry point is for Windows.' }
 $repo = $PSScriptRoot
 $toolbox = Join-Path $repo 'tools/figma-tools'
 $local = Join-Path $repo '.myfigma-local'
-$figwrightVersion = '0.7.0'
+$figwrightVersion = '0.8.1'
 $figwrightDir = Join-Path $local 'figwright'
 $figwrightPackage = Join-Path $figwrightDir 'node_modules/@figwright/mcp'
 $venv = Join-Path $local 'matting-venv'
