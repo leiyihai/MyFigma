@@ -15,17 +15,11 @@
 
 需要本机 Python（已安装 `rembg`、`pymatting`、`onnxruntime`、`scipy`、`numpy`、`Pillow`）。安装或更新依赖前先取得许可；本助手不自行安装任何东西。
 
-```bat
-:: 在本目录双击，或：
-start-matting-helper.bat
+- **日常启动**：双击 [start-matting-helper.vbs](start-matting-helper.vbs)，没有命令行窗口，只在 Windows 托盘常驻。需要将已装好抠图依赖的 Python 所在目录加入 PATH（其中应有 `pythonw.exe`）。
+- **托盘右键**：「复制配对令牌」把当前令牌放进剪贴板，不弹窗口；「退出」关闭端口并结束进程。如果任务栏没看到图标，点右下角 `^` 查看隐藏图标。
+- **排查故障**：先从托盘退出，再在本目录运行 `python -m myfigma_matting`。它会打印 `LISTEN 38474`、模型状态和令牌文件位置，但不会打印令牌；关闭该窗口或按 Ctrl+C 即退出。
 
-:: 直接运行（推荐把 Python 装进 PATH，或用完整路径）：
-python -m myfigma_matting
-```
-
-启动后窗口会打印 `LISTEN 38474`、模型状态和令牌文件位置；配对令牌只写入令牌文件，控制台不打印令牌本身。Windows 默认同时启动**托盘常驻**（菜单只有「退出」），退出托盘等同于退出助手：关闭端口并结束进程。**关闭窗口或按 Ctrl+C 也会退出**，不会写注册表 Run 键或安装系统服务；登录自启是单独的可选命令，见下一节。
-
-托盘只用标准库 `ctypes` 调用 `Shell_NotifyIconW`，图标是系统默认图标；没有可交互桌面时会自动降级为无托盘并打印提示，服务照常运行。`--no-tray` 可显式关闭托盘（测试与纯命令行使用）。托盘常驻时没有控制台输出可看；排查问题请用 `start-matting-helper.bat` 手动启动（仍带控制台，也带托盘）。
+托盘只用标准库 `ctypes` 调用 `Shell_NotifyIconW`；没有可交互桌面时会自动降级为无托盘，服务照常运行。`--no-tray` 可显式关闭托盘。登录自启是单独的可选命令，见下一节。
 
 常用参数：
 
@@ -67,7 +61,7 @@ python -m myfigma_matting --uninstall-startup
 ## 令牌配对
 
 - 令牌是 32 字节随机 hex（64 位小写十六进制），保存在 `%LOCALAPPDATA%\MyFigmaMatting\token`。
-- 首次启动生成并写入该文件；之后可随时打开该文件复制。**令牌只从令牌文件读取，不打印到控制台或日志**，也不要贴到聊天、Issue 或文档里。
+- 首次启动生成并写入该文件；需要手动配对时，在托盘右键选择「复制配对令牌」，再粘贴到插件。也可手动打开令牌文件复制。**令牌只从令牌文件读取，不打印到控制台或日志**，也不要贴到聊天、Issue 或文档里。
 - 插件打开时若没有已保存的配对，会通过 `POST /v1/claim` 自动认领并写入 `figma.clientStorage`；已有配对优先，不会重复认领。
 - 认领失败（助手未启动、来源被拒、超时等）时面板回退到手动配对：打开令牌文件复制令牌粘贴即可，不弹错误对话框。
 - 插件经主线程 `figma.clientStorage` 记住令牌，可随时「忘记」。
@@ -140,9 +134,9 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 
 | 现象 | 处理 |
 | --- | --- |
-| 插件显示「助手未连接」 | 确认本窗口仍在运行；看是否打印 `LISTEN 38474`；端口被占用时换 `--port` 并在插件里配对同一地址 |
+| 插件显示「助手未连接」 | 确认托盘图标存在；必要时按上文用控制台启动，查看是否打印 `LISTEN 38474`；端口被占用时换 `--port` 并在插件里配对同一地址 |
 | 插件显示「自动认领未成功」 | 助手未启动、不是 Figma 桌面端或请求被拒；启动助手后按提示手动粘贴令牌即可，不影响其他功能 |
-| 插件显示「配对失败 401」 | 令牌不一致：重新从 `%LOCALAPPDATA%\MyFigmaMatting\token` 复制；或删掉 token 文件重启助手重新生成 |
+| 插件显示「配对失败 401」 | 令牌不一致：托盘右键「复制配对令牌」，重新粘贴；或删掉 token 文件重启助手重新生成 |
 | 插件显示「模型缺失 409」 | 把 `isnet-general-use.onnx` 放到默认路径，或启动时 `--model` 指向实际文件；助手不会下载 |
 | 插件显示「依赖不可用」 | 缺少 rembg/pymatting/onnxruntime/scipy/numpy/Pillow；**先取得许可**再安装，或用已装好的 Python 启动助手 |
 | 请求超时 | 首次推理要加载模型；大图关掉精修会更慢/更久，重试或先缩小抠图原图。确认没有另一个助手占用端口 |
@@ -151,7 +145,7 @@ set MYFIGMA_MATTING_MODEL=D:\models\isnet-general-use.onnx
 | 403 连接来源被拒绝 | 只用 `http://localhost:38474` 配对；不要在浏览器里直接打开接口 |
 | 启动报 `无法监听` | 端口被占用：`netstat -ano | findstr 38474` 找到进程，或换端口 |
 
-日志只输出请求行与状态码，不记录令牌或图片内容；助手不提供任意文件读写接口。
+日志只输出请求行与状态码，不记录令牌或图片内容；助手不提供任意文件读写接口。同一监听端口只允许运行一个助手实例。
 
 ## 验证
 
@@ -165,8 +159,8 @@ py -3 -m unittest discover -s tests -v
 ```
 
 - `tests/test_server.py`：鉴权、Host/Origin、CORS/预检、方法、体积、类型、跳过语义、模型缺失/不可用、错误映射；认领接口的回环/UA/Origin/Host 允许与拒绝（含 Figma 插件 iframe 的 `Origin: null`），以及业务接口仍要求 Bearer；
-- `tests/test_tray.py`：用注入的 Shell 接口假件验证托盘菜单只有「退出」、退出回调接线、未知命令忽略、重复启动、停止不触发退出，以及无交互桌面时降级为无托盘；不真正显示托盘；
-- `tests/test_main.py`：启动输出只提示令牌文件；`--tray`／`--no-tray`、托盘不可用降级、托盘退出关闭端口并让 `main` 正常返回、自启命令不启动服务；
+- `tests/test_tray.py`：用注入的 Shell 接口假件验证复制令牌与退出菜单及其回调、未知命令忽略、重复启动、停止不触发退出，以及无交互桌面时降级为无托盘；不真正显示托盘；
+- `tests/test_main.py`：启动输出只提示令牌文件，托盘复制当前令牌且不附带换行；`--tray`／`--no-tray`、托盘不可用降级、托盘退出关闭端口并让 `main` 正常返回、自启命令不启动服务；
 - `tests/test_startup.py`：在临时目录用 Windows Shell 创建真实快捷方式，验证目标解释器（优先 `pythonw.exe`）、`-m myfigma_matting --tray` 参数、覆盖安装幂等与卸载删除；不触碰真实启动文件夹；
 - `tests/test_engine.py`：引擎状态区分、惰性缓存、跳过先于推理、RGBA PNG 与原尺寸；
 - `tests/test_rules.py`：3M 精修阈值、透明跳过边界、收尾公式的固定期望值；

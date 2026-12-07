@@ -390,6 +390,14 @@ class SourceTests(ServerCase):
         self.start()
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
+    def test_a_second_helper_cannot_listen_on_the_same_port(self):
+        self.start()
+        with self.assertRaises(OSError):
+            with create_server(FakeEngine(), TOKEN, host="localhost", port=self.port):
+                pass
+        status, _headers, _body = self.request("GET", "/v1/health", headers=self.auth())
+        self.assertEqual(status, 200)
+
     def test_a_foreign_host_header_is_rejected(self):
         self.start()
         status, _headers, body = self.request("GET", "/v1/health", headers=self.auth(),

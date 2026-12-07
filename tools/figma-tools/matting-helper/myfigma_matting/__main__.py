@@ -9,6 +9,7 @@ Windows 默认启动托盘常驻（``--no-tray`` 或非 Windows 关闭）；登�
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,10 +37,10 @@ USAGE = """MyFigma 本机智能抠图助手 {version}
   -h, --help         显示本说明
 
 登录自启只写一个指向「pythonw.exe + -m myfigma_matting --tray」的快捷方式：不写注册表
-Run 键、不建系统服务；删除快捷方式即卸载。托盘菜单只有「退出」，退出会关闭端口并结束进程；
-托盘无法显示时（无交互桌面）自动降级为无托盘继续提供服务。
+Run 键、不建系统服务；删除快捷方式即卸载。托盘菜单可复制配对令牌或退出；
+退出会关闭端口并结束进程。托盘不可用时自动降级为无托盘继续提供服务。
 
-需要看控制台输出时用 start-matting-helper.bat 手动启动（仍带控制台）。
+双击 start-matting-helper.vbs 静默启动；排障请在本目录运行 python -m myfigma_matting。
 
 模型不会自动下载；缺失时会明确提示。配对令牌保存在数据目录的 token 文件里，
 首次启动生成并写入该文件，之后可随时打开该文件复制；控制台只显示文件路径，
@@ -128,6 +129,18 @@ def _startup_command(arguments: list[str]) -> int:
     return 0
 
 
+def _copy_pairing_token(token: str) -> None:
+    clipboard = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "clip.exe"
+    try:
+        subprocess.run(
+            [str(clipboard)], input=token.encode("ascii"), check=True, timeout=3,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        print("无法复制配对令牌，可从令牌文件手动复制。", file=sys.stderr, flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     _prepare_streams()
@@ -181,9 +194,9 @@ def main(argv: list[str] | None = None) -> int:
 
     tray: Tray | None = None
     if tray_enabled:
-        tray = Tray(server.shutdown)
+        tray = Tray(server.shutdown, on_copy_token=lambda: _copy_pairing_token(token))
         if tray.start():
-            print("托盘：已常驻系统托盘；菜单只有「退出」，退出会关闭端口并结束助手。", flush=True)
+            print("托盘：已常驻系统托盘；可右键选择「复制配对令牌」或「退出」。", flush=True)
         else:
             tray.stop()
             tray = None

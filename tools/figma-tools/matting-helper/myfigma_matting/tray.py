@@ -1,13 +1,13 @@
 """Windows 当前用户的托盘常驻（评审修复：助手托盘常驻未实现）。
 
 只用标准库 ``ctypes`` 调用 ``Shell_NotifyIconW`` 放一个托盘图标：系统默认图标，
-右键／左键菜单只有「退出」。不引第三方依赖、不建服务、不写注册表。
+右键／左键菜单可复制配对令牌或退出。不引第三方依赖、不建服务、不写注册表。
 
 托盘不可用时（非 Windows、没有可交互桌面、系统 API 调用失败）由调用方降级为
 无托盘继续运行：``Tray.start()`` 返回 ``False``，服务本身不受影响。
 
-平台细节封装在适配器里；``Tray`` 只负责菜单内容、退出回调与生命周期，因此测试
-可以注入假件验证「菜单只有退出」「退出回调接线」与降级路径，不必真的显示托盘。
+平台细节封装在适配器里；``Tray`` 只负责菜单内容、命令分发与生命周期，
+测试可注入假件验证菜单、回调与降级路径，不必真的显示托盘。
 """
 
 from __future__ import annotations
@@ -18,11 +18,13 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
-#: 菜单里唯一一项的命令标识。
+TRAY_COPY_TOKEN_COMMAND = "copy-token"
 TRAY_EXIT_COMMAND = "exit"
 
-#: 托盘菜单：规格只要求「退出」。
-TRAY_MENU: tuple[tuple[str, str], ...] = ((TRAY_EXIT_COMMAND, "退出"),)
+TRAY_MENU: tuple[tuple[str, str], ...] = (
+    (TRAY_COPY_TOKEN_COMMAND, "复制配对令牌"),
+    (TRAY_EXIT_COMMAND, "退出"),
+)
 
 #: 鼠标悬停提示。
 TRAY_TOOLTIP = "MyFigma 智能抠图助手"
@@ -61,10 +63,14 @@ def create_tray_adapter() -> TrayAdapter:
 
 
 class Tray:
-    """托盘图标与菜单的生命周期；``on_exit`` 在用户点「退出」时执行。"""
+    """托盘图标与菜单的生命周期；用户点击菜单项时执行对应回调。"""
 
-    def __init__(self, on_exit: Callable[[], None], *, adapter: TrayAdapter | None = None) -> None:
+    def __init__(
+        self, on_exit: Callable[[], None], *, on_copy_token: Callable[[], None],
+        adapter: TrayAdapter | None = None,
+    ) -> None:
         self._on_exit = on_exit
+        self._on_copy_token = on_copy_token
         self._adapter = adapter
         self._stopping = threading.Event()
         self._ready = threading.Event()
@@ -119,9 +125,9 @@ class Tray:
                     command = adapter.wait()
                 except Exception:  # noqa: BLE001 - 托盘异常不应拖垮服务
                     break
-                if command is None:
-                    continue
-                if command == TRAY_EXIT_COMMAND:
+                if command == TRAY_COPY_TOKEN_COMMAND:
+                    self._on_copy_token()
+                elif command == TRAY_EXIT_COMMAND:
                     self._on_exit()
                     break
         finally:
@@ -288,7 +294,7 @@ if os.name == "nt":
 
 
 class WindowsTrayAdapter:
-    """``Shell_NotifyIconW`` 最小托盘：隐藏窗口 + 系统默认图标 + 单项菜单。"""
+    """``Shell_NotifyIconW`` 最小托盘：隐藏窗口 + 系统默认图标 + 菜单。"""
 
     def __init__(self) -> None:
         self._api: "_WindowsApi | None" = None
@@ -393,10 +399,11 @@ class WindowsTrayAdapter:
         result = self._api.user32.GetMessageW(ctypes.byref(message), None, 0, 0)
         if result <= 0:
             return None
-        self._pending_command = None
         self._api.user32.TranslateMessage(ctypes.byref(message))
         self._api.user32.DispatchMessageW(ctypes.byref(message))
-        return self._pending_command
+        # 同步发送的托盘消息可能已在 GetMessageW 内分发，取出命令后再清空。
+        command, self._pending_command = self._pending_command, None
+        return command
 
     def wake(self) -> None:
         if self._hwnd:

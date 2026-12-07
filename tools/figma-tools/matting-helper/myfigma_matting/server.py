@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import sys
 import threading
 import traceback
@@ -90,7 +91,13 @@ def claim_allowed(client_host: str, host_header: str | None, origin: str | None,
 
 class MattingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # Windows 的 SO_REUSEADDR 会允许两个助手同时监听同一个端口。
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address, handler, *, engine: MattingEngine, token: str,
                  max_body: int, version: str) -> None:

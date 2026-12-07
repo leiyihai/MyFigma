@@ -97,7 +97,7 @@ def windowed_interpreter(python_executable: str | Path | None = None) -> Path:
     """登录自启用的解释器：优先同目录的 ``pythonw.exe``（不带控制台窗口）。
 
     找不到 ``pythonw.exe`` 时退回给定／当前解释器，保证快捷方式仍能启动；
-    手动排障继续用带控制台的 ``start-matting-helper.bat``。
+    手动排障用带控制台的 ``python -m myfigma_matting``。
     """
     target = Path(python_executable if python_executable is not None else sys.executable)
     if os.name != "nt":

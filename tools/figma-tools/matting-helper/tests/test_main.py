@@ -94,8 +94,9 @@ class TrayWiringTests(unittest.TestCase):
         created = self.created
 
         class FakeTray:
-            def __init__(self, on_exit):
+            def __init__(self, on_exit, *, on_copy_token):
                 self.on_exit = on_exit
+                self.on_copy_token = on_copy_token
                 self.started = False
                 self.stopped = False
                 self.available = available
@@ -135,6 +136,31 @@ class TrayWiringTests(unittest.TestCase):
         self.assertTrue(self.created[0].started)
         self.assertTrue(self.created[0].stopped)
         self.assertIn("退出", output.getvalue())
+
+    def test_copy_pairing_token_sends_the_active_token_to_clipboard_without_a_newline(self):
+        data_dir = self.folder / "自定义 令牌目录"
+        server = mock.Mock(spec=FakeServer(), wraps=FakeServer())
+        server.server_address = FakeServer.server_address
+
+        def choose_copy_token():
+            self.created[0].on_copy_token()
+
+        server.serve_forever.side_effect = choose_copy_token
+        with mock.patch.object(cli, "create_server", return_value=server) as create_server, \
+                mock.patch.object(cli, "Tray", self.fake_tray()), \
+                mock.patch.object(cli.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                mock.patch.object(cli.subprocess, "run") as copy:
+            code = cli.main(self.argument() + ["--data-dir", str(data_dir), "--tray"])
+
+        self.assertEqual(code, 0)
+        copy.assert_called_once()
+        executable, = copy.call_args.args[0]
+        self.assertEqual(Path(executable).name, "clip.exe")
+        self.assertEqual(copy.call_args.kwargs["creationflags"], 0x08000000)
+        active_token = create_server.call_args.args[1]
+        self.assertTrue(copy.call_args.kwargs["input"] == active_token.encode("ascii"))
+        self.assertNotIn(active_token, executable)
+        server.shutdown.assert_not_called()
 
     def test_no_tray_flag_never_creates_a_tray(self):
         with mock.patch.object(cli, "create_server", return_value=FakeServer()), \

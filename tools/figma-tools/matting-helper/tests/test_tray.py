@@ -1,7 +1,7 @@
 """托盘常驻：用注入的 Shell 假件验证菜单、退出回调与降级路径。
 
 测试不真正显示托盘（无交互桌面的自动化环境也跑得通）：`Tray` 只依赖一个很小的
-适配器接口，假件记录菜单并模拟「用户点了退出」。真实 `Shell_NotifyIconW` 适配器
+适配器接口，假件记录菜单并模拟用户点击菜单项。真实 `Shell_NotifyIconW` 适配器
 不在这里执行，避免在 CI／无桌面会话里真的放图标。
 """
 
@@ -56,23 +56,22 @@ class FakeAdapter:
 
 
 class TrayMenuTests(unittest.TestCase):
-    def test_the_menu_contains_only_the_exit_item(self):
-        self.assertEqual([label for _command, label in tray.TRAY_MENU], ["退出"])
-        self.assertEqual(tray.TRAY_MENU, ((tray.TRAY_EXIT_COMMAND, "退出"),))
-
-    def test_start_registers_the_single_item_menu(self):
+    def test_start_registers_copy_pairing_token_above_exit(self):
         adapter = FakeAdapter()
-        icon = tray.Tray(on_exit=lambda: None, adapter=adapter)
+        icon = tray.Tray(on_exit=lambda: None, on_copy_token=lambda: None, adapter=adapter)
+        self.addCleanup(icon.stop)
 
         self.assertTrue(icon.start())
-        self.assertEqual(adapter.menu, tray.TRAY_MENU)
+        self.assertEqual(adapter.menu, (
+            (tray.TRAY_COPY_TOKEN_COMMAND, "复制配对令牌"),
+            (tray.TRAY_EXIT_COMMAND, "退出"),
+        ))
         self.assertTrue(icon.running)
-        icon.stop()
 
     def test_startup_failure_degrades_to_no_tray(self):
         adapter = FakeAdapter(fail_start=True)
         calls = []
-        icon = tray.Tray(on_exit=lambda: calls.append("exit"), adapter=adapter)
+        icon = tray.Tray(on_exit=lambda: calls.append("exit"), on_copy_token=lambda: None, adapter=adapter)
 
         self.assertFalse(icon.start())
         self.assertFalse(icon.running)
@@ -81,7 +80,7 @@ class TrayMenuTests(unittest.TestCase):
         icon.stop()  # 降级后调用 stop 也必须安全
 
     def test_stop_without_start_is_a_no_op(self):
-        icon = tray.Tray(on_exit=lambda: None, adapter=FakeAdapter())
+        icon = tray.Tray(on_exit=lambda: None, on_copy_token=lambda: None, adapter=FakeAdapter())
         icon.stop()
         self.assertFalse(icon.running)
 
@@ -95,7 +94,12 @@ class TrayExitTests(unittest.TestCase):
     def setUp(self):
         self.adapter = FakeAdapter()
         self.exit_calls = []
-        self.icon = tray.Tray(on_exit=lambda: self.exit_calls.append("exit"), adapter=self.adapter)
+        self.token_copied = threading.Event()
+        self.icon = tray.Tray(
+            on_exit=lambda: self.exit_calls.append("exit"),
+            on_copy_token=self.token_copied.set,
+            adapter=self.adapter,
+        )
 
     def tearDown(self):
         self.icon.stop()
@@ -107,6 +111,14 @@ class TrayExitTests(unittest.TestCase):
         self.assertTrue(self.adapter.closed_event.wait(2), "退出后必须移除托盘图标并结束循环")
         self.assertEqual(self.exit_calls, ["exit"])
         self.assertFalse(self.icon.running)
+
+    def test_copying_pairing_token_keeps_the_tray_running(self):
+        self.assertTrue(self.icon.start())
+        self.adapter.push(tray.TRAY_COPY_TOKEN_COMMAND)
+
+        self.assertTrue(self.token_copied.wait(2))
+        self.assertEqual(self.exit_calls, [])
+        self.assertTrue(self.icon.running)
 
     def test_unknown_commands_are_ignored_and_exit_still_works(self):
         self.assertTrue(self.icon.start())
@@ -129,6 +141,24 @@ class TrayExitTests(unittest.TestCase):
         self.assertTrue(self.icon.start(), "重复 start 不应再创建一个图标")
         self.icon.stop()
         self.assertEqual(self.exit_calls, [])
+
+
+@unittest.skipUnless(sys.platform == "win32", "需要 Windows 托盘消息结构")
+class WindowsTrayMessageTests(unittest.TestCase):
+    def test_exit_selected_during_get_message_is_not_lost(self):
+        adapter = tray.WindowsTrayAdapter()
+        adapter._api = mock.Mock()
+        adapter._commands = {2: tray.TRAY_EXIT_COMMAND}
+        user32 = adapter._api.user32
+        user32.TrackPopupMenu.return_value = 2
+
+        def get_message(*_args):
+            # Win32 在 GetMessageW 返回前就可能分发同步发送的托盘消息。
+            adapter._wnd_proc(1, tray._WM_TRAYICON, 1, tray._WM_RBUTTONUP)
+            return 1
+
+        user32.GetMessageW.side_effect = get_message
+        self.assertEqual(adapter.wait(), tray.TRAY_EXIT_COMMAND)
 
 
 if __name__ == "__main__":
