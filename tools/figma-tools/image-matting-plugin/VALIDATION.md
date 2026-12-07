@@ -402,7 +402,7 @@ TDD 证据：核心首次以「缺少导出」红（3 项点选行为测试在�
 | 范围 | 通过数 | 失败 | 命令 |
 | --- | --- | --- | --- |
 | `packages/image-matting` 核心 | 57 | 0 | `npm test`（`tsc` + `node --test tests/*.test.mjs`） |
-| `image-matting-plugin` Node | 109 | 0 | `node --test tests/*.test.cjs`（含主线程、裁切几何、视口、助手、manifest） |
+| `image-matting-plugin` Node | 110 | 0 | `node --test tests/*.test.cjs`（含主线程、裁切几何、视口、助手、manifest） |
 | `image-matting-plugin` 浏览器 | 43 | 0 | `npx playwright test`（含 4 项裁切用例） |
 
 - 浏览器用例覆盖：无选区禁用；四边输入与换图重置；生成 2 × 2 保留区 PNG；拖线吸附整数像素；最大倍率下线宽 ≤1.5 CSS px、线心落在像素边界；空格拖动只平移；保留原尺寸 4 × 3 的框外 Alpha 为 0。

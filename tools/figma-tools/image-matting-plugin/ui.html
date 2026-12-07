@@ -800,7 +800,9 @@
         setHint((msg.state !== 'empty' && msg.message) || '请在画布中直接选中只有图片填充的图层。');
         if (msg.state !== 'empty' && msg.message) el('split-hint').textContent = msg.message;
         if (!state.busy) setStatus('');
-        if (window.ImageMattingCropPanel) window.ImageMattingCropPanel.onSelection(msg);
+        if (window.ImageMattingCropPanel && typeof window.ImageMattingCropPanel.onSelection === 'function') {
+          window.ImageMattingCropPanel.onSelection(msg);
+        }
         return;
       }
       var sources = msg.sources && msg.sources.length ? msg.sources : (msg.source ? [msg.source] : []);
@@ -841,7 +843,9 @@
       }
       renderSplitSelection(sources, skipped);
       setActions(!state.busy && state.ready);
-      if (window.ImageMattingCropPanel) window.ImageMattingCropPanel.onSelection(msg);
+      if (window.ImageMattingCropPanel && typeof window.ImageMattingCropPanel.onSelection === 'function') {
+        window.ImageMattingCropPanel.onSelection(msg);
+      }
       if (state.busy) return;
       if (sources.length > 1) {
         state.batch = newBatch(null, state.total, sources.map(function (entry, index) {
@@ -1277,10 +1281,11 @@
     var cropViewport = window.MattingViewport;
     var cropLoadVersion = 0;
     var CROP_EDGES = ['left', 'right', 'top', 'bottom'];
+    var NO_CROP_MARGINS = { left: 0, right: 0, top: 0, bottom: 0 };
     var cropState = {
       sourceId: null, decoded: null, margins: { left: 0, right: 0, top: 0, bottom: 0 },
       scale: 1, offsetX: 0, offsetY: 0, drag: null, pan: null, space: false,
-      requested: false, needsFit: false, surface: null, imageData: null
+      requested: false, needsFit: false, pending: null, surface: null, imageData: null
     };
 
     function cropPanelVisible() { return !el('panel-crop').hidden; }
@@ -1414,6 +1419,16 @@
       syncCropInputs();
     }
 
+    function renderCropSource(source) {
+      el('crop-source').hidden = false;
+      el('crop-source-name').textContent = source.name;
+      el('crop-source-name').title = source.name;
+      el('crop-source-size').textContent =
+        '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
+        ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
+      el('crop-hint').hidden = true;
+    }
+
     function clearCropView(hint) {
       ++cropLoadVersion;
       cropState.sourceId = null;
@@ -1421,7 +1436,8 @@
       cropState.surface = null;
       cropState.imageData = null;
       cropState.needsFit = false;
-      cropState.margins = { left: 0, right: 0, top: 0, bottom: 0 };
+      cropState.pending = null;
+      cropState.margins = NO_CROP_MARGINS;
       el('crop-source').hidden = true;
       el('crop-hint').hidden = false;
       el('crop-hint').textContent = hint || '请在画布中直接选中一张图片图层。';
@@ -1438,15 +1454,10 @@
       cropState.surface = null;
       cropState.imageData = null;
       cropState.needsFit = false;
-      cropState.margins = { left: 0, right: 0, top: 0, bottom: 0 };
+      cropState.pending = null;
+      cropState.margins = NO_CROP_MARGINS;
       el('crop-keep-size').checked = false;
-      el('crop-source').hidden = false;
-      el('crop-source-name').textContent = source.name;
-      el('crop-source-name').title = source.name;
-      el('crop-source-size').textContent =
-        '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
-        ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
-      el('crop-hint').hidden = true;
+      renderCropSource(source);
       el('crop-empty').textContent = '正在读取完整图片…';
       drawCrop();
       decode(new Blob([bytes], { type: 'image/png' })).then(function (decoded) {
@@ -1488,15 +1499,22 @@
         return;
       }
       var source = sources[0];
-      el('crop-source').hidden = false;
-      el('crop-source-name').textContent = source.name;
-      el('crop-source-name').title = source.name;
-      el('crop-source-size').textContent =
-        '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
-        ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
-      el('crop-hint').hidden = true;
+      renderCropSource(source);
       if (cropState.sourceId === source.id && cropState.decoded
           && cropState.decoded.width === source.imageWidth && cropState.decoded.height === source.imageHeight) {
+        drawCrop();
+        return;
+      }
+      // 不打开裁切页签就不解码整张图：先记下最新选区，切到裁切时再读像素。
+      if (!cropPanelVisible()) {
+        cropState.sourceId = null;
+        cropState.decoded = null;
+        cropState.surface = null;
+        cropState.imageData = null;
+        cropState.needsFit = false;
+        cropState.margins = NO_CROP_MARGINS;
+        el('crop-keep-size').checked = false;
+        cropState.pending = { source: source, bytes: msg.bytes };
         drawCrop();
         return;
       }
@@ -1505,6 +1523,12 @@
 
     function activateCrop() {
       if (!cropPanelVisible()) return;
+      if (cropState.pending) {
+        var pending = cropState.pending;
+        cropState.pending = null;
+        loadCropImage(pending.source, pending.bytes);
+        return;
+      }
       if (cropHasImage() && cropState.needsFit) fitCrop();
       drawCrop();
     }
@@ -1520,7 +1544,7 @@
 
     function resetCrop() {
       if (!cropHasImage() || state.busy) return;
-      cropState.margins = { left: 0, right: 0, top: 0, bottom: 0 };
+      cropState.margins = NO_CROP_MARGINS;
       drawCrop();
       setStatus('已重置裁切，四条线回到图片四边。');
     }

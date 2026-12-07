@@ -1934,6 +1934,14 @@ test('裁切：输入四边像素、预览不写入，生成后得到保留区 P
   await ui.locator('#crop-bottom').fill('0');
   await expect(ui.locator('#crop-output')).toHaveText('输出 2 × 2');
   await expect(ui.locator('#crop-generate')).toBeEnabled();
+  // 遮罩与四条线共用同一保留区：左／右遮罩宽度和上遮罩高度都随边距变化。
+  const canvasBox = await ui.locator('#crop-canvas').boundingBox();
+  const maskLeft = await ui.locator('#crop-mask-left').boundingBox();
+  const maskRight = await ui.locator('#crop-mask-right').boundingBox();
+  const maskTop = await ui.locator('#crop-mask-top').boundingBox();
+  expect(Math.abs(maskLeft.width - canvasBox.width / 4)).toBeLessThan(1);
+  expect(Math.abs(maskRight.width - canvasBox.width / 4)).toBeLessThan(1);
+  expect(Math.abs(maskTop.height - canvasBox.height / 3)).toBeLessThan(1);
   // 拖动或输入只改预览，不写画布。
   expect(await page.evaluate(() => window.cropStarts.length)).toBe(0);
 
@@ -2033,7 +2041,9 @@ test('裁切：拖动标记线吸附整数像素，标记线宽固定 1px 并与
 
 test('裁切：保留原尺寸时框外 Alpha 为零，关闭后回到保留区尺寸', async ({ page }) => {
   await openPanel(page, TRUSTED);
-  await postSizedSelection(page, 4, 3, cropPixels(4, 3));
+  const semiTransparent = cropPixels(4, 3);
+  semiTransparent[1] = [40, 0, 120, 128];
+  await postSizedSelection(page, 4, 3, semiTransparent);
   const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
   await openCropTab(ui);
 
@@ -2058,8 +2068,8 @@ test('裁切：保留原尺寸时框外 Alpha 为零，关闭后回到保留区�
   expect(kept.height).toBe(3);
   expect(kept.offsetX).toBe(0);
   expect(kept.offsetY).toBe(0);
-  // 保留区 (1,0)-(2,1) 原样保留；框外完全透明。
-  expect(kept.pixels[1]).toEqual([40, 0, 120, 255]);
+  // 保留区 (1,0)-(2,1) 原样保留（含半透明像素）；框外完全透明。
+  expect(kept.pixels[1]).toEqual([40, 0, 120, 128]);
   expect(kept.pixels[2]).toEqual([80, 0, 120, 255]);
   expect(kept.pixels[5]).toEqual([40, 40, 120, 255]);
   expect(kept.pixels[0]).toEqual([0, 0, 120, 0]);
@@ -2072,9 +2082,16 @@ test('裁切：保留原尺寸时框外 Alpha 为零，关闭后回到保留区�
   await expect.poll(() => page.evaluate(() => window.cropResults.length)).toBe(2);
   const cropped = await page.evaluate(() => {
     const entry = window.cropResults[1];
-    return { width: entry.width, height: entry.height, offsetX: entry.offsetX, offsetY: entry.offsetY };
+    return {
+      width: entry.width, height: entry.height, offsetX: entry.offsetX, offsetY: entry.offsetY,
+      pixels: entry.result.pixels
+    };
   });
-  expect(cropped).toEqual({ width: 2, height: 2, offsetX: 1, offsetY: 0 });
+  expect(cropped.width).toBe(2);
+  expect(cropped.height).toBe(2);
+  expect(cropped.offsetX).toBe(1);
+  expect(cropped.offsetY).toBe(0);
+  expect(cropped.pixels[0]).toEqual([40, 0, 120, 128]);
 });
 
 test('裁切：没有选区时说明原因，舞台与生成按钮都不可用', async ({ page }) => {
@@ -2085,4 +2102,13 @@ test('裁切：没有选区时说明原因，舞台与生成按钮都不可用',
   await expect(ui.locator('#crop-transform')).toBeHidden();
   await expect(ui.locator('#crop-generate')).toBeDisabled();
   await expect(ui.locator('#crop-output')).toHaveText('输出 0 × 0');
+
+  // 多选不启用裁切：只提示一次处理一张，舞台保持空白。
+  await postBatchSelection(page, [
+    { id: 'a', name: '图 A', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 },
+    { id: 'b', name: '图 B', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 }
+  ], []);
+  await expect(ui.locator('#crop-hint')).toContainText('只选一张');
+  await expect(ui.locator('#crop-transform')).toBeHidden();
+  await expect(ui.locator('#crop-generate')).toBeDisabled();
 });

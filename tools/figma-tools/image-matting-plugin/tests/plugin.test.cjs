@@ -1813,7 +1813,8 @@ test('裁切 rejects invalid margins before dispatching any work', async () => {
     { left: -1, right: 0, top: 0, bottom: 0 },
     { left: 0.5, right: 0, top: 0, bottom: 0 },
     { left: 0, right: 0, top: 0, bottom: 0, keepSize: 'yes' },
-    { left: 0, right: 0, top: 0 }
+    { left: 0, right: 0, top: 0 },
+    { left: 0, right: 0, top: 0, bottom: 0 }
   ];
   for (const crop of cases) {
     const env = setup();
@@ -1861,4 +1862,27 @@ test('a page switch rejects a late 裁切 result', async () => {
   await flush();
   assert.equal(env.created.length, 0);
   assert.match(latest(env, 'done').message, /页面/);
+});
+
+test('裁切 regenerate appends below the previous shifted result instead of covering it', async () => {
+  const env = setup();
+  const first = await startCrop(env, { left: 100, right: 20, top: 50, bottom: 30 });
+  await env.figma.ui.onmessage({
+    type: 'result', token: first.process.token, itemToken: first.process.itemToken,
+    width: 1160, height: 640, offsetX: 100, offsetY: 50, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  const old = env.created[0];
+
+  const second = await startCrop(env, { left: 100, right: 20, top: 50, bottom: 30 });
+  await env.figma.ui.onmessage({
+    type: 'result', token: second.process.token, itemToken: second.process.itemToken,
+    width: 1160, height: 640, offsetX: 100, offsetY: 50, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 2);
+  const recent = env.created[1];
+  assert.equal(recent.x, old.x);
+  assert.ok(recent.y >= old.y + old.height + 40, `new crop must sit below the old one, got ${recent.y}`);
 });

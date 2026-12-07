@@ -10,7 +10,7 @@ import {
 /**
  * 图片抠图：批量特效抠图（#48／#49／#51）、本机智能抠图（#50）、白底抠图（#54）
  * 、图标拆分（#55／#56）与手动裁切（#74）。
- * 面板在 #53 改为 420 × 700、顶部「抠图／图标拆分」两个 Tab：抠图 Tab 承载全部既有能力，
+ * 面板在 #53 改为 360 × 624、顶部「抠图／图标拆分」两个 Tab：抠图 Tab 承载全部既有能力，
  * 图标拆分 Tab 从 #55 起抠底并拆图，从 #56 起支持批量、抠图方式与统一尺寸副本；
  * #74 增加「裁切」Tab，用完整图片与四条整数像素边距产出保留区，可独立使用，
  * 也给自动裁边漏裁兜底。
@@ -527,16 +527,18 @@ function existingIconBlocks(page: PageNode): Batch['blocks'] {
 
 /**
  * 结果列里已有本插件结果的最低边缘（含间距）；没有则 -Infinity。
- * 只有左边缘与本批列 x 对齐（容差 0.5px）的标记结果参与避让，
- * 这样其他列或用户移动过的结果不会被误判为本列。
+ * 左边缘默认必须与本批列 x 对齐（容差 0.5px），其他列或用户移动过的结果不参与；
+ * 手动裁切的结果带保留区偏移，所以传 `maxX` 把同一条结果列内的偏移范围一起算进来，
+ * 否则再次生成时会看不到上一次的结果而相互覆盖。
  */
-function existingResultsBottom(page: PageNode, columnX: number): number {
+function existingResultsBottom(page: PageNode, columnX: number, maxX = columnX): number {
   let bottom = -Infinity;
   for (const child of page.children) {
     if (!isMattingResult(child)) continue;
     try {
       const bounds = pageBounds(child);
-      if (Math.abs(bounds.x - columnX) > COLUMN_ALIGN_TOLERANCE) continue;
+      if (bounds.x < columnX - COLUMN_ALIGN_TOLERANCE
+        || bounds.x > maxX + COLUMN_ALIGN_TOLERANCE) continue;
       bottom = Math.max(bottom, bounds.y + bounds.height + RESULT_GAP);
     } catch (error) {
       console.error('读取已有结果位置失败', error);
@@ -607,6 +609,11 @@ function parseCrop(
   }
   if (raw.keepSize !== undefined && typeof raw.keepSize !== 'boolean') {
     return { ok: false, message: '裁切输出方式无效：请重新选择是否保留原尺寸。' };
+  }
+  // 四条边都在原位时 UI 已禁用生成；主线程再挡一次，避免过期或伪造请求建一张
+  // 与原图同尺寸的“裁切”结果。
+  if (edges.every(edge => edge === 0)) {
+    return { ok: false, message: '四条边都在原位，没有可裁切的范围；请先拖动标记线或输入边距。' };
   }
   return {
     ok: true,
@@ -753,7 +760,11 @@ async function startRun(message: {
   const columnX = maxRight + RESULT_GAP;
   // 图标拆分每张合图各自成块（`planSplitLayout`），不使用抠图结果列，重跑保持
   // 「合图右侧」锚点只追加图层；其它模式继续把结果列追加到旧结果下方，避免重试覆盖。
-  const existingBottom = mode === 'split' ? -Infinity : existingResultsBottom(page, columnX);
+  const existingBottom = mode === 'split'
+    ? -Infinity
+    : mode === 'crop'
+      ? existingResultsBottom(page, columnX, columnX + items[0].source.imageWidth)
+      : existingResultsBottom(page, columnX);
   const slotY = Number.isFinite(existingBottom) ? Math.max(minY, existingBottom) : minY;
 
   const token = ++runSequence;
@@ -761,7 +772,7 @@ async function startRun(message: {
   const batch: Batch = {
     token, page, pageEpoch: pageVersion, mode,
     defringeStrength: mode === 'crop' ? 0 : defringeStrength,
-    rebuildAlpha: rebuildAlpha,
+    rebuildAlpha,
     trim: mode === 'crop' ? false : trim,
     splitMode: mode === 'split' ? splitMode : 'auto',
     tiles,
