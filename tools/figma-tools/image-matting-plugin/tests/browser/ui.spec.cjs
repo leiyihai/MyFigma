@@ -61,6 +61,13 @@ function hostBody(origin, options = {}) {
     'window.splitBatchToken = 0;' +
     'window.splitMode = null;' +
     'window.splitTiles = null;' +
+    'window.editorFixture = null;' +
+    'window.editorOpens = [];' +
+    'window.editorGenerates = [];' +
+    'window.editorCloses = [];' +
+    'window.editorBatchToken = null;' +
+    'window.editorResult = null;' +
+    'window.editorFailure = null;' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makePng = async function (pixels) {' +
@@ -161,6 +168,26 @@ function hostBody(origin, options = {}) {
     '  var msg = event.data && event.data.pluginMessage;' +
     '  if (!msg || event.source !== frames[0]) return;' +
     '  window.pluginMessages.push({ type: msg.type, mode: msg.mode || null, token: msg.token || 0 });' +
+    '  if (msg.type === "editor-open") {' +
+    '    window.editorOpens.push({ sourceId: msg.sourceId || null });' +
+    '    if (window.editorFixture) window.postToUI({ type: "editor-ready", token: 701,' +
+    '      source: window.editorFixture.source, bytes: window.editorFixture.bytes });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "editor-generate") {' +
+    '    window.editorGenerates.push({ token: msg.token, holes: msg.holes || [], trim: msg.trim });' +
+    '    window.editorBatchToken = msg.token;' +
+    '    window.postToUI({ type: "process", token: msg.token, itemToken: 702, itemIndex: 0, total: 1,' +
+    '      mode: "white-bg-holes", trim: msg.trim, holes: msg.holes || [],' +
+    '      source: window.editorFixture.source, bytes: window.editorFixture.bytes });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "editor-close") {' +
+    '    window.editorCloses.push({ token: msg.token });' +
+    '    window.postToUI({ type: "editor-closed", token: msg.token, ok: true,' +
+    '      message: "已取消大图编辑，未生成图层。" });' +
+    '    return;' +
+    '  }' +
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
     '    window.lastStartIds = msg.sourceIds || null;' +
@@ -206,6 +233,19 @@ function hostBody(origin, options = {}) {
     '  }' +
     '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
     '  if (msg.type === "result") window.resultOffsets.push({ width: msg.width || 0, height: msg.height || 0, offsetX: msg.offsetX || 0, offsetY: msg.offsetY || 0 });' +
+    '  if (msg.type === "result" && window.editorBatchToken === msg.token && window.editorBatchToken != null) {' +
+    '    if (msg.failed) { window.editorFailure = msg.message || ""; }' +
+    '    else { window.editorResult = await window.decodePng(msg.bytes); }' +
+    '    window.postToUI({ type: "done", token: msg.token, itemToken: msg.itemToken, itemIndex: 0, total: 1,' +
+    '      ok: !msg.failed, width: msg.width || 0, height: msg.height || 0,' +
+    '      message: msg.failed ? msg.message : "✅ 已生成「甜甜圈底图 白底抠图」，尺寸 " + msg.width + " × " + msg.height + "，位于原图右侧；原图未修改。" });' +
+    '    window.postToUI({ type: "batch-done", token: msg.token, total: 1, succeeded: msg.failed ? 0 : 1,' +
+    '      skippedCount: 0, failedCount: msg.failed ? 1 : 0, processed: 1,' +
+    '      message: "本批 1 个对象，已处理 1 个：成功 " + (msg.failed ? 0 : 1) + " 张。原图与已有结果未修改。" });' +
+    '    window.postToUI({ type: "editor-closed", token: msg.token, ok: !msg.failed,' +
+    '      message: msg.failed ? msg.message : "✅ 已生成「甜甜圈底图 白底抠图」，位于原图右侧；已恢复小窗，原图未修改。" });' +
+    '    return;' +
+    '  }' +
     '  if (msg.type === "result" && window.splitSources) {' +
     '    if (msg.type === "result" && msg.failed) window.resultFailure = msg.message;' +
     '    if (msg.icons) {' +
@@ -1099,3 +1139,157 @@ test('图标拆分 可选智能模型，显式选择后按模型路径请求并�
 
 
 
+
+// ---- 点选去镂空（#70）：缩略图入口 → 大图编辑 → 生成／取消 ----
+// 17 × 17 白底甜甜圈：5–11 是 2px 厚黑环，环内 7–9 是 3 × 3 封闭白洞。
+const DONUT_SIZE = 17;
+function donutPixels() {
+  const pixels = [];
+  for (let y = 0; y < DONUT_SIZE; y += 1) {
+    for (let x = 0; x < DONUT_SIZE; x += 1) {
+      const inRing = x >= 5 && x <= 11 && y >= 5 && y <= 11;
+      const inner = x >= 7 && x <= 9 && y >= 7 && y <= 9;
+      pixels.push(inRing && !inner ? [0, 0, 0, 255] : [255, 255, 255, 255]);
+    }
+  }
+  return pixels;
+}
+
+async function postDonutSelection(page) {
+  await page.evaluate(async pixels => {
+    const bytes = await window.makePngSized(17, 17, pixels);
+    const source = {
+      id: 'donut', name: '甜甜圈底图',
+      layerWidth: 17, layerHeight: 17, imageWidth: 17, imageHeight: 17
+    };
+    window.editorFixture = { source, bytes };
+    window.editorOpens = [];
+    window.editorGenerates = [];
+    window.editorCloses = [];
+    window.editorBatchToken = null;
+    window.editorResult = null;
+    window.editorFailure = null;
+    window.sourceBytes = bytes;
+    window.splitSources = null;
+    window.postToUI({ type: 'selection', state: 'ready', source, bytes });
+  }, donutPixels());
+}
+
+/** 读大图预览画布上相对位置 (fx, fy) 的 alpha；棋盘格是 CSS 背景，不参与读回。 */
+async function canvasAlpha(ui, fx, fy) {
+  return ui.locator('#editor-canvas').evaluate((canvas, point) => {
+    const context = canvas.getContext('2d');
+    const x = Math.round(point.fx * (canvas.width - 1));
+    const y = Math.round(point.fy * (canvas.height - 1));
+    return context.getImageData(x, y, 1, 1).data[3];
+  }, { fx, fy });
+}
+
+test('点选去镂空：打开大图、点掉内洞，只有生成结果才回传透明 PNG', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postDonutSelection(page);
+  await expect(ui.locator('#preview-wrap')).toBeVisible();
+  const entry = ui.getByRole('button', { name: '点选去镂空' });
+  await expect(entry).toBeVisible();
+
+  await entry.click();
+  await expect.poll(() => page.evaluate(() => window.editorOpens)).toEqual([{ sourceId: 'donut' }]);
+  await expect(ui.locator('#editor')).toBeVisible();
+  await expect(ui.locator('#editor-name')).toHaveText('甜甜圈底图');
+  await expect(ui.locator('#editor-meta')).toHaveText('抠图原图 17 × 17');
+
+  // 打开即显示现有白底抠图结果：外部白底透明，内部白洞保留。
+  expect(await canvasAlpha(ui, 0.02, 0.02)).toBe(0);
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(255);
+  await expect(ui.locator('#editor-generate')).toBeEnabled();
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+
+  // 点内洞中心 (8, 8)：预览立即变透明，但还没有任何回写。
+  await ui.locator('#editor-canvas').click();
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(0);
+  await expect(ui.locator('#editor-undo')).toBeEnabled();
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+  expect(await page.evaluate(() => window.resultOffsets)).toEqual([]);
+
+  // 生成结果：点选坐标按原图像素回传，结果按内容包围盒裁到 7 × 7、偏移 (5, 5)。
+  await ui.locator('#editor-generate').click();
+  await expect.poll(() => page.evaluate(() => window.editorGenerates))
+    .toEqual([{ token: 701, holes: [{ x: 8, y: 8 }], trim: true }]);
+  await expect.poll(() => page.evaluate(() => window.editorResult && window.editorResult.width)).toBe(5);
+  const result = await page.evaluate(() => ({
+    width: window.editorResult.width,
+    height: window.editorResult.height,
+    corner: window.editorResult.pixels[0],
+    center: window.editorResult.pixels[2 * 5 + 2],
+    offset: window.resultOffsets.at(-1)
+  }));
+  // 点掉内洞后只有四个内缘斜角像素还有内容：内容包围盒是原图 6–10。
+  expect([result.width, result.height]).toEqual([5, 5]);
+  expect(result.offset).toMatchObject({ offsetX: 6, offsetY: 6 });
+  expect(result.center[3]).toBe(0);
+  // 内缘按同一套软边衰减：环内斜角到新背景的 chamfer 距离 √2 → α=88。
+  expect(result.corner).toEqual([0, 0, 0, 88]);
+  // 生成不走普通抠图按钮那条 start 消息。
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expect(ui.locator('#status')).toContainText('已生成');
+  await expect(ui.locator('#status')).toContainText('原图未修改');
+
+  // 缩略图本身也能再次打开大图，且新会话从白底抠图结果开始。
+  await ui.locator('#preview-wrap').click();
+  await expect(ui.locator('#editor')).toBeVisible();
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+  expect(await page.evaluate(() => window.editorOpens.length)).toBe(2);
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+});
+
+test('点选去镂空：非白底与已透明有提示，撤销回退，取消不写入且不同页改选不换图', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postDonutSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+
+  // 黑环上的点不通过现有白底判定：提示且不改图。
+  const box = await ui.locator('#editor-canvas').boundingBox();
+  await page.mouse.click(box.x + box.width * (6.5 / DONUT_SIZE), box.y + box.height * (8.5 / DONUT_SIZE));
+  await expect(ui.locator('#editor-status')).toContainText('不是白底');
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(255);
+
+  // 点掉内洞后再次点同一处：已透明，不进入撤销历史。
+  await ui.locator('#editor-canvas').click();
+  await expect(ui.locator('#editor-undo')).toBeEnabled();
+  await ui.locator('#editor-canvas').click();
+  await expect(ui.locator('#editor-status')).toContainText('已经是透明区域');
+
+  // 撤销回到上一有效点选（这里回到基准白底抠图结果）。
+  await ui.locator('#editor-undo').click();
+  await expect(ui.locator('#editor-status')).toContainText('回到白底抠图结果');
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(255);
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+
+  // 同页改选另一张图：大图仍是打开时那张。
+  await page.evaluate(async pixels => {
+    const bytes = await window.makePng(pixels);
+    window.postToUI({
+      type: 'selection', state: 'ready',
+      source: {
+        id: 'other-art', name: '另一张底图',
+        layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2
+      },
+      bytes
+    });
+  }, SOURCE_PIXELS);
+  await expect(ui.locator('#editor-name')).toHaveText('甜甜圈底图');
+
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.editorCloses.length)).toBe(1);
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+  expect(await page.evaluate(() => window.editorResult)).toBeNull();
+  await expect(ui.locator('#source-name')).toHaveText('另一张底图');
+  await expect(ui.locator('#status')).toContainText('已取消');
+});

@@ -70,6 +70,8 @@ function setup(options = {}) {
   const images = [];
   const scrolled = [];
   const storage = new Map();
+  const uiSizes = [];
+  const uiPositions = [];
   let uiOptions;
   const sources = options.nodes ?? [makeNode(options.source)];
   const source = sources[0];
@@ -84,9 +86,29 @@ function setup(options = {}) {
   const figma = {
     root: { type: 'DOCUMENT' },
     currentPage: page,
-    showUI(_html, options) { uiOptions = options; },
+    showUI(_html, options) {
+      uiOptions = options;
+      figma.ui.size = { width: options.width, height: options.height };
+    },
     on(name, handler) { events[name] = handler; },
-    ui: { postMessage(message) { messages.push(message); }, onmessage: null },
+    ui: {
+      postMessage(message) { messages.push(message); },
+      onmessage: null,
+      size: { width: PANEL_SIZE.width, height: PANEL_SIZE.height },
+      position: { ...(options.uiPosition ?? { x: 120, y: 80 }) },
+      resize(width, height) {
+        this.size = { width, height };
+        uiSizes.push({ width, height });
+      },
+      reposition(x, y) {
+        this.position = { x, y };
+        uiPositions.push({ x, y });
+      },
+      getPosition() {
+        if (options.positionError) throw new Error('没有可用的 UI 窗口');
+        return { windowSpace: { ...this.position }, canvasSpace: { ...this.position } };
+      }
+    },
     notify(text) { notices.push(text); },
     clientStorage: {
       async getAsync(key) { return storage.get(key); },
@@ -138,6 +160,7 @@ function setup(options = {}) {
   });
   return {
     figma, source, frame, page, messages, notices, created, rectangles, images, scrolled, events, storage,
+    uiSizes, uiPositions,
     uiOptions: () => uiOptions
   };
 }
@@ -1523,6 +1546,171 @@ test('重跑图标拆分只追加新图层，不覆盖已有散图与副本', as
   assert.ok(env.created[2].y >= oldScatter.y + oldScatter.height + 40);
   assert.ok(env.created[3].y >= oldTile.y + oldTile.height + 40);
   assert.equal(env.page.children.filter(node => node.type === 'RECTANGLE').length, 4);
+});
+
+// ---- 点选去镂空（#70）：临时放大同一窗口、固定打开时的抠图原图、生成后回写 ----
+
+/** 大图编辑窗口的临时尺寸；常态面板是 360 × 624（见 PANEL_SIZE）。 */
+const EDITOR_SIZE = { width: 720, height: 720 };
+
+async function openEditor(env) {
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({ type: 'editor-open', sourceId: preview.source.id });
+  await flush();
+  return { preview, editor: latest(env, 'editor-ready') };
+}
+
+test('打开大图编辑：临时放大同一窗口并固定打开时的抠图原图', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 } });
+  const { preview, editor } = await openEditor(env);
+
+  assert.ok(editor, '成功打开后要把会话令牌与原图字节交回 UI');
+  assert.equal(typeof editor.token, 'number');
+  assert.equal(editor.source.id, preview.source.id);
+  assert.equal(editor.source.name, '按钮底图');
+  assert.deepEqual(Array.from(editor.bytes), Array.from(SOURCE_BYTES));
+
+  // 只放大同一个插件窗口，位置不动；常态面板尺寸是既有约束。
+  assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
+  assert.ok(EDITOR_SIZE.width > PANEL_SIZE.width);
+  assert.ok(EDITOR_SIZE.height > PANEL_SIZE.height);
+  assert.equal(env.uiPositions.length, 0);
+});
+
+test('打开时会话必须仍属于当前选区，否则不建会话也不放大窗口', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 } });
+  await ready(env);
+  await env.figma.ui.onmessage({ type: 'editor-open', sourceId: 'other-node' });
+  await flush();
+
+  assert.equal(latest(env, 'editor-ready'), undefined);
+  assert.equal(env.uiSizes.length, 0);
+  assert.match(latest(env, 'editor-open-failed').message, /选择/);
+});
+
+test('生成结果沿用裁边、摆放、命名与私有标记，且不受同页改选影响', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 } });
+  const { editor } = await openEditor(env);
+
+  // 同页改选另一张图：编辑会话仍是打开时的那一张，不会静默换图。
+  const other = makeNode({ id: 'other', name: '另一张底图', x: 700, y: 300 });
+  env.page.appendChild(other);
+  env.page.selection = [other];
+  env.events.selectionchange();
+  await flush();
+  assert.equal(latest(env, 'selection').sources[0].id, 'other');
+
+  await env.figma.ui.onmessage({
+    type: 'editor-generate', token: editor.token, holes: [{ x: 8, y: 8 }], trim: true
+  });
+  await flush();
+  const process = latest(env, 'process');
+  assert.equal(process.mode, 'white-bg-holes');
+  assert.deepEqual(process.holes, [{ x: 8, y: 8 }]);
+  assert.equal(process.source.id, 'source-0');
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+  assert.equal(process.trim, true);
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 3, height: 3, offsetX: 7, offsetY: 7, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  assert.equal(env.created.length, 1);
+  const created = env.created[0];
+  assert.equal(created.name, '按钮底图 白底抠图');
+  assert.equal(created.getPluginData('myfigma.matting'), 'result');
+  assert.equal(created.parent, env.page);
+  assert.equal(created.width, 3);
+  assert.equal(created.height, 3);
+  // 抠图原图页坐标 x=120、宽 472 → 结果列 632；裁边偏移照旧加上，y 取原图顶边。
+  assert.equal(created.x, 632 + 7);
+  assert.equal(created.y, 80 + 7);
+  assert.equal(env.source.fills[0].imageHash, 'image-0', '抠图原图不改');
+  assert.equal(env.page.selection.length, 1);
+
+  // 成功后恢复小窗尺寸与位置。
+  assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
+  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  const closed = latest(env, 'editor-closed');
+  assert.equal(closed.ok, true);
+  assert.match(closed.message, /白底抠图/);
+  assert.equal(latest(env, 'done').ok, true);
+});
+
+test('没有点选也走同一条生成路径，基准结果仍命名为白底抠图', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 } });
+  const { editor } = await openEditor(env);
+
+  await env.figma.ui.onmessage({ type: 'editor-generate', token: editor.token, holes: [], trim: false });
+  await flush();
+  const process = latest(env, 'process');
+  assert.equal(process.mode, 'white-bg-holes');
+  assert.deepEqual(process.holes, []);
+  assert.equal(process.trim, false);
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 17, height: 17, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].name, '按钮底图 白底抠图');
+});
+
+test('取消大图编辑：不写图层，恢复小窗尺寸和位置', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 }, uiPosition: { x: 240, y: 130 } });
+  const { editor } = await openEditor(env);
+
+  await env.figma.ui.onmessage({ type: 'editor-close', token: editor.token });
+  await flush();
+
+  assert.equal(env.created.length, 0);
+  assert.equal(env.images.length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
+  assert.deepEqual(env.uiPositions.at(-1), { x: 240, y: 130 });
+  const closed = latest(env, 'editor-closed');
+  assert.equal(closed.ok, true);
+  assert.match(closed.message, /取消|未生成/);
+});
+
+test('编辑中切页：不写入、拒绝晚到的生成，并恢复小窗', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 } });
+  const { editor } = await openEditor(env);
+
+  env.figma.currentPage = makePage('page-1');
+  env.events.currentpagechange();
+  await flush();
+
+  assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
+  assert.match(latest(env, 'editor-closed').message, /页面/);
+
+  await env.figma.ui.onmessage({
+    type: 'editor-generate', token: editor.token, holes: [{ x: 8, y: 8 }], trim: true
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+});
+
+test('非法点选坐标整次拒绝，不开始像素处理', async () => {
+  const cases = [
+    [{ x: 17, y: 0 }], [{ x: 1.5, y: 2 }], [{ x: 0, y: -1 }], 'nope',
+    Array.from({ length: 600 }, () => ({ x: 0, y: 0 }))
+  ];
+  for (const holes of cases) {
+    const env = setup({ imageSize: { width: 17, height: 17 } });
+    const { editor } = await openEditor(env);
+    await env.figma.ui.onmessage({ type: 'editor-generate', token: editor.token, holes, trim: true });
+    await flush();
+
+    assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+    assert.equal(env.created.length, 0);
+    assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
+    assert.equal(latest(env, 'editor-closed').ok, false);
+  }
 });
 
 test('the panel opens at the fixed dimensions used by the browser checks and follows Figma themes', () => {
