@@ -184,7 +184,7 @@ function hostBody(origin, options = {}) {
     '  }' +
     '  if (msg.type === "editor-close") {' +
     '    window.editorCloses.push({ token: msg.token });' +
-    '    window.postToUI({ type: "editor-closed", token: msg.token, ok: true,' +
+    '    window.postToUI({ type: "editor-closed", token: msg.token, ok: false, cancelled: true,' +
     '      message: "已取消大图编辑，未生成图层。" });' +
     '    return;' +
     '  }' +
@@ -1338,6 +1338,17 @@ test('点选去镂空：非白底与已透明有提示，撤销回退，取消�
   // 点掉内洞后再次点同一处：已透明，不进入撤销历史。
   await ui.locator('#editor-canvas').click();
   await expect(ui.locator('#editor-undo')).toBeEnabled();
+
+  // 内缘被收边归零的黑环像素不是透明背景：提示必须按核心结论说颜色不符，
+  // 不能因为预览 alpha=0 就误报「已经是透明区域」。
+  const innerEdge = await imagePixelPoint(ui, 6, 8, DONUT_SIZE);
+  await page.mouse.click(innerEdge.x, innerEdge.y);
+  await expect(ui.locator('#editor-status')).toContainText('不是白底');
+  await expect(ui.locator('#editor-status')).not.toContainText('已经是透明区域');
+  expect(await canvasAlpha(ui, 6.5 / DONUT_SIZE, 8.5 / DONUT_SIZE)).toBe(0);
+  await expect(ui.locator('#editor-undo')).toBeEnabled();
+
+  // 再点同一洞中心：这次确实是已透明背景，交给核心 outcome 判定。
   await ui.locator('#editor-canvas').click();
   await expect(ui.locator('#editor-status')).toContainText('已经是透明区域');
 
@@ -1368,6 +1379,23 @@ test('点选去镂空：非白底与已透明有提示，撤销回退，取消�
   expect(await page.evaluate(() => window.editorResult)).toBeNull();
   await expect(ui.locator('#source-name')).toHaveText('另一张底图');
   await expect(ui.locator('#status')).toContainText('已取消');
+});
+
+test('点选去镂空：取消回执带中性取消语义，不显示成功态（#69）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postDonutSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+
+  // 主线程回执带 cancelled 语义：UI 用普通样式显示取消，不当作成功也不当失败。
+  await page.evaluate(() => window.postToUI({
+    type: 'editor-closed', token: 701, ok: false, cancelled: true,
+    message: '已取消大图编辑，未生成图层；原图未修改。'
+  }));
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expect(ui.locator('#status')).toContainText('已取消大图编辑，未生成图层');
+  await expect(ui.locator('#status')).not.toHaveClass(/ok/);
+  await expect(ui.locator('#status')).not.toHaveClass(/error/);
 });
 
 test('点选去镂空：大图适应窗口，滚轮以指针为锚点缩放，拖动只平移不误点（#71）', async ({ page }) => {

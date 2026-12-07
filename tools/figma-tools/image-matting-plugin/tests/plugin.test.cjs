@@ -1672,7 +1672,9 @@ test('取消大图编辑：不写图层，恢复小窗尺寸和位置', async ()
   assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
   assert.deepEqual(env.uiPositions.at(-1), { x: 240, y: 130 });
   const closed = latest(env, 'editor-closed');
-  assert.equal(closed.ok, true);
+  // 取消不是成功：回执带中性取消语义，UI 不显示成功态。
+  assert.equal(closed.ok, false);
+  assert.equal(closed.cancelled, true);
   assert.match(closed.message, /取消|未生成/);
 });
 

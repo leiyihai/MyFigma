@@ -948,7 +948,8 @@
     function applyEditorClosed(msg) {
       if (!editor && !editingPending) return;
       if (editor && msg.token != null && msg.token !== editor.token) return;
-      closeEditorView(msg.message || '', msg.ok ? 'ok' : 'error');
+      // 取消是中性结果：既不是成功（绿）也不是失败（红）。
+      closeEditorView(msg.message || '', msg.cancelled ? '' : (msg.ok ? 'ok' : 'error'));
     }
 
     /** 把指针位置换成原图像素坐标；缩放与平移只影响映射，不改变坐标本身。 */
@@ -958,6 +959,11 @@
       return viewportMath.editorPixelAt(
         { x: clientX, y: clientY }, el('editor-canvas').getBoundingClientRect(), editorImageSize()
       );
+    }
+
+    /** 点选去镂空核心是否可用；编辑器点选与生成两处共用同一个守卫。 */
+    function hasHoleMattingCore() {
+      return typeof ImageMatting.cutoutWhiteBackgroundWithHoles === 'function';
     }
 
     function recomputeEditorPreview() {
@@ -978,12 +984,7 @@
       if (!session || session.busy) return;
       var point = editorPixelAt(clientX, clientY);
       if (!point) return;
-      var offset = (point.y * session.decoded.width + point.x) * 4;
-      if (session.preview[offset + 3] === 0) {
-        setEditorStatus('这里已经是透明区域，没有改动。', '');
-        return;
-      }
-      if (typeof ImageMatting.cutoutWhiteBackgroundWithHoles !== 'function') {
+      if (!hasHoleMattingCore()) {
         setEditorStatus('点选去镂空算法未加载，请重新打开插件。', 'error');
         return;
       }
@@ -1178,7 +1179,7 @@
         } else if (msg.mode === 'white-bg-holes') {
           // 点选去镂空（#70）：同一套白底判定，只在生成时才按原图分辨率重算并编码；
           // 没有点时与普通白底抠图逐字节一致。
-          if (typeof ImageMatting.cutoutWhiteBackgroundWithHoles !== 'function') {
+          if (!hasHoleMattingCore()) {
             throw new Error('点选去镂空算法未加载，请重新打开插件。');
           }
           var holes = Array.isArray(msg.holes) ? msg.holes : [];

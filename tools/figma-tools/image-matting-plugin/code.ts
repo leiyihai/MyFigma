@@ -72,6 +72,15 @@ const EDITOR_HEIGHT = 720;
 /** 一次编辑最多接受的点的数量（防护性上限，不是交互限制）。 */
 const EDITOR_MAX_HOLES = 512;
 
+/** 大图编辑会话已失效时的统一文案：生成请求与晚到回执共用同一句。 */
+const EDITOR_EXPIRED_MESSAGE = '这次大图编辑已经失效，请重新打开后再生成；原图未修改。';
+
+/** 切页时大图编辑的统一文案：关闭会话、拒绝生成与回执都复用它。 */
+const EDITOR_PAGE_CHANGED_MESSAGE = '已切换页面，本次编辑未生成图层；原图未修改。';
+
+/** 取消大图编辑的回执文案：取消是中性结果，不是成功。 */
+const EDITOR_CANCELLED_MESSAGE = '已取消大图编辑，未生成图层；原图未修改。';
+
 /** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底／点选去镂空或图标拆分。 */
 type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split';
 
@@ -1192,9 +1201,12 @@ function postEditorOpenFailure(message: string): void {
 
 /**
  * 关闭大图编辑：恢复小窗尺寸与打开时的位置，再告知 UI。
- * 成功、取消、切页与非法参数共用它，保证这四条路径都会还原窗口。
+ * 成功、取消、切页与非法参数共用它，保证这四条路径都会还原窗口；
+ * `cancelled` 让 UI 把取消显示成中性结果，而不是成功或失败。
  */
-function closeEditor(token: number | undefined, ok: boolean, message: string): void {
+function closeEditor(
+  token: number | undefined, ok: boolean, message: string, cancelled = false
+): void {
   const session = editorSession;
   if (!session) return;
   if (token != null && token !== session.token) return;
@@ -1212,7 +1224,7 @@ function closeEditor(token: number | undefined, ok: boolean, message: string): v
       console.error('恢复插件窗口位置失败', error);
     }
   }
-  figma.ui.postMessage({ type: 'editor-closed', token: session.token, ok, message });
+  figma.ui.postMessage({ type: 'editor-closed', token: session.token, ok, cancelled, message });
 }
 
 /** 点选坐标必须是原图内的整数像素；空数组表示沿用不点的基准结果。 */
@@ -1238,15 +1250,15 @@ async function generateFromEditor(message: {
   const session = editorSession;
   if (!session) {
     figma.ui.postMessage({
-      type: 'editor-closed', token: message.token, ok: false,
-      message: '这次大图编辑已经失效，请重新打开后再生成；原图未修改。'
+      type: 'editor-closed', token: message.token, ok: false, cancelled: false,
+      message: EDITOR_EXPIRED_MESSAGE
     });
     return;
   }
   if (message.token !== session.token) {
     figma.ui.postMessage({
-      type: 'editor-closed', token: message.token, ok: false,
-      message: '这次大图编辑已经失效，请重新打开后再生成；原图未修改。'
+      type: 'editor-closed', token: message.token, ok: false, cancelled: false,
+      message: EDITOR_EXPIRED_MESSAGE
     });
     return;
   }
@@ -1255,7 +1267,7 @@ async function generateFromEditor(message: {
     return;
   }
   if (figma.currentPage !== session.page || pageVersion !== session.pageEpoch) {
-    closeEditor(session.token, false, '已切换页面，本次编辑未生成图层；原图未修改。');
+    closeEditor(session.token, false, EDITOR_PAGE_CHANGED_MESSAGE);
     return;
   }
   if (session.node.removed || !isOnPage(session.node, session.page)) {
@@ -1361,7 +1373,7 @@ figma.on('currentpagechange', () => {
   // 切页立即停止本批：不再派发后续项，晚到结果也会被拒绝；已贴好的结果保留。
   if (activeBatch) stopBatch(activeBatch, 'page');
   // 大图编辑也随切页作废：不把旧页的会话语到新页，并恢复小窗。
-  if (editorSession) closeEditor(editorSession.token, false, '已切换页面，本次编辑未生成图层；原图未修改。');
+  if (editorSession) closeEditor(editorSession.token, false, EDITOR_PAGE_CHANGED_MESSAGE);
   void sendSelectionToUI();
 });
 void sendSelectionToUI();
@@ -1374,7 +1386,7 @@ figma.ui.onmessage = async (message: PluginMessage) => {
   if (message.type === 'editor-open') { await openEditor(message.sourceId); return; }
   if (message.type === 'editor-generate') { await generateFromEditor(message); return; }
   if (message.type === 'editor-close') {
-    closeEditor(message.token, true, '已取消大图编辑，未生成图层；原图未修改。');
+    closeEditor(message.token, false, EDITOR_CANCELLED_MESSAGE, true);
     return;
   }
   if (message.type === 'pairing-load' || message.type === 'pairing-save' || message.type === 'pairing-clear') {

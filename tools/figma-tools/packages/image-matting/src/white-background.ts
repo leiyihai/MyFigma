@@ -338,8 +338,8 @@ function matteWhiteBackground(
 
   const outcomes: WhiteBackgroundHoleOutcome[] = [];
   for (const hole of holes) {
-    const x = hole && hole.x;
-    const y = hole && hole.y;
+    const x = hole.x;
+    const y = hole.y;
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) {
       outcomes.push('outside');
       continue;
