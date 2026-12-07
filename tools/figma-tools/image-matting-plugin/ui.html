@@ -789,6 +789,11 @@
       state.busy = false;
       setActions(state.ready);
       setOptionsBusy(false);
+      if (cropState.deferredSelection) {
+        var deferred = cropState.deferredSelection;
+        cropState.deferredSelection = null;
+        applyCropSelection(deferred);
+      }
     }
 
     function applySelection(msg) {
@@ -1285,7 +1290,8 @@
     var cropState = {
       sourceId: null, decoded: null, margins: { left: 0, right: 0, top: 0, bottom: 0 },
       scale: 1, offsetX: 0, offsetY: 0, drag: null, pan: null, space: false,
-      requested: false, needsFit: false, pending: null, surface: null, imageData: null
+      requested: false, needsFit: false, pending: null,
+      deferredSelection: null, surface: null, imageData: null
     };
 
     function cropPanelVisible() { return !el('panel-crop').hidden; }
@@ -1479,7 +1485,12 @@
 
     /** 选区变化：只接受恰好一张完整图片；换图时重置四边，同图保留当前裁切框。 */
     function applyCropSelection(msg) {
-      if (state.busy) return;
+      if (state.busy) {
+        // 处理期间改选：等本批结束再上屏，避免预览还是旧图、生成却用新选区。
+        cropState.deferredSelection = msg;
+        return;
+      }
+      cropState.deferredSelection = null;
       var sources = (msg && msg.sources && msg.sources.length)
         ? msg.sources
         : (msg && msg.source ? [msg.source] : []);
@@ -1507,6 +1518,7 @@
       }
       // 不打开裁切页签就不解码整张图：先记下最新选区，切到裁切时再读像素。
       if (!cropPanelVisible()) {
+        ++cropLoadVersion;
         cropState.sourceId = null;
         cropState.decoded = null;
         cropState.surface = null;
