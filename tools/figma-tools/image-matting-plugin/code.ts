@@ -63,8 +63,17 @@ const ICON_MARKER_VALUE = 'icon';
 const ICON_TILE_MARKER_VALUE = 'icon-tile';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
 
-/** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底抠图或图标拆分。 */
-type RunMode = UnmultMode | 'smart' | 'white-bg' | 'split';
+/** 常态面板尺寸：既有约束，浏览器回归与 README 都断言 360 × 624。 */
+const PANEL_WIDTH = 360;
+const PANEL_HEIGHT = 624;
+/** 大图编辑时临时放大的同一窗口尺寸；退出、取消、切页都恢复常态面板。 */
+const EDITOR_WIDTH = 720;
+const EDITOR_HEIGHT = 720;
+/** 一次编辑最多接受的点的数量（防护性上限，不是交互限制）。 */
+const EDITOR_MAX_HOLES = 512;
+
+/** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底／点选去镂空或图标拆分。 */
+type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split';
 
 /** 图标拆分的抠图方式：自动按白底判定选本地白底抠图或模型；白底抠图只走本地；智能模型只走助手。 */
 type SplitMode = 'auto' | 'white' | 'model';
@@ -135,6 +144,9 @@ type PluginMessage =
   | { type: 'result'; token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
       background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string;
       icons?: SplitIconPayload[] }
+  | { type: 'editor-open'; sourceId?: string }
+  | { type: 'editor-generate'; token?: number; holes?: unknown; trim?: boolean }
+  | { type: 'editor-close'; token?: number }
   | { type: 'pairing-load'; requestId?: number }
   | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
   | { type: 'pairing-clear'; requestId?: number };
@@ -227,8 +239,27 @@ let activeBatch: Batch | undefined;
 /** 因切页而停止的批次：保留它，让晚到结果得到明确的切页说明。 */
 let lastStoppedBatch: Batch | undefined;
 
+/**
+ * 大图编辑会话：从打开时那一张抠图原图固定节点、图片哈希与字节，不在之后跟随选区。
+ * 同页改选不影响它会话；切页、删图或图片填充变化则整次作废，不写任何图层。
+ */
+type EditorSession = {
+  token: number;
+  node: SceneNode;
+  imageHash: string;
+  source: SourceInfo;
+  bytes: Uint8Array;
+  page: PageNode;
+  pageEpoch: number;
+  previousSize: { width: number; height: number };
+  previousPosition?: { x: number; y: number };
+};
+let editorSession: EditorSession | undefined;
+/** 当前插件窗口尺寸，用于恢复小窗；与主线程的 resize 调用保持同步。 */
+let uiSize = { width: PANEL_WIDTH, height: PANEL_HEIGHT };
+
 // 以单张合图预览、圆角副本选项和助手设置全展开的布局为基准；长结果在面板内滚动。
-figma.showUI(__html__, { width: 360, height: 624, themeColors: true });
+figma.showUI(__html__, { width: PANEL_WIDTH, height: PANEL_HEIGHT, themeColors: true });
 
 function validPairing(value: unknown): value is Pairing {
   if (!value || typeof value !== 'object') return false;
@@ -542,6 +573,10 @@ async function startRun(message: {
     postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图、智能抠图或图标拆分。');
     return;
   }
+  // 新一次抠图不再保留大图编辑会话：先关掉它，窗口回到常态面板。
+  if (editorSession) {
+    closeEditor(editorSession.token, false, '已开始新的抠图，大图编辑已关闭；原图未修改。');
+  }
   const requestedDefringe = message.defringeStrength ?? 0;
   if (typeof requestedDefringe !== 'number' || !Number.isFinite(requestedDefringe)) {
     postRunFailure('去边强度必须是 0 到 1 之间的有限数值。');
@@ -753,6 +788,7 @@ function finishBatch(batch: Batch): void {
   if (activeBatch !== batch || batch.stopped) return;
   activeBatch = undefined;
   batch.active = undefined;
+  const editorRun = batch.mode === 'white-bg-holes';
   if (batch.created.length > 0 && batch.page === figma.currentPage) {
     try {
       figma.viewport.scrollAndZoomIntoView([batch.created[0]]);
@@ -761,6 +797,18 @@ function finishBatch(batch: Batch): void {
     }
   }
   postBatchDone(batch);
+  // 点选去镂空只在生成完成后退出大图，窗口尺寸在结果已写回后才恢复。
+  if (editorRun) closeEditor(batch.token, batch.succeeded > 0, editorFinishMessage(batch));
+}
+
+/** 大图编辑成功时的收尾文案：点名实际生成的图层，失败则说明未建图层。 */
+function editorFinishMessage(batch: Batch): string {
+  const created = batch.created.length > 0 ? batch.created[batch.created.length - 1].name : '';
+  if (batch.succeeded > 0 && created) {
+    return `✅ 已生成「${created}」，位于原图右侧；已恢复小窗，原图未修改。`;
+  }
+  if (batch.failed > 0) return '生成结果失败，未创建图层；原图未修改。';
+  return summaryText(batch);
 }
 
 /** 切页或开始新批次时停止本批：不再派发后续项，晚到结果也不再回贴。 */
@@ -874,7 +922,7 @@ async function applyResult(message: {
     created.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
     if (batch.mode === 'smart') {
       created.name = `${item.source.name} ${SMART_SUFFIX}`;
-    } else if (batch.mode === 'white-bg') {
+    } else if (batch.mode === 'white-bg' || batch.mode === 'white-bg-holes') {
       created.name = `${item.source.name} ${WHITE_BG_SUFFIX}`;
     } else {
       created.name = `${item.source.name} ${RESULT_SUFFIX}（${resultModeLabel(batch.mode, message.background)}）`;
@@ -1054,6 +1102,233 @@ async function applySplitResult(
   await advanceBatch(batch);
 }
 
+/**
+ * 打开大图编辑（#70）：把当前单张选区固定成会话，临时放大同一个插件窗口。
+ *
+ * 会话记住节点、图片哈希、原图字节与打开时的页面版本；查图会在同页改选后照旧使用
+ * 这些快照，不重新读选区。窗口放大失败时不建会话，避免 UI 与窗口尺寸错位。
+ */
+async function openEditor(sourceId: unknown): Promise<void> {
+  if (editorSession) {
+    postEditorOpenFailure('已经有一个大图编辑会话，请先取消或生成结果。');
+    return;
+  }
+  if (activeBatch) {
+    postEditorOpenFailure('正在处理上一批图片，请等本批完成后再打开大图。');
+    return;
+  }
+  const page = figma.currentPage;
+  try {
+    await page.loadAsync();
+  } catch (error) {
+    console.error('加载当前页失败', error);
+    postEditorOpenFailure('无法加载当前页的选区，大图编辑没有打开；原图未修改。');
+    return;
+  }
+  if (page !== figma.currentPage) {
+    postEditorOpenFailure('已切换页面，大图编辑没有打开；原图未修改。');
+    return;
+  }
+  const node = typeof sourceId === 'string'
+    ? page.selection.find(candidate => candidate.id === sourceId)
+    : undefined;
+  if (!node) {
+    postEditorOpenFailure('画布选择已变化，请重新选中要编辑的图片图层后再打开大图；原图未修改。');
+    return;
+  }
+  const inspection = await inspectNode(node, true);
+  if (!inspection.ok) {
+    postEditorOpenFailure(UNSUPPORTED_TEXT[inspection.reason].prompt);
+    return;
+  }
+  const bytes = inspection.bytes;
+  if (!bytes || bytes.length === 0) {
+    postEditorOpenFailure(UNSUPPORTED_TEXT.unreadable.prompt);
+    return;
+  }
+  if (page !== figma.currentPage) {
+    postEditorOpenFailure('已切换页面，大图编辑没有打开；原图未修改。');
+    return;
+  }
+
+  const previousSize = { ...uiSize };
+  let previousPosition: { x: number; y: number } | undefined;
+  try {
+    const position = figma.ui.getPosition();
+    previousPosition = { x: position.windowSpace.x, y: position.windowSpace.y };
+  } catch (error) {
+    // getPosition 在部分版本里会抛错；位置未改动时仍然满足“退出恢复位置”。
+    console.error('读取插件窗口位置失败', error);
+    previousPosition = undefined;
+  }
+  try {
+    figma.ui.resize(EDITOR_WIDTH, EDITOR_HEIGHT);
+  } catch (error) {
+    console.error('放大插件窗口失败', error);
+    postEditorOpenFailure('无法放大插件窗口，大图编辑没有打开；原图未修改。');
+    return;
+  }
+  uiSize = { width: EDITOR_WIDTH, height: EDITOR_HEIGHT };
+  const session: EditorSession = {
+    token: ++runSequence,
+    node,
+    imageHash: inspection.imageHash,
+    source: inspection.source,
+    bytes,
+    page,
+    pageEpoch: pageVersion,
+    previousSize,
+    ...(previousPosition ? { previousPosition } : {})
+  };
+  editorSession = session;
+  figma.ui.postMessage({
+    type: 'editor-ready', token: session.token, source: session.source, bytes
+  });
+}
+
+function postEditorOpenFailure(message: string): void {
+  figma.ui.postMessage({ type: 'editor-open-failed', message });
+}
+
+/**
+ * 关闭大图编辑：恢复小窗尺寸与打开时的位置，再告知 UI。
+ * 成功、取消、切页与非法参数共用它，保证这四条路径都会还原窗口。
+ */
+function closeEditor(token: number | undefined, ok: boolean, message: string): void {
+  const session = editorSession;
+  if (!session) return;
+  if (token != null && token !== session.token) return;
+  editorSession = undefined;
+  try {
+    figma.ui.resize(session.previousSize.width, session.previousSize.height);
+    uiSize = { ...session.previousSize };
+  } catch (error) {
+    console.error('恢复面板尺寸失败', error);
+  }
+  if (session.previousPosition) {
+    try {
+      figma.ui.reposition(session.previousPosition.x, session.previousPosition.y);
+    } catch (error) {
+      console.error('恢复插件窗口位置失败', error);
+    }
+  }
+  figma.ui.postMessage({ type: 'editor-closed', token: session.token, ok, message });
+}
+
+/** 点选坐标必须是原图内的整数像素；空数组表示沿用不点的基准结果。 */
+function validHoles(value: unknown, source: SourceInfo): value is { x: number; y: number }[] {
+  if (!Array.isArray(value) || value.length > EDITOR_MAX_HOLES) return false;
+  return value.every((hole) => {
+    if (!hole || typeof hole !== 'object') return false;
+    const point = hole as { x?: unknown; y?: unknown };
+    return Number.isInteger(point.x) && Number.isInteger(point.y)
+      && (point.x as number) >= 0 && (point.y as number) >= 0
+      && (point.x as number) < source.imageWidth && (point.y as number) < source.imageHeight;
+  });
+}
+
+/**
+ * 「生成结果」（#70）：只为打开会话时的那一张图开一个单项链批次，把锁定的原图字节、
+ * 裁边选项与点选坐标交给 UI；像素处理与裁边编码在 UI，写回沿用 applyResult 的
+ * 结果列、命名、私有标记、尺寸偏移校验与切页保护。
+ */
+async function generateFromEditor(message: {
+  token?: number; holes?: unknown; trim?: boolean;
+}): Promise<void> {
+  const session = editorSession;
+  if (!session) {
+    figma.ui.postMessage({
+      type: 'editor-closed', token: message.token, ok: false,
+      message: '这次大图编辑已经失效，请重新打开后再生成；原图未修改。'
+    });
+    return;
+  }
+  if (message.token !== session.token) {
+    figma.ui.postMessage({
+      type: 'editor-closed', token: message.token, ok: false,
+      message: '这次大图编辑已经失效，请重新打开后再生成；原图未修改。'
+    });
+    return;
+  }
+  if (!validHoles(message.holes, session.source)) {
+    closeEditor(session.token, false, '点选坐标无效（必须是原图内的整数像素），本次未生成图层；原图未修改。');
+    return;
+  }
+  if (figma.currentPage !== session.page || pageVersion !== session.pageEpoch) {
+    closeEditor(session.token, false, '已切换页面，本次编辑未生成图层；原图未修改。');
+    return;
+  }
+  if (session.node.removed || !isOnPage(session.node, session.page)) {
+    closeEditor(session.token, false, '抠图原图已被删除或移出当前页，未生成图层。');
+    return;
+  }
+  const fill = visibleFills(session.node).find((entry): entry is ImagePaint => entry.type === 'IMAGE');
+  if (!fill || fill.imageHash !== session.imageHash) {
+    closeEditor(session.token, false, '抠图原图的图片填充已变化，未生成图层；请重新打开大图后再试。');
+    return;
+  }
+  if (activeBatch) {
+    closeEditor(session.token, false, '正在处理上一批图片，本次编辑未生成图层；请稍后再试。');
+    return;
+  }
+
+  let bounds = { x: 0, y: 0, width: 0, height: 0 };
+  try {
+    bounds = pageBounds(session.node);
+  } catch (error) {
+    console.error('读取抠图原图位置失败', error);
+  }
+  const columnX = bounds.x + bounds.width + RESULT_GAP;
+  const existingBottom = existingResultsBottom(session.page, columnX);
+  const item: BatchItem = {
+    index: 0,
+    itemToken: ++runSequence,
+    node: session.node,
+    imageHash: session.imageHash,
+    source: session.source,
+    bounds
+  };
+  const batch: Batch = {
+    token: session.token,
+    page: session.page,
+    pageEpoch: session.pageEpoch,
+    mode: 'white-bg-holes',
+    defringeStrength: 0,
+    rebuildAlpha: false,
+    trim: message.trim !== false,
+    splitMode: 'auto',
+    total: 1,
+    items: [item],
+    skipped: [],
+    columnX,
+    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y,
+    blocks: [],
+    cursor: 1,
+    succeeded: 0,
+    failed: 0,
+    skippedCount: 0,
+    iconCount: 0,
+    tileCount: 0,
+    created: [],
+    active: item
+  };
+  activeBatch = batch;
+  figma.ui.postMessage({
+    type: 'process',
+    token: batch.token,
+    itemToken: item.itemToken,
+    itemIndex: 0,
+    total: 1,
+    mode: batch.mode,
+    defringeStrength: batch.defringeStrength,
+    rebuildAlpha: batch.rebuildAlpha,
+    trim: batch.trim,
+    holes: message.holes,
+    source: session.source,
+    bytes: session.bytes
+  });
+}
+
 /** 配对令牌只写在 figma.clientStorage；请求带 requestId，UI 按它取回复。 */
 async function handlePairing(message: PluginMessage): Promise<void> {
   if (message.type !== 'pairing-load' && message.type !== 'pairing-save' && message.type !== 'pairing-clear') return;
@@ -1085,6 +1360,8 @@ figma.on('currentpagechange', () => {
   ++pageVersion;
   // 切页立即停止本批：不再派发后续项，晚到结果也会被拒绝；已贴好的结果保留。
   if (activeBatch) stopBatch(activeBatch, 'page');
+  // 大图编辑也随切页作废：不把旧页的会话语到新页，并恢复小窗。
+  if (editorSession) closeEditor(editorSession.token, false, '已切换页面，本次编辑未生成图层；原图未修改。');
   void sendSelectionToUI();
 });
 void sendSelectionToUI();
@@ -1094,6 +1371,12 @@ figma.ui.onmessage = async (message: PluginMessage) => {
   if (message.type === 'ui-ready') { await sendSelectionToUI(); return; }
   if (message.type === 'start') { await startRun(message); return; }
   if (message.type === 'result') { await applyResult(message); return; }
+  if (message.type === 'editor-open') { await openEditor(message.sourceId); return; }
+  if (message.type === 'editor-generate') { await generateFromEditor(message); return; }
+  if (message.type === 'editor-close') {
+    closeEditor(message.token, true, '已取消大图编辑，未生成图层；原图未修改。');
+    return;
+  }
   if (message.type === 'pairing-load' || message.type === 'pairing-save' || message.type === 'pairing-clear') {
     await handlePairing(message);
     return;

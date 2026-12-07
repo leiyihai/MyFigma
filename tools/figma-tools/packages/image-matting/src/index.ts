@@ -5,9 +5,13 @@ export {
   WHITE_BG_SOFTNESS,
   WHITE_BG_TOLERANCE,
   cutoutWhiteBackground,
+  cutoutWhiteBackgroundWithHoles,
   estimateWhiteBackground,
   isUniformWhiteBackground,
-  type WhiteBackgroundColor
+  type MattingPoint,
+  type WhiteBackgroundColor,
+  type WhiteBackgroundHoleOutcome,
+  type WhiteBackgroundHolesResult
 } from './white-background.js';
 export {
   CONTENT_ALPHA_THRESHOLD,
