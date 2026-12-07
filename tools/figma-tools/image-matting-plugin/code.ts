@@ -54,6 +54,7 @@ const COLUMN_ALIGN_TOLERANCE = 0.5;
 const RESULT_SUFFIX = '特效抠图';
 const SMART_SUFFIX = '智能抠图';
 const WHITE_BG_SUFFIX = '白底抠图';
+const CROP_SUFFIX = '裁切';
 /** 结果自身的私有标记键值；重试时只扫描带该标记的图层，不依赖图层名称。 */
 const RESULT_MARKER_KEY = 'myfigma.matting';
 const RESULT_MARKER_VALUE = 'result';
@@ -82,10 +83,20 @@ const EDITOR_PAGE_CHANGED_MESSAGE = '已切换页面，本次编辑未生成图�
 const EDITOR_CANCELLED_MESSAGE = '已取消大图编辑，未生成图层；原图未修改。';
 
 /** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底／点选去镂空或图标拆分。 */
-type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split';
+type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split' | 'crop';
 
 /** 图标拆分的抠图方式：自动按白底判定选本地白底抠图或模型；白底抠图只走本地；智能模型只走助手。 */
 type SplitMode = 'auto' | 'white' | 'model';
+
+/** 手动裁切的边距与输出方式；边距以原图像素计，keepSize 时保留原尺寸并清空框外。 */
+type CropRequest = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  keepSize: boolean;
+};
+type CropPayload = { left?: number; right?: number; top?: number; bottom?: number; keepSize?: boolean };
 
 /** 统一尺寸副本参数；只接受 UI 提供的三种形状。 */
 type SplitTiles = {
@@ -149,7 +160,7 @@ type PluginMessage =
   | { type: 'ui-ready' }
   | { type: 'start'; sourceId?: string; sourceIds?: string[]; mode?: RunMode;
       defringeStrength?: number; rebuildAlpha?: boolean;
-      splitMode?: string; tiles?: SplitTilesPayload }
+      splitMode?: string; tiles?: SplitTilesPayload; crop?: CropPayload }
   | { type: 'result'; token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
       background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string;
       icons?: SplitIconPayload[] }
@@ -218,6 +229,8 @@ type Batch = {
   splitMode: SplitMode;
   /** 图标拆分的统一尺寸副本参数；未勾选高级选项时为 undefined。 */
   tiles?: SplitTiles;
+  /** 手动裁切的边距与输出方式；其它模式为 undefined。 */
+  crop?: CropRequest;
   total: number;
   items: BatchItem[];
   skipped: SkippedEntry[];
@@ -571,15 +584,50 @@ function parseSplitTiles(value: unknown): { ok: true; tiles?: SplitTiles } | { o
   };
 }
 
-/** 用户点击自动判断/黑底/白底/白底抠图/智能抠图/图标拆分：快照选区与参数，开始一批处理。 */
+/**
+ * 解析手动裁切参数：四条边距都必须是原图内的非负整数，保留区至少 1 × 1；
+ * 开启保留原尺寸时仍要校验保留区，避免用错误范围清空整张图。
+ */
+function parseCrop(
+  value: unknown, width: number, height: number
+): { ok: true; crop: CropRequest } | { ok: false; message: string } {
+  if (!value || typeof value !== 'object') {
+    return { ok: false, message: '裁切参数无效：请重新拖动标记线或输入边距后再试。' };
+  }
+  const raw = value as CropPayload;
+  const edges = [raw.left, raw.right, raw.top, raw.bottom];
+  if (edges.some(edge => typeof edge !== 'number' || !Number.isInteger(edge) || (edge as number) < 0)) {
+    return { ok: false, message: '裁切边距必须是原图内的非负整数。' };
+  }
+  if ((raw.left as number) + (raw.right as number) >= width
+    || (raw.top as number) + (raw.bottom as number) >= height) {
+    return { ok: false, message: '裁切保留区至少需要 1 × 1 像素，请留出仍要保留的区域。' };
+  }
+  if (raw.keepSize !== undefined && typeof raw.keepSize !== 'boolean') {
+    return { ok: false, message: '裁切输出方式无效：请重新选择是否保留原尺寸。' };
+  }
+  return {
+    ok: true,
+    crop: {
+      left: raw.left as number,
+      right: raw.right as number,
+      top: raw.top as number,
+      bottom: raw.bottom as number,
+      keepSize: raw.keepSize === true
+    }
+  };
+}
+
+/** 用户点击自动判断/黑底/白底/白底抠图/智能抠图/图标拆分/裁切：快照选区与参数，开始一批处理。 */
 async function startRun(message: {
   sourceId?: string; sourceIds?: string[]; mode?: RunMode; defringeStrength?: number;
   rebuildAlpha?: boolean; trim?: boolean; splitMode?: string; tiles?: SplitTilesPayload;
+  crop?: CropPayload;
 }): Promise<void> {
   const mode = message.mode;
   if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart'
-    && mode !== 'white-bg' && mode !== 'split') {
-    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图、智能抠图或图标拆分。');
+    && mode !== 'white-bg' && mode !== 'split' && mode !== 'crop') {
+    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图、智能抠图、图标拆分或裁切。');
     return;
   }
   // 新一次抠图不再保留大图编辑会话：先关掉它，窗口回到常态面板。
@@ -625,6 +673,11 @@ async function startRun(message: {
   const nodes = [...page.selection];
   if (nodes.length === 0) {
     postRunFailure(EMPTY_TEXT);
+    return;
+  }
+  // 裁切以「一张完整图片」为输入；多选不拆批，避免把边距套到多张不同尺寸的图上。
+  if (mode === 'crop' && nodes.length !== 1) {
+    postRunFailure('裁切一次只处理一张图片：请在画布中只选中一张图片图层后再试。');
     return;
   }
   const requested = Array.isArray(message.sourceIds) && message.sourceIds.length > 0
@@ -674,6 +727,16 @@ async function startRun(message: {
     return;
   }
 
+  let crop: CropRequest | undefined;
+  if (mode === 'crop') {
+    const parsed = parseCrop(message.crop, items[0].source.imageWidth, items[0].source.imageHeight);
+    if (!parsed.ok) {
+      postRunFailure(parsed.message + '原图未修改。');
+      return;
+    }
+    crop = parsed.crop;
+  }
+
   // 列锚点用整批页坐标包围盒一次算出：之后原图移动也不会让结果互相重叠。
   let minY = Infinity;
   let maxRight = -Infinity;
@@ -694,9 +757,13 @@ async function startRun(message: {
   const token = ++runSequence;
   for (const item of items) item.itemToken = ++runSequence;
   const batch: Batch = {
-    token, page, pageEpoch: pageVersion, mode, defringeStrength, rebuildAlpha, trim,
+    token, page, pageEpoch: pageVersion, mode,
+    defringeStrength: mode === 'crop' ? 0 : defringeStrength,
+    rebuildAlpha: rebuildAlpha,
+    trim: mode === 'crop' ? false : trim,
     splitMode: mode === 'split' ? splitMode : 'auto',
     tiles,
+    crop,
     total: items.length + skipped.length, items, skipped,
     columnX, slotY,
     blocks: mode === 'split' ? existingIconBlocks(page) : [],
@@ -785,6 +852,7 @@ async function advanceBatch(batch: Batch): Promise<void> {
       ...(batch.mode === 'split'
         ? { splitMode: batch.splitMode, ...(batch.tiles ? { tiles: batch.tiles } : {}) }
         : {}),
+      ...(batch.mode === 'crop' && batch.crop ? { crop: batch.crop } : {}),
       source: item.source,
       bytes
     });
@@ -929,7 +997,9 @@ async function applyResult(message: {
     created = figma.createRectangle();
     created.resize(width, height);
     created.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
-    if (batch.mode === 'smart') {
+    if (batch.mode === 'crop') {
+      created.name = `${item.source.name} ${CROP_SUFFIX}`;
+    } else if (batch.mode === 'smart') {
       created.name = `${item.source.name} ${SMART_SUFFIX}`;
     } else if (batch.mode === 'white-bg' || batch.mode === 'white-bg-holes') {
       created.name = `${item.source.name} ${WHITE_BG_SUFFIX}`;

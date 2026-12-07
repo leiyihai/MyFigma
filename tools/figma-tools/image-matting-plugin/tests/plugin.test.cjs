@@ -1738,3 +1738,127 @@ test('the panel opens at the fixed dimensions used by the browser checks and fol
   assert.equal(options.height, PANEL_SIZE.height);
   assert.equal(options.themeColors, true);
 });
+
+// ---- 手动裁切（#74）：完整图片 + 四条边距 → 右侧独立结果图层 ----
+
+async function startCrop(env, crop, options = {}) {
+  const preview = await ready(env);
+  const ids = options.sourceIds ?? (preview.source ? [preview.source.id] : []);
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: ids, ...(ids.length === 1 ? { sourceId: ids[0] } : {}),
+    mode: 'crop', crop
+  });
+  await flush();
+  return { preview, process: latest(env, 'process'), failure: latest(env, 'done') };
+}
+
+test('裁切 mode hands the locked source bytes, margins and keep-size choice to the UI', async () => {
+  const env = setup();
+  const { process } = await startCrop(env, { left: 100, right: 20, top: 50, bottom: 30, keepSize: false });
+  assert.ok(process, 'crop must hand the source bytes to the UI');
+  assert.equal(process.mode, 'crop');
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+  assert.deepEqual({ ...process.crop }, { left: 100, right: 20, top: 50, bottom: 30, keepSize: false });
+  assert.equal(process.source.imageWidth, 1280);
+  assert.equal(process.source.imageHeight, 720);
+});
+
+test('裁切 creates a page-level result right of the source at kept size and relative position', async () => {
+  const env = setup();
+  const { process } = await startCrop(env, { left: 100, right: 20, top: 50, bottom: 30 });
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1160, height: 640, offsetX: 100, offsetY: 50, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  const result = env.created[0];
+  assert.ok(result);
+  assert.equal(result.parent, env.page);
+  assert.equal(result.width, 1160);
+  assert.equal(result.height, 640);
+  assert.equal(result.name, '按钮底图 裁切');
+  assert.equal(result.x, 632 + 100);
+  assert.equal(result.y, 80 + 50);
+  assert.equal(result.getPluginData('myfigma.matting'), 'result');
+  // 输入图层、容器与选区都不改。
+  assert.equal(env.source.removed, false);
+  assert.equal(env.source.parent, env.frame);
+  assert.equal(env.source.fills[0].imageHash, 'image-0');
+  assert.deepEqual(env.page.selection, [env.source]);
+  const done = latest(env, 'done');
+  assert.equal(done.ok, true);
+  assert.match(done.message, /裁切/);
+});
+
+test('裁切保留原尺寸时按完整图片宽高回贴，偏移为零', async () => {
+  const env = setup();
+  const { process } = await startCrop(env, { left: 100, right: 20, top: 50, bottom: 30, keepSize: true });
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1280, height: 720, offsetX: 0, offsetY: 0, bytes: RESULT_BYTES
+  });
+  await flush();
+  const result = env.created[0];
+  assert.equal(result.width, 1280);
+  assert.equal(result.height, 720);
+  assert.equal(result.x, 632);
+  assert.equal(result.y, 80);
+});
+
+test('裁切 rejects invalid margins before dispatching any work', async () => {
+  const cases = [
+    { left: 0, right: 1280, top: 0, bottom: 0 },
+    { left: 0, right: 0, top: 0, bottom: 720 },
+    { left: -1, right: 0, top: 0, bottom: 0 },
+    { left: 0.5, right: 0, top: 0, bottom: 0 },
+    { left: 0, right: 0, top: 0, bottom: 0, keepSize: 'yes' },
+    { left: 0, right: 0, top: 0 }
+  ];
+  for (const crop of cases) {
+    const env = setup();
+    const { process, failure } = await startCrop(env, crop);
+    assert.equal(process, undefined, JSON.stringify(crop));
+    assert.equal(failure.ok, false);
+    assert.match(failure.message, /裁切/);
+    assert.equal(env.created.length, 0);
+  }
+});
+
+test('裁切 handles exactly one directly selected image layer', async () => {
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const env = setup({ nodes: [first, second], imageTable: batchImages() });
+  const { process, failure } = await startCrop(env, { left: 10, right: 10, top: 10, bottom: 10 });
+  assert.equal(process, undefined);
+  assert.equal(failure.ok, false);
+  assert.match(failure.message, /一张/);
+  assert.equal(env.created.length, 0);
+});
+
+test('裁切 rejects a result outside the cropped source rectangle', async () => {
+  const env = setup();
+  const { process } = await startCrop(env, { left: 100, right: 0, top: 0, bottom: 0 });
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1200, height: 720, offsetX: 100, offsetY: 0, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.equal(latest(env, 'done').ok, false);
+});
+
+test('a page switch rejects a late 裁切 result', async () => {
+  const env = setup();
+  const { process } = await startCrop(env, { left: 10, right: 10, top: 10, bottom: 10 });
+  env.figma.currentPage = makePage('page-1');
+  env.events.currentpagechange();
+  await flush();
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1260, height: 700, offsetX: 10, offsetY: 10, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'done').message, /页面/);
+});
