@@ -860,8 +860,11 @@
       var displayHeight = Math.max(1, Math.round(height * session.scale));
       canvas.style.width = displayWidth + 'px';
       canvas.style.height = displayHeight + 'px';
-      canvas.style.left = Math.round(session.offsetX) + 'px';
-      canvas.style.top = Math.round(session.offsetY) + 'px';
+      // 用 transform 平移：left/top 会被浏览器按布局精度取整，大图缩放时指针下的
+      // 原图像素会漂移近半个像素；transform 保留小数偏移，锚点与点击映射一致。
+      canvas.style.left = '0px';
+      canvas.style.top = '0px';
+      canvas.style.transform = 'translate(' + session.offsetX + 'px, ' + session.offsetY + 'px)';
       var ratio = Math.min(2, window.devicePixelRatio || 1);
       var pixelWidth = Math.max(1, Math.round(displayWidth * ratio));
       var pixelHeight = Math.max(1, Math.round(displayHeight * ratio));
@@ -1050,14 +1053,26 @@
     function zoomEditor(factor, clientX, clientY) {
       var session = editor;
       if (!session) return;
-      var stage = el('editor-stage').getBoundingClientRect();
       var next = Math.min(EDITOR_MAX_ZOOM, Math.max(editorFitScale(), session.scale * factor));
       if (Math.abs(next - session.scale) < 0.0001) return;
-      var ratio = next / session.scale;
-      var x = clientX - stage.left;
-      var y = clientY - stage.top;
-      session.offsetX = x - (x - session.offsetX) * ratio;
-      session.offsetY = y - (y - session.offsetY) * ratio;
+      var stage = el('editor-stage');
+      var canvas = el('editor-canvas');
+      var stageRect = stage.getBoundingClientRect();
+      var canvasRect = canvas.getBoundingClientRect();
+      // offsetX/Y 是相对舞台内容盒的位置；舞台有 1px 边框，不能用边框外沿当原点。
+      var originX = stageRect.left + stage.clientLeft;
+      var originY = stageRect.top + stage.clientTop;
+      var nextWidth = Math.max(1, Math.round(session.decoded.width * next));
+      var nextHeight = Math.max(1, Math.round(session.decoded.height * next));
+      // 按实际显示尺寸求比例，画布尺寸取整不会让指针下的原图像素漂移。
+      var ratioX = canvasRect.width > 0 ? nextWidth / canvasRect.width : next / session.scale;
+      var ratioY = canvasRect.height > 0 ? nextHeight / canvasRect.height : next / session.scale;
+      var anchorX = clientX - originX;
+      var anchorY = clientY - originY;
+      var left = canvasRect.left - originX;
+      var top = canvasRect.top - originY;
+      session.offsetX = anchorX - (anchorX - left) * ratioX;
+      session.offsetY = anchorY - (anchorY - top) * ratioY;
       session.scale = next;
       clampEditorPan();
       drawEditor();
