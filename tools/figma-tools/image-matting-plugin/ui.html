@@ -81,7 +81,7 @@
     padding: 8px var(--gutter);
     scrollbar-width: thin;
   }
-  #panel-matting, #panel-split, .control-stack { display: grid; gap: 10px; min-width: 0; }
+  #panel-matting, #panel-split, #panel-crop, .control-stack { display: grid; gap: 10px; min-width: 0; }
   .selection-stage, .disclosure-body, .control-stack.compact { display: grid; gap: 6px; min-width: 0; }
   #split-options, #split-advanced-body { gap: 6px; }
   .selection-notice, .help, .source-size, #batch-counts, #batch-progress, #batch-summary {
@@ -289,6 +289,95 @@
   .editor-status { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
   .editor-status.error { color: var(--danger); }
   .editor-status.ok { color: var(--ok); }
+  /* 裁切（#74）：把「像素缝隙」当主角。舞台里只有图像、遮罩与 1px 细线，
+     放大时线也不变粗；读数用等宽数字，像一把量尺而不是卡片。 */
+  .crop-stage {
+    position: relative;
+    height: 236px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: repeating-conic-gradient(var(--checker) 0% 25%, var(--surface) 0% 50%) 0 0 / 16px 16px;
+    touch-action: none;
+  }
+  .crop-stage.panning { cursor: grabbing; }
+  .crop-transform { position: absolute; left: 0; top: 0; }
+  .crop-transform canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    touch-action: none;
+  }
+  .crop-mask {
+    position: absolute;
+    background: rgb(0 0 0 / 55%);
+    pointer-events: none;
+  }
+  .crop-line {
+    position: absolute;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+    pointer-events: none;
+  }
+  .crop-line.vertical { width: 1px; }
+  .crop-line.horizontal { height: 1px; }
+  .crop-line[data-active="true"] { background: var(--accent); box-shadow: 0 0 0 1px rgb(0 0 0 / 70%); }
+  .crop-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 16px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+  }
+  .crop-tip {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    margin: 0;
+    max-width: calc(100% - 16px);
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    color: var(--muted);
+    font-size: 11px;
+    pointer-events: none;
+  }
+  .crop-readout {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 18px;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  #crop-output { color: var(--ink); font-weight: 650; }
+  .crop-ruler {
+    display: grid;
+    grid-template-columns: auto repeat(4, minmax(0, 1fr));
+    align-items: end;
+    gap: 6px;
+  }
+  .crop-ruler > span {
+    padding-bottom: 7px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .crop-ruler label { display: grid; gap: 2px; min-width: 0; }
+  .crop-ruler label span { color: var(--muted); font-size: 11px; }
+  .crop-ruler input {
+    min-height: 30px;
+    padding-inline: 6px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .crop-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 8px; }
+  .crop-actions button { min-height: 38px; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { button:active:not(:disabled) { transform: none; } }
 </style>
@@ -297,6 +386,7 @@
   <header class="tabs" role="tablist" aria-label="图片抠图">
     <button id="tab-matting" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-matting">抠图</button>
     <button id="tab-split" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-split" tabindex="-1">图标拆分</button>
+    <button id="tab-crop" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-crop" tabindex="-1">裁切</button>
   </header>
 
   <main id="app-scroll">
@@ -415,7 +505,55 @@
       </section>
     </section>
 
-    <!-- 两个页签共用配对和批次进度，切换时保留展开与运行状态。 -->
+    <section id="panel-crop" role="tabpanel" aria-labelledby="tab-crop" hidden>
+      <div class="selection-stage">
+        <div id="crop-source" class="source" hidden>
+          <span id="crop-source-name" class="source-name"></span>
+          <span id="crop-source-size" class="source-size"></span>
+        </div>
+        <p id="crop-hint" class="selection-notice">请在画布中直接选中一张图片图层。</p>
+      </div>
+
+      <div id="crop-stage" class="crop-stage" aria-label="裁切预览，拖动标记线选择保留区">
+        <div id="crop-transform" class="crop-transform" hidden>
+          <canvas id="crop-canvas" aria-label="完整图片与裁切标记线"></canvas>
+          <div id="crop-mask-left" class="crop-mask"></div>
+          <div id="crop-mask-right" class="crop-mask"></div>
+          <div id="crop-mask-top" class="crop-mask"></div>
+          <div id="crop-mask-bottom" class="crop-mask"></div>
+          <div id="crop-line-left" class="crop-line vertical"></div>
+          <div id="crop-line-right" class="crop-line vertical"></div>
+          <div id="crop-line-top" class="crop-line horizontal"></div>
+          <div id="crop-line-bottom" class="crop-line horizontal"></div>
+        </div>
+        <p id="crop-empty" class="crop-empty">选中一张图片后，这里显示完整图片。</p>
+        <p class="crop-tip">拖动标记线定位；滚轮缩放，空格拖动平移</p>
+      </div>
+
+      <div class="crop-readout">
+        <output id="crop-output">输出 0 × 0</output>
+        <span id="crop-zoom">适应窗口</span>
+      </div>
+
+      <div class="crop-ruler" role="group" aria-label="裁切边距（原图像素）">
+        <span>边距 px</span>
+        <label><span>左</span><input id="crop-left" class="field" type="number" inputmode="numeric" min="0" step="1" value="0" aria-label="左边距"></label>
+        <label><span>右</span><input id="crop-right" class="field" type="number" inputmode="numeric" min="0" step="1" value="0" aria-label="右边距"></label>
+        <label><span>上</span><input id="crop-top" class="field" type="number" inputmode="numeric" min="0" step="1" value="0" aria-label="上边距"></label>
+        <label><span>下</span><input id="crop-bottom" class="field" type="number" inputmode="numeric" min="0" step="1" value="0" aria-label="下边距"></label>
+      </div>
+
+      <label class="check-row" for="crop-keep-size" title="开启后保持图片原尺寸，把保留区外清为透明">
+        <input id="crop-keep-size" type="checkbox"> 保留原尺寸（框外透明）
+      </label>
+
+      <div class="crop-actions">
+        <button id="crop-reset" type="button" disabled>重置裁切</button>
+        <button id="crop-generate" class="primary" type="button" disabled>生成裁切结果</button>
+      </div>
+    </section>
+
+    <!-- 三个页签共用配对和批次进度，切换时保留展开与运行状态。 -->
     <details id="helper-panel" class="utility">
       <summary class="disclosure">本机助手<span id="helper-state" class="disclosure-meta" aria-live="polite">未连接</span></summary>
       <div class="disclosure-body">
@@ -498,6 +636,9 @@
       // 图标拆分从 #56 起支持多选批量：有任意可处理合图即可开始。
       el('run-split').disabled = !enabled;
       syncSmartButton();
+      if (window.ImageMattingCropPanel && typeof window.ImageMattingCropPanel.refresh === 'function') {
+        window.ImageMattingCropPanel.refresh();
+      }
     }
     var SPLIT_CONTROL_IDS = [
       'split-mode-auto', 'split-mode-white', 'split-mode-model', 'split-advanced-toggle',
@@ -659,6 +800,7 @@
         setHint((msg.state !== 'empty' && msg.message) || '请在画布中直接选中只有图片填充的图层。');
         if (msg.state !== 'empty' && msg.message) el('split-hint').textContent = msg.message;
         if (!state.busy) setStatus('');
+        if (window.ImageMattingCropPanel) window.ImageMattingCropPanel.onSelection(msg);
         return;
       }
       var sources = msg.sources && msg.sources.length ? msg.sources : (msg.source ? [msg.source] : []);
@@ -699,6 +841,7 @@
       }
       renderSplitSelection(sources, skipped);
       setActions(!state.busy && state.ready);
+      if (window.ImageMattingCropPanel) window.ImageMattingCropPanel.onSelection(msg);
       if (state.busy) return;
       if (sources.length > 1) {
         state.batch = newBatch(null, state.total, sources.map(function (entry, index) {
@@ -1126,6 +1269,408 @@
       if (session && session.drag && session.drag.pointerId === event.pointerId) session.drag = null;
     }
 
+    // ---- 手动裁切（#74／#75／#76）：完整图片 + 四条像素边界 ----
+    // 舞台只画预览；边距换算在 src/crop-margins.ts，视口沿用大图编辑的纯函数。
+    // 标记线是 DOM 细线：宽度固定 1 CSS px，位置是「原图像素边界」的屏幕坐标，
+    // 放大到最大倍率时仍落在两列像素之间，不随图像变粗，也不写进输出。
+    var cropMath = window.MattingCrop;
+    var cropViewport = window.MattingViewport;
+    var cropLoadVersion = 0;
+    var CROP_EDGES = ['left', 'right', 'top', 'bottom'];
+    var cropState = {
+      sourceId: null, decoded: null, margins: { left: 0, right: 0, top: 0, bottom: 0 },
+      scale: 1, offsetX: 0, offsetY: 0, drag: null, pan: null, space: false,
+      requested: false, needsFit: false, surface: null, imageData: null
+    };
+
+    function cropPanelVisible() { return !el('panel-crop').hidden; }
+    function cropHasImage() { return !!(cropState.decoded && cropState.sourceId); }
+    function cropStageSize() {
+      var stage = el('crop-stage');
+      return { width: Math.max(1, stage.clientWidth), height: Math.max(1, stage.clientHeight) };
+    }
+    function cropImageSize() {
+      return cropState.decoded
+        ? { width: cropState.decoded.width, height: cropState.decoded.height }
+        : { width: 1, height: 1 };
+    }
+    function cropDisplaySize() {
+      var image = cropImageSize();
+      return {
+        width: Math.max(1, Math.round(image.width * cropState.scale)),
+        height: Math.max(1, Math.round(image.height * cropState.scale))
+      };
+    }
+    function cropViewportValue() {
+      return { scale: cropState.scale, offsetX: cropState.offsetX, offsetY: cropState.offsetY };
+    }
+    function applyCropViewport(next) {
+      if (!next) return;
+      cropState.scale = next.scale;
+      cropState.offsetX = next.offsetX;
+      cropState.offsetY = next.offsetY;
+    }
+    function fitCrop() {
+      if (!cropHasImage()) return;
+      applyCropViewport(cropViewport.fitEditorViewport(cropImageSize(), cropStageSize()));
+      cropState.needsFit = false;
+    }
+    function cropCanGenerate() {
+      return cropHasImage() && state.ready && state.sources.length === 1
+        && !state.busy && !cropState.requested && cropMath.cropMarginsChanged(cropState.margins);
+    }
+    function cropInputId(edge) { return 'crop-' + edge; }
+    function syncCropInputs() {
+      CROP_EDGES.forEach(function (edge) {
+        var input = el(cropInputId(edge));
+        if (document.activeElement === input) return;
+        input.value = String(cropState.margins[edge]);
+      });
+    }
+    function cropOutputText() {
+      var image = cropImageSize();
+      var kept = cropMath.cropKeptSize(image.width, image.height, cropState.margins);
+      var keepSize = el('crop-keep-size').checked;
+      var width = keepSize ? image.width : kept.width;
+      var height = keepSize ? image.height : kept.height;
+      return '输出 ' + width + ' × ' + height + (keepSize ? '（原尺寸）' : '');
+    }
+    function drawCrop() {
+      var hasImage = cropHasImage();
+      el('crop-transform').hidden = !hasImage;
+      el('crop-empty').hidden = hasImage;
+      el('crop-output').textContent = hasImage ? cropOutputText() : '输出 0 × 0';
+      el('crop-zoom').textContent = hasImage ? (Math.round(cropState.scale * 100) / 100) + '×' : '适应窗口';
+      el('crop-generate').disabled = !cropCanGenerate();
+      el('crop-reset').disabled = !hasImage || state.busy || cropState.requested
+        || !cropMath.cropMarginsChanged(cropState.margins);
+      el('crop-keep-size').disabled = !hasImage || state.busy || cropState.requested;
+      CROP_EDGES.forEach(function (edge) { el(cropInputId(edge)).disabled = !hasImage || state.busy || cropState.requested; });
+      if (!hasImage) return;
+
+      var image = cropImageSize();
+      var display = cropDisplaySize();
+      var canvas = el('crop-canvas');
+      if (!cropState.surface) {
+        cropState.surface = document.createElement('canvas');
+        cropState.surface.width = image.width;
+        cropState.surface.height = image.height;
+        var surfaceContext = cropState.surface.getContext('2d');
+        cropState.imageData = surfaceContext.createImageData(image.width, image.height);
+        cropState.imageData.data.set(cropState.decoded.data);
+        surfaceContext.putImageData(cropState.imageData, 0, 0);
+      }
+      var ratio = Math.min(2, window.devicePixelRatio || 1);
+      var pixelWidth = Math.max(1, Math.round(display.width * ratio));
+      var pixelHeight = Math.max(1, Math.round(display.height * ratio));
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+      }
+      var context = canvas.getContext('2d');
+      context.clearRect(0, 0, pixelWidth, pixelHeight);
+      // 放大到 4 倍以上按像素块显示，便于核对边界；缩小时平滑，避免摩尔纹。
+      context.imageSmoothingEnabled = cropState.scale < 4;
+      context.drawImage(cropState.surface, 0, 0, image.width, image.height, 0, 0, pixelWidth, pixelHeight);
+
+      var transform = el('crop-transform');
+      transform.style.width = display.width + 'px';
+      transform.style.height = display.height + 'px';
+      transform.style.transform = 'translate(' + cropState.offsetX + 'px, ' + cropState.offsetY + 'px)';
+
+      var xLeft = cropState.margins.left * display.width / image.width;
+      var xRight = (image.width - cropState.margins.right) * display.width / image.width;
+      var yTop = cropState.margins.top * display.height / image.height;
+      var yBottom = (image.height - cropState.margins.bottom) * display.height / image.height;
+      var masks = {
+        left: [0, 0, xLeft, display.height],
+        right: [xRight, 0, display.width - xRight, display.height],
+        top: [0, 0, display.width, yTop],
+        bottom: [0, yBottom, display.width, display.height - yBottom]
+      };
+      Object.keys(masks).forEach(function (edge) {
+        var box = masks[edge];
+        var mask = el('crop-mask-' + edge);
+        mask.style.left = box[0] + 'px';
+        mask.style.top = box[1] + 'px';
+        mask.style.width = Math.max(0, box[2]) + 'px';
+        mask.style.height = Math.max(0, box[3]) + 'px';
+      });
+      // 线宽固定 1px；-0.5px 让线心压在边界上，放大后仍处于两列像素之间。
+      var vertical = { left: xLeft, right: xRight };
+      var horizontal = { top: yTop, bottom: yBottom };
+      Object.keys(vertical).forEach(function (edge) {
+        var line = el('crop-line-' + edge);
+        line.style.left = (vertical[edge] - 0.5) + 'px';
+        line.style.top = '0px';
+        line.style.height = display.height + 'px';
+      });
+      Object.keys(horizontal).forEach(function (edge) {
+        var line = el('crop-line-' + edge);
+        line.style.left = '0px';
+        line.style.top = (horizontal[edge] - 0.5) + 'px';
+        line.style.width = display.width + 'px';
+      });
+      syncCropInputs();
+    }
+
+    function clearCropView(hint) {
+      ++cropLoadVersion;
+      cropState.sourceId = null;
+      cropState.decoded = null;
+      cropState.surface = null;
+      cropState.imageData = null;
+      cropState.needsFit = false;
+      cropState.margins = { left: 0, right: 0, top: 0, bottom: 0 };
+      el('crop-source').hidden = true;
+      el('crop-hint').hidden = false;
+      el('crop-hint').textContent = hint || '请在画布中直接选中一张图片图层。';
+      el('crop-empty').textContent = '选中一张图片后，这里显示完整图片。';
+      el('crop-canvas').width = 0;
+      el('crop-canvas').height = 0;
+      drawCrop();
+    }
+
+    function loadCropImage(source, bytes) {
+      var version = ++cropLoadVersion;
+      cropState.sourceId = source.id;
+      cropState.decoded = null;
+      cropState.surface = null;
+      cropState.imageData = null;
+      cropState.needsFit = false;
+      cropState.margins = { left: 0, right: 0, top: 0, bottom: 0 };
+      el('crop-keep-size').checked = false;
+      el('crop-source').hidden = false;
+      el('crop-source-name').textContent = source.name;
+      el('crop-source-name').title = source.name;
+      el('crop-source-size').textContent =
+        '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
+        ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
+      el('crop-hint').hidden = true;
+      el('crop-empty').textContent = '正在读取完整图片…';
+      drawCrop();
+      decode(new Blob([bytes], { type: 'image/png' })).then(function (decoded) {
+        if (version !== cropLoadVersion) return;
+        if (decoded.width !== source.imageWidth || decoded.height !== source.imageHeight) {
+          throw new Error('解码后的图片尺寸与源图不一致。');
+        }
+        cropState.decoded = decoded;
+        if (cropPanelVisible()) fitCrop();
+        else cropState.needsFit = true;
+        drawCrop();
+      }).catch(function (error) {
+        if (version !== cropLoadVersion) return;
+        console.error('读取裁切预览失败', error);
+        clearCropView('无法读取这张图片的完整像素，请重新选择图片图层。');
+        setStatus('裁切预览读取失败，未修改画布。', 'error');
+      });
+    }
+
+    /** 选区变化：只接受恰好一张完整图片；换图时重置四边，同图保留当前裁切框。 */
+    function applyCropSelection(msg) {
+      if (state.busy) return;
+      var sources = (msg && msg.sources && msg.sources.length)
+        ? msg.sources
+        : (msg && msg.source ? [msg.source] : []);
+      var single = msg && msg.state === 'ready' && sources.length === 1 && msg.bytes;
+      if (msg && msg.state === 'empty') {
+        clearCropView('请在画布中直接选中一张图片图层。');
+        return;
+      }
+      if (msg && msg.state === 'unsupported') {
+        clearCropView(msg.message || '这张图片暂时无法裁切，请换一张图片图层。');
+        return;
+      }
+      if (!single) {
+        clearCropView(sources.length > 1
+          ? '已选中 ' + sources.length + ' 张图片：裁切一次只处理一张，请在画布中只选一张。'
+          : '请在画布中直接选中一张图片图层。');
+        return;
+      }
+      var source = sources[0];
+      el('crop-source').hidden = false;
+      el('crop-source-name').textContent = source.name;
+      el('crop-source-name').title = source.name;
+      el('crop-source-size').textContent =
+        '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
+        ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
+      el('crop-hint').hidden = true;
+      if (cropState.sourceId === source.id && cropState.decoded
+          && cropState.decoded.width === source.imageWidth && cropState.decoded.height === source.imageHeight) {
+        drawCrop();
+        return;
+      }
+      loadCropImage(source, msg.bytes);
+    }
+
+    function activateCrop() {
+      if (!cropPanelVisible()) return;
+      if (cropHasImage() && cropState.needsFit) fitCrop();
+      drawCrop();
+    }
+
+    function setCropEdge(edge, value) {
+      if (!cropHasImage() || state.busy || cropState.requested) return;
+      var image = cropImageSize();
+      cropState.margins = cropMath.setCropMargin(
+        cropState.margins, edge, value, image.width, image.height
+      );
+      drawCrop();
+    }
+
+    function resetCrop() {
+      if (!cropHasImage() || state.busy) return;
+      cropState.margins = { left: 0, right: 0, top: 0, bottom: 0 };
+      drawCrop();
+      setStatus('已重置裁切，四条线回到图片四边。');
+    }
+
+    function generateCrop() {
+      if (!cropCanGenerate()) return;
+      var source = state.sources[0];
+      cropState.requested = true;
+      drawCrop();
+      setStatus('正在准备完整图片…');
+      parent.postMessage({ pluginMessage: {
+        type: 'start', sourceId: source.id, sourceIds: [source.id], mode: 'crop',
+        crop: {
+          left: cropState.margins.left, right: cropState.margins.right,
+          top: cropState.margins.top, bottom: cropState.margins.bottom,
+          keepSize: el('crop-keep-size').checked
+        }
+      } }, '*');
+    }
+
+    function cropEdgeAtPointer(event) {
+      if (!cropHasImage()) return null;
+      return cropMath.cropEdgeAt(
+        { x: event.clientX, y: event.clientY },
+        el('crop-canvas').getBoundingClientRect(),
+        cropImageSize(), cropState.margins
+      );
+    }
+
+    function cropPointerDown(event) {
+      if (!cropHasImage() || state.busy || cropState.requested) return;
+      var stage = el('crop-stage');
+      if (typeof stage.setPointerCapture === 'function') stage.setPointerCapture(event.pointerId);
+      if (event.button === 1 || cropState.space) {
+        event.preventDefault();
+        cropState.pan = {
+          pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+          offsetX: cropState.offsetX, offsetY: cropState.offsetY
+        };
+        stage.classList.add('panning');
+        return;
+      }
+      if (event.button !== 0) return;
+      var edge = cropEdgeAtPointer(event);
+      if (!edge) return;
+      event.preventDefault();
+      cropState.drag = { pointerId: event.pointerId, edge: edge };
+      el('crop-line-' + edge).setAttribute('data-active', 'true');
+    }
+
+    function cropPointerMove(event) {
+      if (!cropHasImage()) return;
+      if (cropState.pan && cropState.pan.pointerId === event.pointerId) {
+        var pan = cropState.pan;
+        applyCropViewport(cropViewport.clampEditorViewport({
+          scale: cropState.scale,
+          offsetX: pan.offsetX + event.clientX - pan.startX,
+          offsetY: pan.offsetY + event.clientY - pan.startY
+        }, cropImageSize(), cropStageSize()));
+        drawCrop();
+        return;
+      }
+      if (cropState.drag && cropState.drag.pointerId === event.pointerId) {
+        cropState.margins = cropMath.cropMarginsFromPointer(
+          cropState.drag.edge,
+          { x: event.clientX, y: event.clientY },
+          el('crop-canvas').getBoundingClientRect(),
+          cropImageSize(), cropState.margins
+        );
+        drawCrop();
+        return;
+      }
+      var edge = cropEdgeAtPointer(event);
+      var stage = el('crop-stage');
+      if (cropState.space) stage.style.cursor = 'grab';
+      else if (edge === 'left' || edge === 'right') stage.style.cursor = 'col-resize';
+      else if (edge === 'top' || edge === 'bottom') stage.style.cursor = 'row-resize';
+      else stage.style.cursor = 'default';
+    }
+
+    function endCropPointer(event) {
+      if (cropState.pan && cropState.pan.pointerId === event.pointerId) {
+        cropState.pan = null;
+        el('crop-stage').classList.remove('panning');
+      }
+      if (cropState.drag && cropState.drag.pointerId === event.pointerId) {
+        el('crop-line-' + cropState.drag.edge).removeAttribute('data-active');
+        cropState.drag = null;
+      }
+      var stage = el('crop-stage');
+      if (typeof stage.releasePointerCapture === 'function' && stage.hasPointerCapture(event.pointerId)) {
+        stage.releasePointerCapture(event.pointerId);
+      }
+    }
+
+    function zoomCrop(factor, clientX, clientY) {
+      if (!cropHasImage()) return;
+      var stage = el('crop-stage');
+      var rect = stage.getBoundingClientRect();
+      var next = cropViewport.zoomEditorViewport(
+        cropViewportValue(), cropImageSize(), cropStageSize(), factor,
+        { x: clientX - rect.left - stage.clientLeft, y: clientY - rect.top - stage.clientTop }
+      );
+      if (next.scale === cropState.scale && next.offsetX === cropState.offsetX
+          && next.offsetY === cropState.offsetY) return;
+      applyCropViewport(next);
+      drawCrop();
+    }
+
+    function cropFormTarget(target) {
+      return !!target && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].indexOf(target.tagName) >= 0;
+    }
+
+    CROP_EDGES.forEach(function (edge) {
+      el(cropInputId(edge)).addEventListener('input', function () {
+        var value = parseInt(el(cropInputId(edge)).value, 10);
+        if (isFinite(value)) setCropEdge(edge, value);
+      });
+      el(cropInputId(edge)).addEventListener('change', function () { drawCrop(); });
+    });
+    el('crop-reset').addEventListener('click', resetCrop);
+    el('crop-generate').addEventListener('click', generateCrop);
+    el('crop-keep-size').addEventListener('change', drawCrop);
+    el('crop-stage').addEventListener('pointerdown', cropPointerDown);
+    el('crop-stage').addEventListener('pointermove', cropPointerMove);
+    el('crop-stage').addEventListener('pointerup', endCropPointer);
+    el('crop-stage').addEventListener('pointercancel', endCropPointer);
+    el('crop-stage').addEventListener('wheel', function (event) {
+      if (!cropHasImage() || !cropPanelVisible()) return;
+      event.preventDefault();
+      zoomCrop(Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY);
+    }, { passive: false });
+    window.addEventListener('keydown', function (event) {
+      if (event.code !== 'Space' || !cropPanelVisible() || cropFormTarget(event.target)) return;
+      if (!cropHasImage()) return;
+      event.preventDefault();
+      cropState.space = true;
+      el('crop-stage').style.cursor = 'grab';
+    });
+    window.addEventListener('keyup', function (event) {
+      if (event.code !== 'Space' || !cropState.space) return;
+      cropState.space = false;
+      el('crop-stage').style.cursor = 'default';
+    });
+    window.addEventListener('resize', function () {
+      if (!cropPanelVisible() || !cropHasImage()) return;
+      fitCrop();
+      drawCrop();
+    });
+
     function ensureBatchForProcess(msg) {
       var total = typeof msg.total === 'number' ? msg.total : 1;
       var index = typeof msg.itemIndex === 'number' ? msg.itemIndex : 0;
@@ -1152,12 +1697,58 @@
       }
     }
 
+    /**
+     * 手动裁切（#74／#76）：按主线程锁定的完整图片与保留区裁像素，不重采样、
+     * 不自动裁边；开启保留原尺寸时只把框外 Alpha 清零。
+     */
+    async function processCrop(msg) {
+      var batch = state.batch;
+      setStatus(msg.crop && msg.crop.keepSize
+        ? '正在保留原尺寸并把框外清为透明…'
+        : '正在按保留区裁切整张图片…');
+      try {
+        var sourceBytes = msg.bytes || state.bytes;
+        if (!sourceBytes || !sourceBytes.length) throw new Error('没有可裁切的图片字节。');
+        if (!msg.crop || typeof msg.crop !== 'object') {
+          throw new Error('没有收到有效的裁切边距，未生成图层。');
+        }
+        if (typeof ImageMatting.cropToMargins !== 'function') {
+          throw new Error('裁切算法未加载，请重新打开插件。');
+        }
+        var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
+        if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
+          throw new Error('解码后的图片尺寸与源图不一致，已停止裁切。');
+        }
+        var cropped = ImageMatting.cropToMargins(
+          decoded.data, decoded.width, decoded.height, msg.crop, msg.crop.keepSize === true
+        );
+        var png = await encodePng(cropped.width, cropped.height, cropped.data);
+        parent.postMessage({ pluginMessage: {
+          type: 'result', token: msg.token, itemToken: msg.itemToken,
+          width: cropped.width, height: cropped.height,
+          offsetX: cropped.offsetX, offsetY: cropped.offsetY, bytes: png
+        } }, '*');
+        setStatus('已生成裁切结果，正在回贴到画布…');
+      } catch (error) {
+        console.error('手动裁切失败', error);
+        var text = (error && error.message ? error.message : '手动裁切失败') + '；原图未修改。';
+        setStatus((error && error.message) || '手动裁切失败，未生成图层。', 'error');
+        if (!(batch && batch.total > 1)) endBusy();
+        parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, itemToken: msg.itemToken,
+          failed: true, message: text } }, '*');
+      }
+    }
+
     async function processSource(msg) {
       ensureBatchForProcess(msg);
       var batch = state.batch;
       state.busy = true;
       setActions(false);
       setOptionsBusy(true);
+      if (msg.mode === 'crop') {
+        await processCrop(msg);
+        return;
+      }
       setStatus(batch && batch.total > 1 && msg.source
         ? '正在处理「' + msg.source.name + '」的整张源图…'
         : (msg.mode === 'split' ? '正在准备图标合图…' : '正在处理整张源图…'));
@@ -1406,6 +1997,8 @@
     }
 
     function applyDone(msg) {
+      // 单项或整次的回执都表示裁切请求已结束；即使失败也要重新启用生成按钮。
+      cropState.requested = false;
       var batch = state.batch;
       var handled = false;
       if (batch && batch.token === msg.token && typeof msg.itemIndex === 'number') {
@@ -1450,6 +2043,7 @@
     }
 
     function applyBatchDone(msg) {
+      cropState.requested = false;
       var batch = state.batch;
       if (batch && batch.token === msg.token) {
         batch.running = false;
@@ -1645,6 +2239,12 @@
           offsetX: trimmed.offsetX, offsetY: trimmed.offsetY, empty: trimmed.empty
         };
       }
+    };
+
+    window.ImageMattingCropPanel = {
+      onSelection: applyCropSelection,
+      activate: activateCrop,
+      refresh: drawCrop
     };
 
     parent.postMessage({ pluginMessage: { type: 'ui-ready' } }, '*');
@@ -1969,13 +2569,18 @@
   })();
 </script>
 <script>
-  // 顶部两个 Tab（#53）：默认落在「抠图」，图标拆分从 #55 起为可用能力、#56 起支持批量。
+  // 顶部三个 Tab（#53／#74）：默认「抠图」，另两个是图标拆分与手动裁切。
   // 切换只改面板可见性与 ARIA 状态，不发起处理。
   (function () {
-    var tabs = [document.getElementById('tab-matting'), document.getElementById('tab-split')];
+    var tabs = [
+      document.getElementById('tab-matting'),
+      document.getElementById('tab-split'),
+      document.getElementById('tab-crop')
+    ];
     var panels = {
       'tab-matting': document.getElementById('panel-matting'),
-      'tab-split': document.getElementById('panel-split')
+      'tab-split': document.getElementById('panel-split'),
+      'tab-crop': document.getElementById('panel-crop')
     };
 
     function selectTab(tab, focus) {
@@ -1985,6 +2590,10 @@
         entry.tabIndex = selected ? 0 : -1;
         panels[entry.id].hidden = !selected;
       });
+      // 裁切舞台在隐藏时不量尺寸；切回来再按可用区域适应窗口并重绘。
+      if (tab.id === 'tab-crop' && window.ImageMattingCropPanel) {
+        window.ImageMattingCropPanel.activate();
+      }
       if (focus) tab.focus();
     }
 
