@@ -712,6 +712,27 @@
       setStatus('');
     }
 
+    /** 白底抠图兜底阈值：最外 1px 以外的透明占比低于这个值就判为「四边不是白底」。 */
+    var WHITE_BG_MIN_CLEARED_SHARE = 0.01;
+
+    /**
+     * 输出里被扣掉的像素占比，**不算最外 2px**：第 1 圈是强制按背景处理的导出伪影，
+     * 第 2 圈被收边带成透明，拿它们凑数会让「什么都没扣到」的图看着像扣了这么多。
+     */
+    var WHITE_BG_GUARD_MARGIN = 2;
+
+    function clearedShareOf(pixels, width, height) {
+      var margin = WHITE_BG_GUARD_MARGIN;
+      if (width <= margin * 2 || height <= margin * 2) return 1;
+      var cleared = 0;
+      for (var y = margin; y < height - margin; y += 1) {
+        for (var x = margin; x < width - margin; x += 1) {
+          if (pixels[(y * width + x) * 4 + 3] === 0) cleared += 1;
+        }
+      }
+      return cleared / ((width - margin * 2) * (height - margin * 2));
+    }
+
     function readStraightPixels(bitmap) {
       var canvas = document.createElement('canvas');
       var gl = canvas.getContext('webgl', { antialias: false });
@@ -1176,6 +1197,13 @@
             throw new Error('白底抠图算法未加载，请重新打开插件。');
           }
           output = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
+          // 兜底：四边不是白底时泛洪几乎播不下种子，输出会和原图差不多（白底抠图不做整图拒识）。
+          // 这种图不能静默当成成品，明确失败并给出可操作的替代路径。
+          var clearedShare = clearedShareOf(output, decoded.width, decoded.height);
+          if (clearedShare < WHITE_BG_MIN_CLEARED_SHARE) {
+            throw new Error('四边看不出可识别的白底：整张只去掉 ' + (clearedShare * 100).toFixed(1) +
+              '% 的像素，未生成图层。请确认图片是纯白底，或改用「智能抠图」。');
+          }
         } else if (msg.mode === 'white-bg-holes') {
           // 点选去镂空（#70）：同一套白底判定，只在生成时才按原图分辨率重算并编码；
           // 没有点时与普通白底抠图逐字节一致。

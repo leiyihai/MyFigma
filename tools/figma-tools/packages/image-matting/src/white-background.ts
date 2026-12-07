@@ -38,6 +38,22 @@ const DARK_TRIM_RATIO = 0.25;
 const WHITE_MEAN_MIN = 223;
 
 /**
+ * 最外几像素一律当作导出伪影（深色描边、1px 灰框）并按背景处理。
+ *
+ * 游戏 UI 截图常见整幅图外圈压了一圈 1px 深色边框：它不是主体，但会把采样环的
+ * 背景估计拉暗、又不满足容差，导致白底扣不掉、内容包围盒永远是整幅画布。
+ * 这条判据与 {@link WHITE_BG_ERODE} 一致——收边本来就会内切 1px——所以主体贴边的图
+ * 只多失去这一圈。
+ */
+const WHITE_BG_ARTIFACT_RING = 1;
+
+/**
+ * 均匀白底判定允许的离群环像素比例：1px 伪影带占 3px 环约三分之一，
+ * 阈值取 60% 以容下它，同时仍拒绝大面积渐变或彩底。
+ */
+const WHITE_BG_UNIFORM_SHARE = 0.6;
+
+/**
  * 落地成 8-bit 时低于这个字节值的一律写 0。
  *
  * 蒙版本身已经把 < 0.15 压成 0；这里再多一道，是因为 α=0.15 取整后会落到 38
@@ -123,9 +139,28 @@ function ringMean(samples: readonly RingSample[]): { r: number; g: number; b: nu
 }
 
 /**
- * 从最外 {@link WHITE_BG_RING_WIDTH} 像素的环上估背景色。
+ * 环像素的稳健均值：先用去暗后的均值做起点，再按 {@link WHITE_BG_TOLERANCE} 做两轮
+ * 内点重估，把最外 1px 的深色伪影带与零散深色像素剔掉。
  *
- * 先按亮度裁掉最暗的四分之一（贴边的深色主体不会污染估计），再对剩下的环像素取均值：
+ * 伪影带约占 3px 环的三分之一，超过 {@link DARK_TRIM_RATIO} 的修剪量；只靠修剪会把
+ * 背景估计拉暗十几个色阶，白底像素随即超出容差、泛洪播不下种子。
+ */
+function robustRingMean(samples: readonly RingSample[]): { r: number; g: number; b: number } {
+  let mean = ringMean(samples);
+  for (let pass = 0; pass < 2; pass += 1) {
+    const inliers = samples.filter(sample => colorDistanceFromMean(sample, mean) <= WHITE_BG_TOLERANCE);
+    if (inliers.length === 0 || inliers.length === samples.length) break;
+    mean = ringMean(inliers);
+  }
+  return mean;
+}
+
+/**
+ * 从最外 {@link WHITE_BG_RING_WIDTH} 像素的环上估背景色，跳过最外
+ * {@link WHITE_BG_ARTIFACT_RING} 像素的伪影带。
+ *
+ * 先按亮度裁掉最暗的四分之一（贴边的深色主体不会污染估计），再对剩下的环像素取均值；
+ * 然后按 {@link WHITE_BG_TOLERANCE} 做一轮内点重估，把残余的深色环像素剔掉。
  * 亮的一侧才是背景。
  */
 export function estimateWhiteBackground(
@@ -136,7 +171,7 @@ export function estimateWhiteBackground(
   validateImageSize(width, height);
   validateRgbaLength(data, width, height);
 
-  const mean = ringMean(trimmedRingSamples(data, width, height));
+  const mean = robustRingMean(trimmedRingSamples(data, width, height));
   return {
     r: Math.round(mean.r),
     g: Math.round(mean.g),
@@ -151,9 +186,12 @@ export function estimateWhiteBackground(
  * （贴边的深色图标不会直接判失败），然后要求剩余环像素：
  *
  * 1. 逐通道均值都不低于 223/255（和自动判底的「白底」阈值一致）；
- * 2. 每个像素与均值的逐通道差都不超过 {@link WHITE_BG_TOLERANCE}。
+ * 2. 至少 {@link WHITE_BG_UNIFORM_SHARE} 的环像素与均值的逐通道差都不超过
+ *    {@link WHITE_BG_TOLERANCE}。
  *
- * 灰底、彩色底、明暗不均的底都返回 `false`；它只回答「像不像均匀白底」，
+ * 允许少数环像素离群，是因为最外 1px 常带导出伪影（深色边框），它占 3px 环的
+ * 三分之一左右；要求全部像素一致会把这类正常白底图误判成非白底。
+ * 灰底、彩色底、明暗不均的底仍然返回 `false`；它只回答「像不像均匀白底」，
  * 不做抠图，也不保证抠图后一定没有残留。
  */
 export function isUniformWhiteBackground(
@@ -165,10 +203,11 @@ export function isUniformWhiteBackground(
   validateRgbaLength(data, width, height);
 
   const keep = trimmedRingSamples(data, width, height);
-  const mean = ringMean(keep);
+  const mean = robustRingMean(keep);
   if (mean.r < WHITE_MEAN_MIN || mean.g < WHITE_MEAN_MIN || mean.b < WHITE_MEAN_MIN) return false;
 
-  return keep.every(sample => colorDistanceFromMean(sample, mean) <= WHITE_BG_TOLERANCE);
+  const inliers = keep.filter(sample => colorDistanceFromMean(sample, mean) <= WHITE_BG_TOLERANCE);
+  return inliers.length / keep.length >= WHITE_BG_UNIFORM_SHARE;
 }
 
 /** 环像素与均值的逐通道最大差；采样时已经拿到 RGB，不再回读字节。 */
@@ -305,18 +344,27 @@ function matteWhiteBackground(
   let head = 0;
   let tail = 0;
 
-  const trySeed = (x: number, y: number): void => {
-    const pixel = y * width + x;
-    if (isBackground[pixel] === 1) return;
-    if (colorDistance(data, pixel * 4, background) > WHITE_BG_TOLERANCE) return;
+  const markBackground = (pixel: number): void => {
     isBackground[pixel] = 1;
     queue[tail] = pixel;
     tail += 1;
   };
 
-  // 种子取自整个采样环，而不只是最外 1 像素：源图若有一圈略暗的边框，最外 1 像素
-  // 可能一个都过不了背景检验，泛洪就整片不启动。环内像素仍与画布边框连通，
-  // 从它们起步不改变判据，只是让泛洪有起点。
+  const trySeed = (x: number, y: number): void => {
+    const pixel = y * width + x;
+    if (isBackground[pixel] === 1) return;
+    if (colorDistance(data, pixel * 4, background) > WHITE_BG_TOLERANCE) return;
+    markBackground(pixel);
+  };
+
+  // 最外 {@link WHITE_BG_ARTIFACT_RING} 像素无条件算背景：它是导出伪影（1px 深色边框），
+  // 不满足白底容差却贴着画布边，留着会让内容包围盒永远是整幅图、裁边失效。
+  for (const pixel of ringPixelIndices(width, height, WHITE_BG_ARTIFACT_RING)) {
+    if (isBackground[pixel] !== 1) markBackground(pixel);
+  }
+
+  // 其余种子取自整个采样环：环内像素仍与画布边框连通，从它们起步不改变判据，
+  // 只是让泛洪有起点。
   for (const pixel of ringPixelIndices(width, height, WHITE_BG_RING_WIDTH)) {
     trySeed(pixel % width, (pixel - (pixel % width)) / width);
   }

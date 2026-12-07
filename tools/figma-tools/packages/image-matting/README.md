@@ -27,7 +27,7 @@ const output: Uint8ClampedArray = unmultRGBA(data, width, height, {
 import { cutoutWhiteBackground, estimateWhiteBackground, isUniformWhiteBackground } from '@myfigma/image-matting';
 
 const background = estimateWhiteBackground(data, width, height);
-// { r, g, b }：最外 3px 环丢弃最暗 25% 后的逐通道均值。
+// { r, g, b }：最外 3px 环丢弃最暗 25%、再按容差做两轮内点重估后的均值。
 
 const uniform: boolean = isUniformWhiteBackground(data, width, height);
 // 边框是否像均匀白底；false 时图标拆分不进入抠图，直接按失败处理。
@@ -49,7 +49,7 @@ const icon = cropIcon(data, width, height, boxes[0]);
 
 - `estimateBackground`：按 ArtistToolkit 的规则采样上、下各 5 行与左、右各 5 列（角像素重复采样），取 RGB 全通道 float32 均值：`< 32/255` 为黑底、`> 223/255` 为白底，其余 `unknown`。图片小于 5px 时行／列带会覆盖整张图；Alpha 不参与判底。
 - `unmultRGBA` 的 `mode` 只接受确定底色 `'black'`／`'white'`；`'auto'` 在调用前由 `estimateBackground` 解析。其他值抛出 `RangeError`。
-- `estimateWhiteBackground`：采样最外 3px 环（宽高不足时自动收窄，至少 1px），按亮度丢弃最暗的 25%，对剩余像素逐通道取均值（四舍五入）。它只返回背景色，不做「是不是白底」的判断，也不猜底色。
+- `estimateWhiteBackground`：采样最外 3px 环（宽高不足时自动收窄，至少 1px），按亮度丢弃最暗的 25%，再按 {@link WHITE_BG_TOLERANCE} 做两轮内点重估（只用离当前均值不超过容差的环像素重算），最后四舍五入。两轮重估是为了压掉最外 1px 深色导出边框对均值的拉低。它只返回背景色，不做「是不是白底」的判断，也不猜底色。
 - `cutoutWhiteBackground`：没有选项，固定使用产品常量 `WHITE_BG_RING_WIDTH = 3`、`WHITE_BG_TOLERANCE = 24`、`WHITE_BG_ERODE = 1`、`WHITE_BG_SOFTNESS = 1.2`、`WHITE_BG_ALPHA_FLOOR = 0.15`。
 - `isUniformWhiteBackground`：与背景估计使用同一条 3px 环比与去暗规则；剩余环像素逐通道均值 `≥ 223` 且与均值的逐通道差 `≤ 24` 时返回 `true`。它不抠图，也不保证抠图后没有残留。
 - `segmentIconMontage`：只做连通域、白缝与排序，输入应为已抠底图片；返回按行优先排序的内容外接框。拆不出任何块时返回空数组，由调用方按「疑似白缝不足」处理。
@@ -78,8 +78,10 @@ const icon = cropIcon(data, width, height, boxes[0]);
 
 移植自 `tools/figma-tools/icon-cutout-plugin/src/core` 的自动模式，只保留白底图标需要的路径，不保留手动模式、去污染开关与置信度报告。固定常量见上文 `cutoutWhiteBackground`。
 
-1. **背景估计**：取最外 3px 环（宽高不足时收窄到 `ceil(min(width, height) / 2)`），按亮度排序后丢弃最暗的 `floor(样本数 × 0.25)` 个像素，对剩余像素逐通道取均值（四舍五入）。
-2. **背景判定**：从整个采样环上通过「逐通道差 ≤ 24」检验的像素起步，按 4 邻接泛洪；只有与边框连通的区域成为背景。因此被前景围住、与边框不连通的同色区域不是背景——内部白色保留是这一步的副产品。
+1. **背景估计**：取最外 3px 环（宽高不足时收窄到 `ceil(min(width, height) / 2)`），按亮度排序后丢弃最暗的 `floor(样本数 × 0.25)` 个像素，对剩余像素逐通道取均值；再以该均值为起点做两轮内点重估（只用离均值不超过 24 的环像素重算）。四舍五入后返回。
+   - 两轮重估是给**最外 1px 深色导出边框**留的余量：它约占 3px 环的三分之一，超过「丢最暗 25%」的修剪量，只靠修剪会把估计拉暗十几到二十几个色阶，白底像素随即超出容差。
+2. **背景判定**：最外 `WHITE_BG_ARTIFACT_RING = 1` 像素**无条件算背景**（导出伪影，与收边 1px 的判据一致）；其余种子取自整个采样环上通过「逐通道差 ≤ 24」检验的像素，按 4 邻接泛洪。只有与边框连通的区域成为背景，因此被前景围住、与边框不连通的同色区域不是背景——内部白色保留是这一步的副产品。
+   - 这一条同时决定裁边能否生效：深色边框如果留在不透明层里，内容包围盒永远是整幅画布。
 3. **距离场**：对「是否背景」做两遍 chamfer 近似欧氏变换（正交步 1、对角步 √2，正向再反向扫描）。背景像素距离 0，碰不到任何背景的像素为 `Infinity`。
 4. **软边**：`alpha = clamp((d - 1) / 1.2, 0, 1)`；`alpha < 0.15` 时压到 0，蒙版按 float32 存放。
 5. **落地为字节**：`byte = round(alpha × 255)`；`0 < byte < ceil(0.15 × 255) = 39` 一律写 0（0.15 取整后的 38 被挡掉）。`0 < byte < 255` 的像素按 `F = (C - (1-a)B) / a` 反解 RGB 并夹到 0–255；`byte = 0` 或 `255` 的像素原样透传源 RGB。
@@ -104,7 +106,7 @@ const icon = cropIcon(data, width, height, boxes[0]);
 
 阈值常量全部导出：`ICON_ALPHA_THRESHOLD = 10`、`ICON_MIN_PIXELS = 500`、`ICON_MIN_MAX_RATIO = 0.02`、`ICON_SPLIT_MIN_EDGE = 300`、`ICON_GAP_PEAK_RATIO = 0.02`、`ICON_GAP_PROMINENCE_RATIO = 0.1`、`ICON_GAP_MIN_WIDTH = 2`。
 
-`isUniformWhiteBackground` 与白底抠图共用最外 3px 环与「按亮度丢弃最暗 25%」的规则：剩余环像素逐通道均值都必须 `≥ 223/255`，且每个像素与均值的逐通道差都 `≤ 24`。灰底、彩色底与明暗不均的底返回 `false`；它只回答「像不像均匀白底」，不做抠图。
+`isUniformWhiteBackground` 与白底抠图共用最外 3px 环、「按亮度丢弃最暗 25%」与两轮内点重估：稳健均值逐通道都必须 `≥ 223/255`，且**至少 60%** 的剩余环像素与均值的逐通道差都 `≤ 24`。允许少数离群像素，是为了容下最外 1px 的深色导出边框（约占环的三分之一）；灰底、彩色底与明暗大面积变化的底仍然返回 `false`。它只回答「像不像均匀白底」，不做抠图。
 
 统一尺寸副本由 `cropIconToSize(icon, size, shape, cornerRatio)` 提供：形状只有规格要求的 `square`／`circle`／`rounded`，`original`（原比例）分支已删除；边长由调用方（插件主线程）夹在 `16–2048`，属于防护性边界而不是规格要求的可选尺寸范围。图层缩放不改变副本边长，也不缩放图片数据。
 

@@ -228,7 +228,7 @@ function hostBody(origin, options = {}) {
     '    }' +
     '    window.postToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
     '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha, trim: msg.trim,' +
-    '      source: { id: "panel-art", name: "光效底图", layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },' +
+    '      source: Object.assign({ id: "panel-art", name: "光效底图", layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 }, window.sourceMeta || {}),' +
     '      bytes: window.sourceBytes });' +
     '  }' +
     '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
@@ -340,6 +340,8 @@ async function postSelection(page, pixels = SOURCE_PIXELS) {
     const bytes = await window.makePng(imagePixels);
     window.splitSources = null;
     window.sourceBytes = bytes;
+    // 宿主替身回 process 时按这份尺寸回执，非 2 × 2 选区才不会被尺寸校验拦下。
+    window.sourceMeta = { name: '光效底图', layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 };
     window.postToUI({
       type: 'selection', state: 'ready',
       source: { id: 'panel-art', name: '光效底图', layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 },
@@ -353,6 +355,8 @@ async function postSizedSelection(page, width, height, pixels) {
     const bytes = await window.makePngSized(payload.width, payload.height, payload.pixels);
     window.splitSources = null;
     window.sourceBytes = bytes;
+    window.sourceMeta = { name: '稀疏图', layerWidth: payload.width, layerHeight: payload.height,
+      imageWidth: payload.width, imageHeight: payload.height };
     window.postToUI({
       type: 'selection', state: 'ready',
       source: { id: 'panel-art', name: '稀疏图', layerWidth: payload.width, layerHeight: payload.height,
@@ -817,6 +821,46 @@ test('白底抠图 is disabled without a selection, then posts mode white-bg and
   await expect(whiteBg).toBeEnabled();
   await expect(ui.locator('#status')).toContainText('白底抠图');
   await expect(ui.locator('#status')).toContainText('原图未修改');
+});
+
+// 白底抠图的兜底：四边看不出白底时不能静默产出一张和原图差不多的结果。
+// 200 × 200 黑白棋盘本身就能让泛洪一个像素都播不开。
+const GRADIENT_SIDE = 200;
+
+async function postGradientSelection(page) {
+  await page.evaluate(async side => {
+    const pixels = new Array(side * side);
+    for (let y = 0; y < side; y += 1) {
+      // 黑白棋盘：相邻像素差 255（远超容差 24），泛洪在内部一个像素都播不开，
+      // 只有被强制当背景的最外 1px 会透明。
+      for (let x = 0; x < side; x += 1) {
+        const v = (x + y) % 2 === 0 ? 0 : 255;
+        pixels[y * side + x] = [v, v, v, 255];
+      }
+    }
+    const bytes = await window.makePngSized(side, side, pixels);
+    window.splitSources = null;
+    window.sourceBytes = bytes;
+    window.sourceMeta = { name: '渐变底图', layerWidth: side, layerHeight: side, imageWidth: side, imageHeight: side };
+    window.postToUI({
+      type: 'selection', state: 'ready',
+      source: { id: 'panel-art', name: '渐变底图', layerWidth: side, layerHeight: side,
+        imageWidth: side, imageHeight: side },
+      bytes
+    });
+  }, GRADIENT_SIDE);
+}
+
+test('白底抠图：四边不是白底时不生成图层，并说明原因', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postGradientSelection(page);
+
+  await ui.getByRole('button', { name: '白底抠图', exact: true }).click();
+
+  // 只去掉了不到 1% 的像素：按兜底规则失败，不编码、不回传字节。
+  await expect.poll(() => page.evaluate(() => window.resultMessages.at(-1)))
+    .toMatchObject({ failed: true });
+  await expect(ui.locator('#status')).toContainText('白底');
 });
 
 // #55：图标拆分 Tab 从占位变成可用能力：单张白底合图 → 抠底 → 拆图 → 逐个编码回传。

@@ -6,9 +6,11 @@ import {
   WHITE_BG_RING_WIDTH,
   WHITE_BG_SOFTNESS,
   WHITE_BG_TOLERANCE,
+  cropToContent,
   cutoutWhiteBackground,
   cutoutWhiteBackgroundWithHoles,
-  estimateWhiteBackground
+  estimateWhiteBackground,
+  isUniformWhiteBackground
 } from '../dist/index.js';
 
 function solid(width, height, rgb) {
@@ -36,7 +38,7 @@ function alphaAt(data, width, x, y) {
   return data[(y * width + x) * 4 + 3];
 }
 
-test('背景估计：最外 3px 环丢弃最暗 25% 后逐通道取均值', () => {
+test('背景估计：最外 3px 环丢弃最暗 25%，再按容差做两轮内点重估', () => {
   // 规格固定的常量：环宽 3、逐通道容差 24。
   assert.equal(WHITE_BG_RING_WIDTH, 3);
   assert.equal(WHITE_BG_TOLERANCE, 24);
@@ -49,8 +51,9 @@ test('背景估计：最外 3px 环丢弃最暗 25% 后逐通道取均值', () =
   paintRect(source, 0, 2, 4, 1, [0, 0, 0]);
 
   // floor(84 × 0.25) = 21 个最暗的环像素被丢掉，剩下 63 个样本是
-  // 60 个亮像素加 3 个黑像素，所以期望是 60 × [250, 200, 100] / 63。
-  assert.deepEqual(estimateWhiteBackground(source.data, 10, 10), { r: 238, g: 190, b: 95 });
+  // 60 个亮像素加 3 个黑像素：首轮均值 [238, 190, 95] 把 3 个黑像素当成离群点剔除，
+  // 内点重估后收敛到纯环色 [250, 200, 100]。
+  assert.deepEqual(estimateWhiteBackground(source.data, 10, 10), { r: 250, g: 200, b: 100 });
 });
 
 test('边框连通：与画布边框连通的白底透明，被围住的内部白块保持不透明', () => {
@@ -277,4 +280,60 @@ test('非法尺寸与数据长度被拒绝', () => {
   assert.throws(() => cutoutWhiteBackground(new Uint8ClampedArray(15), 2, 2), /长度/);
   assert.throws(() => estimateWhiteBackground(data, 0, 2), /尺寸/);
   assert.throws(() => estimateWhiteBackground(new Uint8ClampedArray(15), 2, 2), /长度/);
+});
+
+/** 40 × 40 白底 + 最外 1px 深灰导出边框 + 中央 12 × 12 深色主体（模拟真实导出的边框伪影）。 */
+function framedSource() {
+  const source = solid(40, 40, [252, 252, 252]);
+  paintRect(source, 0, 0, 40, 1, [110, 110, 110]);
+  paintRect(source, 0, 39, 40, 1, [110, 110, 110]);
+  paintRect(source, 0, 0, 1, 40, [110, 110, 110]);
+  paintRect(source, 39, 0, 1, 40, [110, 110, 110]);
+  paintRect(source, 14, 14, 12, 12, [20, 30, 40]);
+  return source;
+}
+
+test('1px 深色导出边框：背景估计不被拉暗，边框作为背景去掉', () => {
+  const source = framedSource();
+
+  // 边框是最外 1px，估计只采样它内侧的环像素，因此仍得到真实的白底。
+  assert.deepEqual(estimateWhiteBackground(source.data, 40, 40), { r: 252, g: 252, b: 252 });
+
+  const output = cutoutWhiteBackground(source.data, 40, 40);
+  // 四个角与四条边的中点是边框伪影，必须一起变透明，否则裁边永远裁不掉。
+  assert.deepEqual(
+    [[0, 0], [20, 0], [39, 0], [0, 20], [39, 20], [0, 39], [20, 39], [39, 39]].map(
+      ([x, y]) => alphaAt(output, 40, x, y)
+    ),
+    [0, 0, 0, 0, 0, 0, 0, 0]
+  );
+  // 中央主体不受影响。
+  assert.equal(alphaAt(output, 40, 20, 20), 255);
+
+  // 内容包围盒不再是整幅画布：边框透明后裁切才有意义。
+  const cropped = cropToContent(output, 40, 40);
+  assert.ok(cropped, '应能裁出内容');
+  assert.ok(cropped.width < 40 && cropped.height < 40, `裁切后仍为 ${cropped.width} × ${cropped.height}`);
+  // 12 × 12 主体经过收边 1 与软边 1.2 后剩下 10 × 10，从 (15, 15) 起：
+  // 边框透明之后，内容包围盒终于等于主体本身而不是整幅画布。
+  assert.deepEqual({ w: cropped.width, h: cropped.height, x: cropped.bounds.x, y: cropped.bounds.y },
+    { w: 10, h: 10, x: 15, y: 15 });
+});
+
+test('1px 深色导出边框：均匀白底判定不把它当成非白底', () => {
+  assert.equal(isUniformWhiteBackground(framedSource().data, 40, 40), true);
+});
+
+test('主体贴边：最外 1px 一律视为背景，主体边缘少 1px', () => {
+  // 主体从第 0 列画到第 39 列：最外 1px 判为背景后，只有内部留得下。
+  const source = solid(20, 20, [255, 255, 255]);
+  paintRect(source, 0, 5, 20, 10, [0, 0, 0]);
+
+  const output = cutoutWhiteBackground(source.data, 20, 20);
+
+  assert.equal(alphaAt(output, 20, 0, 10), 0, '第 0 列是背景');
+  assert.equal(alphaAt(output, 20, 19, 10), 0, '第 19 列是背景');
+  // 收边 1 与软边 1.2 让第 1 列的 α 落在过渡带上，第 3 列以后才是实心主体。
+  assert.ok(alphaAt(output, 20, 1, 10) < 255);
+  assert.equal(alphaAt(output, 20, 3, 10), 255);
 });
