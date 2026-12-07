@@ -34,16 +34,29 @@ const viewportModule = await build({
 });
 await writeFile('dist/viewport.mjs', viewportModule.outputFiles[0].text);
 
+// 手动裁切的边距与拖动换算：同样一份源码给 UI 与 Node 测试。
+const crop = await build({
+  entryPoints: ['src/crop-margins.ts'],
+  bundle: true, write: false, format: 'iife', globalName: 'MattingCrop', target: 'es2020'
+});
+const cropModule = await build({
+  entryPoints: ['src/crop-margins.ts'],
+  bundle: true, write: false, format: 'esm', target: 'es2020'
+});
+await writeFile('dist/crop.mjs', cropModule.outputFiles[0].text);
+
 const corePlaceholder = '<!--__MATTING_CORE__-->';
 const helperPlaceholder = '<!--__MATTING_HELPER__-->';
 const viewportPlaceholder = '<!--__MATTING_VIEWPORT__-->';
+const cropPlaceholder = '<!--__MATTING_CROP__-->';
 const source = await readFile('ui.html', 'utf8');
-for (const placeholder of [corePlaceholder, helperPlaceholder, viewportPlaceholder]) {
+for (const placeholder of [corePlaceholder, helperPlaceholder, viewportPlaceholder, cropPlaceholder]) {
   if (!source.includes(placeholder)) throw new Error(`ui.html is missing ${placeholder}`);
 }
 let html = source.replace(corePlaceholder, () => `<script>${core.outputFiles[0].text}</script>`);
 html = html.replace(helperPlaceholder, () => `<script>${helper.outputFiles[0].text}</script>`);
 html = html.replace(viewportPlaceholder, () => `<script>${viewport.outputFiles[0].text}</script>`);
+html = html.replace(cropPlaceholder, () => `<script>${crop.outputFiles[0].text}</script>`);
 await writeFile('dist/ui.html', html);
 
 // Keep one canonical manifest at the plugin root; stale copies point at the wrong main path.
