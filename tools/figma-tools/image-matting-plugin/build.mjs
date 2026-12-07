@@ -22,14 +22,28 @@ const helperModule = await build({
 });
 await writeFile('dist/helper.mjs', helperModule.outputFiles[0].text);
 
+// The big-image editor's viewport math ships the same way: an IIFE for the plugin
+// UI and an ESM artifact so Node tests check the geometry without a browser.
+const viewport = await build({
+  entryPoints: ['src/editor-viewport.ts'],
+  bundle: true, write: false, format: 'iife', globalName: 'MattingViewport', target: 'es2020'
+});
+const viewportModule = await build({
+  entryPoints: ['src/editor-viewport.ts'],
+  bundle: true, write: false, format: 'esm', target: 'es2020'
+});
+await writeFile('dist/viewport.mjs', viewportModule.outputFiles[0].text);
+
 const corePlaceholder = '<!--__MATTING_CORE__-->';
 const helperPlaceholder = '<!--__MATTING_HELPER__-->';
+const viewportPlaceholder = '<!--__MATTING_VIEWPORT__-->';
 const source = await readFile('ui.html', 'utf8');
-for (const placeholder of [corePlaceholder, helperPlaceholder]) {
+for (const placeholder of [corePlaceholder, helperPlaceholder, viewportPlaceholder]) {
   if (!source.includes(placeholder)) throw new Error(`ui.html is missing ${placeholder}`);
 }
 let html = source.replace(corePlaceholder, () => `<script>${core.outputFiles[0].text}</script>`);
 html = html.replace(helperPlaceholder, () => `<script>${helper.outputFiles[0].text}</script>`);
+html = html.replace(viewportPlaceholder, () => `<script>${viewport.outputFiles[0].text}</script>`);
 await writeFile('dist/ui.html', html);
 
 // Keep one canonical manifest at the plugin root; stale copies point at the wrong main path.

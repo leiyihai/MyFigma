@@ -464,6 +464,7 @@
   </section>
 
 <!--__MATTING_HELPER__-->
+<!--__MATTING_VIEWPORT__-->
 <!--__MATTING_CORE__-->
 <script>
   (function () {
@@ -786,14 +787,15 @@
       return encodePng(result.width, result.height, result.data);
     }
 
-    // ---- 点选去镂空（#70）：同一窗口临时放大后的大图编辑视图 ----
+    // ---- 点选去镂空（#70／#71／#72）：同一窗口临时放大后的大图编辑视图 ----
     // 会话只包含打开时那一张抠图原图的解码像素、基准白底抠图结果与已点掉的洞；
     // 预览不写画布，只有「生成结果」才把点选坐标交回主线程走原回写路径。
     var editor = null;
     var editingPending = false;
     var pendingSelection = null;
-    var EDITOR_MAX_FIT_SCALE = 8;
-    var EDITOR_MAX_ZOOM = 32;
+    // 适应窗口、缩放、平移与命中换算都在 src/editor-viewport.ts 的纯函数里；
+    // Node 测试与这里共用同一份源码，UI 只负责读 DOM 尺寸、写回会话并重绘。
+    var viewportMath = window.MattingViewport;
 
     function setEditorStatus(text, kind) {
       var node = el('editor-status');
@@ -813,31 +815,21 @@
       var stage = el('editor-stage');
       return { width: Math.max(1, stage.clientWidth), height: Math.max(1, stage.clientHeight) };
     }
-    function editorFitScale() {
-      if (!editor) return 1;
-      var size = editorStageSize();
-      var fit = Math.min(size.width / editor.decoded.width, size.height / editor.decoded.height,
-        EDITOR_MAX_FIT_SCALE);
-      return isFinite(fit) && fit > 0 ? fit : 1;
+    function editorImageSize() {
+      return { width: editor.decoded.width, height: editor.decoded.height };
     }
-    function clampEditorPan() {
-      var session = editor;
-      if (!session) return;
-      var size = editorStageSize();
-      var displayWidth = session.decoded.width * session.scale;
-      var displayHeight = session.decoded.height * session.scale;
-      var keep = 32;
-      session.offsetX = Math.min(size.width - keep, Math.max(-displayWidth + keep, session.offsetX));
-      session.offsetY = Math.min(size.height - keep, Math.max(-displayHeight + keep, session.offsetY));
+    function editorViewportValue() {
+      return { scale: editor.scale, offsetX: editor.offsetX, offsetY: editor.offsetY };
+    }
+    function applyEditorViewport(next) {
+      if (!editor || !next) return;
+      editor.scale = next.scale;
+      editor.offsetX = next.offsetX;
+      editor.offsetY = next.offsetY;
     }
     function fitEditor() {
-      var session = editor;
-      if (!session) return;
-      var size = editorStageSize();
-      session.scale = editorFitScale();
-      session.offsetX = Math.round((size.width - session.decoded.width * session.scale) / 2);
-      session.offsetY = Math.round((size.height - session.decoded.height * session.scale) / 2);
-      clampEditorPan();
+      if (!editor) return;
+      applyEditorViewport(viewportMath.fitEditorViewport(editorImageSize(), editorStageSize()));
     }
     function drawEditor() {
       var session = editor;
@@ -960,12 +952,9 @@
     function editorPixelAt(clientX, clientY) {
       var session = editor;
       if (!session) return null;
-      var rect = el('editor-canvas').getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
-      var x = Math.floor((clientX - rect.left) / rect.width * session.decoded.width);
-      var y = Math.floor((clientY - rect.top) / rect.height * session.decoded.height);
-      if (x < 0 || y < 0 || x >= session.decoded.width || y >= session.decoded.height) return null;
-      return { x: x, y: y };
+      return viewportMath.editorPixelAt(
+        { x: clientX, y: clientY }, el('editor-canvas').getBoundingClientRect(), editorImageSize()
+      );
     }
 
     function recomputeEditorPreview() {
@@ -1050,16 +1039,21 @@
     function zoomEditor(factor, clientX, clientY) {
       var session = editor;
       if (!session) return;
-      var stage = el('editor-stage').getBoundingClientRect();
-      var next = Math.min(EDITOR_MAX_ZOOM, Math.max(editorFitScale(), session.scale * factor));
-      if (Math.abs(next - session.scale) < 0.0001) return;
-      var ratio = next / session.scale;
-      var x = clientX - stage.left;
-      var y = clientY - stage.top;
-      session.offsetX = x - (x - session.offsetX) * ratio;
-      session.offsetY = y - (y - session.offsetY) * ratio;
-      session.scale = next;
-      clampEditorPan();
+      var stage = el('editor-stage');
+      var rect = stage.getBoundingClientRect();
+      // 锚点用大图区域内容框坐标：画布偏移也是相对内容框的，所以要扣掉边框宽度。
+      var anchor = {
+        x: clientX - rect.left - stage.clientLeft,
+        y: clientY - rect.top - stage.clientTop
+      };
+      var next = viewportMath.zoomEditorViewport(
+        editorViewportValue(), editorImageSize(), editorStageSize(), factor, anchor
+      );
+      if (next.scale === session.scale && next.offsetX === session.offsetX
+          && next.offsetY === session.offsetY) {
+        return;
+      }
+      applyEditorViewport(next);
       drawEditor();
     }
 
@@ -1079,11 +1073,14 @@
       if (!drag || drag.pointerId !== event.pointerId) return;
       var dx = event.clientX - drag.startX;
       var dy = event.clientY - drag.startY;
-      if (!drag.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      // 位移达到阈值才算平移；小于阈值的抖动仍算一次点选。
+      if (!drag.moved && !viewportMath.editorDragMoved(
+        { x: drag.startX, y: drag.startY }, { x: event.clientX, y: event.clientY }
+      )) return;
       drag.moved = true;
-      session.offsetX = drag.offsetX + dx;
-      session.offsetY = drag.offsetY + dy;
-      clampEditorPan();
+      applyEditorViewport(viewportMath.clampEditorViewport({
+        scale: session.scale, offsetX: drag.offsetX + dx, offsetY: drag.offsetY + dy
+      }, editorImageSize(), editorStageSize()));
       drawEditor();
     }
     function editorPointerUp(event) {
