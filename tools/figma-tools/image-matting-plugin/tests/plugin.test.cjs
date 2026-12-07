@@ -1248,6 +1248,23 @@ test('图标拆分 keeps the montage y offset even when the result column alread
   assert.equal(existing.y, 80);
 });
 
+test('图标拆分 单块大图标：成功建 1 个图层，并在提示里说明只拆出 1 个', async () => {
+  const env = setup();
+  const { process } = await startSplit(env);
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    icons: [{ x: 5, y: 7, width: 40, height: 30, bytes: ICON_BYTES_A }],
+    singleBlock: true
+  });
+  await flush();
+
+  assert.equal(env.created.length, 1);
+  const done = latest(env, 'done');
+  assert.match(done.message, /只拆出 1 个图标/);
+  assert.match(done.message, /补白缝/);
+  assert.equal(env.source.removed, false);
+});
+
 test('图标拆分 白缝不足 fails the item and creates no layers', async () => {
   const env = setup();
   const { process } = await startSplit(env);

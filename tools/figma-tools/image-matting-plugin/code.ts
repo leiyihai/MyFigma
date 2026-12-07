@@ -999,7 +999,7 @@ function validSplitIcon(icon: SplitIconPayload, source: SourceInfo): ValidSplitI
 async function applySplitResult(
   batch: Batch,
   item: BatchItem,
-  message: { failed?: boolean; message?: string; icons?: SplitIconPayload[] }
+  message: { failed?: boolean; message?: string; icons?: SplitIconPayload[]; singleBlock?: boolean }
 ): Promise<void> {
   const failItem = async (reason: string): Promise<void> => {
     recordFailure(batch, item, reason);
@@ -1098,11 +1098,16 @@ async function applySplitResult(
   batch.tileCount += plan.tiles.length;
   batch.succeeded += 1;
   const tileText = plan.tiles.length > 0 ? `、${plan.tiles.length} 个统一尺寸副本` : '';
+  // 只剩一个超过 300px 的大块也照常输出：它可能就是一张大底板。尺寸判不出「一个大图标」
+  // 和「多个图标粘连」，所以把不确定写进提示，让设计者自己核对。
+  const singleBlockText = message.singleBlock === true
+    ? `；只拆出 1 个图标，如果合图里有多个图标，请先补白缝再重试`
+    : '';
   try {
-    figma.notify(`✅ 已从「${item.source.name}」拆出 ${icons.length} 个图标${tileText}，原合图未修改。`);
+    figma.notify(`✅ 已从「${item.source.name}」拆出 ${icons.length} 个图标${tileText}${singleBlockText}，原合图未修改。`);
   } catch (error) { console.error('提示图标拆分结果失败', error); }
   postItemOutcome(batch, item, true,
-    `✅ 已从「${item.source.name}」拆出 ${icons.length} 个图标${tileText}，位于合图右侧；原合图未修改。`, {
+    `✅ 已从「${item.source.name}」拆出 ${icons.length} 个图标${tileText}，位于合图右侧；原合图未修改${singleBlockText}。`, {
       outcome: 'success',
       icons: icons.length,
       tiles: plan.tiles.length,

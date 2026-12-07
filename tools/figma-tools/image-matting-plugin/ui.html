@@ -1338,11 +1338,13 @@
         setStatus('正在按连通域与白缝拆分图标…');
         var boxes = ImageMatting.segmentIconMontage(cutout, cutoutWidth, cutoutHeight);
         var minEdge = ImageMatting.ICON_SPLIT_MIN_EDGE || 300;
-        // 拆出 0 个，或只剩一个仍超过「疑似图标集」阈值的大块：都按白缝不足失败。
-        if (!boxes.length || (boxes.length === 1
-            && (boxes[0].width > minEdge || boxes[0].height > minEdge))) {
+        // 拆出 0 个才算白缝不足；只剩一个超过阈值的大块照常输出——它本身可能就是一张
+        // 大底板，尺寸判不出「一个大图标」和「多个图标粘连」，所以改为输出并提示。
+        if (!boxes.length) {
           throw new Error('疑似白缝不足：图标之间没有足够的白色空隙，无法可靠拆开；未输出任何图标。请换图或先补白缝后重试。');
         }
+        var singleBigBlock = boxes.length === 1
+          && (boxes[0].width > minEdge || boxes[0].height > minEdge);
         var icons = [];
         for (var index = 0; index < boxes.length; index += 1) {
           var box = boxes[index];
@@ -1360,9 +1362,12 @@
             (tiles ? '与统一尺寸副本' : '') + '…');
         }
         parent.postMessage({ pluginMessage: {
-          type: 'result', token: msg.token, itemToken: msg.itemToken, icons: icons
+          type: 'result', token: msg.token, itemToken: msg.itemToken, icons: icons,
+          singleBlock: singleBigBlock
         } }, '*');
-        setStatus('已拆出 ' + icons.length + ' 个图标' + (tiles ? '与 ' + icons.length + ' 个副本' : '') +
+        setStatus((singleBigBlock ? '只拆出 1 个图标（' + boxes[0].width + ' × ' + boxes[0].height +
+            '，超过 ' + minEdge + 'px 阈值）；如果合图里有多个图标，请先补白缝再重试。' : '已拆出 ' + icons.length + ' 个图标') +
+          (tiles ? '与 ' + icons.length + ' 个副本' : '') +
           '（' + splitModeLabel(splitMode) + '），正在回贴到画布…');
       } catch (error) {
         console.error('图标拆分失败', error);

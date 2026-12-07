@@ -232,6 +232,7 @@ function hostBody(origin, options = {}) {
     '      bytes: window.sourceBytes });' +
     '  }' +
     '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
+    '  if (msg.type === "result" && msg.icons) window.splitSingleBlock = msg.singleBlock === true;' +
     '  if (msg.type === "result") window.resultOffsets.push({ width: msg.width || 0, height: msg.height || 0, offsetX: msg.offsetX || 0, offsetY: msg.offsetY || 0 });' +
     '  if (msg.type === "result" && window.editorBatchToken === msg.token && window.editorBatchToken != null) {' +
     '    if (msg.failed) { window.editorFailure = msg.message || ""; }' +
@@ -1008,17 +1009,37 @@ test('图标拆分 rejects a non-uniform white background in 白底抠图 mode w
 });
 
 // #55：图标拆分对拆不出的合图给出「疑似白缝不足」，不输出任何图标。
-test('图标拆分 fails with 疑似白缝不足 and returns no icons when gaps are missing', async ({ page }) => {
+test('图标拆分：单个大图标也输出一个图标，并提示只拆出 1 个', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
   await ui.getByRole('tab', { name: '图标拆分' }).click();
 
-  // 两个 180 × 180 的深色块紧贴在一起，合起来是一个 360 × 180 的连通块，
-  // 中间没有贯穿白缝；按「疑似白缝不足」失败，不输出任何图标。
-  await postSplitMontage(page, 400, 200, [
-    { x: 20, y: 10, w: 180, h: 180, rgba: [20, 20, 20, 255] },
-    { x: 200, y: 10, w: 180, h: 180, rgba: [20, 20, 20, 255] }
+  // 一个 420 × 160 的深色面板：单块、任一边 > 300px。它本身就是一个图标，
+  // 不该按「疑似白缝不足」整张失败。
+  await postSplitMontage(page, 500, 300, [
+    { x: 40, y: 70, w: 420, h: 160, rgba: [20, 20, 20, 255] }
   ]);
+  await expect(splitButton).toBeEnabled();
+  await splitButton.click();
+
+  await expect.poll(() => page.evaluate(() => window.splitResult && window.splitResult.length)).toBe(1);
+  expect(await page.evaluate(() => window.resultFailure)).toBeNull();
+  // 回执带上 singleBlock，主线程据此在成功提示里补「只拆出 1 个图标」。
+  await expect.poll(() => page.evaluate(() => window.splitSingleBlock)).toBe(true);
+  await expect(splitButton).toBeEnabled();
+});
+
+test('图标拆分 fails with 疑似白缝不足 and returns no icons when nothing is segmentable', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  const splitButton = ui.getByRole('button', { name: '图标拆分', exact: true });
+  await ui.getByRole('tab', { name: '图标拆分' }).click();
+
+  // 一张已经是全透明的合图：没有可拆的前景块，按「疑似白缝不足」失败，不输出任何图标。
+  await postSplitMontage(page, 400, 200, []);
+  await page.evaluate(async () => {
+    const pixels = new Array(400 * 200).fill([0, 0, 0, 0]);
+    window.sourceBytes = await window.makePngSized(400, 200, pixels);
+  });
   await expect(splitButton).toBeEnabled();
   await splitButton.click();
 
