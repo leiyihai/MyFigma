@@ -265,18 +265,36 @@ function unmix(channel: number, coverage: number, background: number): number {
   return value <= 0 ? 0 : value >= 255 ? 255 : value;
 }
 
+/** 一个「点选去镂空」的点，按抠图原图的像素坐标给出。 */
+export type MattingPoint = { x: number; y: number };
+
 /**
- * 对整张白底 RGBA8 图片做一次抠图，返回同尺寸的直通 RGBA8。
- *
- * 泛洪只从采样环上通过背景检验的像素起步，再 4 邻接扩散：与画布边框连通的浅色区域
- * 成为背景；被前景围住、与边框不连通的同色区域不是背景，因此内部白色保留。
- * 边缘按距离场给 0–1 覆盖度并按反解后的前景色写入 8 位字节。
+ * 一个点选的结论：
+ * - `filled`：该点通过背景判定，新增了一块封闭背景（会进入撤销历史）；
+ * - `transparent`：该点已经是背景（外部背景或先前点掉的内洞），没有变化；
+ * - `not-background`：颜色不符合现有白底判定，未改变任何像素；
+ * - `outside`：坐标不是原图内的整数像素。
  */
-export function cutoutWhiteBackground(
+export type WhiteBackgroundHoleOutcome = 'filled' | 'transparent' | 'not-background' | 'outside';
+
+export type WhiteBackgroundHolesResult = {
+  data: Uint8ClampedArray;
+  outcomes: WhiteBackgroundHoleOutcome[];
+};
+
+/**
+ * 白底抠图的共用主体：环上种子泛洪 →（可选）额外的点选种子 → 距离场 → 软边与反解。
+ *
+ * 额外种子按传入顺序逐个判定：已算作背景的点直接记 `transparent`；颜色不通过现有容差
+ * 的记 `not-background`，不写入；通过的点作为新种子再泛洪，记 `filled`。额外种子只增加
+ * 背景集合，不改动容差、颜色估计等任何常量，也不以点击颜色重新采样。
+ */
+function matteWhiteBackground(
   data: Uint8Array | Uint8ClampedArray,
   width: number,
-  height: number
-): Uint8ClampedArray {
+  height: number,
+  holes: readonly MattingPoint[]
+): WhiteBackgroundHolesResult {
   validateImageSize(width, height);
   validateRgbaLength(data, width, height);
 
@@ -303,16 +321,41 @@ export function cutoutWhiteBackground(
     trySeed(pixel % width, (pixel - (pixel % width)) / width);
   }
 
-  while (head < tail) {
-    const pixel = queue[head];
-    head += 1;
-    const x = pixel % width;
-    const y = (pixel - x) / width;
+  const drain = (): void => {
+    while (head < tail) {
+      const pixel = queue[head];
+      head += 1;
+      const x = pixel % width;
+      const y = (pixel - x) / width;
 
-    if (x > 0) trySeed(x - 1, y);
-    if (x < width - 1) trySeed(x + 1, y);
-    if (y > 0) trySeed(x, y - 1);
-    if (y < height - 1) trySeed(x, y + 1);
+      if (x > 0) trySeed(x - 1, y);
+      if (x < width - 1) trySeed(x + 1, y);
+      if (y > 0) trySeed(x, y - 1);
+      if (y < height - 1) trySeed(x, y + 1);
+    }
+  };
+  drain();
+
+  const outcomes: WhiteBackgroundHoleOutcome[] = [];
+  for (const hole of holes) {
+    const x = hole.x;
+    const y = hole.y;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) {
+      outcomes.push('outside');
+      continue;
+    }
+    const pixel = y * width + x;
+    if (isBackground[pixel] === 1) {
+      outcomes.push('transparent');
+      continue;
+    }
+    if (colorDistance(data, pixel * 4, background) > WHITE_BG_TOLERANCE) {
+      outcomes.push('not-background');
+      continue;
+    }
+    trySeed(x, y);
+    drain();
+    outcomes.push('filled');
   }
 
   const distance = distanceToBackground(isBackground, width, height);
@@ -340,5 +383,37 @@ export function cutoutWhiteBackground(
 
     output[offset + 3] = alpha;
   }
-  return output;
+  return { data: output, outcomes };
+}
+
+/**
+ * 对整张白底 RGBA8 图片做一次抠图，返回同尺寸的直通 RGBA8。
+ *
+ * 泛洪只从采样环上通过背景检验的像素起步，再 4 邻接扩散：与画布边框连通的浅色区域
+ * 成为背景；被前景围住、与边框不连通的同色区域不是背景，因此内部白色保留。
+ * 边缘按距离场给 0–1 覆盖度并按反解后的前景色写入 8 位字节。
+ */
+export function cutoutWhiteBackground(
+  data: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  return matteWhiteBackground(data, width, height, []).data;
+}
+
+/**
+ * 点选去镂空：在现有白底抠图结果上，把点到的封闭白区也当作背景。
+ *
+ * 每个点都要求通过现有背景判定（同一颜色估计、同一容差 24）：点到已透明处、点到主体
+ * 颜色或点到原图外都不改像素。有效点按顺序加入背景种子，再走同一套 4 邻接泛洪、chamfer
+ * 距离场、收边、软边与反解——所以只有被点的封闭白区及其内缘会与普通白底抠图不同；不选
+ * 的白区、远离内缘的主体像素与不传点时的输出都逐字节保持不变。
+ */
+export function cutoutWhiteBackgroundWithHoles(
+  data: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+  holes: readonly MattingPoint[]
+): WhiteBackgroundHolesResult {
+  return matteWhiteBackground(data, width, height, holes);
 }

@@ -7,6 +7,7 @@ import {
   WHITE_BG_SOFTNESS,
   WHITE_BG_TOLERANCE,
   cutoutWhiteBackground,
+  cutoutWhiteBackgroundWithHoles,
   estimateWhiteBackground
 } from '../dist/index.js';
 
@@ -122,6 +123,151 @@ test('字节 α 下限：输出里不存在 (0, 0.15) 区间的 α', () => {
     const alpha = output[pixel * 4 + 3];
     assert.ok(alpha === 0 || alpha >= floorByte, `像素 ${pixel} 的 α=${alpha} 落在 (0, 0.15)`);
   }
+});
+
+/** 17 × 17 白底，5–11 是 2px 厚黑环，环内 7–9 是 3 × 3 内部白色（与边框不连通）。 */
+function donut() {
+  const source = solid(17, 17, [255, 255, 255]);
+  paintRect(source, 5, 5, 7, 7, [0, 0, 0]);
+  paintRect(source, 7, 7, 3, 3, [255, 255, 255]);
+  return source;
+}
+
+test('点选去镂空：没有点时与现有白底抠图逐字节一致', () => {
+  const source = donut();
+
+  const baseline = cutoutWhiteBackground(source.data, 17, 17);
+  const picked = cutoutWhiteBackgroundWithHoles(source.data, 17, 17, []);
+
+  assert.deepEqual(picked.outcomes, []);
+  assert.deepEqual(picked.data, baseline);
+});
+
+test('点选一个封闭白区：该区透明、内缘按同一套收边与软边变化', () => {
+  // 17 × 17 白底，5–11 是 2px 厚黑环，环内 7–9 是 3 × 3 内部白色。
+  const source = donut();
+  const baseline = cutoutWhiteBackground(source.data, 17, 17);
+
+  // 点内洞中心 (8, 8)：这一块白区加入背景，再走同一套泛洪、距离场与反解。
+  const picked = cutoutWhiteBackgroundWithHoles(source.data, 17, 17, [{ x: 8, y: 8 }]);
+
+  assert.deepEqual(picked.outcomes, ['filled']);
+  assert.deepEqual(rgbaAt(picked.data, 17, 8, 8), [255, 255, 255, 0], '被点掉的封闭白区变透明');
+
+  // 内缘按距离场收边：紧贴新背景的环像素 d=1→α=0，斜向 d=√2→α=88。
+  // 手算：raw=(√2−1)/1.2≈0.3452，round(0.3452×255)=88。
+  assert.equal(alphaAt(baseline, 17, 6, 8), 212, '未点掉时内环是半透明边');
+  assert.equal(alphaAt(picked.data, 17, 6, 8), 0);
+  assert.equal(alphaAt(picked.data, 17, 6, 6), 88);
+
+  // 外缘只受外部背景影响，与基准结果一致。
+  assert.equal(alphaAt(picked.data, 17, 5, 8), alphaAt(baseline, 17, 5, 8));
+  assert.equal(alphaAt(picked.data, 17, 5, 7), alphaAt(baseline, 17, 5, 7));
+});
+
+test('只改变被点的洞：未选的白区与远离内缘的主体逐字节不变', () => {
+  // 31 × 31 白底上有两个互不相连的甜甜圈：A 环 3–9（内白 5–7），B 环 17–23（内白 19–21）。
+  const source = solid(31, 31, [255, 255, 255]);
+  paintRect(source, 3, 3, 7, 7, [0, 0, 0]);
+  paintRect(source, 5, 5, 3, 3, [255, 255, 255]);
+  paintRect(source, 17, 17, 7, 7, [0, 0, 0]);
+  paintRect(source, 19, 19, 3, 3, [255, 255, 255]);
+  const baseline = cutoutWhiteBackground(source.data, 31, 31);
+
+  const picked = cutoutWhiteBackgroundWithHoles(source.data, 31, 31, [{ x: 6, y: 6 }]);
+
+  assert.deepEqual(picked.outcomes, ['filled']);
+  assert.equal(alphaAt(picked.data, 31, 6, 6), 0, 'A 的内白被点掉');
+  assert.equal(alphaAt(picked.data, 31, 20, 20), 255, 'B 的内白没被点，仍不透明');
+  assert.deepEqual(rgbaAt(picked.data, 31, 20, 20), rgbaAt(baseline, 31, 20, 20));
+
+  // B 的整圈与 A 的受影响范围之外，逐字节与基准一致。
+  for (let y = 0; y < 31; y += 1) {
+    for (let x = 0; x < 31; x += 1) {
+      const nearA = x >= 3 && x <= 9 && y >= 3 && y <= 9;
+      if (nearA) continue;
+      assert.deepEqual(
+        rgbaAt(picked.data, 31, x, y), rgbaAt(baseline, 31, x, y),
+        `A 之外的点 (${x}, ${y}) 不应变化`
+      );
+    }
+  }
+});
+
+test('点到主体、已透明处与原图外：不改像素，也不进入可撤销的有效点', () => {
+  const source = donut();
+  const baseline = cutoutWhiteBackground(source.data, 17, 17);
+
+  // 黑环上的像素颜色不通过现有白底容差，不能自己扩大范围。
+  const body = cutoutWhiteBackgroundWithHoles(source.data, 17, 17, [{ x: 5, y: 8 }]);
+  assert.deepEqual(body.outcomes, ['not-background']);
+  assert.deepEqual(body.data, baseline);
+
+  // 画布角上的外部白底已经是背景，不是新的洞。
+  const transparent = cutoutWhiteBackgroundWithHoles(source.data, 17, 17, [{ x: 0, y: 0 }]);
+  assert.deepEqual(transparent.outcomes, ['transparent']);
+  assert.deepEqual(transparent.data, baseline);
+
+  // 超出原图或非整数坐标一律拒绝（不隐式取整）。
+  const outside = cutoutWhiteBackgroundWithHoles(source.data, 17, 17, [
+    { x: -1, y: 8 }, { x: 8, y: 17 }, { x: 8.5, y: 8 }
+  ]);
+  assert.deepEqual(outside.outcomes, ['outside', 'outside', 'outside']);
+  assert.deepEqual(outside.data, baseline);
+});
+
+test('多个点按顺序生效，重复点同一个洞不重复补洞', () => {
+  const source = solid(31, 31, [255, 255, 255]);
+  paintRect(source, 3, 3, 7, 7, [0, 0, 0]);
+  paintRect(source, 5, 5, 3, 3, [255, 255, 255]);
+  paintRect(source, 17, 17, 7, 7, [0, 0, 0]);
+  paintRect(source, 19, 19, 3, 3, [255, 255, 255]);
+
+  const two = cutoutWhiteBackgroundWithHoles(source.data, 31, 31, [{ x: 6, y: 6 }, { x: 20, y: 20 }]);
+  assert.deepEqual(two.outcomes, ['filled', 'filled']);
+  assert.equal(alphaAt(two.data, 31, 6, 6), 0);
+  assert.equal(alphaAt(two.data, 31, 20, 20), 0);
+
+  // 第二次点同一个已补过的洞：结论是 transparent，结果与只点一次逐字节相同。
+  const repeated = cutoutWhiteBackgroundWithHoles(source.data, 31, 31, [{ x: 6, y: 6 }, { x: 6, y: 6 }]);
+  const once = cutoutWhiteBackgroundWithHoles(source.data, 31, 31, [{ x: 6, y: 6 }]);
+  assert.deepEqual(repeated.outcomes, ['filled', 'transparent']);
+  assert.deepEqual(repeated.data, once.data);
+});
+
+test('不传点的结果与普通白底抠图在带多个洞与彩色的样图上一致', () => {
+  // 彩色主体 + 两个封闭白区：确认基准一致性不依赖纯黑白样图。
+  const source = solid(21, 21, [255, 254, 252]);
+  paintRect(source, 3, 3, 15, 15, [180, 60, 30]);
+  paintRect(source, 6, 6, 3, 3, [255, 254, 252]);
+  paintRect(source, 12, 12, 3, 3, [255, 254, 252]);
+
+  const baseline = cutoutWhiteBackground(source.data, 21, 21);
+  const picked = cutoutWhiteBackgroundWithHoles(source.data, 21, 21, []);
+
+  assert.deepEqual(picked.outcomes, []);
+  assert.deepEqual(picked.data, baseline);
+});
+
+test('厚主体：只改变洞附近的内缘，远处主体像素与基准一致', () => {
+  // 25 × 25 白底，5–19 是 15px 厚黑环，环内 11–13 是 3 × 3 内部白色。
+  const source = solid(25, 25, [255, 255, 255]);
+  paintRect(source, 5, 5, 15, 15, [0, 0, 0]);
+  paintRect(source, 11, 11, 3, 3, [255, 255, 255]);
+  const baseline = cutoutWhiteBackground(source.data, 25, 25);
+
+  const picked = cutoutWhiteBackgroundWithHoles(source.data, 25, 25, [{ x: 12, y: 12 }]);
+
+  assert.deepEqual(picked.outcomes, ['filled']);
+  // 距洞 1 与 2 的内缘像素发生变化：d=1→0，d=2→212。
+  assert.equal(alphaAt(picked.data, 25, 10, 12), 0);
+  assert.equal(alphaAt(picked.data, 25, 9, 12), 212);
+  // 距洞 3 以外仍是实心主体，与基准相同（基准在 (8,12) 的 d=4）。
+  assert.equal(alphaAt(picked.data, 25, 8, 12), 255);
+  assert.deepEqual(
+    [7, 8].map((x) => alphaAt(picked.data, 25, x, 12)),
+    [7, 8].map((x) => alphaAt(baseline, 25, x, 12))
+  );
 });
 
 test('非法尺寸与数据长度被拒绝', () => {

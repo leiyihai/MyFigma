@@ -258,8 +258,77 @@ node --test tests/*.test.cjs
 
 自动化：核心 43 项（新增 7 项包围盒/裁切用例）、插件 Node 78 项、浏览器 29 项（新增默认裁切与关闭两个用例、宿主转发 trim），助手 101 项。未在真实客户端验收。
 
+## 点选去镂空（#70，2026-12-05）
+
+- 工作树：`E:/MyFigma-worktrees/t70`，分支 `ticket/70`，基于 `integration-matting-69`。完成前执行 `git merge integration-matting-69` 并重跑下表全部命令。
+- 变更范围：
+  - `packages/image-matting`：`white-background.ts` 把环种子泛洪、距离场、收边、软边与反解抽成内部共用主体，新增 `cutoutWhiteBackgroundWithHoles`（额外点选种子按顺序判定 `filled`／`transparent`／`not-background`／`outside`）与对应类型；`cutoutWhiteBackground` 改为不传点的同一主体，逐字节行为不变。`index.ts` 导出新函数与类型。
+  - 插件 `code.ts`：新增固定会话（节点、图片哈希、原图字节、页面版本）与主线程消息 `editor-open`／`editor-generate`／`editor-close`；打开时 `figma.ui.resize(720, 720)` 并记住尺寸/位置，成功、失败、取消、切页都恢复 360 × 624 与位置。生成时只开一个单项链批次（`mode: 'white-bg-holes'`），写回沿用结果列、`原图层名 白底抠图`、`myfigma.matting=result`、裁边偏移校验与 `applyResult` 的切页保护。点选坐标在主线程按原图尺寸与 512 个上限校验。
+  - 插件 `ui.html`：单图缩略图可点、图角新增「点选去镂空」按钮；同一窗口内新增全屏大图视图（棋盘格 canvas、适应窗口、滚轮缩放、拖动平移、点击按原图坐标点选、撤销、取消、生成结果）。打开即调用核心显示白底抠图结果；预览不写画布，只有生成时把坐标交回主线程，再走原有解码 → 核心 → 裁边 → 编码。编辑期间收下选区变更、关掉大图后再上屏，不静默换图。
+- 本票实际执行的命令与结果：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 50 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node | 85 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 31 | 0 | `npx playwright test` |
+| `matting-helper` Python | 101（未改动，沿用 #57 记录） | 0 | 本票未修改助手代码与测试 |
+
+用例数变化：核心 43 → 50（新增 7 项：无点选逐字节一致、点掉一个封闭白区的透明与内缘 α=88、未选白区与远处主体不变、厚主体只改内缘、多点顺序与重复点、非白底／已透明／原图外、彩色样图基准一致）；插件 Node 78 → 85（新增 7 项：打开时放大并固定原图、选区变化时拒绝打开、同页改选后按原会话生成并写回、无点选基准路径、取消恢复窗口、编辑中切页拒绝晚到生成、非法坐标整次拒绝）；浏览器 29 → 31（新增打开大图点掉内洞并生成 5 × 5 结果、撤销／提示／取消／改选不换图两项）。
+
+TDD 证据：核心首次以「缺少导出」红（3 项点选行为测试在暂时移除额外种子时全部红），补齐共用泛洪后转绿；主线程 7 项编辑会话测试在实现前红、实现后绿；浏览器 2 项在宿主消息协议补齐前红（首轮还修正了失败预期：内洞填充后内容包围盒是 5 × 5、内缘斜角 α=88，以及黑环最外列已被收边透明）。
+
+未在真实 Figma 客户端验收：720 × 720 临时窗口、`figma.ui.getPosition`、深色底内缘观感、大图点选耗时与内存、窗口位置恢复在 API 抛错时的表现。
+
+## 缩放平移后的精确点选（#71，2026-12-06）
+
+- 工作树：`E:/MyFigma-worktrees/t71`，分支 `ticket/71`，基于 `integration-matting-69`（含 #70 合并提交）。
+- 问题与修复：旧实现用 `left/top` 定位画布，浏览器布局取整导致大图缩放时指针下的原图坐标漂移；滚轮锚点又以舞台边框外沿为原点，未扣掉 1px 边框。改为 `transform: translate()` 保留小数偏移，缩放锚点以舞台内容盒为原点、按画布实际显示尺寸计算比例，点击仍按画布实际 `getBoundingClientRect()` 映射到原图像素。
+- 浏览器回归新增两项：大图适应窗口、滚轮缩放前后同一整数屏幕点下的原图坐标不漂移、拖动 28 × 18px 只平移不误点、平移后点击命中指定洞；以及缩放平移后连续点掉两个洞、非底色与已透明点击不进入历史、撤销只恢复最近一次、生成 PNG 与最终预览在洞／保留白区／主体／外部背景上逐点一致、取消不写入。
+- TDD 证据：先加「滚轮以指针为锚点」断言，旧实现在整数指针点上漂移 `0.2108` 原图像素而红；改用 transform 平移并按实际显示尺寸计算后为 `0.0000` 原图像素（断言阈值 `< 0.05`）转绿。第二项浏览器用例在补测试时直接通过，属于对 #70 已有行为的回归覆盖，没有为它改动生产代码。
+- 本票实际执行的命令与结果：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 50 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node | 85 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 33 | 0 | `npx playwright test` |
+
+## 点选去镂空：连续点选多个洞并支持撤销（#72，2026-12-07）
+
+- 工作树：`E:/MyFigma-worktrees/t72`，分支 `ticket/72`，基于 `integration-matting-69`（含 #70 合并提交 `04e571e`）。完成前执行 `git merge integration-matting-69` 并重跑本表命令。
+- 变更范围：
+  - 新增 `src/editor-viewport.ts`：把大图编辑的视口几何抽成纯函数——`fitEditorScale`／`fitEditorViewport`／`clampEditorViewport`／`zoomEditorViewport`／`editorPixelAt`／`editorDragMoved` 与常量（最大适应 8 倍、最大缩放 32 倍、平移留 32px、拖动阈值 4px）；不碰 DOM、Canvas、Figma，也不做像素处理。
+  - `build.mjs`：把该模块打成 IIFE 注入 `ui.html` 的新占位 `<!--__MATTING_VIEWPORT__-->`，并输出 `dist/viewport.mjs` 供 Node 测试共用同一份源码。
+  - `ui.html`：删掉内联的适应／夹取／缩放／命中／阈值算法，改为调用 `MattingViewport`；缩放锚点按大图区域内容框坐标（扣掉 1px 边框）换算。视口行为不变，唯一修正是命中换算改为先乘后除：显示位置正好落在原图像素边界时，原来的 `116 / 200 × 50 = 28.999999999999996` 会被向下取整到前一像素。
+  - 测试：新增 `tests/editor-viewport.test.cjs`（8 项纯函数用例）；`tests/browser/ui.spec.cjs` 新增 3 项浏览器用例——33 × 33 三腔样图打开即适应窗口、连续点掉两腔并撤销、生成按裁边规则输出且关闭裁边保持原尺寸；滚轮放大与拖动 60 × 30 后仍按显示矩形命中原图像素、拖动不误触；400 × 200 大图按比例缩小并居中。#70 的两个用例原样通过，未调整既有断言。
+- 本票实际执行命令与结果：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 50 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node（含 #72 视口纯函数 9 项） | 94 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器（含 #71 两项、#72 三项） | 36 | 0 | `npx playwright test` |
+
+## 集成分支评审修复（#69／#70／#71／#72，2026-12-07）
+
+- 工作区：`E:/MyFigma`，当前分支 `integration-matting-69`；按评审结果就近修复，不新开工作树。
+- 修复范围：取消回执改为中性取消语义（`cancelled: true`，UI 不显示成功态）；点选提示去掉预览 alpha 预判，统一按核心 `filled`／`transparent`／`not-background`／`outside` 判定；合并重复的算法守卫与文案常量；清理核心对已声明类型的多余防御；整理本文与 README 的票节、列表与矛盾数字。
+- 界面设计与改动遵循 `frontend-design` 技能（#70 验收项要求）。
+- 真实 Figma 客户端验收**按用户要求暂停**（用户正在使用画布），不代表已通过；`figma.ui.getPosition` 不可用时只恢复尺寸（位置本来就未改）。
+- 以下属于实现取舍，规格未逐条要求，记录后**不因此删除功能**：视口换算抽成 `src/editor-viewport.ts` 纯函数模块；`window resize` 时重新适应窗口；开始新抠图时关闭大图编辑会话；`EDITOR_MAX_HOLES = 512` 的防护性上限。
+- TDD 证据：先在主线程取消用例断言 `ok: false` 与 `cancelled: true`，旧实现回执 `ok: true` 而红；浏览器新增「内缘已归零的黑环像素点击」断言，旧实现因预览 `alpha === 0` 预判误报「已经是透明区域」而红；新增取消回执中性样式用例，旧实现按 `ok`／`error` 二选一而红。修复后三处转绿。
+- 本票实际执行的命令与结果：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 50 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.mjs` |
+| `image-matting-plugin` Node | 94 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 37 | 0 | `npx playwright test` |
+
 ## 未验证项
 
+- **点选去镂空真实客户端验收暂停（#70／#71／#72）**：真实 Figma 客户端验收按用户要求暂停（用户正在使用画布），不代表已通过。只验证了构建产物在 Chromium iframe 与主线程替身上的行为；真实客户端能否把同一插件窗口放大到 720 × 720、`figma.ui.getPosition` 是否可用、放大后图片适应与深色底内缘观感、2048 × 2048 大图每次点选的重算耗时/内存、窗口位置恢复在 API 抛错时的表现均未核对；`getPosition` 不可用时只恢复尺寸。连续多点、缩放平移与拖动不误触已由 #71／#72 的浏览器用例覆盖，但同样未在真实客户端验收。
 - **#55／#56 图标拆分真实客户端未验收**：只验证了构建产物的消息协议、按钮状态与 Chromium 内的真实像素处理；Figma 画布上多张合图的结果块位置、副本网格与散图的对齐观感、透明边缘观感、大合图的耗时与内存、真实选区点击顺序均未核对。
 - **#55 失败判定是启发式**：「拆出 0 个」或「只拆出 1 个且该块任一边 > 300 px」按疑似白缝不足失败；单张大于 300 px 的单图标合图会被误判。1 px 白缝不切分；2% 以下的连通残片会被视为可切分并可能留在散图外接框里。
 - **#55／#56 均匀白底判定未在真实素材统计**：只检查最外 3px 环并丢弃最暗 25%，阈值 223/24；图标或阴影贴边、渐变底可能被判为非均匀白底。自动模式下这类合图会转去调用智能模型（助手离线时该项失败并提示启动助手），不会静默按白底抠图。

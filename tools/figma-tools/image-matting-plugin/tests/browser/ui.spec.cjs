@@ -61,6 +61,13 @@ function hostBody(origin, options = {}) {
     'window.splitBatchToken = 0;' +
     'window.splitMode = null;' +
     'window.splitTiles = null;' +
+    'window.editorFixture = null;' +
+    'window.editorOpens = [];' +
+    'window.editorGenerates = [];' +
+    'window.editorCloses = [];' +
+    'window.editorBatchToken = null;' +
+    'window.editorResult = null;' +
+    'window.editorFailure = null;' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makePng = async function (pixels) {' +
@@ -161,6 +168,26 @@ function hostBody(origin, options = {}) {
     '  var msg = event.data && event.data.pluginMessage;' +
     '  if (!msg || event.source !== frames[0]) return;' +
     '  window.pluginMessages.push({ type: msg.type, mode: msg.mode || null, token: msg.token || 0 });' +
+    '  if (msg.type === "editor-open") {' +
+    '    window.editorOpens.push({ sourceId: msg.sourceId || null });' +
+    '    if (window.editorFixture) window.postToUI({ type: "editor-ready", token: 701,' +
+    '      source: window.editorFixture.source, bytes: window.editorFixture.bytes });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "editor-generate") {' +
+    '    window.editorGenerates.push({ token: msg.token, holes: msg.holes || [], trim: msg.trim });' +
+    '    window.editorBatchToken = msg.token;' +
+    '    window.postToUI({ type: "process", token: msg.token, itemToken: 702, itemIndex: 0, total: 1,' +
+    '      mode: "white-bg-holes", trim: msg.trim, holes: msg.holes || [],' +
+    '      source: window.editorFixture.source, bytes: window.editorFixture.bytes });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "editor-close") {' +
+    '    window.editorCloses.push({ token: msg.token });' +
+    '    window.postToUI({ type: "editor-closed", token: msg.token, ok: false, cancelled: true,' +
+    '      message: "已取消大图编辑，未生成图层。" });' +
+    '    return;' +
+    '  }' +
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
     '    window.lastStartIds = msg.sourceIds || null;' +
@@ -206,6 +233,19 @@ function hostBody(origin, options = {}) {
     '  }' +
     '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
     '  if (msg.type === "result") window.resultOffsets.push({ width: msg.width || 0, height: msg.height || 0, offsetX: msg.offsetX || 0, offsetY: msg.offsetY || 0 });' +
+    '  if (msg.type === "result" && window.editorBatchToken === msg.token && window.editorBatchToken != null) {' +
+    '    if (msg.failed) { window.editorFailure = msg.message || ""; }' +
+    '    else { window.editorResult = await window.decodePng(msg.bytes); }' +
+    '    window.postToUI({ type: "done", token: msg.token, itemToken: msg.itemToken, itemIndex: 0, total: 1,' +
+    '      ok: !msg.failed, width: msg.width || 0, height: msg.height || 0,' +
+    '      message: msg.failed ? msg.message : "✅ 已生成「甜甜圈底图 白底抠图」，尺寸 " + msg.width + " × " + msg.height + "，位于原图右侧；原图未修改。" });' +
+    '    window.postToUI({ type: "batch-done", token: msg.token, total: 1, succeeded: msg.failed ? 0 : 1,' +
+    '      skippedCount: 0, failedCount: msg.failed ? 1 : 0, processed: 1,' +
+    '      message: "本批 1 个对象，已处理 1 个：成功 " + (msg.failed ? 0 : 1) + " 张。原图与已有结果未修改。" });' +
+    '    window.postToUI({ type: "editor-closed", token: msg.token, ok: !msg.failed,' +
+    '      message: msg.failed ? msg.message : "✅ 已生成「甜甜圈底图 白底抠图」，位于原图右侧；已恢复小窗，原图未修改。" });' +
+    '    return;' +
+    '  }' +
     '  if (msg.type === "result" && window.splitSources) {' +
     '    if (msg.type === "result" && msg.failed) window.resultFailure = msg.message;' +
     '    if (msg.icons) {' +
@@ -1099,3 +1139,671 @@ test('图标拆分 可选智能模型，显式选择后按模型路径请求并�
 
 
 
+
+// ---- 点选去镂空（#70）：缩略图入口 → 大图编辑 → 生成／取消 ----
+// 17 × 17 白底甜甜圈：5–11 是 2px 厚黑环，环内 7–9 是 3 × 3 封闭白洞。
+const DONUT_SIZE = 17;
+function donutPixels() {
+  const pixels = [];
+  for (let y = 0; y < DONUT_SIZE; y += 1) {
+    for (let x = 0; x < DONUT_SIZE; x += 1) {
+      const inRing = x >= 5 && x <= 11 && y >= 5 && y <= 11;
+      const inner = x >= 7 && x <= 9 && y >= 7 && y <= 9;
+      pixels.push(inRing && !inner ? [0, 0, 0, 255] : [255, 255, 255, 255]);
+    }
+  }
+  return pixels;
+}
+
+async function postDonutSelection(page) {
+  await page.evaluate(async pixels => {
+    const bytes = await window.makePngSized(17, 17, pixels);
+    const source = {
+      id: 'donut', name: '甜甜圈底图',
+      layerWidth: 17, layerHeight: 17, imageWidth: 17, imageHeight: 17
+    };
+    window.editorFixture = { source, bytes };
+    window.editorOpens = [];
+    window.editorGenerates = [];
+    window.editorCloses = [];
+    window.editorBatchToken = null;
+    window.editorResult = null;
+    window.editorFailure = null;
+    window.sourceBytes = bytes;
+    window.splitSources = null;
+    window.postToUI({ type: 'selection', state: 'ready', source, bytes });
+  }, donutPixels());
+}
+
+/** 读大图预览画布上相对位置 (fx, fy) 的 alpha；棋盘格是 CSS 背景，不参与读回。 */
+// #71：640 × 480 白底样图，三个黑块各含一个封闭白洞；只点前两个，第三个应保留。
+const ZOOM_WIDTH = 640;
+const ZOOM_HEIGHT = 480;
+const ZOOM_HOLES = [{ x: 55, y: 55 }, { x: 215, y: 55 }];
+const ZOOM_KEEP = { x: 135, y: 175 };
+async function postZoomSelection(page) {
+  await page.evaluate(async () => {
+    // 白底 + 三个 31 × 31 黑块；每块中间的 11 × 11 白洞与边框不连通。
+    const bytes = await window.makeMontage(640, 480, [
+      { x: 40, y: 40, w: 31, h: 31, rgba: [0, 0, 0, 255] },
+      { x: 50, y: 50, w: 11, h: 11, rgba: [255, 255, 255, 255] },
+      { x: 200, y: 40, w: 31, h: 31, rgba: [0, 0, 0, 255] },
+      { x: 210, y: 50, w: 11, h: 11, rgba: [255, 255, 255, 255] },
+      { x: 120, y: 160, w: 31, h: 31, rgba: [0, 0, 0, 255] },
+      { x: 130, y: 170, w: 11, h: 11, rgba: [255, 255, 255, 255] }
+    ]);
+    const source = {
+      id: 'two-holes', name: '双孔底图',
+      layerWidth: 640, layerHeight: 480, imageWidth: 640, imageHeight: 480
+    };
+    window.editorFixture = { source, bytes };
+    window.editorOpens = [];
+    window.editorGenerates = [];
+    window.editorCloses = [];
+    window.editorBatchToken = null;
+    window.editorResult = null;
+    window.editorFailure = null;
+    window.sourceBytes = bytes;
+    window.splitSources = null;
+    window.postToUI({ type: 'selection', state: 'ready', source, bytes });
+  });
+}
+
+/** 读取预览 iframe 内的精确 DOMRect；Playwright 的 boundingBox 会取整到 1/8px。 */
+async function editorBoxes(ui, page) {
+  const frame = await page.locator('iframe[title="bridge"]').boundingBox();
+  const read = locator => locator.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  });
+  const stage = await read(ui.locator('#editor-stage'));
+  const canvas = await read(ui.locator('#editor-canvas'));
+  return {
+    frame, stage, canvas,
+    pageCanvas: { x: frame.x + canvas.x, y: frame.y + canvas.y, width: canvas.width, height: canvas.height }
+  };
+}
+
+/** 指针在画布上的位置对应的原图坐标（不取整），用来量缩放锚点是否漂移。 */
+function editorSourceAt(canvas, client) {
+  return {
+    x: (client.x - canvas.x) / canvas.width * ZOOM_WIDTH,
+    y: (client.y - canvas.y) / canvas.height * ZOOM_HEIGHT
+  };
+}
+
+/** 原图某个像素中心在页面上的位置，供真实鼠标点选。 */
+function editorClientAt(canvas, x, y) {
+  return {
+    x: canvas.x + (x + 0.5) / ZOOM_WIDTH * canvas.width,
+    y: canvas.y + (y + 0.5) / ZOOM_HEIGHT * canvas.height
+  };
+}
+
+/** 从大图预览画布读回原图某个像素的 alpha（棋盘格是 CSS 背景，不参与读回）。 */
+async function canvasAlphaAtSource(ui, x, y) {
+  return ui.locator('#editor-canvas').evaluate((canvas, point) => {
+    const context = canvas.getContext('2d');
+    const px = Math.min(canvas.width - 1, Math.max(0,
+      Math.floor((point.x + 0.5) / point.width * canvas.width)));
+    const py = Math.min(canvas.height - 1, Math.max(0,
+      Math.floor((point.y + 0.5) / point.height * canvas.height)));
+    return context.getImageData(px, py, 1, 1).data[3];
+  }, { x, y, width: ZOOM_WIDTH, height: ZOOM_HEIGHT });
+}
+
+async function canvasAlpha(ui, fx, fy) {
+  return ui.locator('#editor-canvas').evaluate((canvas, point) => {
+    const context = canvas.getContext('2d');
+    const x = Math.round(point.fx * (canvas.width - 1));
+    const y = Math.round(point.fy * (canvas.height - 1));
+    return context.getImageData(x, y, 1, 1).data[3];
+  }, { fx, fy });
+}
+
+test('点选去镂空：打开大图、点掉内洞，只有生成结果才回传透明 PNG', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postDonutSelection(page);
+  await expect(ui.locator('#preview-wrap')).toBeVisible();
+  const entry = ui.getByRole('button', { name: '点选去镂空' });
+  await expect(entry).toBeVisible();
+
+  await entry.click();
+  await expect.poll(() => page.evaluate(() => window.editorOpens)).toEqual([{ sourceId: 'donut' }]);
+  await expect(ui.locator('#editor')).toBeVisible();
+  await expect(ui.locator('#editor-name')).toHaveText('甜甜圈底图');
+  await expect(ui.locator('#editor-meta')).toHaveText('抠图原图 17 × 17');
+
+  // 打开即显示现有白底抠图结果：外部白底透明，内部白洞保留。
+  expect(await canvasAlpha(ui, 0.02, 0.02)).toBe(0);
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(255);
+  await expect(ui.locator('#editor-generate')).toBeEnabled();
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+
+  // 点内洞中心 (8, 8)：预览立即变透明，但还没有任何回写。
+  await ui.locator('#editor-canvas').click();
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(0);
+  await expect(ui.locator('#editor-undo')).toBeEnabled();
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+  expect(await page.evaluate(() => window.resultOffsets)).toEqual([]);
+
+  // 生成结果：点选坐标按原图像素回传，结果按内容包围盒裁到 7 × 7、偏移 (5, 5)。
+  await ui.locator('#editor-generate').click();
+  await expect.poll(() => page.evaluate(() => window.editorGenerates))
+    .toEqual([{ token: 701, holes: [{ x: 8, y: 8 }], trim: true }]);
+  await expect.poll(() => page.evaluate(() => window.editorResult && window.editorResult.width)).toBe(5);
+  const result = await page.evaluate(() => ({
+    width: window.editorResult.width,
+    height: window.editorResult.height,
+    corner: window.editorResult.pixels[0],
+    center: window.editorResult.pixels[2 * 5 + 2],
+    offset: window.resultOffsets.at(-1)
+  }));
+  // 点掉内洞后只有四个内缘斜角像素还有内容：内容包围盒是原图 6–10。
+  expect([result.width, result.height]).toEqual([5, 5]);
+  expect(result.offset).toMatchObject({ offsetX: 6, offsetY: 6 });
+  expect(result.center[3]).toBe(0);
+  // 内缘按同一套软边衰减：环内斜角到新背景的 chamfer 距离 √2 → α=88。
+  expect(result.corner).toEqual([0, 0, 0, 88]);
+  // 生成不走普通抠图按钮那条 start 消息。
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expect(ui.locator('#status')).toContainText('已生成');
+  await expect(ui.locator('#status')).toContainText('原图未修改');
+
+  // 缩略图本身也能再次打开大图，且新会话从白底抠图结果开始。
+  await ui.locator('#preview-wrap').click();
+  await expect(ui.locator('#editor')).toBeVisible();
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+  expect(await page.evaluate(() => window.editorOpens.length)).toBe(2);
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+});
+
+test('点选去镂空：非白底与已透明有提示，撤销回退，取消不写入且不同页改选不换图', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postDonutSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+
+  // 黑环上的点不通过现有白底判定：提示且不改图。
+  const box = await ui.locator('#editor-canvas').boundingBox();
+  await page.mouse.click(box.x + box.width * (6.5 / DONUT_SIZE), box.y + box.height * (8.5 / DONUT_SIZE));
+  await expect(ui.locator('#editor-status')).toContainText('不是白底');
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(255);
+
+  // 点掉内洞后再次点同一处：已透明，不进入撤销历史。
+  await ui.locator('#editor-canvas').click();
+  await expect(ui.locator('#editor-undo')).toBeEnabled();
+
+  // 内缘被收边归零的黑环像素不是透明背景：提示必须按核心结论说颜色不符，
+  // 不能因为预览 alpha=0 就误报「已经是透明区域」。
+  const innerEdge = await imagePixelPoint(ui, 6, 8, DONUT_SIZE);
+  await page.mouse.click(innerEdge.x, innerEdge.y);
+  await expect(ui.locator('#editor-status')).toContainText('不是白底');
+  await expect(ui.locator('#editor-status')).not.toContainText('已经是透明区域');
+  expect(await canvasAlpha(ui, 6.5 / DONUT_SIZE, 8.5 / DONUT_SIZE)).toBe(0);
+  await expect(ui.locator('#editor-undo')).toBeEnabled();
+
+  // 再点同一洞中心：这次确实是已透明背景，交给核心 outcome 判定。
+  await ui.locator('#editor-canvas').click();
+  await expect(ui.locator('#editor-status')).toContainText('已经是透明区域');
+
+  // 撤销回到上一有效点选（这里回到基准白底抠图结果）。
+  await ui.locator('#editor-undo').click();
+  await expect(ui.locator('#editor-status')).toContainText('回到白底抠图结果');
+  expect(await canvasAlpha(ui, 0.5, 0.5)).toBe(255);
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+
+  // 同页改选另一张图：大图仍是打开时那张。
+  await page.evaluate(async pixels => {
+    const bytes = await window.makePng(pixels);
+    window.postToUI({
+      type: 'selection', state: 'ready',
+      source: {
+        id: 'other-art', name: '另一张底图',
+        layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2
+      },
+      bytes
+    });
+  }, SOURCE_PIXELS);
+  await expect(ui.locator('#editor-name')).toHaveText('甜甜圈底图');
+
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.editorCloses.length)).toBe(1);
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+  expect(await page.evaluate(() => window.editorResult)).toBeNull();
+  await expect(ui.locator('#source-name')).toHaveText('另一张底图');
+  await expect(ui.locator('#status')).toContainText('已取消');
+});
+
+test('点选去镂空：取消回执带中性取消语义，不显示成功态（#69）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postDonutSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+
+  // 主线程回执带 cancelled 语义：UI 用普通样式显示取消，不当作成功也不当失败。
+  await page.evaluate(() => window.postToUI({
+    type: 'editor-closed', token: 701, ok: false, cancelled: true,
+    message: '已取消大图编辑，未生成图层；原图未修改。'
+  }));
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expect(ui.locator('#status')).toContainText('已取消大图编辑，未生成图层');
+  await expect(ui.locator('#status')).not.toHaveClass(/ok/);
+  await expect(ui.locator('#status')).not.toHaveClass(/error/);
+});
+
+test('点选去镂空：大图适应窗口，滚轮以指针为锚点缩放，拖动只平移不误点（#71）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postZoomSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+
+  // 打开时适应可用窗口：画布完整落在舞台内，并大致居中。
+  const opened = await editorBoxes(ui, page);
+  expect(opened.canvas.width).toBeGreaterThan(0);
+  expect(opened.canvas.height).toBeGreaterThan(0);
+  expect(opened.canvas.x).toBeGreaterThanOrEqual(opened.stage.x - 0.5);
+  expect(opened.canvas.y).toBeGreaterThanOrEqual(opened.stage.y - 0.5);
+  expect(opened.canvas.x + opened.canvas.width).toBeLessThanOrEqual(opened.stage.x + opened.stage.width + 0.5);
+  expect(opened.canvas.y + opened.canvas.height).toBeLessThanOrEqual(opened.stage.y + opened.stage.height + 0.5);
+  expect(Math.abs((opened.canvas.x + opened.canvas.width / 2) - (opened.stage.x + opened.stage.width / 2)))
+    .toBeLessThan(2);
+  expect(Math.abs((opened.canvas.y + opened.canvas.height / 2) - (opened.stage.y + opened.stage.height / 2)))
+    .toBeLessThan(2);
+
+  // 滚轮缩放以指针为锚点：同一个屏幕位置下的原图坐标不能漂移。
+  // 鼠标坐标在 CDP 里是整数 CSS 像素：取一个整点，量缩放前后该点下的原图坐标。
+  const anchor = { x: 125, y: 228 };
+  const anchorSource = editorSourceAt(opened.canvas, anchor);
+  await page.mouse.move(opened.frame.x + anchor.x, opened.frame.y + anchor.y);
+  await page.mouse.wheel(0, -120);
+  const zoomed = await editorBoxes(ui, page);
+  expect(zoomed.canvas.width).toBeGreaterThan(opened.canvas.width);
+  const zoomedSource = editorSourceAt(zoomed.canvas, anchor);
+  expect(Math.abs(zoomedSource.x - anchorSource.x)).toBeLessThan(0.05);
+  expect(Math.abs(zoomedSource.y - anchorSource.y)).toBeLessThan(0.05);
+
+  // 从第二个洞的中心开始拖动：只平移视图，不触发去镂空。
+  const dragFrom = editorClientAt(zoomed.canvas, ZOOM_HOLES[1].x, ZOOM_HOLES[1].y);
+  await page.mouse.move(zoomed.frame.x + dragFrom.x, zoomed.frame.y + dragFrom.y);
+  await page.mouse.down();
+  await page.mouse.move(zoomed.frame.x + dragFrom.x + 28, zoomed.frame.y + dragFrom.y - 18, { steps: 6 });
+  await page.mouse.up();
+  await expect(ui.locator('#editor-undo')).toBeDisabled();
+  await expect(ui.locator('#editor-status')).not.toContainText('已点掉');
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[1].x, ZOOM_HOLES[1].y)).toBe(255);
+
+  // 平移后按原图坐标点选：只去掉第二个洞，第一个洞与保留白区不变。
+  const panned = await editorBoxes(ui, page);
+  expect(Math.abs((panned.canvas.x - zoomed.canvas.x) - 28)).toBeLessThan(2);
+  expect(Math.abs((panned.canvas.y - zoomed.canvas.y) + 18)).toBeLessThan(2);
+  const picked = editorClientAt(panned.canvas, ZOOM_HOLES[1].x, ZOOM_HOLES[1].y);
+  await page.mouse.click(panned.frame.x + picked.x, panned.frame.y + picked.y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[1].x, ZOOM_HOLES[1].y)).toBe(0);
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[0].x, ZOOM_HOLES[0].y)).toBe(255);
+  expect(await canvasAlphaAtSource(ui, ZOOM_KEEP.x, ZOOM_KEEP.y)).toBe(255);
+});
+
+test('点选去镂空：连续点掉多个洞，撤销只回退最近一次，生成 PNG 与最终预览一致（#71）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postZoomSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+
+  // 先放大并平移，再在真实缩放/平移后的画布上连续点选。
+  let boxes = await editorBoxes(ui, page);
+  const zoomAt = editorClientAt(boxes.canvas, ZOOM_HOLES[0].x, ZOOM_HOLES[0].y);
+  await page.mouse.move(boxes.frame.x + Math.round(zoomAt.x), boxes.frame.y + Math.round(zoomAt.y));
+  await page.mouse.wheel(0, -160);
+  boxes = await editorBoxes(ui, page);
+  const dragFrom = editorClientAt(boxes.canvas, 100, 100);
+  await page.mouse.move(boxes.frame.x + Math.round(dragFrom.x), boxes.frame.y + Math.round(dragFrom.y));
+  await page.mouse.down();
+  await page.mouse.move(boxes.frame.x + Math.round(dragFrom.x) + 24,
+    boxes.frame.y + Math.round(dragFrom.y) + 12, { steps: 5 });
+  await page.mouse.up();
+  boxes = await editorBoxes(ui, page);
+
+  const clickSource = async (x, y) => {
+    const point = editorClientAt(boxes.canvas, x, y);
+    await page.mouse.click(boxes.frame.x + Math.round(point.x), boxes.frame.y + Math.round(point.y));
+  };
+
+  // 依次点掉前两个洞；第三个白区不点，保持不透明。
+  await clickSource(ZOOM_HOLES[0].x, ZOOM_HOLES[0].y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[0].x, ZOOM_HOLES[0].y)).toBe(0);
+  await clickSource(ZOOM_HOLES[1].x, ZOOM_HOLES[1].y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 2 处镂空');
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[1].x, ZOOM_HOLES[1].y)).toBe(0);
+  expect(await canvasAlphaAtSource(ui, ZOOM_KEEP.x, ZOOM_KEEP.y)).toBe(255);
+
+  // 非底色与已透明点击都不改图，也不进入撤销历史。
+  await clickSource(45, 55);
+  await expect(ui.locator('#editor-status')).toContainText('不是白底');
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[0].x, ZOOM_HOLES[0].y)).toBe(0);
+  await clickSource(ZOOM_HOLES[0].x, ZOOM_HOLES[0].y);
+  await expect(ui.locator('#editor-status')).toContainText('已经是透明区域');
+
+  // 撤销最近一次有效点选：只恢复第二个洞，第一个洞与保留白区不变。
+  await ui.locator('#editor-undo').click();
+  await expect(ui.locator('#editor-status')).toContainText('还剩 1 处');
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[0].x, ZOOM_HOLES[0].y)).toBe(0);
+  expect(await canvasAlphaAtSource(ui, ZOOM_HOLES[1].x, ZOOM_HOLES[1].y)).toBe(255);
+  expect(await canvasAlphaAtSource(ui, ZOOM_KEEP.x, ZOOM_KEEP.y)).toBe(255);
+
+  // 生成前记下最终预览在这些点的 alpha，生成后逐点与真实 PNG 对照。
+  const samplePoints = [
+    ZOOM_HOLES[0], ZOOM_HOLES[1], ZOOM_KEEP,
+    { x: 45, y: 55 }, { x: 100, y: 100 }
+  ];
+  const previewAlpha = [];
+  for (const point of samplePoints) previewAlpha.push(await canvasAlphaAtSource(ui, point.x, point.y));
+
+  await ui.locator('#editor-generate').click();
+  await expect.poll(() => page.evaluate(() => window.editorResult && window.editorResult.width)).toBe(189);
+  const result = await page.evaluate(() => ({
+    width: window.editorResult.width,
+    height: window.editorResult.height,
+    pixels: window.editorResult.pixels,
+    offset: window.resultOffsets.at(-1),
+    generates: window.editorGenerates
+  }));
+  // 外部白底被去掉后，最外一圈黑边因收边 α=0，内容包围盒从 41 到 229／189。
+  expect([result.width, result.height]).toEqual([189, 149]);
+  expect(result.offset).toMatchObject({ offsetX: 41, offsetY: 41 });
+  expect(result.generates).toHaveLength(1);
+  expect(result.generates[0]).toMatchObject({ token: 701, trim: true });
+  // 鼠标坐标取整后仍落在第一个洞内；只把这一处写进生成请求。
+  expect(result.generates[0].holes).toHaveLength(1);
+  expect(result.generates[0].holes[0].x).toBeGreaterThanOrEqual(50);
+  expect(result.generates[0].holes[0].x).toBeLessThanOrEqual(60);
+  expect(result.generates[0].holes[0].y).toBeGreaterThanOrEqual(50);
+  expect(result.generates[0].holes[0].y).toBeLessThanOrEqual(60);
+  const resultAlpha = samplePoints.map(point => {
+    const x = point.x - result.offset.offsetX;
+    const y = point.y - result.offset.offsetY;
+    return result.pixels[y * result.width + x][3];
+  });
+  // 独立期望：第一个洞透明、第二个洞撤销后不透明、保留白区与主体不透明、外部背景透明。
+  expect(resultAlpha).toEqual([0, 255, 255, 255, 0]);
+  expect(resultAlpha).toEqual(previewAlpha);
+
+  // 取消不写入：重新打开、点一个洞后取消，结果数量与回传的 PNG 都不变。
+  await ui.locator('#preview-wrap').click();
+  await expect(ui.locator('#editor')).toBeVisible();
+  boxes = await editorBoxes(ui, page);
+  await clickSource(ZOOM_HOLES[0].x, ZOOM_HOLES[0].y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+  expect(await page.evaluate(() => window.resultOffsets.length)).toBe(1);
+  expect(await page.evaluate(() => window.editorGenerates.length)).toBe(1);
+  expect(await page.evaluate(() => [window.editorResult.width, window.editorResult.height])).toEqual([189, 149]);
+});
+
+// ---- 点选去镂空：适应窗口、缩放平移与连续点选（#71／#72） ----
+// 33 × 33 白底图：4–28 是 3px 厚黑框，框内 7–25 被两道 3px 黑梁分成三个封闭白腔，
+// A 7–10、B 14–18、C 22–25（y 7–25）。点掉 A 与 C 后，B 与远离内缘的黑框像素必须不变。
+const PLATE_SIZE = 33;
+function platePixels() {
+  const pixels = [];
+  for (let y = 0; y < PLATE_SIZE; y += 1) {
+    for (let x = 0; x < PLATE_SIZE; x += 1) {
+      const inFrame = x >= 4 && x <= 28 && y >= 4 && y <= 28;
+      const frameBand = inFrame && (x <= 6 || x >= 26 || y <= 6 || y >= 26);
+      const bar = y >= 7 && y <= 25 && ((x >= 11 && x <= 13) || (x >= 19 && x <= 21));
+      pixels.push(frameBand || bar ? [0, 0, 0, 255] : [255, 255, 255, 255]);
+    }
+  }
+  return pixels;
+}
+
+async function postPlateSelection(page) {
+  await page.evaluate(async pixels => {
+    const bytes = await window.makePngSized(33, 33, pixels);
+    const source = {
+      id: 'plate', name: '三腔底图',
+      layerWidth: 33, layerHeight: 33, imageWidth: 33, imageHeight: 33
+    };
+    window.editorFixture = { source, bytes };
+    window.editorOpens = [];
+    window.editorGenerates = [];
+    window.editorCloses = [];
+    window.editorBatchToken = null;
+    window.editorResult = null;
+    window.editorFailure = null;
+    window.sourceBytes = bytes;
+    window.splitSources = null;
+    window.postToUI({ type: 'selection', state: 'ready', source, bytes });
+  }, platePixels());
+}
+
+/** 画布上某个原图像素中心的页面坐标：只读显示矩形，不依赖内部缩放状态。 */
+async function imagePixelPoint(ui, x, y, size = PLATE_SIZE) {
+  const box = await ui.locator('#editor-canvas').boundingBox();
+  return { x: box.x + (x + 0.5) / size * box.width, y: box.y + (y + 0.5) / size * box.height };
+}
+
+/** 预览画布上某个原图像素中心的 alpha。 */
+async function plateAlpha(ui, x, y, size = PLATE_SIZE) {
+  return canvasAlpha(ui, (x + 0.5) / size, (y + 0.5) / size);
+}
+
+test('点选去镂空：打开即适应窗口，连续点掉两处、撤销保留先前修改，生成沿用原图与裁边规则', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postPlateSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+
+  // 适应窗口：33 × 33 按 min(可用宽, 可用高, 8) 放大并居中，不留空白偏移。
+  const fit = await ui.locator('#editor-stage').evaluate(stage => {
+    const canvas = document.getElementById('editor-canvas');
+    return {
+      stageWidth: stage.clientWidth, stageHeight: stage.clientHeight,
+      canvasWidth: canvas.offsetWidth, canvasHeight: canvas.offsetHeight,
+      // 画布用 transform 平移，offsetLeft 恒为 0；按实际矩形换算成内容框内偏移。
+      left: canvas.getBoundingClientRect().left - stage.getBoundingClientRect().left - stage.clientLeft,
+      top: canvas.getBoundingClientRect().top - stage.getBoundingClientRect().top - stage.clientTop
+    };
+  });
+  const scale = Math.min(fit.stageWidth / PLATE_SIZE, fit.stageHeight / PLATE_SIZE, 8);
+  expect(fit.canvasWidth).toBe(Math.round(PLATE_SIZE * scale));
+  expect(fit.canvasHeight).toBe(Math.round(PLATE_SIZE * scale));
+  expect(fit.left).toBe(Math.round((fit.stageWidth - PLATE_SIZE * scale) / 2));
+  expect(fit.top).toBe(Math.round((fit.stageHeight - PLATE_SIZE * scale) / 2));
+  await expect(ui.locator('#editor-meta')).toHaveText('抠图原图 33 × 33');
+
+  // 打开即白底抠图结果：外部白底透明，三个内腔与黑框仍不透明；
+  // 13 / 19 是两道黑梁靠内腔的一侧，16,6 是远离内腔的顶边黑框，后面要用作“未被改动”的对照。
+  expect(await plateAlpha(ui, 0, 0)).toBe(0);
+  expect(await plateAlpha(ui, 8, 16)).toBe(255);
+  expect(await plateAlpha(ui, 16, 16)).toBe(255);
+  expect(await plateAlpha(ui, 23, 16)).toBe(255);
+  expect(await plateAlpha(ui, 13, 16)).toBe(255);
+  expect(await plateAlpha(ui, 19, 16)).toBe(255);
+  expect(await plateAlpha(ui, 16, 6)).toBe(255);
+
+  // 依次点掉 A 与 C：每次立即更新棋盘格预览，未点的 B 与远处黑框保持不变。
+  const aPoint = await imagePixelPoint(ui, 8, 16);
+  await page.mouse.click(aPoint.x, aPoint.y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  expect(await plateAlpha(ui, 8, 16)).toBe(0);
+  expect(await plateAlpha(ui, 16, 16)).toBe(255);
+  expect(await plateAlpha(ui, 23, 16)).toBe(255);
+
+  const cPoint = await imagePixelPoint(ui, 23, 16);
+  await page.mouse.click(cPoint.x, cPoint.y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 2 处镂空');
+  expect(await plateAlpha(ui, 23, 16)).toBe(0);
+  expect(await plateAlpha(ui, 16, 16)).toBe(255);
+  expect(await plateAlpha(ui, 13, 16)).toBe(255);
+  expect(await plateAlpha(ui, 19, 16)).toBe(255);
+  expect(await plateAlpha(ui, 16, 6)).toBe(255);
+  expect(await plateAlpha(ui, 16, 26)).toBe(255);
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+
+  // 撤销只回退最近一次：C 恢复白色，A 仍透明。
+  await ui.locator('#editor-undo').click();
+  await expect(ui.locator('#editor-status')).toContainText('还剩 1 处');
+  expect(await plateAlpha(ui, 23, 16)).toBe(255);
+  expect(await plateAlpha(ui, 8, 16)).toBe(0);
+
+  // 再点回 C 后生成：两处点选按顺序回传原图像素坐标（屏幕缩放在 UI 内已换算掉）。
+  const cAgain = await imagePixelPoint(ui, 23, 16);
+  await page.mouse.click(cAgain.x, cAgain.y);
+  await ui.locator('#editor-generate').click();
+  await expect.poll(() => page.evaluate(() => window.editorGenerates)).toEqual([
+    { token: 701, holes: [{ x: 8, y: 16 }, { x: 23, y: 16 }], trim: true }
+  ]);
+
+  // 裁边默认开启：内容包围盒仍是黑框的 5–27，所以结果 23 × 23、偏移 (5, 5)。
+  await expect.poll(() => page.evaluate(() => window.editorResult && window.editorResult.width)).toBe(23);
+  const trimmed = await page.evaluate(() => {
+    const result = window.editorResult;
+    const at = (x, y) => result.pixels[y * result.width + x];
+    return {
+      width: result.width, height: result.height,
+      aCenter: at(8 - 5, 16 - 5), bCenter: at(16 - 5, 16 - 5), cCenter: at(23 - 5, 16 - 5),
+      offset: window.resultOffsets.at(-1)
+    };
+  });
+  expect([trimmed.width, trimmed.height]).toEqual([23, 23]);
+  expect(trimmed.offset).toMatchObject({ offsetX: 5, offsetY: 5 });
+  expect(trimmed.aCenter[3]).toBe(0);
+  expect(trimmed.cCenter[3]).toBe(0);
+  expect(trimmed.bCenter).toEqual([255, 255, 255, 255]);
+  await expect(ui.locator('#status')).toContainText('已生成');
+  await expect(ui.locator('#editor')).toBeHidden();
+
+  // 关掉裁边再生成一次：结果保持抠图原图的 33 × 33 像素。
+  await ui.locator('#effect-settings > summary').click();
+  await ui.locator('#trim-transparent').uncheck();
+  await ui.locator('#effect-settings > summary').click();
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+  const fullA = await imagePixelPoint(ui, 8, 16);
+  await page.mouse.click(fullA.x, fullA.y);
+  await ui.locator('#editor-generate').click();
+  await expect.poll(() => page.evaluate(() => window.editorGenerates.length)).toBe(2);
+  expect((await page.evaluate(() => window.editorGenerates))[1])
+    .toEqual({ token: 701, holes: [{ x: 8, y: 16 }], trim: false });
+  await expect.poll(() => page.evaluate(() => window.editorResult && window.editorResult.width)).toBe(33);
+  const full = await page.evaluate(() => {
+    const result = window.editorResult;
+    const at = (x, y) => result.pixels[y * result.width + x];
+    return { width: result.width, height: result.height,
+      aCenter: at(8, 16), bCenter: at(16, 16), offset: window.resultOffsets.at(-1) };
+  });
+  expect([full.width, full.height]).toEqual([33, 33]);
+  expect(full.offset).toMatchObject({ offsetX: 0, offsetY: 0 });
+  expect(full.aCenter[3]).toBe(0);
+  expect(full.bCenter[3]).toBe(255);
+});
+
+test('点选去镂空：缩放平移后仍按原图像素命中，拖动只平移不误触', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await postPlateSelection(page);
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+  const fitBox = await ui.locator('#editor-canvas').boundingBox();
+
+  // 以 C 腔中心为锚点滚轮放大：锚点下的原图像素不动。
+  const anchor = { x: fitBox.x + (23 + 0.5) / PLATE_SIZE * fitBox.width,
+    y: fitBox.y + (16 + 0.5) / PLATE_SIZE * fitBox.height };
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.mouse.wheel(0, -400);
+  await expect.poll(async () => (await ui.locator('#editor-canvas').boundingBox()).width)
+    .toBeGreaterThan(fitBox.width * 1.5);
+  const zoomBox = await ui.locator('#editor-canvas').boundingBox();
+  expect(zoomBox.width).toBeGreaterThan(fitBox.width);
+
+  // 放大后按显示矩形点 C 腔：命中的仍是原图 (23, 16)。
+  const cPoint = await imagePixelPoint(ui, 23, 16);
+  await page.mouse.click(cPoint.x, cPoint.y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  expect(await plateAlpha(ui, 23, 16)).toBe(0);
+  expect(await plateAlpha(ui, 8, 16)).toBe(255);
+  expect(await plateAlpha(ui, 16, 16)).toBe(255);
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+
+  // 拖动平移 60 × 30：只移动视图，不改图、不进入撤销历史。
+  const stageBox = await ui.locator('#editor-stage').boundingBox();
+  const start = { x: stageBox.x + stageBox.width * 0.5, y: stageBox.y + stageBox.height * 0.5 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 20, start.y + 10, { steps: 4 });
+  await page.mouse.move(start.x + 60, start.y + 30, { steps: 4 });
+  await page.mouse.up();
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 1 处镂空');
+  const pannedBox = await ui.locator('#editor-canvas').boundingBox();
+  expect(pannedBox.x - zoomBox.x).toBeCloseTo(60, 0);
+  expect(pannedBox.y - zoomBox.y).toBeCloseTo(30, 0);
+  expect(await plateAlpha(ui, 23, 16)).toBe(0);
+  expect(await plateAlpha(ui, 8, 16)).toBe(255);
+
+  // 平移后按新的显示矩形点 A 腔：命中 (8, 16)，回传的也是原图像素坐标。
+  const aPoint = await imagePixelPoint(ui, 8, 16);
+  await page.mouse.click(aPoint.x, aPoint.y);
+  await expect(ui.locator('#editor-status')).toContainText('已点掉第 2 处镂空');
+  expect(await plateAlpha(ui, 8, 16)).toBe(0);
+  expect(await plateAlpha(ui, 16, 16)).toBe(255);
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+
+  await ui.locator('#editor-generate').click();
+  await expect.poll(() => page.evaluate(() => window.editorGenerates)).toEqual([
+    { token: 701, holes: [{ x: 23, y: 16 }, { x: 8, y: 16 }], trim: true }
+  ]);
+  await expect(ui.locator('#editor')).toBeHidden();
+});
+
+test('点选去镂空：比可用窗口大的图按比例缩小并居中', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { keepTrim: true });
+  await page.evaluate(async () => {
+    const pixels = [];
+    for (let index = 0; index < 400 * 200; index += 1) pixels.push([255, 255, 255, 255]);
+    const bytes = await window.makePngSized(400, 200, pixels);
+    const source = {
+      id: 'wide', name: '宽底图', layerWidth: 400, layerHeight: 200,
+      imageWidth: 400, imageHeight: 200
+    };
+    window.editorFixture = { source, bytes };
+    window.editorOpens = [];
+    window.editorGenerates = [];
+    window.editorResult = null;
+    window.postToUI({ type: 'selection', state: 'ready', source, bytes });
+  });
+  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await expect(ui.locator('#editor')).toBeVisible();
+  await expect(ui.locator('#editor-meta')).toHaveText('抠图原图 400 × 200');
+
+  const box = await ui.locator('#editor-stage').evaluate(stage => {
+    const canvas = document.getElementById('editor-canvas');
+    return {
+      stageWidth: stage.clientWidth, stageHeight: stage.clientHeight,
+      canvasWidth: canvas.offsetWidth, canvasHeight: canvas.offsetHeight,
+      // 画布用 transform 平移，offsetLeft 恒为 0；按实际矩形换算成内容框内偏移。
+      left: canvas.getBoundingClientRect().left - stage.getBoundingClientRect().left - stage.clientLeft,
+      top: canvas.getBoundingClientRect().top - stage.getBoundingClientRect().top - stage.clientTop
+    };
+  });
+  const scale = Math.min(box.stageWidth / 400, box.stageHeight / 200, 8);
+  expect(scale).toBeLessThan(1);
+  expect(box.canvasWidth).toBe(Math.round(400 * scale));
+  expect(box.canvasHeight).toBe(Math.round(200 * scale));
+  expect(box.canvasWidth).toBeLessThanOrEqual(box.stageWidth);
+  expect(box.canvasHeight).toBeLessThanOrEqual(box.stageHeight);
+  expect(Math.abs(box.left - (box.stageWidth - 400 * scale) / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.top - (box.stageHeight - 200 * scale) / 2)).toBeLessThanOrEqual(1);
+
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+  expect(await page.evaluate(() => window.editorGenerates)).toEqual([]);
+});

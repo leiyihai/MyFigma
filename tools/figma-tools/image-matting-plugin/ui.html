@@ -213,6 +213,82 @@
   :is(#status, #helper-state).error, .batch-row.failed .batch-state { color: var(--danger); }
   :is(#status, #helper-state).ok, .batch-row.success .batch-state { color: var(--ok); }
   #status:empty::after { content: '结果放在原图右侧，不改动原图。'; }
+  /* 单图缩略图角的「点选去镂空」入口（#70）：缩略图本身也可点开。 */
+  .preview { cursor: zoom-in; }
+  .preview-open {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    min-height: 26px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 650;
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  }
+  .preview-open:hover:not(:disabled) { background: var(--selected); border-color: var(--accent); }
+  .preview { position: relative; }
+  /* 大图编辑（#70）：临时放大同一个插件窗口，在棋盘格上点掉封闭白区。 */
+  #editor {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .editor-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px var(--gutter);
+    border-bottom: 1px solid var(--line);
+  }
+  .editor-heading { display: grid; min-width: 0; }
+  .editor-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .editor-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .editor-tools { display: flex; gap: 6px; margin-left: auto; }
+  .editor-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    margin: var(--gutter);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    touch-action: none;
+  }
+  .editor-stage canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    cursor: crosshair;
+    background: repeating-conic-gradient(var(--checker) 0% 25%, var(--surface) 0% 50%) 0 0 / 16px 16px;
+    touch-action: none;
+  }
+  .editor-stage canvas:active { cursor: grabbing; }
+  .editor-hint {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 4px 10px;
+    max-width: calc(100% - 24px);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg) 84%, transparent);
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+    pointer-events: none;
+  }
+  .editor-foot { flex: none; min-height: 22px; padding: 0 var(--gutter) var(--gutter); }
+  .editor-status { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .editor-status.error { color: var(--danger); }
+  .editor-status.ok { color: var(--ok); }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { button:active:not(:disabled) { transform: none; } }
 </style>
@@ -232,6 +308,8 @@
         </div>
         <div id="preview-wrap" class="preview" hidden>
           <img id="preview-img" alt="所选图片预览">
+          <button id="open-editor" class="preview-open" type="button" hidden
+            title="临时放大插件窗口，在白底抠图结果上点掉封闭白区">点选去镂空</button>
         </div>
         <p id="hint" class="selection-notice">请在画布中直接选中图片图层。</p>
       </div>
@@ -364,7 +442,29 @@
 
   <div id="status" role="status" tabindex="0"></div>
 
+  <section id="editor" hidden aria-label="点选去镂空">
+    <header class="editor-bar">
+      <div class="editor-heading">
+        <span id="editor-name" class="editor-name"></span>
+        <span id="editor-meta" class="editor-meta"></span>
+      </div>
+      <div class="editor-tools">
+        <button id="editor-undo" type="button" disabled>撤销</button>
+        <button id="editor-cancel" type="button">取消</button>
+        <button id="editor-generate" class="primary" type="button" disabled>生成结果</button>
+      </div>
+    </header>
+    <div id="editor-stage" class="editor-stage">
+      <canvas id="editor-canvas" aria-label="白底抠图结果，点选封闭白区"></canvas>
+      <p id="editor-hint" class="editor-hint">点掉应透明的封闭白区；拖动平移，滚轮缩放。</p>
+    </div>
+    <footer class="editor-foot">
+      <span id="editor-status" class="editor-status" role="status"></span>
+    </footer>
+  </section>
+
 <!--__MATTING_HELPER__-->
+<!--__MATTING_VIEWPORT__-->
 <!--__MATTING_CORE__-->
 <script>
   (function () {
@@ -427,6 +527,7 @@
       state.total = 0;
       state.bytes = null;
       state.ready = false;
+      el('open-editor').hidden = true;
       el('preview-img').removeAttribute('src');
       el('preview-wrap').hidden = true;
       el('source-meta').hidden = true;
@@ -549,6 +650,8 @@
     }
 
     function applySelection(msg) {
+      // 大图编辑期间不改编辑对象：新的选区先存下，等关掉大图后再上屏。
+      if (editor || editingPending) { pendingSelection = msg; return; }
       if (msg.state !== 'ready') {
         clearSelection();
         if (!state.busy) clearBatch();
@@ -575,6 +678,7 @@
           ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
         if (state.bytes) {
           el('preview-wrap').hidden = false;
+          el('open-editor').hidden = false;
           state.previewUrl = URL.createObjectURL(new Blob([state.bytes], { type: 'image/png' }));
           el('preview-img').src = state.previewUrl;
         }
@@ -683,6 +787,323 @@
       return encodePng(result.width, result.height, result.data);
     }
 
+    // ---- 点选去镂空（#70／#71／#72）：同一窗口临时放大后的大图编辑视图 ----
+    // 会话只包含打开时那一张抠图原图的解码像素、基准白底抠图结果与已点掉的洞；
+    // 预览不写画布，只有「生成结果」才把点选坐标交回主线程走原回写路径。
+    var editor = null;
+    var editingPending = false;
+    var pendingSelection = null;
+    // 适应窗口、缩放、平移与命中换算都在 src/editor-viewport.ts 的纯函数里；
+    // Node 测试与这里共用同一份源码，UI 只负责读 DOM 尺寸、写回会话并重绘。
+    var viewportMath = window.MattingViewport;
+
+    function setEditorStatus(text, kind) {
+      var node = el('editor-status');
+      node.textContent = text || '';
+      node.classList.toggle('error', kind === 'error');
+      node.classList.toggle('ok', kind === 'ok');
+    }
+    function syncEditorControls() {
+      var session = editor;
+      var busy = !session || session.busy;
+      el('editor-generate').disabled = busy;
+      el('editor-cancel').disabled = !!session && session.busy;
+      el('editor-undo').disabled = busy || !session || session.holes.length === 0;
+      if (session) el('editor-hint').hidden = session.holes.length > 0;
+    }
+    function editorStageSize() {
+      var stage = el('editor-stage');
+      return { width: Math.max(1, stage.clientWidth), height: Math.max(1, stage.clientHeight) };
+    }
+    function editorImageSize() {
+      return { width: editor.decoded.width, height: editor.decoded.height };
+    }
+    function editorViewportValue() {
+      return { scale: editor.scale, offsetX: editor.offsetX, offsetY: editor.offsetY };
+    }
+    function applyEditorViewport(next) {
+      if (!editor || !next) return;
+      editor.scale = next.scale;
+      editor.offsetX = next.offsetX;
+      editor.offsetY = next.offsetY;
+    }
+    function fitEditor() {
+      if (!editor) return;
+      applyEditorViewport(viewportMath.fitEditorViewport(editorImageSize(), editorStageSize()));
+    }
+    function drawEditor() {
+      var session = editor;
+      if (!session) return;
+      var canvas = el('editor-canvas');
+      var width = session.decoded.width;
+      var height = session.decoded.height;
+      if (!session.surface) {
+        session.surface = document.createElement('canvas');
+        session.surface.width = width;
+        session.surface.height = height;
+        session.surfaceContext = session.surface.getContext('2d');
+        session.imageData = session.surfaceContext.createImageData(width, height);
+      }
+      // 直通 RGBA 写入离屏画布；透明处露出 canvas 自己的棋盘格底色。
+      session.imageData.data.set(session.preview);
+      session.surfaceContext.putImageData(session.imageData, 0, 0);
+
+      var displayWidth = Math.max(1, Math.round(width * session.scale));
+      var displayHeight = Math.max(1, Math.round(height * session.scale));
+      canvas.style.width = displayWidth + 'px';
+      canvas.style.height = displayHeight + 'px';
+      // 用 transform 平移：left/top 会被浏览器按布局精度取整，大图缩放时指针下的
+      // 原图像素会漂移近半个像素；transform 保留小数偏移，锚点与点击映射一致。
+      canvas.style.left = '0px';
+      canvas.style.top = '0px';
+      canvas.style.transform = 'translate(' + session.offsetX + 'px, ' + session.offsetY + 'px)';
+      var ratio = Math.min(2, window.devicePixelRatio || 1);
+      var pixelWidth = Math.max(1, Math.round(displayWidth * ratio));
+      var pixelHeight = Math.max(1, Math.round(displayHeight * ratio));
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+      }
+      var context = canvas.getContext('2d');
+      context.clearRect(0, 0, pixelWidth, pixelHeight);
+      context.imageSmoothingEnabled = session.scale < 4;
+      context.drawImage(session.surface, 0, 0, width, height, 0, 0, pixelWidth, pixelHeight);
+    }
+    function closeEditorView(message, kind) {
+      editor = null;
+      editingPending = false;
+      el('editor').hidden = true;
+      document.querySelector('.tabs').inert = false;
+      el('app-scroll').inert = false;
+      el('status').inert = false;
+      var canvas = el('editor-canvas');
+      canvas.width = 0;
+      canvas.height = 0;
+      canvas.style.cssText = '';
+      el('editor-status').textContent = '';
+      endBusy();
+      el('open-editor').focus();
+      if (pendingSelection) {
+        var pending = pendingSelection;
+        pendingSelection = null;
+        applySelection(pending);
+      }
+      if (message) setStatus(message, kind);
+    }
+
+    function openEditor() {
+      if (editor || editingPending || state.busy || !state.ready || state.sources.length !== 1) return;
+      editingPending = true;
+      setActions(false);
+      setStatus('正在打开大图编辑…');
+      parent.postMessage({ pluginMessage: { type: 'editor-open', sourceId: state.sources[0].id } }, '*');
+    }
+
+    function applyEditorOpenFailed(msg) {
+      editingPending = false;
+      setActions(!state.busy && state.ready);
+      setStatus(msg.message || '大图编辑没有打开；原图未修改。', 'error');
+    }
+
+    async function applyEditorReady(msg) {
+      editingPending = false;
+      if (editor || !msg || !msg.bytes) return;
+      try {
+        var decoded = await decode(new Blob([msg.bytes], { type: 'image/png' }));
+        if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
+          throw new Error('打开大图时解码尺寸与抠图原图不一致，已停止；原图未修改。');
+        }
+        if (typeof ImageMatting.cutoutWhiteBackground !== 'function') {
+          throw new Error('白底抠图算法未加载，请重新打开插件。');
+        }
+        // 打开即显示现有白底抠图结果；点选在此基础上只补背景，不改基准结果。
+        var base = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
+        editor = {
+          token: msg.token, source: msg.source, bytes: msg.bytes, decoded: decoded,
+          base: base, preview: base, holes: [], busy: false,
+          scale: 1, offsetX: 0, offsetY: 0, drag: null, surface: null, surfaceContext: null, imageData: null
+        };
+        el('editor').hidden = false;
+        el('editor-name').textContent = msg.source.name;
+        el('editor-name').title = msg.source.name;
+        el('editor-meta').textContent =
+          '抠图原图 ' + decoded.width + ' × ' + decoded.height;
+        document.querySelector('.tabs').inert = true;
+        el('app-scroll').inert = true;
+        el('status').inert = true;
+        setEditorStatus('棋盘格就是透明区域；先点一个应透明的封闭白区。', '');
+        fitEditor();
+        drawEditor();
+        syncEditorControls();
+        el('editor-generate').focus();
+      } catch (error) {
+        console.error('打开大图编辑失败', error);
+        var message = error && error.message ? error.message : '打开大图编辑失败；原图未修改。';
+        // 主线程已经放大窗口：交回取消，让窗口恢复小常态，并重新启用面板操作。
+        parent.postMessage({ pluginMessage: { type: 'editor-close', token: msg.token } }, '*');
+        closeEditorView(message, 'error');
+      }
+    }
+
+    function applyEditorClosed(msg) {
+      if (!editor && !editingPending) return;
+      if (editor && msg.token != null && msg.token !== editor.token) return;
+      // 取消是中性结果：既不是成功（绿）也不是失败（红）。
+      closeEditorView(msg.message || '', msg.cancelled ? '' : (msg.ok ? 'ok' : 'error'));
+    }
+
+    /** 把指针位置换成原图像素坐标；缩放与平移只影响映射，不改变坐标本身。 */
+    function editorPixelAt(clientX, clientY) {
+      var session = editor;
+      if (!session) return null;
+      return viewportMath.editorPixelAt(
+        { x: clientX, y: clientY }, el('editor-canvas').getBoundingClientRect(), editorImageSize()
+      );
+    }
+
+    /** 点选去镂空核心是否可用；编辑器点选与生成两处共用同一个守卫。 */
+    function hasHoleMattingCore() {
+      return typeof ImageMatting.cutoutWhiteBackgroundWithHoles === 'function';
+    }
+
+    function recomputeEditorPreview() {
+      var session = editor;
+      if (!session) return;
+      if (session.holes.length === 0) {
+        session.preview = session.base;
+      } else {
+        session.preview = ImageMatting.cutoutWhiteBackgroundWithHoles(
+          session.decoded.data, session.decoded.width, session.decoded.height, session.holes
+        ).data;
+      }
+      drawEditor();
+    }
+
+    function pickEditorHole(clientX, clientY) {
+      var session = editor;
+      if (!session || session.busy) return;
+      var point = editorPixelAt(clientX, clientY);
+      if (!point) return;
+      if (!hasHoleMattingCore()) {
+        setEditorStatus('点选去镂空算法未加载，请重新打开插件。', 'error');
+        return;
+      }
+      var holes = session.holes.concat([point]);
+      var result = ImageMatting.cutoutWhiteBackgroundWithHoles(
+        session.decoded.data, session.decoded.width, session.decoded.height, holes
+      );
+      var outcome = result.outcomes[result.outcomes.length - 1];
+      if (outcome !== 'filled') {
+        setEditorStatus(outcome === 'not-background'
+          ? '这里不是白底（与背景色差超过现有容差），没有改动。'
+          : (outcome === 'transparent'
+            ? '这里已经是透明区域，没有改动。'
+            : '点在抠图原图之外，没有改动。'), outcome === 'not-background' ? 'error' : '');
+        return;
+      }
+      session.holes.push(point);
+      session.preview = result.data;
+      drawEditor();
+      setEditorStatus('已点掉第 ' + session.holes.length + ' 处镂空。', 'ok');
+      syncEditorControls();
+    }
+
+    function undoEditorHole() {
+      var session = editor;
+      if (!session || session.busy || session.holes.length === 0) return;
+      session.holes.pop();
+      recomputeEditorPreview();
+      setEditorStatus(session.holes.length === 0
+        ? '已撤销全部点选，回到白底抠图结果。'
+        : '已撤销最近一处，还剩 ' + session.holes.length + ' 处。', '');
+      syncEditorControls();
+    }
+
+    function generateEditorResult() {
+      var session = editor;
+      if (!session || session.busy) return;
+      session.busy = true;
+      syncEditorControls();
+      setEditorStatus('正在按抠图原图分辨率生成透明图片…', '');
+      var holes = session.holes.map(function (hole) { return { x: hole.x, y: hole.y }; });
+      parent.postMessage({ pluginMessage: {
+        type: 'editor-generate', token: session.token, holes: holes,
+        trim: el('trim-transparent').checked
+      } }, '*');
+    }
+
+    function cancelEditor() {
+      var session = editor;
+      if (!session) return;
+      var token = session.token;
+      closeEditorView('已取消大图编辑，未生成图层。', '');
+      parent.postMessage({ pluginMessage: { type: 'editor-close', token: token } }, '*');
+    }
+
+    function zoomEditor(factor, clientX, clientY) {
+      var session = editor;
+      if (!session) return;
+      var stage = el('editor-stage');
+      var rect = stage.getBoundingClientRect();
+      // 锚点用大图区域内容框坐标：画布偏移也是相对内容框的，所以要扣掉边框宽度。
+      var anchor = {
+        x: clientX - rect.left - stage.clientLeft,
+        y: clientY - rect.top - stage.clientTop
+      };
+      var next = viewportMath.zoomEditorViewport(
+        editorViewportValue(), editorImageSize(), editorStageSize(), factor, anchor
+      );
+      if (next.scale === session.scale && next.offsetX === session.offsetX
+          && next.offsetY === session.offsetY) {
+        return;
+      }
+      applyEditorViewport(next);
+      drawEditor();
+    }
+
+    function editorPointerDown(event) {
+      var session = editor;
+      if (!session || session.busy || event.button !== 0) return;
+      var canvas = el('editor-canvas');
+      if (typeof canvas.setPointerCapture === 'function') canvas.setPointerCapture(event.pointerId);
+      session.drag = {
+        pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+        offsetX: session.offsetX, offsetY: session.offsetY, moved: false
+      };
+    }
+    function editorPointerMove(event) {
+      var session = editor;
+      var drag = session && session.drag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      var dx = event.clientX - drag.startX;
+      var dy = event.clientY - drag.startY;
+      // 位移达到阈值才算平移；小于阈值的抖动仍算一次点选。
+      if (!drag.moved && !viewportMath.editorDragMoved(
+        { x: drag.startX, y: drag.startY }, { x: event.clientX, y: event.clientY }
+      )) return;
+      drag.moved = true;
+      applyEditorViewport(viewportMath.clampEditorViewport({
+        scale: session.scale, offsetX: drag.offsetX + dx, offsetY: drag.offsetY + dy
+      }, editorImageSize(), editorStageSize()));
+      drawEditor();
+    }
+    function editorPointerUp(event) {
+      var session = editor;
+      var drag = session && session.drag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      session.drag = null;
+      var canvas = el('editor-canvas');
+      if (typeof canvas.releasePointerCapture === 'function' && canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId);
+      }
+      // 拖动只平移视图；没移动才算一次点选，移动视图不会改图。
+      if (!drag.moved) pickEditorHole(event.clientX, event.clientY);
+    }
+    function editorPointerCancel(event) {
+      var session = editor;
+      if (session && session.drag && session.drag.pointerId === event.pointerId) session.drag = null;
+    }
+
     function ensureBatchForProcess(msg) {
       var total = typeof msg.total === 'number' ? msg.total : 1;
       var index = typeof msg.itemIndex === 'number' ? msg.itemIndex : 0;
@@ -738,8 +1159,9 @@
         // reselection cannot swap the image that this run started with.
         var sourceBytes = msg.bytes || state.bytes;
         if (!sourceBytes || !sourceBytes.length) throw new Error('没有可处理的图片字节。');
-        if (msg.mode !== 'auto' && msg.mode !== 'black' && msg.mode !== 'white' && msg.mode !== 'white-bg') {
-          throw new Error('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图或智能抠图。');
+        if (msg.mode !== 'auto' && msg.mode !== 'black' && msg.mode !== 'white'
+            && msg.mode !== 'white-bg' && msg.mode !== 'white-bg-holes') {
+          throw new Error('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图、点选去镂空或智能抠图。');
         }
         var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
         if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
@@ -754,6 +1176,16 @@
             throw new Error('白底抠图算法未加载，请重新打开插件。');
           }
           output = ImageMatting.cutoutWhiteBackground(decoded.data, decoded.width, decoded.height);
+        } else if (msg.mode === 'white-bg-holes') {
+          // 点选去镂空（#70）：同一套白底判定，只在生成时才按原图分辨率重算并编码；
+          // 没有点时与普通白底抠图逐字节一致。
+          if (!hasHoleMattingCore()) {
+            throw new Error('点选去镂空算法未加载，请重新打开插件。');
+          }
+          var holes = Array.isArray(msg.holes) ? msg.holes : [];
+          output = ImageMatting.cutoutWhiteBackgroundWithHoles(
+            decoded.data, decoded.width, decoded.height, holes
+          ).data;
         } else {
           background = msg.mode;
           if (background === 'auto') {
@@ -1117,6 +1549,33 @@
     el('defringe').addEventListener('input', syncDefringe);
     syncDefringe();
 
+    // 缩略图与图角入口都能打开大图；图角按钮是键盘可达的显式入口。
+    el('open-editor').addEventListener('click', function (event) {
+      event.stopPropagation();
+      openEditor();
+    });
+    el('preview-wrap').addEventListener('click', function (event) {
+      if (event.target === el('open-editor')) return;
+      openEditor();
+    });
+    el('editor-undo').addEventListener('click', undoEditorHole);
+    el('editor-cancel').addEventListener('click', cancelEditor);
+    el('editor-generate').addEventListener('click', generateEditorResult);
+    el('editor-canvas').addEventListener('pointerdown', editorPointerDown);
+    el('editor-canvas').addEventListener('pointermove', editorPointerMove);
+    el('editor-canvas').addEventListener('pointerup', editorPointerUp);
+    el('editor-canvas').addEventListener('pointercancel', editorPointerCancel);
+    el('editor-stage').addEventListener('wheel', function (event) {
+      if (!editor) return;
+      event.preventDefault();
+      zoomEditor(Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY);
+    }, { passive: false });
+    window.addEventListener('resize', function () {
+      if (!editor) return;
+      fitEditor();
+      drawEditor();
+    });
+
     window.onmessage = function (event) {
       // Figma may render the plugin UI inside nested iframes: accept the direct
       // parent and the trusted Figma top window only.
@@ -1129,6 +1588,9 @@
       else if (msg.type === 'process') void processSource(msg);
       else if (msg.type === 'done') applyDone(msg);
       else if (msg.type === 'batch-done') applyBatchDone(msg);
+      else if (msg.type === 'editor-ready') void applyEditorReady(msg);
+      else if (msg.type === 'editor-open-failed') applyEditorOpenFailed(msg);
+      else if (msg.type === 'editor-closed') applyEditorClosed(msg);
     };
 
     // 智能抠图面板复用主脚本的开始入口，锁定同一份选区与源图。
