@@ -51,19 +51,6 @@ function hostBody(origin, options = {}) {
     'window.resultOffsets = [];' +
     'window.sourceBytes = null;' +
     'window.pairingStorage = null;' +
-    // 抠图方式偏好替身（#79）：宿主用 localStorage 记住保存值，重开页面仍能返回它。
-    'window.readStoredMode = function () {' +
-    '  try { return JSON.parse(localStorage.getItem("mattingMode") || "null"); } catch (error) { return null; }' +
-    '};' +
-    (options.storedMode !== undefined
-      ? 'window.storedMode = ' + JSON.stringify(options.storedMode) + ';'
-      : 'window.storedMode = window.readStoredMode();') +
-    'window.modeLoads = [];' +
-    'window.modeSaves = [];' +
-    'window.modeResizes = [];' +
-    // 收起窗口只有 56 px 高时菜单要临时加高（#77）：宿主替身可以在加高时同步改 iframe 尺寸。
-    'window.modeMenuGrowth = false;' +
-    'window.modeSaveFailure = null;' +
     'window.splitSource = null;' +
     'window.splitBytes = null;' +
     'window.splitResult = null;' +
@@ -266,32 +253,6 @@ function hostBody(origin, options = {}) {
     '    window.postToUI({ type: "process", token: window.cropViewBatchToken, itemToken: 811,' +
     '      itemIndex: 0, total: 1, mode: "crop", crop: msg.crop, trim: false,' +
     '      source: window.cropFixture.source, bytes: window.cropFixture.bytes });' +
-    '    return;' +
-    '  }' +
-    '  if (msg.type === "matting-mode-load" && msg.requestId) {' +
-    '    window.modeLoads.push(msg.requestId);' +
-    '    window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: window.storedMode });' +
-    '    return;' +
-    '  }' +
-    '  if (msg.type === "matting-mode-save" && msg.requestId) {' +
-    '    window.modeSaves.push(msg.mode || null);' +
-    '    if (window.modeSaveFailure) {' +
-    '      window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: null, error: window.modeSaveFailure });' +
-    '      return;' +
-    '    }' +
-    '    window.storedMode = msg.mode || null;' +
-    '    try { localStorage.setItem("mattingMode", JSON.stringify(window.storedMode)); } catch (error) {}' +
-    '    window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: true });' +
-    '    return;' +
-    '  }' +
-    '  if (msg.type === "mode-menu-open") {' +
-    '    window.modeResizes.push({ open: true, height: msg.height || 0 });' +
-    '    if (window.modeMenuGrowth) window.resizeView(360, msg.height);' +
-    '    return;' +
-    '  }' +
-    '  if (msg.type === "mode-menu-close") {' +
-    '    window.modeResizes.push({ open: false });' +
-    '    if (window.modeMenuGrowth) window.resizeView(360, 56);' +
     '    return;' +
     '  }' +
     '  if (msg.type === "start") {' +
@@ -928,7 +889,7 @@ test('live Figma theme tokens override the system theme without resetting contro
   await applyTheme('light', { bg: '#ffffff', 'bg-secondary': '#f5f5f5', 'bg-tertiary': '#e6e6e6', 'bg-selected': '#e5f4ff' });
   await expect(ui.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(ui.locator('#quick-bar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(ui.locator('#quick-mode-run')).toHaveCSS('color', 'rgb(34, 34, 34)');
+  await expect(ui.locator('#quick-white-bg')).toHaveCSS('color', 'rgb(34, 34, 34)');
   await expect(ui.locator('html')).toHaveCSS('color-scheme', 'light');
   await expect(ui.locator('#run-black')).toHaveCSS('background-color', 'rgb(229, 244, 255)');
   await expect(ui.locator('#preview-wrap')).toHaveCSS('background-image', /rgb\(230, 230, 230\)/);
@@ -936,7 +897,7 @@ test('live Figma theme tokens override the system theme without resetting contro
   await applyTheme('dark', { bg: '#2c2c2c', 'bg-secondary': '#383838', 'bg-tertiary': '#444444', 'bg-selected': '#203d53' });
   await expect(ui.locator('body')).toHaveCSS('background-color', 'rgb(44, 44, 44)');
   await expect(ui.locator('#quick-bar')).toHaveCSS('background-color', 'rgb(44, 44, 44)');
-  await expect(ui.locator('#quick-mode-run')).toHaveCSS('color', 'rgb(245, 245, 245)');
+  await expect(ui.locator('#quick-white-bg')).toHaveCSS('color', 'rgb(245, 245, 245)');
   await expect(ui.locator('html')).toHaveCSS('color-scheme', 'dark');
   await expect(ui.locator('#run-black')).toHaveCSS('background-color', 'rgb(32, 61, 83)');
   await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'true');
@@ -2258,14 +2219,52 @@ test('裁切：没有选区时说明原因，舞台与生成按钮都不可用',
   await expect(ui.locator('#crop-generate')).toBeDisabled();
 });
 
-// ---- 抠图快捷条（#78）：默认收起、一键执行、状态与开合 ----
+// ---- 抠图工具条（#83）：六个工具平铺直接执行、最近高亮与无方式菜单 ----
 
 const QUICK_PANEL_MESSAGES = ['panel-expand', 'panel-collapse'];
+const QUICK_TOOL_IDS = [
+  'quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop'
+];
+const QUICK_TOOL_NAMES = {
+  'quick-white-bg': '白底抠图',
+  'quick-effect': '特效抠图',
+  'quick-smart': '智能抠图',
+  'quick-hole': '镂空',
+  'quick-split': '图标拆分',
+  'quick-crop': '裁切'
+};
+// 悬停与键盘聚焦显示的完整名称；镂空给的是「点选去镂空：点掉封闭白区」。
+const QUICK_TOOL_HINTS = Object.assign({}, QUICK_TOOL_NAMES, {
+  'quick-hole': '点选去镂空：点掉封闭白区'
+});
+// 抠图工具直接执行，用 aria-disabled 表示当前不可执行；镂空与裁切是大图入口，
+// 始终可点，由点击后的守卫在原反馈位置说明原因。
+const QUICK_EXECUTING_IDS = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-split'];
+// 方式菜单与「当前方式」偏好（#79）已移除：这些消息一条都不该再出现。
+const FORBIDDEN_QUICK_MESSAGES = [
+  'matting-mode-load', 'matting-mode-save', 'mode-menu-open', 'mode-menu-close'
+];
+const QUICK_RUN_MESSAGES = ['start', 'editor-open', 'crop-open'];
 
 async function panelMessages(page) {
   return page.evaluate(() => window.pluginMessages
     .map(message => message.type)
     .filter(type => type === 'panel-expand' || type === 'panel-collapse'));
+}
+
+async function quickMessageTypes(page) {
+  return page.evaluate(() => window.pluginMessages.map(message => message.type));
+}
+
+/** 工具条不该再发出方式菜单／方式偏好协议，也不该在点击图标时提交任务。 */
+async function expectNoForbiddenQuickMessages(page) {
+  const types = await quickMessageTypes(page);
+  expect(types.filter(type => FORBIDDEN_QUICK_MESSAGES.includes(type))).toEqual([]);
+}
+
+async function expectNoQuickRunMessages(page) {
+  const types = await quickMessageTypes(page);
+  expect(types.filter(type => QUICK_RUN_MESSAGES.includes(type))).toEqual([]);
 }
 
 /**
@@ -2279,34 +2278,63 @@ async function expectQuickAvailable(button) {
   await expect(button).not.toHaveAttribute('aria-disabled', 'true');
 }
 
-test('启动默认收起为抠图快捷条，最右箭头只开合面板（#78）', async ({ page }) => {
+/** 六个图标同源检查：读 SVG 内容比较，避免断言内部变量或类名。 */
+async function quickIconMarkup(button) {
+  return button.locator('svg').first().evaluate(node => node.innerHTML.replace(/\s+/g, ' ').trim());
+}
+
+test('启动默认收起为抠图工具条：六个工具一行平铺、最右箭头只开合（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
 
-  // 收起：只有快捷条，原有的三个 Tab 与完整面板都不在可访问树里。
-  await expect(ui.getByRole('toolbar', { name: '抠图快捷操作' })).toBeVisible();
+  // 收起：只有工具条，六个工具按固定顺序平铺，最右是独立开合箭头。
+  await expect(ui.getByRole('toolbar', { name: '抠图工具条' })).toBeVisible();
+  await expect(ui.getByRole('toolbar', { name: '抠图工具条' }))
+    .toHaveAttribute('aria-orientation', 'horizontal');
   await expect(ui.locator('#panel-body')).toBeHidden();
-  const whiteBg = ui.getByRole('button', { name: '白底抠图', exact: true });
-  const split = ui.getByRole('button', { name: '图标拆分', exact: true });
-  const crop = ui.getByRole('button', { name: '裁切', exact: true });
-  await expect(whiteBg).toBeVisible();
-  await expect(split).toBeVisible();
-  await expect(crop).toBeVisible();
-  // 无选区时两个执行入口不可用（aria-disabled），裁切只是导航，始终可用。
-  await expectQuickUnavailable(whiteBg);
-  await expectQuickUnavailable(split);
-  await expect(crop).toBeEnabled();
-  // 悬停和键盘聚焦都能看到完整名称；可访问名称不依赖悬停。
-  await expect(whiteBg).toHaveAttribute('title', '白底抠图');
-  await expect(split).toHaveAttribute('title', '图标拆分');
-  await expect(crop).toHaveAttribute('title', '裁切');
-  await crop.hover();
-  await expect(ui.locator('#quick-label')).toHaveText('裁切');
-  await expect(ui.locator('#quick-label')).toBeVisible();
-  await page.mouse.move(0, 0);
-  await expect(ui.locator('#quick-label')).toBeHidden();
-  await crop.focus();
-  await expect(ui.locator('#quick-label')).toHaveText('裁切');
-  await expect(ui.locator('#quick-label')).toBeVisible();
+  const order = await ui.locator('#quick-bar .quick-actions button')
+    .evaluateAll(nodes => nodes.map(node => node.id));
+  expect(order).toEqual(QUICK_TOOL_IDS);
+  // 不做视觉分组：工具之间没有分隔标签或分组容器。
+  await expect(ui.locator('#quick-bar [role="group"]')).toHaveCount(0);
+  await expect(ui.locator('#quick-bar .quick-actions [role="separator"]')).toHaveCount(0);
+
+  // 悬停与键盘聚焦都显示完整名称；镂空显示点选去镂空的完整说明。
+  for (const id of QUICK_TOOL_IDS) {
+    const button = ui.locator('#' + id);
+    await expect(button).toBeVisible();
+    await expect(button).toHaveAttribute('aria-label', QUICK_TOOL_NAMES[id]);
+    await expect(button).toHaveAttribute('title', QUICK_TOOL_HINTS[id]);
+    await button.hover();
+    await expect(ui.locator('#quick-label')).toHaveText(QUICK_TOOL_HINTS[id]);
+    await expect(ui.locator('#quick-label')).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect(ui.locator('#quick-label')).toBeHidden();
+    await button.focus();
+    await expect(button).toBeFocused();
+    await expect(ui.locator('#quick-label')).toHaveText(QUICK_TOOL_HINTS[id]);
+    await expect(ui.locator('#quick-label')).toBeVisible();
+  }
+
+  // 方式菜单、分体按钮与主按钮的 DOM 完全移除。
+  await expect(ui.locator('#quick-mode-menu')).toHaveCount(0);
+  await expect(ui.locator('#quick-mode-arrow')).toHaveCount(0);
+  await expect(ui.locator('#quick-mode-run')).toHaveCount(0);
+  await expect(ui.locator('#quick-bar [role="menu"]')).toHaveCount(0);
+  await expect(ui.locator('#quick-bar [aria-haspopup="menu"]')).toHaveCount(0);
+  await expect(ui.locator('#quick-bar [menuitemradio]')).toHaveCount(0);
+
+  // 没有可执行选区时抠图工具不可执行，镂空与裁切仍可点开并原地说明。
+  for (const id of QUICK_EXECUTING_IDS) await expectQuickUnavailable(ui.locator('#' + id));
+  await expectQuickAvailable(ui.locator('#quick-hole'));
+  await expectQuickAvailable(ui.locator('#quick-crop'));
+
+  // 点图标只提示、不展开面板、不提交任务，也不发方式菜单／偏好协议。
+  for (const id of QUICK_TOOL_IDS) {
+    await ui.locator('#' + id).click({ force: true });
+    await expect(ui.locator('#panel-body')).toBeHidden();
+  }
+  await expectNoQuickRunMessages(page);
+  await expectNoForbiddenQuickMessages(page);
 
   // 最右箭头只开合：展开恢复完整面板，收起再展开保留 Tab 与参数，全程不发任务。
   const toggle = ui.getByRole('button', { name: '展开设置' });
@@ -2330,30 +2358,22 @@ test('启动默认收起为抠图快捷条，最右箭头只开合面板（#78�
   await expect(ui.getByRole('tab', { name: '图标拆分' })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-split')).toBeVisible();
   await expect(ui.locator('#split-mode-white')).toHaveAttribute('aria-pressed', 'true');
-
-  // 裁切入口（#81）：没有有效单图时只在快捷条原地提示，不展开面板、不请求大图，也不执行任务。
-  await ui.getByRole('button', { name: '收起设置' }).click();
-  await ui.getByRole('button', { name: '裁切', exact: true }).click();
-  await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect(ui.locator('#quick-status')).toHaveText('请选择一张图片图层。');
-  await expect(ui.locator('#editor')).toBeHidden();
-  await expect(ui.locator('#crop-view')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.cropOpens)).toEqual([]);
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+  await expectNoQuickRunMessages(page);
+  await expectNoForbiddenQuickMessages(page);
 });
 
-test('快捷条一键白底抠图：一次只提交一个任务，完成摘要不展开（#78）', async ({ page }) => {
+test('抠图工具条一键白底抠图：只提交一次，完成不展开，再次点击仍执行（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const quick = ui.getByRole('button', { name: '白底抠图', exact: true });
-  await expectQuickUnavailable(quick);
-  await expect(quick).toHaveAttribute('aria-pressed', 'false');
+  const whiteBg = ui.locator('#quick-white-bg');
+  await expectQuickUnavailable(whiteBg);
+  await expect(whiteBg).toHaveAttribute('aria-pressed', 'false');
 
   await postSelection(page, PURE_WHITE_PIXELS);
-  await expectQuickAvailable(quick);
-  await quick.click();
+  await expectQuickAvailable(whiteBg);
+  await whiteBg.click();
   await expect.poll(() => page.evaluate(() => window.startMessages))
     .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
-  await expect(quick).toHaveAttribute('aria-pressed', 'true');
+  await expect(whiteBg).toHaveAttribute('aria-pressed', 'true');
   await expect(ui.locator('#quick-status')).toHaveText('正在处理…');
   await expect(ui.locator('#panel-body')).toBeHidden();
 
@@ -2371,59 +2391,348 @@ test('快捷条一键白底抠图：一次只提交一个任务，完成摘要�
   }));
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
   await expect(ui.locator('#panel-body')).toBeHidden();
-  await expectQuickAvailable(quick);
+  await expectQuickAvailable(whiteBg);
 
-  // 已高亮的入口再次点击仍执行，不是只切换选中态。
-  await quick.click();
+  // 已高亮的工具再次点击仍执行，不是只切换选中态。
+  await whiteBg.click();
   await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
   await expect.poll(() => page.evaluate(() => window.startMessages[1]))
     .toEqual({ sourceId: 'panel-art', mode: 'white-bg' });
 });
 
-test('快捷条一键图标拆分：沿用拆分参数并在快捷条给出摘要（#78）', async ({ page }) => {
+test('特效工具直接执行并沿用面板当前底色，不经过方式菜单（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const quick = ui.getByRole('button', { name: '图标拆分', exact: true });
-  await expectQuickUnavailable(quick);
+  const effect = ui.locator('#quick-effect');
+  await postSelection(page);
+
+  // 先在展开面板里把特效底色改成黑底再收起：工具直接用这份设置。
+  await ui.getByRole('button', { name: '展开设置' }).click();
+  await ui.locator('#effect-settings > summary').click();
+  await ui.getByRole('button', { name: '去黑底' }).click();
+  await ui.getByRole('button', { name: '收起设置' }).click();
+
+  await effect.click();
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
+  await expect(effect).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#quick-white-bg')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expectNoForbiddenQuickMessages(page);
+  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
+
+  // 底色仍是面板设置：切到白底后同一工具直接按白底反解。
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+  await ui.getByRole('button', { name: '展开设置' }).click();
+  await ui.getByRole('button', { name: '去白底' }).click();
+  await ui.getByRole('button', { name: '收起设置' }).click();
+  await effect.click();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.startMessages[1]))
+    .toEqual({ sourceId: 'panel-art', mode: 'white' });
+});
+
+test('智能工具复用既有助手检查：未配对只在反馈位置说明且不提交任务（#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const smart = ui.locator('#quick-smart');
+  await postSelection(page);
+
+  await smart.click();
+  // 助手检查与错误入口复用现有智能抠图路径：说明落在工具条，可点详情看面板里的原因。
+  await expect(ui.locator('#quick-status')).toContainText('智能抠图助手');
+  await expect(ui.getByRole('button', { name: '查看详情' })).toBeVisible();
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(smart).toHaveAttribute('aria-pressed', 'true');
+  await expectNoQuickRunMessages(page);
+  await expectNoForbiddenQuickMessages(page);
+  // 没提交任务，入口立即恢复可用，可以再点别的工具。
+  await expectQuickAvailable(smart);
+  await expectQuickAvailable(ui.locator('#quick-white-bg'));
+});
+
+test('镂空工具：恰好一张有效图片时直接打开大图，否则在原反馈位置说明（#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const hole = ui.locator('#quick-hole');
+  const notice = ui.locator('#quick-status');
+
+  // 空选区：只说明原因，不发 editor-open、不请求放大窗口、不展开面板。
+  await hole.click();
+  await expect(notice).toHaveText('请选择一张图片图层。');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expectNoQuickRunMessages(page);
+
+  // 多选：一次只处理一张，沿用现有原因文案。
+  await postBatchSelection(page, [
+    { id: 'a', name: '图 A', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 },
+    { id: 'b', name: '图 B', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 }
+  ], []);
+  await hole.click();
+  await expect(notice).toContainText('已选中 2 张图片：点选去镂空一次只处理一张');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expectNoQuickRunMessages(page);
+
+  // 容器等不支持的对象沿用既有原因。
+  await page.evaluate(message => window.postToUI({
+    type: 'selection', state: 'unsupported', reason: 'container', message
+  }), '请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。');
+  await hole.click();
+  await expect(notice).toHaveText('请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expectNoQuickRunMessages(page);
+
+  // 恰好一张有效图片：直接打开同一窗口的大图，不再需要先展开面板。
+  await postDonutSelection(page);
+  await hole.click();
+  await expect.poll(() => page.evaluate(() => window.editorOpens)).toEqual([{ sourceId: 'donut' }]);
+  await expect(ui.locator('#editor')).toBeVisible();
+  await expect(ui.locator('#editor-name')).toHaveText('甜甜圈底图');
+  await expect(hole).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+
+  // 收起大图后回到工具条，镂空工具仍可再次执行。
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+  await hole.click();
+  await expect.poll(() => page.evaluate(() => window.editorOpens.length)).toBe(2);
+  await expect(ui.locator('#editor')).toBeVisible();
+});
+
+test('图标拆分与裁切在工具条上仍是各自既有路径（#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const split = ui.locator('#quick-split');
+  await expectQuickUnavailable(split);
 
   await postSplitMontage(page, 240, 140, [
     { x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] },
     { x: 140, y: 30, w: 80, h: 80, rgba: [200, 50, 50, 255] }
   ]);
-  await expectQuickAvailable(quick);
-  await quick.click();
+  await expectQuickAvailable(split);
+  await split.click();
   await expect.poll(() => page.evaluate(() => window.splitStarts)).toEqual([{
     sourceId: 'montage', sourceIds: ['montage'], splitMode: 'auto', tiles: null
   }]);
   await expect.poll(() => page.evaluate(() => window.splitResult && window.splitResult.length)).toBe(2);
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
   await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect(quick).toHaveAttribute('aria-pressed', 'true');
+  await expect(split).toHaveAttribute('aria-pressed', 'true');
+  await expectNoForbiddenQuickMessages(page);
+
+  // 裁切工具只进大图，不提交抠图任务；没有有效单图时只在原地说明。
+  await postBatchSelection(page, [
+    { id: 'a', name: '图 A', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 },
+    { id: 'b', name: '图 B', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 }
+  ], []);
+  await ui.locator('#quick-crop').click();
+  await expect(ui.locator('#quick-status')).toContainText('裁切一次只处理一张');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  expect(await page.evaluate(() => window.cropOpens)).toEqual([]);
+
+  await postSelection(page);
+  await postCropFixture(page, { width: 2, height: 2 });
+  await ui.locator('#quick-crop').click();
+  await expect.poll(() => page.evaluate(() => window.cropOpens)).toEqual([{ sourceId: 'panel-art' }]);
+  await expect(ui.locator('#quick-crop')).toHaveAttribute('aria-pressed', 'true');
+  await expectNoForbiddenQuickMessages(page);
 });
 
-test('快捷条运行中禁用且不排队，改选 B 图后按 B 的选区恢复（#78）', async ({ page }) => {
+test('最近点过的工具只留淡高亮：不表示成功、不阻止再次执行、改选与重开都不恢复（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const quick = ui.getByRole('button', { name: '白底抠图', exact: true });
+  const whiteBg = ui.locator('#quick-white-bg');
+  const effect = ui.locator('#quick-effect');
   await postSelection(page, PURE_WHITE_PIXELS);
-  await quick.click();
+
+  await whiteBg.click();
+  await expect(whiteBg).toHaveAttribute('aria-pressed', 'true');
+  // 淡高亮：比悬停底色轻，且不表示成功。
+  const pressed = await whiteBg.evaluate(node => getComputedStyle(node).backgroundColor);
+  expect(pressed).not.toBe('rgba(0, 0, 0, 0)');
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 1, ok: false, message: '四边不是白底：本次没有生成图层；原图未修改。'
+  }));
+  await expect(ui.locator('#quick-status')).toHaveText('失败 1 张');
+  await expect(whiteBg).toHaveAttribute('aria-pressed', 'true');
+
+  // 换一个工具：只留最近点过的那一个高亮，改选不自动执行也不清除高亮。
+  await effect.click();
+  await expect(effect).toHaveAttribute('aria-pressed', 'true');
+  await expect(whiteBg).toHaveAttribute('aria-pressed', 'false');
+  const starts = await page.evaluate(() => window.startMessages.length);
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 2, ok: true, message: '✅ 已生成' }));
+  await postSelection(page, PURE_WHITE_PIXELS, { id: 'panel-b', name: '按钮底图 B' });
+  await expect(effect).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.startMessages.length)).toBe(starts);
+
+  // 重开插件：本会话的记录不恢复，仍是未高亮、无摘要。
+  await page.reload();
+  const reopened = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  await expect(reopened.locator('#quick-bar')).toBeVisible();
+  expect(await reopened.locator('#quick-bar button[aria-pressed="true"]').count()).toBe(0);
+  await expect(reopened.locator('#quick-status')).toHaveText('');
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+});
+
+test('六个图标同一套 20px 几何、彼此可区分且不用 emoji（#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const markups = [];
+  for (const id of QUICK_TOOL_IDS) {
+    const button = ui.locator('#' + id);
+    const svg = button.locator('svg');
+    await expect(svg).toHaveCount(1);
+    const metrics = await svg.evaluate(node => {
+      const style = getComputedStyle(node);
+      return {
+        width: style.width,
+        height: style.height,
+        stroke: node.getAttribute('stroke'),
+        strokeWidth: node.getAttribute('stroke-width'),
+        fill: node.getAttribute('fill'),
+        linecap: node.getAttribute('stroke-linecap'),
+        linejoin: node.getAttribute('stroke-linejoin')
+      };
+    });
+    // Figma UI3 风格：20px 视觉、1.5px 描边、currentColor、圆端圆角、无填充。
+    expect(metrics.width).toBe('20px');
+    expect(metrics.height).toBe('20px');
+    expect(metrics.stroke).toBe('currentColor');
+    expect(metrics.strokeWidth).toBe('1.5');
+    expect(metrics.fill).toBe('none');
+    expect(metrics.linecap).toBe('round');
+    expect(metrics.linejoin).toBe('round');
+    markups.push(await quickIconMarkup(button));
+  }
+  // 六个隐喻彼此可区分，没有复用一个几何。
+  expect(new Set(markups).size).toBe(QUICK_TOOL_IDS.length);
+  // 图标区域没有文字或 emoji，名称只通过可访问名称与悬停提示提供。
+  const barText = await ui.locator('#quick-bar .quick-actions').innerText();
+  expect(barText.trim()).toBe('');
+  expect(barText).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+});
+
+test('键盘顺序与展开箭头语义不变：六个工具依次可达，回车主提示不执行（#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const toggle = ui.getByRole('button', { name: '展开设置' });
+  await expect(ui.getByRole('toolbar', { name: '抠图工具条' }))
+    .toHaveAttribute('aria-orientation', 'horizontal');
+
+  // 无选区时抠图工具是 aria-disabled：Tab 仍能走到、名称可读。
+  await ui.locator('body').click({ position: { x: 4, y: 4 } });
+  for (const id of QUICK_TOOL_IDS) {
+    await page.keyboard.press('Tab');
+    await expect(ui.locator('#' + id)).toBeFocused();
+    await expect(ui.locator('#quick-label')).toHaveText(QUICK_TOOL_HINTS[id]);
+  }
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
+  await expect(ui.locator('#quick-label')).toHaveText('展开设置');
+
+  // 回到白底叩图：回车只给原地提示，不提交任务、不展开面板。
+  for (let step = 0; step < 6; step += 1) await page.keyboard.press('Shift+Tab');
+  await expect(ui.locator('#quick-white-bg')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(ui.locator('#quick-status')).toHaveText('请选择图片图层后再执行。');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expectNoQuickRunMessages(page);
+
+  // 开合箭头本身仍是纯开合：回车展开面板，不发任务。
+  // 刚才的提示会显示「查看详情」，它在六个工具之后、开合箭头之前。
+  await expect(ui.locator('#quick-details')).toBeVisible();
+  for (let step = 0; step < 6; step += 1) await page.keyboard.press('Tab');
+  await expect(ui.locator('#quick-details')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(ui.locator('#panel-body')).toBeVisible();
+  await expect(ui.getByRole('button', { name: '收起设置' })).toHaveAttribute('aria-expanded', 'true');
+  await expectNoQuickRunMessages(page);
+});
+
+test('六个工具始终挤在一行里：有长说明也不横向滚动（#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postBatchSelection(page, [
+    { id: 'a', name: '图 A', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 },
+    { id: 'b', name: '图 B', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 }
+  ], []);
+  await ui.locator('#quick-hole').click();
+  await expect(ui.locator('#quick-status')).toContainText('点选去镂空一次只处理一张');
+
+  const metrics = await ui.locator('body').evaluate(() => {
+    const bar = document.getElementById('quick-bar');
+    const toggle = document.getElementById('quick-toggle').getBoundingClientRect();
+    const crop = document.getElementById('quick-crop').getBoundingClientRect();
+    return {
+      innerWidth,
+      barScrollWidth: bar.scrollWidth,
+      barClientWidth: bar.clientWidth,
+      rootScrollWidth: document.documentElement.scrollWidth,
+      rootClientWidth: document.documentElement.clientWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+      bodyClientWidth: document.body.clientWidth,
+      cropRight: crop.right,
+      toggleLeft: toggle.left,
+      barHeight: bar.getBoundingClientRect().height
+    };
+  });
+  expect(metrics.innerWidth).toBe(QUICK_SIZE.width);
+  expect(metrics.barScrollWidth).toBeLessThanOrEqual(metrics.barClientWidth);
+  expect(metrics.rootScrollWidth).toBeLessThanOrEqual(metrics.rootClientWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
+  // 六个工具都完整落在开合箭头左侧，快捷条高度不变。
+  expect(metrics.cropRight).toBeLessThanOrEqual(metrics.toggleLeft);
+  expect(metrics.barHeight).toBe(QUICK_SIZE.height);
+});
+
+test('快捷条运行中禁用且不排队，改选 B 图后按 B 的选区恢复（#78／#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const whiteBg = ui.locator('#quick-white-bg');
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await whiteBg.click();
   await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(1);
 
-  // A 图处理中改选 B：不自动执行、不排队；按钮保持不可用。
+  // A 图处理中改选 B：不自动执行、不排队；执行入口保持不可用。
   await postSelection(page, PURE_WHITE_PIXELS, { id: 'panel-b', name: '按钮底图 B' });
-  await expectQuickUnavailable(quick);
+  for (const id of QUICK_EXECUTING_IDS) await expectQuickUnavailable(ui.locator('#' + id));
   await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(1);
 
   await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
-  await expectQuickAvailable(quick);
-  await quick.click();
+  await expectQuickAvailable(whiteBg);
+  await whiteBg.click();
   await expect.poll(() => page.evaluate(() => window.startMessages[1]))
     .toEqual({ sourceId: 'panel-b', mode: 'white-bg' });
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+});
+
+test('快捷条运行中镂空与裁切不多开大图，一次点击最多提交一个任务（#83）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await postCropFixture(page, { width: 2, height: 2 });
+  const whiteBg = ui.locator('#quick-white-bg');
+  await whiteBg.click();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(1);
+
+  for (const id of QUICK_EXECUTING_IDS) await expectQuickUnavailable(ui.locator('#' + id));
+  // 强行派发点击也不会多提交、不会打开大图、不展开面板。
+  for (const id of QUICK_EXECUTING_IDS) await ui.locator('#' + id).dispatchEvent('click');
+  await ui.locator('#quick-hole').dispatchEvent('click');
+  await ui.locator('#quick-crop').dispatchEvent('click');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
+  expect(await page.evaluate(() => window.editorOpens)).toEqual([]);
+  expect(await page.evaluate(() => window.cropOpens)).toEqual([]);
+  await expect(ui.locator('#quick-status')).toHaveText(
+    '正在处理上一批图片，请等本批完成后再试。');
+
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expectQuickAvailable(whiteBg);
+  await whiteBg.click();
   await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
 });
 
 test('快捷条失败保留可点开的详情入口，不自动展开面板（#78）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   await postSelection(page);
-  await ui.getByRole('button', { name: '白底抠图', exact: true }).click();
+  await ui.locator('#quick-white-bg').click();
   // 等 UI 自己把像素结果发回宿主，再模拟主线程的失败回执，避免旧的处理中状态盖住回执。
   await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
   await page.evaluate(() => window.postToUI({
@@ -2443,7 +2752,7 @@ test('快捷条失败保留可点开的详情入口，不自动展开面板（#7
 test('快捷条部分失败时同时给出完成与失败摘要，并可查看逐项原因（#78）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   await postSelection(page);
-  await ui.getByRole('button', { name: '白底抠图', exact: true }).click();
+  await ui.locator('#quick-white-bg').click();
   await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
 
   // 一项成功、一项失败：摘要同时说明，详情入口保留。
@@ -2455,464 +2764,6 @@ test('快捷条部分失败时同时给出完成与失败摘要，并可查看�
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张 · 失败 1 张');
   await expect(ui.getByRole('button', { name: '查看详情' })).toBeVisible();
   await expect(ui.locator('#panel-body')).toBeHidden();
-});
-
-test('快捷条键盘可达：无选区时入口仍能聚焦读名称，开合箭头语义正确（#78／#77）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const main = ui.locator('#quick-mode-run');
-  const arrow = ui.locator('#quick-mode-arrow');
-  const split = ui.getByRole('button', { name: '图标拆分', exact: true });
-  const crop = ui.getByRole('button', { name: '裁切', exact: true });
-  const toggle = ui.getByRole('button', { name: '展开设置' });
-  await expect(ui.getByRole('toolbar', { name: '抠图快捷操作' }))
-    .toHaveAttribute('aria-orientation', 'horizontal');
-
-  // 无选区时两个执行入口是 aria-disabled：Tab 仍能走到、名称可读。
-  await ui.locator('body').click({ position: { x: 4, y: 4 } });
-  await page.keyboard.press('Tab');
-  await expect(main).toBeFocused();
-  await expect(main).toHaveCSS('outline-style', 'solid');
-  await expect(ui.locator('#quick-label')).toHaveText('白底抠图');
-  await page.keyboard.press('Tab');
-  await expect(arrow).toBeFocused();
-  await expect(ui.locator('#quick-label')).toHaveText('切换抠图方式');
-  await page.keyboard.press('Tab');
-  await expect(split).toBeFocused();
-  await expect(ui.locator('#quick-label')).toHaveText('图标拆分');
-  await page.keyboard.press('Tab');
-  await expect(crop).toBeFocused();
-  await expect(ui.locator('#quick-label')).toHaveText('裁切');
-
-  // 回车不执行，只给原地提示；提示旁的「查看详情」排在开合箭头之前。
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
-  await expect(main).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(ui.locator('#quick-status')).toHaveText('请选择图片图层后再执行。');
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-  for (let step = 0; step < 4; step += 1) await page.keyboard.press('Tab');
-  await expect(ui.locator('#quick-details')).toBeFocused();
-  await expect(ui.locator('#quick-details')).toHaveText('查看详情');
-  await page.keyboard.press('Tab');
-  await expect(toggle).toBeFocused();
-  await expect(ui.locator('#quick-label')).toHaveText('展开设置');
-  await page.keyboard.press('Enter');
-  await expect(ui.locator('#panel-body')).toBeVisible();
-  await expect(ui.getByRole('button', { name: '收起设置' })).toHaveAttribute('aria-expanded', 'true');
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-});
-
-// ---- 抠图方式菜单（#79）：分体按钮、贴边菜单、切换即执行与偏好记忆 ----
-
-const MODE_ORDER = ['white-bg', 'effect', 'smart'];
-const MODE_LABELS = { 'white-bg': '白底抠图', effect: '特效抠图', smart: '智能抠图' };
-
-async function openModeMenu(ui) {
-  await ui.locator('#quick-mode-arrow').click();
-  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
-}
-
-/** 主按钮与菜单项同一组图标：读 SVG 内容比较，避免断言内部变量或类名。 */
-async function iconMarkup(locator) {
-  return locator.locator('svg').first().evaluate(node => node.innerHTML.replace(/\s+/g, ' ').trim());
-}
-
-async function modeState(page) {
-  return page.evaluate(() => ({
-    starts: window.startMessages,
-    saves: window.modeSaves.slice(),
-    resizes: window.modeResizes.slice()
-  }));
-}
-
-test('抠图方式默认白底：分体按钮、菜单只开合不执行（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const main = ui.locator('#quick-mode-run');
-  const arrow = ui.locator('#quick-mode-arrow');
-
-  // 宿主没有保存过方式：启动按白底抠图，且不恢复上次高亮或运行状态。
-  await expect.poll(() => page.evaluate(() => window.modeLoads.length)).toBe(1);
-  await expect(main).toHaveAttribute('aria-label', '白底抠图');
-  await expect(main).toHaveAttribute('title', '白底抠图');
-  await expect(main).toHaveAttribute('data-mode', 'white-bg');
-  await expect(main).toHaveAttribute('aria-pressed', 'false');
-  await expect(arrow).toHaveAttribute('aria-haspopup', 'menu');
-  await expect(arrow).toHaveAttribute('aria-expanded', 'false');
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  // 没有可执行选区时主区不可执行，但小箭头仍能查看当前方式（#77）。
-  await expectQuickUnavailable(main);
-  await expectQuickAvailable(arrow);
-
-  await postSelection(page, PURE_WHITE_PIXELS);
-  await expectQuickAvailable(main);
-  await expectQuickAvailable(arrow);
-
-  // 小箭头只打开菜单：列三种方式，当前方式带对勾，图标与主按钮同组。
-  await openModeMenu(ui);
-  await expect(arrow).toHaveAttribute('aria-expanded', 'true');
-  await expect(ui.getByRole('menu', { name: '抠图方式' })).toBeVisible();
-  const items = ui.getByRole('menuitemradio');
-  await expect(items).toHaveCount(3);
-  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' })).toHaveAttribute('aria-checked', 'true');
-  await expect(ui.getByRole('menuitemradio', { name: '特效抠图' })).toHaveAttribute('aria-checked', 'false');
-  await expect(ui.getByRole('menuitemradio', { name: '智能抠图' })).toHaveAttribute('aria-checked', 'false');
-  expect(await iconMarkup(main)).toBe(await iconMarkup(ui.getByRole('menuitemradio', { name: '白底抠图' })));
-  // 三种方式各自有可区分的 24px 图标。
-  const modeIcons = await Promise.all(['白底抠图', '特效抠图', '智能抠图'].map(async name =>
-    iconMarkup(ui.getByRole('menuitemradio', { name }))));
-  expect(new Set(modeIcons).size).toBe(3);
-
-  // 快捷条贴在窗口顶部，上方空间不足时向下贴住触发按钮；菜单不越出窗口。
-  const trigger = await arrow.boundingBox();
-  const menuBox = await ui.locator('#quick-mode-menu').boundingBox();
-  expect(menuBox.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
-  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(PANEL_SIZE.height);
-  expect(menuBox.x).toBeGreaterThanOrEqual(0);
-  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(QUICK_SIZE.width);
-  // 浏览器宿主视口足够高，不需要临时加高窗口；收起后的 56px 窗口由 Node 用例覆盖。
-  expect(await page.evaluate(() => window.modeResizes)).toEqual([]);
-
-  // 再点小箭头只关闭；点外部只关闭；按 Esc 只关闭并把焦点还给小箭头。
-  await arrow.click();
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect(arrow).toHaveAttribute('aria-expanded', 'false');
-
-  await openModeMenu(ui);
-  await ui.locator('body').click({ position: { x: 4, y: 4 } });
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-
-  await openModeMenu(ui);
-  await page.keyboard.press('Escape');
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect(arrow).toBeFocused();
-
-  // 全程不提交任务，也不开合面板、不发窗口尺寸请求。
-  await expect.poll(() => modeState(page)).toEqual({ starts: [], saves: [], resizes: [] });
-  await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect(main).toHaveAttribute('aria-pressed', 'false');
-});
-
-test('方式菜单选择特效抠图：更新主按钮，只提交一次并沿用面板已选底色（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const main = ui.locator('#quick-mode-run');
-  const arrow = ui.locator('#quick-mode-arrow');
-  await postSelection(page);
-  const whiteBgIcon = await iconMarkup(main);
-
-  // 先在展开面板里把特效底色改成黑底再收起：换底色不算换方式。
-  await ui.getByRole('button', { name: '展开设置' }).click();
-  await ui.locator('#effect-settings > summary').click();
-  await ui.getByRole('button', { name: '去黑底' }).click();
-  await expect(main).toHaveAttribute('data-mode', 'white-bg');
-  await ui.getByRole('button', { name: '收起设置' }).click();
-  expect(await page.evaluate(() => window.modeSaves)).toEqual([]);
-
-  await openModeMenu(ui);
-  await ui.getByRole('menuitemradio', { name: '特效抠图' }).click();
-  // 菜单关闭、主按钮换成特效方式的图标与名称，并立即执行。
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect(arrow).toHaveAttribute('aria-expanded', 'false');
-  await expect(main).toHaveAttribute('data-mode', 'effect');
-  await expect(main).toHaveAttribute('aria-label', '特效抠图');
-  await expect(main).toHaveAttribute('title', '特效抠图');
-  await expect(main).toHaveAttribute('aria-pressed', 'true');
-  expect(await iconMarkup(main)).not.toBe(whiteBgIcon);
-  await expect.poll(() => page.evaluate(() => window.startMessages))
-    .toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect']);
-  // 运行中方式菜单不能再打开，避免重复提交或排队。
-  await expectQuickUnavailable(arrow);
-  await expectQuickUnavailable(main);
-
-  // 运行结束后对勾只跟着当前方式走，主按钮与该项共用同一组图标。
-  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
-  await page.evaluate(() => window.postToUI({
-    type: 'done', token: 1, ok: true, message: '✅ 已生成「光效底图 特效抠图（黑底）」，位于原图右侧；原图未修改。'
-  }));
-  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
-  await openModeMenu(ui);
-  await expect(ui.getByRole('menuitemradio', { name: '特效抠图' })).toHaveAttribute('aria-checked', 'true');
-  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' })).toHaveAttribute('aria-checked', 'false');
-  await expect(ui.getByRole('menuitemradio', { name: '智能抠图' })).toHaveAttribute('aria-checked', 'false');
-  expect(await iconMarkup(main))
-    .toBe(await iconMarkup(ui.getByRole('menuitemradio', { name: '特效抠图' })));
-  // 只是打开菜单，不会补发任务。
-  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
-});
-
-test('方式菜单键盘：上下移动、Home／End、Enter 选择、Esc 关闭并把焦点还给小箭头（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  await postSelection(page);
-  const arrow = ui.locator('#quick-mode-arrow');
-  const white = ui.getByRole('menuitemradio', { name: '白底抠图' });
-  const effect = ui.getByRole('menuitemradio', { name: '特效抠图' });
-  const smart = ui.getByRole('menuitemradio', { name: '智能抠图' });
-
-  await arrow.focus();
-  await expect(ui.locator('#quick-label')).toHaveText('切换抠图方式');
-  await page.keyboard.press('Enter');
-  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
-  await expect(white).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(effect).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(smart).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(white).toBeFocused();
-  await page.keyboard.press('ArrowUp');
-  await expect(smart).toBeFocused();
-  await page.keyboard.press('Home');
-  await expect(white).toBeFocused();
-  await page.keyboard.press('End');
-  await expect(smart).toBeFocused();
-
-  // Esc 只关闭，不提交任务，焦点回到小箭头。
-  await page.keyboard.press('Escape');
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect(arrow).toBeFocused();
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'white-bg');
-
-  // Enter 选择：关闭菜单、更新主按钮并只提交一次。
-  await page.keyboard.press('Enter');
-  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
-  await page.keyboard.press('ArrowDown');
-  await expect(effect).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'effect');
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '特效抠图');
-  await expect.poll(() => page.evaluate(() => window.startMessages))
-    .toEqual([{ sourceId: 'panel-art', mode: 'auto' }]);
-});
-
-test('方式记忆：跨重开恢复上次方式，但不恢复高亮、运行状态或面板开合（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  await postSelection(page);
-  await openModeMenu(ui);
-  await ui.getByRole('menuitemradio', { name: '特效抠图' }).click();
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect']);
-  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
-  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
-  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
-
-  // 重新加载页面相当于重新打开插件：宿主替身从持久化里返回保存值。
-  await page.reload();
-  const reopened = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
-  const main = reopened.locator('#quick-mode-run');
-  await expect.poll(() => page.evaluate(() => window.modeLoads.length)).toBe(1);
-  await expect(main).toHaveAttribute('data-mode', 'effect');
-  await expect(main).toHaveAttribute('aria-label', '特效抠图');
-  await expect(reopened.locator('#mode-option-effect')).toHaveAttribute('aria-checked', 'true');
-  // 高亮、状态、面板开合、运行状态都不恢复。
-  await expect(main).toHaveAttribute('aria-pressed', 'false');
-  await expect(reopened.locator('#quick-status')).toHaveText('');
-  await expect(reopened.locator('#quick-details')).toBeHidden();
-  await expect(reopened.locator('#panel-body')).toBeHidden();
-  await expect(reopened.locator('#quick-mode-menu')).toBeHidden();
-  // 主区不可执行，但小箭头仍可查看当前方式（#77）。
-  await expectQuickUnavailable(main);
-  await expectQuickAvailable(reopened.locator('#quick-mode-arrow'));
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-});
-
-test('非法方式偏好回落白底抠图，且不打扰执行（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true, storedMode: 'neon' });
-  const main = ui.locator('#quick-mode-run');
-  await expect.poll(() => page.evaluate(() => window.modeLoads.length)).toBe(1);
-  await expect(main).toHaveAttribute('data-mode', 'white-bg');
-  await expect(main).toHaveAttribute('aria-label', '白底抠图');
-  await expect(ui.locator('#quick-status')).toHaveText('');
-  // 非法值只在内部回退，不改写偏好、不阻断后续执行。
-  expect(await page.evaluate(() => window.modeSaves)).toEqual([]);
-  await postSelection(page, PURE_WHITE_PIXELS);
-  await main.click();
-  await expect.poll(() => page.evaluate(() => window.startMessages))
-    .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
-});
-
-test('偏好保存失败仍按所选方式执行，只在快捷条给不打断的说明（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  await postSelection(page);
-  await page.evaluate(() => { window.modeSaveFailure = '插件没有写入本机偏好。'; });
-  await openModeMenu(ui);
-  await ui.getByRole('menuitemradio', { name: '特效抠图' }).click();
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'effect');
-  await expect.poll(() => page.evaluate(() => window.startMessages))
-    .toEqual([{ sourceId: 'panel-art', mode: 'auto' }]);
-  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
-  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
-  // 说明可见但不打断：不自动展开面板，详情仍需用户点开。
-  await expect(ui.locator('#quick-status')).toContainText('抠图方式未保存');
-  await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect(ui.getByRole('button', { name: '查看详情' })).toBeVisible();
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '特效抠图');
-
-  // 这次写入失败：重开时没有保存值，仍回退白底抠图。
-  await page.reload();
-  const reopened = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
-  await expect(reopened.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'white-bg');
-});
-
-test('方式菜单运行中禁用且不排队，结束后恢复可用（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  await postSelection(page, PURE_WHITE_PIXELS);
-  const main = ui.locator('#quick-mode-run');
-  const arrow = ui.locator('#quick-mode-arrow');
-  await main.click();
-  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(1);
-  await expectQuickUnavailable(main);
-  await expectQuickUnavailable(arrow);
-
-  // 运行中即使强行派发点击也不会多提交、不排队。
-  await main.dispatchEvent('click');
-  await arrow.dispatchEvent('click');
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
-
-  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
-  await expectQuickAvailable(main);
-  await expectQuickAvailable(arrow);
-  await main.click();
-  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
-});
-
-test('分体按钮语义不变：小箭头不执行、主区直接执行、最右箭头只开合（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  await postSelection(page, PURE_WHITE_PIXELS);
-  const main = ui.locator('#quick-mode-run');
-  const toggle = ui.locator('#quick-toggle');
-
-  // 打开菜单不发任务、不展开面板；点当前方式也只执行这一次。
-  await openModeMenu(ui);
-  await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-  await ui.getByRole('menuitemradio', { name: '白底抠图' }).click();
-  await expect.poll(() => page.evaluate(() => window.startMessages))
-    .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
-  await expect(ui.locator('#panel-body')).toBeHidden();
-  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
-  await expectQuickAvailable(main);
-
-  // 主区直接执行当前方式，不打开菜单。
-  await main.click();
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
-  await page.evaluate(() => window.postToUI({ type: 'done', token: 2, ok: true, message: '✅ 已生成' }));
-
-  // 最右箭头只开合：不打开方式菜单，也不执行。
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await toggle.click();
-  await expect(ui.locator('#panel-body')).toBeVisible();
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
-  await toggle.click();
-  await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
-});
-
-test('方式菜单选智能抠图但助手未配对：给出可见说明、不提交任务，方式仍被记住（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  await postSelection(page);
-  await openModeMenu(ui);
-  await ui.getByRole('menuitemradio', { name: '智能抠图' }).click();
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'smart');
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '智能抠图');
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['smart']);
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  // 助手检查与错误入口复用现有智能抠图路径：说明落在快捷条，可点详情看面板里的原因。
-  await expect(ui.locator('#quick-status')).toContainText('智能抠图助手');
-  await expect(ui.getByRole('button', { name: '查看详情' })).toBeVisible();
-  await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-  // 没提交任务，入口立即恢复可用，可以改选别的方式。
-  await expectQuickAvailable(ui.locator('#quick-mode-run'));
-  await expectQuickAvailable(ui.locator('#quick-mode-arrow'));
-});
-
-test('展开面板执行也更新当前方式并保存，换特效底色不算换方式（#79）', async ({ page }) => {
-  const ui = await openPanel(page, TRUSTED);
-  await postSelection(page, PURE_WHITE_PIXELS);
-  const main = ui.locator('#quick-mode-run');
-  await expect(main).toHaveAttribute('data-mode', 'white-bg');
-
-  // 只在展开区切换特效底色：方式不变、不写偏好。
-  await openAdvanced(ui);
-  await ui.getByRole('button', { name: '去黑底' }).click();
-  await ui.getByRole('button', { name: '去白底' }).click();
-  await expect(main).toHaveAttribute('data-mode', 'white-bg');
-  expect(await page.evaluate(() => window.modeSaves)).toEqual([]);
-
-  // 面板里执行特效：当前方式跟着变，并按面板已选底色（去白底）提交一次。
-  await ui.locator('#options').getByRole('button', { name: '特效抠图', exact: true }).click();
-  await expect(main).toHaveAttribute('data-mode', 'effect');
-  await expect(main).toHaveAttribute('aria-label', '特效抠图');
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect']);
-  await expect.poll(() => page.evaluate(() => window.startMessages))
-    .toEqual([{ sourceId: 'panel-art', mode: 'white' }]);
-  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
-  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
-
-  // 面板里执行白底：方式回到白底并保存，快捷条主区随之更新。
-  await ui.locator('#options').getByRole('button', { name: '白底抠图', exact: true }).click();
-  await expect(main).toHaveAttribute('data-mode', 'white-bg');
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect', 'white-bg']);
-  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
-
-  // 面板里点智能：方式立即更新（助手未配对，只给错误说明，不提交任务）。
-  await page.evaluate(() => window.postToUI({ type: 'done', token: 2, ok: true, message: '✅ 已生成' }));
-  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
-  await expect(main).toHaveAttribute('data-mode', 'smart');
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect', 'white-bg', 'smart']);
-  await expect(ui.locator('#status')).toContainText('智能抠图助手');
-  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
-});
-
-test('方式菜单只用主题 token：深浅主题都读得清，对勾不只靠颜色（#79）', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'dark' });
-  const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  await postSelection(page);
-  const applyTheme = (name, palette) => ui.locator('html').evaluate((root, theme) => {
-    root.classList.remove('figma-light', 'figma-dark');
-    root.classList.add('figma-' + theme.name);
-    let style = root.querySelector('#figma-style');
-    if (!style) {
-      style = document.createElement('style');
-      style.id = 'figma-style';
-      document.head.appendChild(style);
-    }
-    style.textContent = ':root{' + Object.entries(theme.palette).map(([key, value]) =>
-      `--figma-color-${key}:${value}`
-    ).join(';') + '}';
-  }, { name, palette });
-
-  await applyTheme('light', {
-    bg: '#ffffff', 'bg-secondary': '#f5f5f5', 'bg-selected': '#e5f4ff', text: '#222222', border: '#dedede'
-  });
-  await openModeMenu(ui);
-  const menu = ui.locator('#quick-mode-menu');
-  const item = ui.getByRole('menuitemradio', { name: '智能抠图' });
-  await expect(menu).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  // Figma 工具下拉的观感：8px 内边距、圆角与轻阴影。
-  await expect(menu).toHaveCSS('padding', '8px');
-  await expect(menu).toHaveCSS('border-radius', '8px');
-  expect(await menu.evaluate(node => getComputedStyle(node).boxShadow)).not.toBe('none');
-  await expect(item).toHaveCSS('color', 'rgb(34, 34, 34)');
-
-  // 主题热切换时菜单与文字都跟着变，不需要重开。
-  await applyTheme('dark', {
-    bg: '#2c2c2c', 'bg-secondary': '#383838', 'bg-selected': '#203d53', text: '#f5f5f5', border: '#505050'
-  });
-  await expect(menu).toHaveCSS('background-color', 'rgb(44, 44, 44)');
-  await expect(item).toHaveCSS('color', 'rgb(245, 245, 245)');
-  await item.hover();
-  await expect(item).toHaveCSS('background-color', 'rgb(32, 61, 83)');
-  // 当前方式除颜色外还有对勾，不靠颜色单独表达。
-  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' })).toHaveAttribute('aria-checked', 'true');
-  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' }).locator('.mode-menu-check'))
-    .toHaveCSS('visibility', 'visible');
-  await expect(item.locator('.mode-menu-check')).toHaveCSS('visibility', 'hidden');
 });
 
 // ---- 精简设置面板（#80）：先执行、后参数；工具切换、折叠与助手恢复入口 ----
@@ -3472,19 +3323,16 @@ test('大图裁切中点快捷抠图／方式／拆分：先收起，再按当�
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
   await expect(ui.locator('#panel-body')).toBeHidden();
 
-  // 2) 在大图里从方式菜单选特效：先收起，再按当前选区执行并更新方式偏好。
+  // 2) 在大图里点特效工具：先收起，再按当前选区执行。
   await crop.click();
   await expect(ui.locator('#crop-view')).toBeVisible();
-  await ui.locator('#quick-mode-arrow').click();
-  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
-  await ui.locator('#mode-option-effect').click();
+  await ui.locator('#quick-effect').click();
   await expect(ui.locator('#crop-view')).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
   expect(await page.evaluate(() => window.startMessages[1]))
     .toEqual({ sourceId: 'panel-b', mode: 'auto' });
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toContain('effect');
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-pressed', 'true');
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '特效抠图');
+  await expect(ui.locator('#quick-effect')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#quick-effect')).toHaveAttribute('aria-label', '特效抠图');
   expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
   await page.evaluate(() => window.postToUI({ type: 'done', token: 2, ok: true, message: '✅ 已生成' }));
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
@@ -3617,43 +3465,28 @@ test('助手恢复入口在改用本地路径、无需助手的成功或选区�
   await expect(ui.locator('#helper-token')).toBeHidden();
 });
 
-test('无选区也能查看方式菜单：选方式只更新主按钮与记忆并原地提示，不提交任务（#77）', async ({ page }) => {
+test('无选区时点任一抠图工具只原地提示，不记偏好也不提交任务（#77／#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const main = ui.locator('#quick-mode-run');
-  const arrow = ui.locator('#quick-mode-arrow');
 
-  // 主区仍不可执行，但小箭头可以打开菜单并标出当前方式。
-  await expectQuickUnavailable(main);
-  await expectQuickAvailable(arrow);
-  await openModeMenu(ui);
-  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' })).toHaveAttribute('aria-checked', 'true');
-
-  // 选特效：关闭菜单、更新主按钮与偏好、原地提示，不发 start。
-  await ui.getByRole('menuitemradio', { name: '特效抠图' }).click();
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect(main).toHaveAttribute('data-mode', 'effect');
-  await expect(main).toHaveAttribute('aria-label', '特效抠图');
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect']);
-  await expect(ui.locator('#quick-status')).toHaveText('请选择图片图层后再执行。');
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-  await expect(ui.locator('#panel-body')).toBeHidden();
-
-  // 无选区点主区同样只提示、不执行。
-  await main.click({ force: true });
-  await expect(ui.locator('#quick-status')).toHaveText('请选择图片图层后再执行。');
-  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
-  await expect(ui.locator('#panel-body')).toBeHidden();
+  for (const id of QUICK_EXECUTING_IDS) {
+    const button = ui.locator('#' + id);
+    await expectQuickUnavailable(button);
+    await button.click({ force: true });
+    await expect(ui.locator('#quick-status')).toHaveText('请选择图片图层后再执行。');
+    await expect(ui.locator('#panel-body')).toBeHidden();
+    // 最近点过只有淡高亮：不表示成功、也不提交任务。
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expectNoQuickRunMessages(page);
+  await expectNoForbiddenQuickMessages(page);
 });
 
-test('无选区时快捷条执行入口仍能悬停／聚焦读名称，点击不执行（#77）', async ({ page }) => {
+test('无选区时快捷工具仍能悬停／聚焦读名称，点击不执行（#77／#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const targets = [
-    [ui.locator('#quick-mode-run'), '白底抠图'],
-    [ui.getByRole('button', { name: '图标拆分', exact: true }), '图标拆分']
-  ];
-  for (const [button, label] of targets) {
-    await expect(button).toHaveAttribute('aria-disabled', 'true');
-    await expect(button).toHaveAttribute('aria-label', label);
+  const targets = QUICK_TOOL_IDS.map(id => [ui.locator('#' + id), id]);
+  for (const [button, id] of targets) {
+    await expect(button).toHaveAttribute('aria-label', QUICK_TOOL_NAMES[id]);
+    const label = QUICK_TOOL_HINTS[id];
     await button.hover();
     await expect(ui.locator('#quick-label')).toHaveText(label);
     await expect(ui.locator('#quick-label')).toBeVisible();
@@ -3708,14 +3541,14 @@ test('大图裁切中点收起箭头回到快捷条，不提交裁切也不展�
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
 });
 
-test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#77）', async ({ page }) => {
+test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#77／#83）', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 900 });
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   await postSelection(page, PURE_WHITE_PIXELS);
   await postCropFixture(page, { width: 2, height: 2 });
-  const main = ui.locator('#quick-mode-run');
-  const arrow = ui.locator('#quick-mode-arrow');
-  const split = ui.getByRole('button', { name: '图标拆分', exact: true });
+  const main = ui.locator('#quick-white-bg');
+  const hole = ui.locator('#quick-hole');
+  const split = ui.locator('#quick-split');
 
   await ui.getByRole('button', { name: '裁切', exact: true }).click();
   await expect(ui.locator('#crop-view')).toBeVisible();
@@ -3726,17 +3559,16 @@ test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#7
   // 生成是异步解码后才有回执；等替身真正挂起回执，避免提交后立刻释放的竞态。
   await expect.poll(() => page.evaluate(() => typeof window.pendingCropDone)).toBe('function');
 
-  // 生成中：三个执行入口都不可用，强行派发点击也不会多提交、不会收起大图。
-  await expectQuickUnavailable(main);
-  await expectQuickUnavailable(arrow);
-  await expectQuickUnavailable(split);
+  // 生成中：抠图工具都不可用；大图入口仍可点，但守卫只提示、不多开一套大图。
+  for (const id of QUICK_EXECUTING_IDS) await expectQuickUnavailable(ui.locator('#' + id));
   await main.dispatchEvent('click');
   await split.dispatchEvent('click');
-  await arrow.dispatchEvent('click');
+  await hole.dispatchEvent('click');
   await expect(ui.locator('#crop-view')).toBeVisible();
   expect(await page.evaluate(() => window.cropViewGenerates.length)).toBe(1);
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
   expect(await page.evaluate(() => window.splitStarts)).toEqual([]);
+  expect(await page.evaluate(() => window.editorOpens)).toEqual([]);
 
   // 生成结束后按当前选区恢复，快捷执行回到可用。
   await page.evaluate(() => {
@@ -3746,9 +3578,7 @@ test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#7
     pending();
   });
   await expect(ui.locator('#crop-view-status')).toContainText('已生成');
-  await expectQuickAvailable(main);
-  await expectQuickAvailable(arrow);
-  await expectQuickAvailable(split);
+  for (const id of QUICK_EXECUTING_IDS) await expectQuickAvailable(ui.locator('#' + id));
   await expect(ui.locator('#crop-view')).toBeVisible();
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
 
@@ -3775,58 +3605,42 @@ test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#7
   await expectQuickAvailable(main);
 });
 
-test('收起窗口里菜单向下展开：只加高窗口，菜单可见且主按钮不移动（#77）', async ({ page }) => {
+test('工具条不再请求窗口加高：收起窗口的高度只由开合改变（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
-  const arrow = ui.locator('#quick-mode-arrow');
-  const main = ui.locator('#quick-mode-run');
-  // 浏览器宿主的 iframe 默认 624 高；这里缩到真实收起的 56 px 来验证加高分支。
-  await page.evaluate(() => { window.modeMenuGrowth = true; window.resizeView(360, 56); });
+  const whiteBg = ui.locator('#quick-white-bg');
+  const toggle = ui.locator('#quick-toggle');
+  // 浏览器宿主的 iframe 默认 624 高；这里缩到真实收起的 56 px 来验证工具条仍装得下。
+  await page.evaluate(() => window.resizeView(360, 56));
   await expect.poll(() => ui.locator('body').evaluate(() => window.innerHeight)).toBe(56);
-  const mainBefore = await main.boundingBox();
-  const toggleBefore = await ui.locator('#quick-toggle').boundingBox();
+  const before = await whiteBg.boundingBox();
 
-  await openModeMenu(ui);
-  await expect.poll(() => ui.locator('body').evaluate(() => window.innerHeight)).toBeGreaterThan(56);
-  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
-  // 加高是异步的：等补足高度后再断言菜单没有被裁掉。
-  await expect.poll(() => page.evaluate(() => window.modeResizes.length), { timeout: 2000 }).toBeGreaterThanOrEqual(1);
-  await page.waitForTimeout(350);
-  // 用插件窗口内部坐标断言：Playwright 的 boundingBox 是相对宿主页面，掺了 iframe 偏移。
+  // 悬停与聚焦只显示名称，不发窗口加高请求、不改窗口高度。
+  await whiteBg.hover();
+  await expect(ui.locator('#quick-label')).toBeVisible();
   const layout = await ui.locator('body').evaluate(() => {
-    const menu = document.getElementById('quick-mode-menu').getBoundingClientRect();
-    const trigger = document.getElementById('quick-mode-arrow').getBoundingClientRect();
-    return {
-      menu: { y: menu.y, bottom: menu.bottom, x: menu.x, right: menu.right },
-      triggerBottom: trigger.bottom,
-      inner: innerHeight
-    };
+    const label = document.getElementById('quick-label').getBoundingClientRect();
+    return { label: { y: label.y, bottom: label.bottom }, inner: innerHeight };
   });
-  expect(layout.menu.y).toBeGreaterThanOrEqual(layout.triggerBottom - 0.5);
-  expect(layout.menu.bottom).toBeLessThanOrEqual(layout.inner + 0.5);
-  expect(layout.menu.x).toBeGreaterThanOrEqual(0);
-  expect(layout.menu.right).toBeLessThanOrEqual(360);
-  const resizes = await page.evaluate(() => window.modeResizes.slice());
-  expect(resizes).toHaveLength(1);
-  expect(resizes[0].open).toBe(true);
-  expect(resizes[0].height).toBeGreaterThan(56);
-  expect(resizes[0].height).toBeLessThanOrEqual(360);
-  // 开合本身不执行任务、不写偏好。
-  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
-  expect(await page.evaluate(() => window.modeSaves)).toEqual([]);
+  expect(layout.inner).toBe(56);
+  expect(layout.label.y).toBeGreaterThanOrEqual(0);
+  expect(layout.label.bottom).toBeLessThanOrEqual(layout.inner + 0.5);
+  expect(await page.evaluate(() => window.pluginMessages
+    .filter(message => message.type === 'mode-menu-open' || message.type === 'mode-menu-close')))
+    .toEqual([]);
 
-  await page.keyboard.press('Escape');
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
-  await expect.poll(() => ui.locator('body').evaluate(() => window.innerHeight)).toBe(56);
-  await expect.poll(() => page.evaluate(() => window.modeResizes.length)).toBe(2);
-  expect(await page.evaluate(() => window.modeResizes[1])).toEqual({ open: false });
-  // 只改高度：主按钮与开合箭头的尺寸、窗口内位置自始至终都不跳动。
-  const mainAfter = await main.boundingBox();
-  const toggleAfter = await ui.locator('#quick-toggle').boundingBox();
-  expect(mainAfter.width).toBe(mainBefore.width);
-  expect(mainAfter.height).toBe(mainBefore.height);
-  expect(Math.abs(mainAfter.x - mainBefore.x)).toBeLessThanOrEqual(0.5);
-  expect(Math.abs(mainAfter.y - mainBefore.y)).toBeLessThanOrEqual(0.5);
-  expect(Math.abs(toggleAfter.x - toggleBefore.x)).toBeLessThanOrEqual(0.5);
-  expect(Math.abs(toggleAfter.y - toggleBefore.y)).toBeLessThanOrEqual(0.5);
-  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  // 开合只发面板请求，工具条按钮不移动。
+  await toggle.click();
+  // 宿主还没跟着加高（iframe 只有 56px），只看开合状态翻转，不要求面板此刻有高度。
+  await expect(ui.locator('#panel-body')).toHaveJSProperty('hidden', false);
+  await expect.poll(() => page.evaluate(() => window.pluginMessages.map(message => message.type)
+    .filter(type => type === 'panel-expand' || type === 'panel-collapse')))
+    .toEqual(['panel-expand']);
+  expect(await page.evaluate(() => window.pluginMessages
+    .filter(message => message.type === 'mode-menu-open' || message.type === 'mode-menu-close')))
+    .toEqual([]);
+  const after = await whiteBg.boundingBox();
+  expect(after.width).toBe(before.width);
+  expect(after.height).toBe(before.height);
+  expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(0.5);
 });
