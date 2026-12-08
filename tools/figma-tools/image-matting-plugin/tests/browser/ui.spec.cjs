@@ -2288,13 +2288,12 @@ async function quickIconMarkup(button) {
   return button.locator('svg').first().evaluate(node => node.innerHTML.replace(/\s+/g, ' ').trim());
 }
 
-/** 悬停／聚焦名称由按钮自己的伪元素渲染，不再有盖住工具条的 #quick-label。 */
+/** 悬停／聚焦名称写在工具条内部的 #quick-name 名称区，不再用越出按钮的伪元素。 */
 async function quickHintText(button) {
-  const hint = await button.evaluate(node => {
-    const style = getComputedStyle(node, '::before');
-    return { display: style.display, content: style.content };
+  return button.evaluate(node => {
+    const name = node.ownerDocument.getElementById('quick-name');
+    return name ? name.textContent : '';
   });
-  return hint.display === 'none' ? '' : hint.content;
 }
 
 test('启动默认收起为抠图工具条：六个工具一行平铺、最右箭头只开合（#83）', async ({ page }) => {
@@ -2356,9 +2355,10 @@ test('启动默认收起为抠图工具条：六个工具一行平铺、最右�
   await toggle.click();
   await expect(ui.locator('#panel-body')).toBeVisible();
   await expect(ui.getByRole('button', { name: '收起设置' })).toHaveAttribute('aria-expanded', 'true');
-  // 上一段刚依次点过六个工具，最后一个是裁切：展开按本会话最近工具落在裁切设置（#85）。
-  await expect(ui.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
-  await expect(ui.locator('#panel-crop')).toBeVisible();
+  // 刚才六个工具都被无选区守卫拦下，没有记成最近工具：展开落在默认的抠图设置（#85）。
+  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.locator('#panel-matting')).toBeVisible();
+  await expect(ui.locator('#quick-bar button[aria-pressed="true"]')).toHaveCount(0);
   await expect.poll(() => panelMessages(page)).toEqual(['panel-expand']);
 
   await ui.getByRole('button', { name: '收起设置' }).click();
@@ -2467,7 +2467,8 @@ test('智能工具复用既有助手检查：未配对只在反馈位置说明�
   await expect(ui.locator('#quick-status')).toContainText('智能抠图助手');
   await expect(ui.getByRole('button', { name: '详情' })).toBeVisible();
   await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect(smart).toHaveAttribute('aria-pressed', 'true');
+  // 没有提交任务就不算最近工具：淡高亮与展开默认分组都不改。
+  await expect(smart).toHaveAttribute('aria-pressed', 'false');
   await expectNoQuickRunMessages(page);
   await expectNoForbiddenQuickMessages(page);
   // 没提交任务，入口立即恢复可用，可以再点别的工具。
@@ -2625,6 +2626,10 @@ test('六个图标同一套 20px 几何、彼此可区分且不用 emoji（#83�
     expect(metrics.fill).toBe('none');
     expect(metrics.linecap).toBe('round');
     expect(metrics.linejoin).toBe('round');
+    // 图标内部不再用 0.8／1.2 等细描边做层次：根与所有描边元素统一 1.5px。
+    const strokeWidths = await svg.evaluate(node =>
+      [node, ...node.querySelectorAll('*')].map(child => getComputedStyle(child).strokeWidth));
+    expect(new Set(strokeWidths)).toEqual(new Set(['1.5px']));
     markups.push(await quickIconMarkup(button));
   }
   // 六个隐喻彼此可区分，没有复用一个几何。
@@ -2705,6 +2710,126 @@ test('六个工具始终挤在一行里：有长说明也不横向滚动（#83�
   expect(metrics.barHeight).toBe(QUICK_BAR_HEIGHT);
 });
 
+test('工具条名称区与点击热区：首尾提示完整可见且不压状态条（#82／#83／#84）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+
+  async function nameLayout() {
+    return ui.locator('body').evaluate(() => {
+      const bar = document.getElementById('quick-bar');
+      const name = document.getElementById('quick-name');
+      const status = document.getElementById('quick-status-bar');
+      const barRect = bar.getBoundingClientRect();
+      const nameRect = name.getBoundingClientRect();
+      const statusRect = status.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const textRect = range.getBoundingClientRect();
+      return {
+        content: name.textContent,
+        innerWidth,
+        innerHeight,
+        barScrollWidth: bar.scrollWidth,
+        barClientWidth: bar.clientWidth,
+        rootScrollWidth: document.documentElement.scrollWidth,
+        rootClientWidth: document.documentElement.clientWidth,
+        bar: { top: barRect.top, bottom: barRect.bottom, left: barRect.left, right: barRect.right },
+        status: { top: statusRect.top, bottom: statusRect.bottom },
+        name: {
+          top: nameRect.top, bottom: nameRect.bottom, left: nameRect.left, right: nameRect.right,
+          scrollWidth: name.scrollWidth, clientWidth: name.clientWidth,
+          scrollHeight: name.scrollHeight, clientHeight: name.clientHeight
+        },
+        text: {
+          top: textRect.top, bottom: textRect.bottom, left: textRect.left, right: textRect.right,
+          width: textRect.width, height: textRect.height
+        }
+      };
+    });
+  }
+
+  async function expectCompleteName(id, hint) {
+    const button = ui.locator('#' + id);
+    await button.hover();
+    await expect.poll(() => quickHintText(button)).toBe(hint);
+    const layout = await nameLayout();
+    expect(layout.content).toBe(hint);
+    // 名称区完全落在工具条内，且不越过工具条下缘、压到状态提示条。
+    expect(layout.name.left).toBeGreaterThanOrEqual(layout.bar.left - 0.5);
+    expect(layout.name.right).toBeLessThanOrEqual(layout.bar.right + 0.5);
+    expect(layout.name.top).toBeGreaterThanOrEqual(layout.bar.top - 0.5);
+    expect(layout.name.bottom).toBeLessThanOrEqual(layout.bar.bottom + 0.5);
+    expect(layout.name.bottom).toBeLessThanOrEqual(layout.status.top + 0.5);
+    // 文字完整：没有横向溢出，也没有被名称区高度裁掉。
+    expect(layout.name.scrollWidth).toBeLessThanOrEqual(layout.name.clientWidth + 0.5);
+    expect(layout.name.scrollHeight).toBeLessThanOrEqual(layout.name.clientHeight + 0.5);
+    expect(layout.text.left).toBeGreaterThanOrEqual(layout.name.left - 0.5);
+    expect(layout.text.right).toBeLessThanOrEqual(layout.name.right + 0.5);
+    // 字体升降部可能略超出名称区行盒，只要求文字仍在工具条内且不碰状态条。
+    expect(layout.text.top).toBeGreaterThanOrEqual(layout.bar.top - 0.5);
+    expect(layout.text.bottom).toBeLessThanOrEqual(layout.bar.bottom + 0.5);
+    expect(layout.text.bottom).toBeLessThanOrEqual(layout.status.top + 0.5);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => quickHintText(button)).toBe('');
+  }
+
+  // 首个与末个工具都完整显示，不因靠窗口左／右缘被裁切。
+  await expectCompleteName('quick-white-bg', QUICK_TOOL_HINTS['quick-white-bg']);
+  await expectCompleteName('quick-crop', QUICK_TOOL_HINTS['quick-crop']);
+  // 最右开合箭头同样完整显示，且开合文案更新后仍是完整名称。
+  await expectCompleteName('quick-toggle', '展开设置');
+
+  // 键盘聚焦同样显示名称，失焦后清除。
+  const first = ui.locator('#quick-white-bg');
+  await first.focus();
+  await expect(first).toBeFocused();
+  await expect.poll(() => quickHintText(first)).toBe(QUICK_TOOL_HINTS['quick-white-bg']);
+  // Tab 到下一个工具：名称跟着焦点走；失去焦点后清空。
+  await page.keyboard.press('Tab');
+  await expect(ui.locator('#quick-effect')).toBeFocused();
+  await expect.poll(() => quickHintText(first)).toBe(QUICK_TOOL_HINTS['quick-effect']);
+  await page.evaluate(() => document.activeElement.blur());
+  await expect.poll(() => quickHintText(first)).toBe('');
+
+  // 六个工具与开合箭头的点击热区都不小于 36 × 36，工具条仍是 48px 高。
+  const size = await ui.locator('body').evaluate((body, ids) => {
+    const bar = document.getElementById('quick-bar').getBoundingClientRect();
+    const boxes = ids.map(id => {
+      const rect = document.getElementById(id).getBoundingClientRect();
+      return { id, width: rect.width, height: rect.height };
+    });
+    return { barHeight: bar.height, boxes };
+  }, QUICK_TOOL_IDS.concat(['quick-toggle']));
+  for (const box of size.boxes) {
+    expect(box.width, box.id + ' 的点击宽度').toBeGreaterThanOrEqual(36);
+    expect(box.height, box.id + ' 的点击高度').toBeGreaterThanOrEqual(36);
+  }
+  expect(size.barHeight).toBe(QUICK_BAR_HEIGHT);
+
+  // 360px 宽下六个图标、名称区与箭头都留在工具条内，没有横向溢出。
+  const layout = await nameLayout();
+  expect(layout.innerWidth).toBe(QUICK_SIZE.width);
+  expect(layout.barScrollWidth).toBeLessThanOrEqual(layout.barClientWidth);
+  expect(layout.rootScrollWidth).toBeLessThanOrEqual(layout.rootClientWidth);
+  expect(layout.name.left).toBeGreaterThanOrEqual(layout.bar.left - 0.5);
+  expect(layout.name.right).toBeLessThanOrEqual(layout.bar.right + 0.5);
+
+  // 浅／深主题下名称区都用文本次要色，不透明、可读。
+  await setFigmaTheme(ui, 'light', {
+    bg: '#ffffff', 'bg-secondary': '#f5f5f5', border: '#dedede',
+    text: '#222222', 'text-secondary': '#595959'
+  });
+  await first.hover();
+  await expect.poll(() => quickHintText(first)).toBe(QUICK_TOOL_HINTS['quick-white-bg']);
+  await expect(ui.locator('#quick-name')).toHaveCSS('color', 'rgb(89, 89, 89)');
+  await setFigmaTheme(ui, 'dark', {
+    bg: '#2c2c2c', 'bg-secondary': '#383838', border: '#505050',
+    text: '#f5f5f5', 'text-secondary': '#c2c2c2'
+  });
+  await expect(ui.locator('#quick-name')).toHaveCSS('color', 'rgb(194, 194, 194)');
+  await page.mouse.move(0, 0);
+  await expect.poll(() => quickHintText(first)).toBe('');
+});
+
 test('快捷条运行中禁用且不排队，改选 B 图后按 B 的选区恢复（#78／#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   const whiteBg = ui.locator('#quick-white-bg');
@@ -2742,8 +2867,8 @@ test('快捷条运行中镂空与裁切不多开大图，一次点击最多提�
   expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
   expect(await page.evaluate(() => window.editorOpens)).toEqual([]);
   expect(await page.evaluate(() => window.cropOpens)).toEqual([]);
-  await expect(ui.locator('#quick-status')).toHaveText(
-    '正在处理上一批图片，请等本批完成后再试。');
+  // 运行中的临时说明不顶掉处理中：状态仍是本批进度（#84）。
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
 
   await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
   await expectQuickAvailable(whiteBg);
@@ -3515,8 +3640,9 @@ test('无选区时点任一抠图工具只原地提示，不记偏好也不提�
     await button.click({ force: true });
     await expect(ui.locator('#quick-status')).toHaveText('请选择图片图层后再执行。');
     await expect(ui.locator('#panel-body')).toBeHidden();
-    // 最近点过只有淡高亮：不表示成功、也不提交任务。
-    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    // 被守卫拦下没有真正执行：不提交任务，也不把它记成最近工具。
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(ui.locator('#quick-bar button[aria-pressed="true"]')).toHaveCount(0);
   }
   await expectNoQuickRunMessages(page);
   await expectNoForbiddenQuickMessages(page);
@@ -3710,7 +3836,7 @@ async function postRunDone(page, token, counts) {
     succeeded: payload.succeeded, skippedCount: payload.skippedCount,
     failedCount: payload.failedCount, processed: payload.processed,
     message: payload.message || '本批已结束。'
-  }), counts);
+  }), Object.assign({}, counts, { token }));
 }
 
 /** 状态提示条只读公开 DOM 几何与 computed style，不碰内部变量。 */
@@ -3826,9 +3952,70 @@ test('状态提示条常驻在工具条外，收起高度固定为 72px 且文�
   });
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张 · 失败 1 张');
   await expect(ui.locator('#quick-details')).toHaveText('详情');
+  await expect(ui.locator('#quick-details')).toHaveAttribute('aria-label', '查看失败详情');
   await expect(ui.locator('#quick-details')).toBeVisible();
+  await expect(ui.locator('#quick-status')).not.toHaveAttribute('title');
   const failure = await expectStable();
   expect(failure.details.height).toBeLessThanOrEqual(QUICK_STATUS_HEIGHT);
+});
+
+test('运行中点的工具不记为最近工具，临时说明也不顶掉处理中（#82／#83／#84）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page, PURE_WHITE_PIXELS);
+
+  await ui.locator('#quick-white-bg').click();
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
+  await expect(ui.locator('#quick-white-bg')).toHaveAttribute('aria-pressed', 'true');
+
+  // 运行中点特效／镂空／裁切都被守卫拦下：说明只暂时记着，状态仍是处理中。
+  await ui.locator('#quick-effect').dispatchEvent('click');
+  await ui.locator('#quick-hole').dispatchEvent('click');
+  await ui.locator('#quick-crop').dispatchEvent('click');
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
+  for (const id of ['quick-effect', 'quick-hole', 'quick-crop']) {
+    await expect(ui.locator('#' + id)).toHaveAttribute('aria-pressed', 'false');
+  }
+  await expect(ui.locator('#quick-white-bg')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
+  expect(await page.evaluate(() => window.editorOpens)).toEqual([]);
+  expect(await page.evaluate(() => window.cropOpens)).toEqual([]);
+
+  // 本批结束后仍按真实执行结果给摘要，被拦下的说明不会补显示。
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+
+  // 非运行时的守卫说明仍照常出现，但同样不记最近工具。
+  await page.evaluate(() => window.postToUI({ type: 'selection', state: 'empty' }));
+  await ui.locator('#quick-hole').click();
+  await expect(ui.locator('#quick-status')).toHaveText('请选择一张图片图层。');
+  await expect(ui.locator('#quick-hole')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.locator('#quick-white-bg')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('batch-done 只在 token 明确相等时收尾，null token 不改当前批次（#84）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postRunBatch(page, 41, 3);
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 0/3');
+  await postRunItem(page, 41, 0, 3, true);
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 1/3');
+
+  // 缺 token 的汇总不得匹配当前批次，也不得提前结束运行或改写计数。
+  await page.evaluate(() => window.postToUI({
+    type: 'batch-done', token: null, total: 3, succeeded: 9, skippedCount: 0,
+    failedCount: 0, processed: 3, message: '不应显示'
+  }));
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 1/3');
+  await expect(ui.locator('#quick-details')).toBeHidden();
+
+  // 另一个 token 的晚到汇总同样忽略；只有当前 token 才收尾。
+  await postRunDone(page, 99, {
+    total: 3, succeeded: 8, skippedCount: 0, failedCount: 0, processed: 3
+  });
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 1/3');
+  await postRunDone(page, 41, {
+    total: 3, succeeded: 3, skippedCount: 0, failedCount: 0, processed: 3
+  });
+  await expect(ui.locator('#quick-status')).toHaveText('完成 3 张');
 });
 
 test('状态优先级为失败 > 处理中 > 结果 > 选区摘要，详情是唯一失败入口（#84）', async ({ page }) => {
@@ -4000,22 +4187,61 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   await expect(ui.locator('#panel-crop')).toBeVisible();
   expect(await pressedQuickIds(ui)).toEqual(['quick-crop']);
 
-  // 任意抠图工具点过都映射回抠图设置组：拆分记录后逐个验证。
+  // 任意抠图工具真正提交任务后才映射回抠图设置组：被守卫拦下的点击不再改写记录。
   await ui.getByRole('button', { name: '收起设置' }).click();
   await page.evaluate(() => window.postToUI({ type: 'selection', state: 'empty' }));
   await expect(ui.locator('#quick-status')).toHaveText('未选择图片');
   await expectQuickUnavailable(ui.locator('#quick-white-bg'));
-  for (const id of ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole']) {
-    await ui.locator('#' + id).click({ force: true });
+  await ui.locator('#quick-white-bg').click({ force: true });
+  // 拦下的点击不改写已有的裁切记录：展开仍落在裁切设置。
+  expect(await pressedQuickIds(ui)).toEqual(['quick-crop']);
+  await toggle.click();
+  await expect(ui.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.locator('#panel-crop')).toBeVisible();
+  await ui.getByRole('button', { name: '收起设置' }).click();
+
+  // 四个抠图工具共用同一份「回抠图设置」映射（合并后的唯一一张表）。
+  expect(await ui.locator('body').evaluate(() => ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole']
+    .map(id => window.ImageMattingQuickTools.tabOf(id))))
+    .toEqual(['tab-matting', 'tab-matting', 'tab-matting', 'tab-matting']);
+
+  // 白底与特效实际提交任务；镂空在有效单图时打开大图。
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await expect(ui.locator('#quick-status')).toHaveText('已选中 1 张图片');
+  for (const [id, start] of [
+    ['quick-white-bg', () => ui.locator('#quick-white-bg').click()],
+    ['quick-effect', () => ui.locator('#quick-effect').click()]
+  ]) {
+    const before = await page.evaluate(() => window.resultMessages.length);
+    await start();
     await expect(ui.locator('#' + id)).toHaveAttribute('aria-pressed', 'true');
+    // 等 UI 真正处理完这一项，再用它回执里的 token 结束，避免和下一批抢时序。
+    await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(before + 1);
+    const token = await page.evaluate(() => window.resultMessages.at(-1).token);
+    await page.evaluate(value => window.postToUI({
+      type: 'done', token: value, ok: true, message: '✅ 已生成'
+    }), token);
+    await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
     await toggle.click();
     await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(ui.locator('#panel-matting')).toBeVisible();
     expect(await pressedQuickIds(ui)).toEqual([id]);
     await ui.getByRole('button', { name: '收起设置' }).click();
   }
-  // 展开与切换全程没有补发任务。
-  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
+  await postDonutSelection(page);
+  await expect(ui.locator('#quick-hole')).not.toHaveAttribute('aria-disabled', 'true');
+  await ui.locator('#quick-hole').click();
+  await expect(ui.locator('#editor')).toBeVisible();
+  await ui.locator('#editor-cancel').click();
+  await expect(ui.locator('#editor')).toBeHidden();
+  await expect(ui.locator('#quick-hole')).toHaveAttribute('aria-pressed', 'true');
+  await toggle.click();
+  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.locator('#panel-matting')).toBeVisible();
+  expect(await pressedQuickIds(ui)).toEqual(['quick-hole']);
+  await ui.getByRole('button', { name: '收起设置' }).click();
+  // 展开与切换全程没有补发任务：只有前面的拆分和白底／特效两次真实执行。
+  expect(await page.evaluate(() => window.startMessages.length)).toBe(3);
 });
 
 test('面板内显式执行也记为本会话最近工具：展开回到该组，改选与完成不恢复旧分组（#85）', async ({ page }) => {
