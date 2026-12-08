@@ -1590,12 +1590,11 @@ async function openEditor(env) {
   return { preview, editor: latest(env, 'editor-ready') };
 }
 
-test('打开大图编辑：临时放大同一窗口并把左上角放回原位，固定打开时的抠图原图', async () => {
+test('打开大图编辑：只放大同一窗口、不调用 reposition，固定打开时的抠图原图', async () => {
   const env = setup({ imageSize: { width: 17, height: 17 } });
   const preview = await ready(env);
   await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
-  const positionsBefore = env.uiPositions.length;
   await env.figma.ui.onmessage({ type: 'editor-open', sourceId: preview.source.id });
   await flush();
   const editor = latest(env, 'editor-ready');
@@ -1606,12 +1605,11 @@ test('打开大图编辑：临时放大同一窗口并把左上角放回原位�
   assert.equal(editor.source.name, '按钮底图');
   assert.deepEqual(Array.from(editor.bytes), Array.from(SOURCE_BYTES));
 
-  // 只放大同一个插件窗口并尽量把左上角放回原位；常态面板尺寸是既有约束。
+  // 只放大同一个插件窗口；resize 本身保留左上角，绝不调用 reposition。
   assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
   assert.ok(EDITOR_SIZE.width > PANEL_SIZE.width);
   assert.ok(EDITOR_SIZE.height > PANEL_SIZE.height);
-  assert.equal(env.uiPositions.length, positionsBefore + 1);
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  assert.equal(env.uiPositions.length, 0, '窗口位置由 resize 保持，不能调用 reposition');
 });
 
 test('打开时会话必须仍属于当前选区，否则不建会话也不放大窗口', async () => {
@@ -1667,9 +1665,9 @@ test('生成结果沿用裁边、摆放、命名与私有标记，且不受同�
   assert.equal(env.source.fills[0].imageHash, 'image-0', '抠图原图不改');
   assert.equal(env.page.selection.length, 1);
 
-  // 成功后恢复小窗尺寸与位置。
+  // 成功后恢复小窗尺寸；位置仍由 resize 保持，不调用 reposition。
   assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  assert.equal(env.uiPositions.length, 0);
   const closed = latest(env, 'editor-closed');
   assert.equal(closed.ok, true);
   assert.match(closed.message, /白底抠图/);
@@ -1696,7 +1694,7 @@ test('没有点选也走同一条生成路径，基准结果仍命名为白底�
   assert.equal(env.created[0].name, '按钮底图 白底抠图');
 });
 
-test('取消大图编辑：不写图层，恢复小窗尺寸和位置', async () => {
+test('取消大图编辑：不写图层，恢复小窗尺寸且不调用 reposition', async () => {
   const env = setup({ imageSize: { width: 17, height: 17 }, uiPosition: { x: 240, y: 130 } });
   const { editor } = await openEditor(env);
 
@@ -1707,7 +1705,7 @@ test('取消大图编辑：不写图层，恢复小窗尺寸和位置', async ()
   assert.equal(env.images.length, 0);
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
   assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
-  assert.deepEqual(env.uiPositions.at(-1), { x: 240, y: 130 });
+  assert.equal(env.uiPositions.length, 0);
   const closed = latest(env, 'editor-closed');
   // 取消不是成功：回执带中性取消语义，UI 不显示成功态。
   assert.equal(closed.ok, false);
@@ -1761,14 +1759,14 @@ test('the panel starts collapsed at the quick-bar size and follows Figma themes'
 
 // ---- 抠图快捷条（#78）：同一个窗口在快捷条与完整面板之间开合 ----
 
-test('展开与收起只改同一个窗口的尺寸，并尽量保留左上角', async () => {
+test('展开与收起只改同一个窗口的尺寸，且不调用 reposition', async () => {
   const env = setup();
   await ready(env);
 
   await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  assert.equal(env.uiPositions.length, 0);
   // 开合只是界面动作：不开始处理、不建图层。
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
   assert.equal(env.created.length, 0);
@@ -1776,11 +1774,11 @@ test('展开与收起只改同一个窗口的尺寸，并尽量保留左上角',
   await env.figma.ui.onmessage({ type: 'panel-collapse' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  assert.equal(env.uiPositions.length, 0);
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
 });
 
-test('宿主读不到窗口位置时只换尺寸，不阻断开合', async () => {
+test('宿主没有可用窗口位置时也从不读取，只换尺寸', async () => {
   const env = setup({ positionError: true });
   await ready(env);
 
@@ -2029,8 +2027,8 @@ test('a clientStorage failure is reported without blocking the next run（#79）
   assert.equal(process.mode, 'white-bg');
 });
 
-test('方式菜单让窗口向上加高，关闭后按当前视图恢复原高度与位置（#79）', async () => {
-  // 窗口离屏幕上方还有空间：加高多少就把 y 向上平移多少，快捷条在屏幕上不动。
+test('方式菜单只向下加高窗口、不调用 reposition，关闭后按当前视图恢复高度（#79／#77）', async () => {
+  // 实测该客户端里 reposition 会把窗口送回默认位置：这里只允许 resize。
   const env = setup({ uiPosition: { x: 120, y: 300 } });
   const options = env.uiOptions();
   assert.equal(options.width, QUICK_SIZE.width);
@@ -2040,31 +2038,20 @@ test('方式菜单让窗口向上加高，关闭后按当前视图恢复原高�
   await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 300 - (180 - QUICK_SIZE.height) });
+  assert.equal(env.uiPositions.length, 0, '只加高不移动窗口');
   await env.figma.ui.onmessage({ type: 'mode-menu-close' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: QUICK_SIZE.height });
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 300 });
-
-  // 屏幕上方空间不足：y 夹到 0，仍然加高并保证菜单可见。
-  const clamped = setup({ uiPosition: { x: 60, y: 40 } });
-  await clamped.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
-  await flush();
-  assert.deepEqual(clamped.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
-  assert.deepEqual(clamped.uiPositions.at(-1), { x: 60, y: 0 });
-  await clamped.figma.ui.onmessage({ type: 'mode-menu-close' });
-  await flush();
-  assert.deepEqual(clamped.uiPositions.at(-1), { x: 60, y: 40 });
+  assert.equal(env.uiPositions.length, 0);
 
   // 展开面板里本来就有空间：既不加高也不缩小窗口，关闭仍回到面板尺寸。
   const panel = setup({ uiPosition: { x: 120, y: 300 } });
   await panel.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
-  const panelPositions = panel.uiPositions.length;
   await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
   await flush();
   assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
-  assert.equal(panel.uiPositions.length, panelPositions);
+  assert.equal(panel.uiPositions.length, 0);
   await panel.figma.ui.onmessage({ type: 'mode-menu-close' });
   await flush();
   assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
@@ -2080,7 +2067,7 @@ test('方式菜单让窗口向上加高，关闭后按当前视图恢复原高�
   await flush();
   assert.equal(panel.uiSizes.length, before + 1);
 
-  // 宿主读不到位置时仍能加高／还原，只记日志、不抛错。
+  // 宿主没有窗口位置能力也照常加高／还原，不抛错。
   const blind = setup({ positionError: true });
   await blind.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
   await flush();
@@ -2132,9 +2119,9 @@ test('大图裁切：crop-open 固定当前唯一图片并放大同一窗口（#
   assert.equal(session.draftKey, '0:page-0:source-0:image-0');
   // 从快捷条进入：退出时回到快捷条。
   assert.equal(session.view, 'quick');
-  // 只放大同一个窗口，并把左上角放回进入前的位置；不开始处理或建图层。
+  // 只放大同一个窗口，不调用 reposition；不开始处理或建图层。
   assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  assert.equal(env.uiPositions.length, 0);
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
   assert.equal(env.created.length, 0);
 });
@@ -2199,7 +2186,7 @@ test('大图裁切：生成按打开时固定的图层走现有裁切写回，�
   assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
 });
 
-test('大图裁切：收起不写图层，恢复进入前的尺寸与位置（#81）', async () => {
+test('大图裁切：收起不写图层，恢复进入前的尺寸且不调用 reposition（#81）', async () => {
   const env = setup({ imageSize: { width: 1280, height: 720 }, uiPosition: { x: 240, y: 130 } });
   const { session } = await openCrop(env);
   await env.figma.ui.onmessage({ type: 'crop-close', token: session.token });
@@ -2209,7 +2196,7 @@ test('大图裁切：收起不写图层，恢复进入前的尺寸与位置（#8
   assert.equal(env.images.length, 0);
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
   assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
-  assert.deepEqual(env.uiPositions.at(-1), { x: 240, y: 130 });
+  assert.equal(env.uiPositions.length, 0);
   const closed = latest(env, 'crop-closed');
   assert.equal(closed.cancelled, true);
   assert.equal(closed.view, 'quick');

@@ -3775,7 +3775,7 @@ test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#7
   await expectQuickAvailable(main);
 });
 
-test('收起窗口里菜单向上展开：加高窗口后菜单可见，关合不执行也不改主按钮尺寸（#77）', async ({ page }) => {
+test('收起窗口里菜单向下展开：只加高窗口，菜单可见且主按钮不移动（#77）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   const arrow = ui.locator('#quick-mode-arrow');
   const main = ui.locator('#quick-mode-run');
@@ -3788,13 +3788,23 @@ test('收起窗口里菜单向上展开：加高窗口后菜单可见，关合�
   await openModeMenu(ui);
   await expect.poll(() => ui.locator('body').evaluate(() => window.innerHeight)).toBeGreaterThan(56);
   await expect(ui.locator('#quick-mode-menu')).toBeVisible();
-  const menuBox = await ui.locator('#quick-mode-menu').boundingBox();
-  const arrowBox = await arrow.boundingBox();
-  // 菜单完整落在窗口里，并且展开在触发按钮上方。
-  expect(menuBox.y).toBeGreaterThanOrEqual(0);
-  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(arrowBox.y + 0.5);
-  expect(menuBox.x).toBeGreaterThanOrEqual(0);
-  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(360);
+  // 加高是异步的：等补足高度后再断言菜单没有被裁掉。
+  await expect.poll(() => page.evaluate(() => window.modeResizes.length), { timeout: 2000 }).toBeGreaterThanOrEqual(1);
+  await page.waitForTimeout(350);
+  // 用插件窗口内部坐标断言：Playwright 的 boundingBox 是相对宿主页面，掺了 iframe 偏移。
+  const layout = await ui.locator('body').evaluate(() => {
+    const menu = document.getElementById('quick-mode-menu').getBoundingClientRect();
+    const trigger = document.getElementById('quick-mode-arrow').getBoundingClientRect();
+    return {
+      menu: { y: menu.y, bottom: menu.bottom, x: menu.x, right: menu.right },
+      triggerBottom: trigger.bottom,
+      inner: innerHeight
+    };
+  });
+  expect(layout.menu.y).toBeGreaterThanOrEqual(layout.triggerBottom - 0.5);
+  expect(layout.menu.bottom).toBeLessThanOrEqual(layout.inner + 0.5);
+  expect(layout.menu.x).toBeGreaterThanOrEqual(0);
+  expect(layout.menu.right).toBeLessThanOrEqual(360);
   const resizes = await page.evaluate(() => window.modeResizes.slice());
   expect(resizes).toHaveLength(1);
   expect(resizes[0].open).toBe(true);
@@ -3809,12 +3819,14 @@ test('收起窗口里菜单向上展开：加高窗口后菜单可见，关合�
   await expect.poll(() => ui.locator('body').evaluate(() => window.innerHeight)).toBe(56);
   await expect.poll(() => page.evaluate(() => window.modeResizes.length)).toBe(2);
   expect(await page.evaluate(() => window.modeResizes[1])).toEqual({ open: false });
-  // 关合后回到原位：主按钮与开合箭头的尺寸、快捷条内的位置都不产生额外跳动。
+  // 只改高度：主按钮与开合箭头的尺寸、窗口内位置自始至终都不跳动。
   const mainAfter = await main.boundingBox();
   const toggleAfter = await ui.locator('#quick-toggle').boundingBox();
   expect(mainAfter.width).toBe(mainBefore.width);
   expect(mainAfter.height).toBe(mainBefore.height);
+  expect(Math.abs(mainAfter.x - mainBefore.x)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(mainAfter.y - mainBefore.y)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(toggleAfter.x - toggleBefore.x)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(toggleAfter.y - toggleBefore.y)).toBeLessThanOrEqual(0.5);
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
 });

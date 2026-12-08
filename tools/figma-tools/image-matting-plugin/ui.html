@@ -574,7 +574,7 @@
     color: var(--selected-ink);
   }
   button.quick-mode-arrow[aria-expanded="true"] svg { transform: rotate(180deg); }
-  /* 方式菜单参照 Figma 工具下拉：贴住触发按钮优先向上、空间不足向下；
+  /* 方式菜单参照 Figma 工具下拉：贴住触发按钮向下展开；
      8px 内边距、圆角与轻阴影，颜色只用主题 token，深浅主题都可读。对勾只标当前方式。 */
   .mode-menu {
     position: absolute;
@@ -713,9 +713,6 @@
   button.quick-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
   button.quick-toggle svg { display: block; width: 20px; height: 20px; transition: transform 160ms ease; }
   button.quick-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-  /* 56px 快捷条窗口放不下菜单时（#77）：宿主向上加高同一个窗口，快捷条停靠到底部，
-     菜单在它上方展开；关闭后恢复原状。 */
-  body.mode-menu-lifted { justify-content: flex-end; }
   button.quick-button[aria-disabled="true"]:hover {
     border-color: transparent;
     background: transparent;
@@ -1325,7 +1322,7 @@
       return !el('quick-mode-menu').hidden;
     }
 
-    /** 贴住小箭头：优先向上，空间不足向下；水平贴左并在窗口内夹取。 */
+    /** 贴住小箭头向下展开；水平贴左并在窗口内夹取。 */
     function positionModeMenu() {
       var menu = el('quick-mode-menu');
       var group = el('quick-mode-group');
@@ -1335,13 +1332,9 @@
       var menuWidth = menu.offsetWidth;
       var menuHeight = menu.offsetHeight;
       var gap = 4;
-      if (arrowRect.top >= menuHeight + gap) {
-        menu.style.top = 'auto';
-        menu.style.bottom = (groupRect.height - (arrowRect.top - groupRect.top) + gap) + 'px';
-      } else {
-        menu.style.bottom = 'auto';
-        menu.style.top = (arrowRect.bottom - groupRect.top + gap) + 'px';
-      }
+      // 收起窗口贴着屏幕上方，不再向上弹出：只向下摆放，避免为腾空间移动窗口。
+      menu.style.bottom = 'auto';
+      menu.style.top = (arrowRect.bottom - groupRect.top + gap) + 'px';
       var viewportLeft = Math.min(
         Math.max(6, groupRect.left),
         Math.max(6, window.innerWidth - 6 - menuWidth)
@@ -1353,24 +1346,30 @@
     var MODE_MENU_MARGIN = 6;
 
     /**
-     * 收起窗口只有 56 px 高：菜单放不下时请宿主向上加高同一个窗口（#77），同时把快捷条
-     * 停靠到窗口底部，菜单就在触发按钮上方展开；展开面板里本来就有空间，不做任何窗口请求。
-     * 宿主加高失败时菜单仍会按向下分支摆放，与修复前一样可点，只是窗口内可见范围有限。
+     * 收起窗口只有 56 px 高：菜单放不下时请宿主把同一个窗口向下加高；
+     * 只改高度、不改位置，快捷条留在窗口顶部，菜单在它下方展开。
+     * 展开面板里本来就有空间，不做任何窗口请求。
+     */
+    var modeMenuRequestedHeight = 0;
+    /**
+     * 菜单排版后可能因字体／内边距变化比第一次测量更高；窗口真正加高后 resize 事件
+     * 会再调用这里，只有还需要更高时才继续请求，避免同一高度反复发消息。
      */
     function ensureModeMenuRoom() {
       if (quickPanelExpanded) return;
-      var arrowRect = el('quick-mode-arrow').getBoundingClientRect();
-      var needed = arrowRect.bottom + MODE_MENU_GAP
-        + el('quick-mode-menu').offsetHeight + MODE_MENU_MARGIN;
+      // 用菜单排版后的真实底边，而不是箭头位置加高度：字体、行高或窗口变化都可能让
+      // 菜单比第一次测量更高，底边才是「是否被窗口裁掉」的可靠依据。
+      var bottom = el('quick-mode-menu').getBoundingClientRect().bottom;
+      var needed = Math.ceil(bottom + MODE_MENU_MARGIN);
       if (needed <= window.innerHeight + 0.5) return;
-      document.body.classList.add('mode-menu-lifted');
-      if (modeMenuGrewWindow) return;
+      if (needed <= modeMenuRequestedHeight) return;
+      modeMenuRequestedHeight = needed;
       modeMenuGrewWindow = true;
-      postToHost({ type: 'mode-menu-open', height: Math.ceil(needed) });
+      postToHost({ type: 'mode-menu-open', height: needed });
     }
 
     function restoreModeMenuRoom() {
-      document.body.classList.remove('mode-menu-lifted');
+      modeMenuRequestedHeight = 0;
       if (!modeMenuGrewWindow) return;
       modeMenuGrewWindow = false;
       postToHost({ type: 'mode-menu-close' });
@@ -1381,9 +1380,9 @@
       var menu = el('quick-mode-menu');
       menu.hidden = false;
       el('quick-mode-arrow').setAttribute('aria-expanded', 'true');
-      // 先为菜单腾出空间，再按（可能已经加高的）窗口摆放。
-      ensureModeMenuRoom();
+      // 先摆到触发按钮下方，再按真实底边请求窗口加高；加高后 resize 会重新贴边。
       positionModeMenu();
+      ensureModeMenuRoom();
       // 打开即把焦点放到当前方式上，键盘可以直接上下移动。
       el('mode-option-' + mattingMode).focus({ preventScroll: true });
     }
@@ -1394,6 +1393,16 @@
       el('quick-mode-arrow').setAttribute('aria-expanded', 'false');
       restoreModeMenuRoom();
     }
+
+    // 宿主加高窗口是异步的：等一帧让布局落定，再重新贴边并按真实底边补足高度。
+    window.addEventListener('resize', function () {
+      if (!modeMenuOpen()) return;
+      requestAnimationFrame(function () {
+        if (!modeMenuOpen()) return;
+        positionModeMenu();
+        ensureModeMenuRoom();
+      });
+    });
 
     /** 从菜单选一种方式：关闭菜单、更新主按钮与对勾、记住方式，再按现有路径提交一次。 */
     function chooseMattingMode(mode) {
