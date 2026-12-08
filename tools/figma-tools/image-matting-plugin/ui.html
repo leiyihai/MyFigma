@@ -27,9 +27,11 @@
     --checker: var(--figma-color-bg-tertiary, light-dark(#e6e6e6, #444));
     --gutter: 12px;
     --radius: 6px;
-    /* 窗口尺寸（#77）：与 code.ts 的 QUICK_HEIGHT／EDITOR_WIDTH／EDITOR_HEIGHT、
-       测试的 QUICK_SIZE／CROP_VIEW_SIZE 一一对应；CSS 只用到快捷条高度。 */
-    --quick-bar-height: 56px;
+    /* 窗口尺寸（#77／#84）：与 code.ts 的 QUICK_HEIGHT／EDITOR_WIDTH／EDITOR_HEIGHT、
+       测试的 QUICK_SIZE／QUICK_BAR_HEIGHT／QUICK_STATUS_HEIGHT 一一对应；
+       收起总高 = 工具条 48px + 状态提示条 24px = 72px。 */
+    --quick-bar-height: 48px;
+    --quick-status-height: 24px;
     --crop-workspace-size: 720px;
   }
   :root.figma-light { color-scheme: light; }
@@ -224,13 +226,6 @@
     font-size: 12px;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  #batch-detail-open {
-    min-height: 26px;
-    padding: 0 8px;
-    font-size: 12px;
-    background: var(--surface);
-    border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
   }
   #batch-details { border-top: 0; }
   .helper-recovery {
@@ -470,7 +465,8 @@
     border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   }
   .crop-expand:hover:not(:disabled) { background: var(--selected); border-color: var(--accent); }
-  /* 大图裁切：快捷条仍占顶部一条，下面几乎全部给舞台。 */
+  /* 大图裁切：工具条仍占顶部一条，下面几乎全部给舞台；状态提示条在大图中让位给
+     大图自己的状态行，不重复显示。 */
   #crop-view {
     position: fixed;
     inset: var(--quick-bar-height) 0 0 0;
@@ -538,13 +534,13 @@
     align-items: center;
     gap: 6px;
     flex: none;
-    min-height: var(--quick-bar-height);
+    height: var(--quick-bar-height);
     padding: 0 8px;
-    border-bottom: 1px solid var(--line);
     background: var(--bg);
   }
   .quick-actions { display: flex; align-items: center; gap: 0; }
   button.quick-button {
+    position: relative;
     display: grid;
     place-items: center;
     width: 32px;
@@ -568,7 +564,7 @@
   button.quick-button[aria-pressed="true"]:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent) 22%, transparent);
   }
-  /* 运行中保留可辨的处理指示：文字说“正在处理”，图标外加一圈旋转弧。 */
+  /* 运行中保留可辨的处理指示：提示条说进度，图标外加一圈旋转弧。 */
   button.quick-button[data-running="true"] { position: relative; opacity: 1; cursor: progress; }
   button.quick-button[data-running="true"]::after {
     content: '';
@@ -580,61 +576,81 @@
     animation: quick-spin 900ms linear infinite;
   }
   @keyframes quick-spin { to { transform: rotate(360deg); } }
-  .quick-feedback {
+  /* 状态提示条（#84）：工具条下方独立、常驻、只有一行高的窄条；文字原位替换。
+     左右内缩、独立底色与轻分隔，让它看起来像提示条而不是输入框。 */
+  .quick-status-bar {
     display: flex;
-    flex: 1 1 auto;
+    flex: none;
     align-items: center;
-    align-self: stretch;
     gap: 6px;
-    min-width: 0;
+    height: var(--quick-status-height);
+    padding: 2px 8px;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
   }
-  /* 文字反馈暂时留在工具条里（#84 会搬到独立状态提示条）：给它两行余量，不撑高横条。 */
   #quick-status {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    display: block;
+    flex: 1 1 auto;
     min-width: 0;
-    overflow: hidden;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: var(--surface);
     color: var(--muted);
     font-size: 12px;
-    line-height: 15px;
-    overflow-wrap: anywhere;
+    line-height: 20px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   #quick-status.ok { color: var(--ok); }
   #quick-status.error { color: var(--danger); }
+  #quick-details-sep { flex: none; color: var(--muted); font-size: 12px; line-height: 20px; }
   #quick-details {
     flex: none;
-    min-height: 26px;
-    max-width: 100%;
-    padding: 0 8px;
-    overflow: hidden;
-    color: var(--ink);
+    height: 20px;
+    min-height: 20px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--danger);
     font-size: 12px;
-    text-overflow: ellipsis;
+    font-weight: 650;
     white-space: nowrap;
-    background: var(--surface);
-    border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
   }
-  /* 悬停／键盘聚焦时的完整名称盖住整条工具条，不撑高窗口。
-     收起窗口只有 56px 高：整条宽度才放得下「点选去镂空：点掉封闭白区」这样的完整说明。 */
-  #quick-label {
+  #quick-details:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+  /* 大图编辑与大图裁切各用自己的状态行，提示条让位，不重复显示。 */
+  body:has(#editor:not([hidden])) #quick-status-bar,
+  body:has(#crop-view:not([hidden])) #quick-status-bar { display: none; }
+  /* 悬停／键盘聚焦时在按钮下方显示完整名称；用按钮自己的伪元素，不再盖住整条工具条。 */
+  button.quick-button::before, button.quick-toggle::before {
+    content: attr(data-hint);
     position: absolute;
-    inset: 8px;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    padding: 4px 8px;
-    overflow: hidden;
+    top: calc(100% + 3px);
+    left: 50%;
+    z-index: 30;
+    display: none;
+    max-width: 240px;
+    padding: 3px 8px;
+    transform: translateX(-50%);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
     color: var(--ink);
     font-size: 12px;
-    line-height: 15px;
-    overflow-wrap: anywhere;
+    line-height: 16px;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 18%);
     pointer-events: none;
   }
+  button.quick-button:hover::before, button.quick-button:focus::before,
+  button.quick-toggle:hover::before, button.quick-toggle:focus::before { display: block; }
   button.quick-toggle {
+    position: relative;
     display: grid;
     flex: none;
     place-items: center;
@@ -649,6 +665,8 @@
   button.quick-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
   button.quick-toggle svg { display: block; width: 20px; height: 20px; transition: transform 160ms ease; }
   button.quick-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+  /* 最右箭头靠近窗口右缘：名称提示向右对齐，不越出窗口。 */
+  button.quick-toggle::before { left: auto; right: 0; transform: none; }
   button.quick-button[aria-disabled="true"]:hover:not([aria-pressed="true"]) {
     border-color: transparent;
     background: transparent;
@@ -675,7 +693,7 @@
     <div class="quick-actions">
       <!-- 六个工具只用同一套 20px 视觉、1.5px 描边的 UI3 几何图标，不分组、不隐藏为「当前方式」。 -->
       <button id="quick-white-bg" class="quick-button" type="button" data-tool="white-bg"
-        title="白底抠图" aria-label="白底抠图" aria-pressed="false" aria-disabled="true">
+        data-hint="白底抠图" aria-label="白底抠图" aria-pressed="false" aria-disabled="true">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <rect x="2.5" y="2.5" width="15" height="15" rx="3" />
@@ -686,7 +704,7 @@
         </svg>
       </button>
       <button id="quick-effect" class="quick-button" type="button" data-tool="effect"
-        title="特效抠图" aria-label="特效抠图" aria-pressed="false" aria-disabled="true">
+        data-hint="特效抠图" aria-label="特效抠图" aria-pressed="false" aria-disabled="true">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <rect x="2.5" y="6.5" width="11" height="11" rx="3" />
@@ -694,7 +712,7 @@
         </svg>
       </button>
       <button id="quick-smart" class="quick-button" type="button" data-tool="smart"
-        title="智能抠图" aria-label="智能抠图" aria-pressed="false" aria-disabled="true">
+        data-hint="智能抠图" aria-label="智能抠图" aria-pressed="false" aria-disabled="true">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <circle cx="8" cy="7.5" r="2.75" />
@@ -704,7 +722,7 @@
         </svg>
       </button>
       <button id="quick-hole" class="quick-button" type="button" data-tool="hole"
-        title="点选去镂空：点掉封闭白区" aria-label="镂空" aria-pressed="false">
+        data-hint="点选去镂空：点掉封闭白区" aria-label="镂空" aria-pressed="false">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <circle cx="10" cy="10" r="7.25" />
@@ -713,7 +731,7 @@
         </svg>
       </button>
       <button id="quick-split" class="quick-button" type="button" data-tool="split"
-        title="图标拆分" aria-label="图标拆分" aria-pressed="false" aria-disabled="true">
+        data-hint="图标拆分" aria-label="图标拆分" aria-pressed="false" aria-disabled="true">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <rect x="2.5" y="2.5" width="6" height="6" rx="1.75" />
@@ -723,7 +741,7 @@
         </svg>
       </button>
       <button id="quick-crop" class="quick-button" type="button" data-tool="crop"
-        title="裁切" aria-label="裁切" aria-pressed="false">
+        data-hint="裁切" aria-label="裁切" aria-pressed="false">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <path d="M6.25 2.5v11.25H17.5" />
@@ -731,19 +749,22 @@
         </svg>
       </button>
     </div>
-    <div class="quick-feedback">
-      <span id="quick-status" role="status"></span>
-      <button id="quick-details" type="button" hidden>查看详情</button>
-      <span id="quick-label" hidden aria-hidden="true"></span>
-    </div>
     <button id="quick-toggle" class="quick-toggle" type="button" aria-expanded="false"
-      aria-controls="panel-body" aria-label="展开设置" title="展开设置">
+      aria-controls="panel-body" aria-label="展开设置" data-hint="展开设置">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
         <path d="M6 9.5 12 15.5 18 9.5" />
       </svg>
     </button>
   </header>
+
+  <!-- 状态提示条（#84）：工具条下方独立的一行窄条，始终存在、高度固定；文字原位替换。
+       失败详情只从这里进入，没有失败时不显示入口。 -->
+  <div id="quick-status-bar" class="quick-status-bar">
+    <span id="quick-status" role="status" aria-atomic="true"></span>
+    <span id="quick-details-sep" aria-hidden="true" hidden>·</span>
+    <button id="quick-details" type="button" hidden>详情</button>
+  </div>
 
   <div id="panel-body" hidden>
   <!-- 工具切换（#80）：紧凑分段控件，图标＋名称；只换视图，不执行。 -->
@@ -981,7 +1002,6 @@
         <span id="batch-counts">成功 0 · 跳过 0 · 失败 0</span>
         <span id="batch-summary-line"></span>
       </div>
-      <button id="batch-detail-open" type="button" hidden>查看详情</button>
       <details id="batch-details" class="utility">
         <summary class="disclosure">批次明细<span id="batch-details-meta" class="disclosure-meta"></span></summary>
         <div class="disclosure-body">
@@ -1050,7 +1070,8 @@
     var state = {
       sources: [], skipped: [], total: 0, bytes: null, previewUrl: null,
       busy: false, ready: false, batch: null,
-      // 最近一次选区的不可用原因：快捷条裁切入口在无效选区时原地复用它（#81）。
+      // 选区类别与最近一次不可用原因：状态提示条空闲时据此显示摘要或原因（#84）。
+      selectionState: 'empty',
       selectionMessage: ''
     };
 
@@ -1083,8 +1104,10 @@
     // 本会话最近点过的工具（#83）：只记在内存里，重开不恢复；改选图片也不清除。
     var recentTool = null;
     var quick = {
-      tool: null, running: false, active: false,
-      succeeded: 0, skipped: 0, failed: 0, note: ''
+      tool: null, running: false, active: false, token: null,
+      total: 0, processed: 0,
+      succeeded: 0, skipped: 0, failed: 0,
+      note: '', noteKind: '', finished: false, stopped: false
     };
 
     function postToHost(message) {
@@ -1105,8 +1128,10 @@
       if (recent) tools.select(recent, false);
     }
 
-    function showQuickNote(text) {
+    function showQuickNote(text, kind) {
       quick.note = text || '';
+      quick.noteKind = text ? (kind || '') : '';
+      if (quick.noteKind === 'error') quick.finished = true;
       renderQuick();
     }
 
@@ -1120,6 +1145,60 @@
       }
     }
 
+    /**
+     * 状态提示条的优先级（#84）：失败 > 处理中 > 最近一次结果 > 当前选区摘要。
+     * 批次与选区都只读公开的 UI 状态；失败保留到下一次操作或选区变化。
+     */
+    function quickStatusView() {
+      var batch = state.batch;
+      var sameRun = !!batch && quick.token != null && batch.token === quick.token;
+      var succeeded = sameRun ? Math.max(batch.succeeded, quick.succeeded) : quick.succeeded;
+      var skipped = sameRun ? Math.max(batch.skippedCount, quick.skipped) : quick.skipped;
+      var failed = sameRun ? Math.max(batch.failed, quick.failed) : quick.failed;
+      var total = sameRun ? batch.total : quick.total;
+      var processed = sameRun ? Math.max(batch.processed, quick.processed) : quick.processed;
+      var running = quick.running || (sameRun && batch.running) || state.busy;
+
+      if (failed > 0) {
+        var failureParts = [];
+        if (succeeded > 0) failureParts.push('完成 ' + succeeded + ' 张');
+        failureParts.push('失败 ' + failed + ' 张');
+        if (skipped > 0) failureParts.push('跳过 ' + skipped + ' 张');
+        return { text: failureParts.join(' · '), kind: 'error', details: true };
+      }
+      // 未进入批次就失败（如助手未配对）：失败优先于处理中与结果。
+      if (quick.noteKind === 'error' && quick.note) {
+        return { text: quick.note, kind: 'error', details: true };
+      }
+      if (running) {
+        // 运行中重复点击只原地说明原因，不打断本批；文字由下一次进度或结果替换。
+        if (quick.note) return { text: quick.note, kind: '', details: false };
+        return {
+          text: total > 0 ? '处理中 ' + processed + '/' + total : '处理中…',
+          kind: '', details: false
+        };
+      }
+      if (quick.note) {
+        return { text: quick.note, kind: '', details: false };
+      }
+      var parts = [];
+      if (succeeded > 0) parts.push('完成 ' + succeeded + ' 张');
+      if (skipped > 0) parts.push('跳过 ' + skipped + ' 张');
+      if (parts.length) {
+        return { text: parts.join(' · '), kind: succeeded > 0 ? 'ok' : '', details: false };
+      }
+      if (quick.stopped) {
+        return { text: '已切换页面，未完成', kind: 'error', details: true };
+      }
+      if (state.ready && state.sources.length) {
+        return { text: '已选中 ' + state.sources.length + ' 张图片', kind: '', details: false };
+      }
+      if (state.selectionState === 'unsupported' && state.selectionMessage) {
+        return { text: state.selectionMessage, kind: '', details: false };
+      }
+      return { text: '未选择图片', kind: '', details: false };
+    }
+
     function renderQuick() {
       // 淡高亮只表示「本会话最近点过这个工具」：不表示成功，也不阻止再次执行。
       QUICK_TOOLS.forEach(function (entry) {
@@ -1127,28 +1206,17 @@
         button.setAttribute('aria-pressed', entry.id === recentTool ? 'true' : 'false');
         setRunningIndicator(button, quick.active && quick.running && quick.tool === entry.tool);
       });
-      // aria-busy 只放在执行入口上：若放到 toolbar，会压住下方状态区的播报。
+      // aria-busy 只放在执行入口上：若放到 toolbar，会压住状态提示条的播报。
       var status = el('quick-status');
-      status.classList.remove('ok', 'error');
-      var text = '';
-      if (quick.running) {
-        // 运行中再点工具只会在原地说明原因：把这句话显示出来，不打断本批。
-        text = quick.note || '正在处理…';
-        if (quick.note) status.classList.add('error');
-      } else {
-        var parts = [];
-        if (quick.succeeded > 0) parts.push('完成 ' + quick.succeeded + ' 张');
-        if (quick.skipped > 0) parts.push('跳过 ' + quick.skipped + ' 张');
-        if (quick.failed > 0) parts.push('失败 ' + quick.failed + ' 张');
-        text = parts.join(' · ');
-        if (quick.note) text = quick.note + (text ? ' · ' + text : '');
-        if (text) status.classList.add(quick.failed > 0 || quick.note ? 'error' : 'ok');
-      }
-      status.textContent = text;
-      // 文字反馈暂时留在工具条里（#84 会搬到状态提示条）：完整内容仍可用原生提示读到。
-      status.title = text;
-      // 失败或部分失败保留可点开的详情；成功只给摘要，不自动展开。
-      el('quick-details').hidden = quick.running || !(quick.failed > 0 || quick.note);
+      var view = quickStatusView();
+      status.classList.toggle('ok', view.kind === 'ok');
+      status.classList.toggle('error', view.kind === 'error');
+      status.textContent = view.text;
+      // 单行省略，完整内容仍可用原生提示读到。
+      status.title = view.text;
+      // 失败详情只从这里进入；没有失败时不显示入口。
+      el('quick-details').hidden = !view.details;
+      el('quick-details-sep').hidden = !view.details;
     }
 
     /** 最近点过的工具只更新淡高亮，不改运行状态、不写偏好。 */
@@ -1204,7 +1272,7 @@
       smart.startSmart(true).then(function (outcome) {
         if (outcome && outcome.started) return;
         if (!state.busy) setActions(state.ready);
-        showQuickNote((outcome && outcome.message) || '智能抠图未开始。');
+        showQuickNote((outcome && outcome.message) || '智能抠图未开始。', 'error');
       });
     }
 
@@ -1243,19 +1311,6 @@
       openEditor();
     }
 
-    /** 悬停或键盘聚焦时在反馈区显示完整名称；可访问名称始终由 aria-label 提供。 */
-    function showQuickName(text) {
-      if (!text) return;
-      var label = el('quick-label');
-      label.textContent = text;
-      label.hidden = false;
-    }
-    function hideQuickName() {
-      var label = el('quick-label');
-      label.hidden = true;
-      label.textContent = '';
-    }
-
     /** 只改界面上的开合状态（不请求窗口）：开合箭头与退出大图共用同一份标志。 */
     function applyViewFlags(view) {
       var expanded = view === 'panel';
@@ -1265,7 +1320,7 @@
       var label = expanded ? '收起设置' : '展开设置';
       toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
       toggle.setAttribute('aria-label', label);
-      toggle.title = label;
+      toggle.setAttribute('data-hint', label);
     }
 
     /** 开合只改变界面与窗口请求，不提交任何任务，也不重置 Tab、参数或运行状态。 */
@@ -1279,34 +1334,54 @@
       }, '*');
     }
 
-    function beginQuickRun(tool, fromQuick) {
-      if (fromQuick) {
-        quick.tool = tool;
+    /**
+     * 开始一次运行（快捷条或展开面板都走这里）：清掉上一次的结果与说明，
+     * 状态提示条先显示处理中；快捷执行额外记下工具与最近使用。
+     */
+    function beginRun(tool, fromQuick) {
+      quick.active = fromQuick === true;
+      quick.tool = quick.active ? tool : null;
+      if (quick.active) {
         // 快捷执行也算用过了对应工具：下次展开面板先回到它（#80）。
         noteToolUsed(tool === 'split' ? 'tab-split' : 'tab-matting');
-        quick.running = true;
-        quick.active = true;
-        quick.succeeded = 0;
-        quick.skipped = 0;
-        quick.failed = 0;
-        quick.note = '';
-      } else {
-        // 展开面板里的执行不改工具条高亮，但清掉上一次快捷执行的结果摘要。
-        quick.running = false;
-        quick.active = false;
-        quick.succeeded = 0;
-        quick.skipped = 0;
-        quick.failed = 0;
-        quick.note = '';
       }
+      quick.running = true;
+      quick.token = null;
+      quick.total = state.total || state.sources.length || 0;
+      quick.processed = 0;
+      quick.succeeded = 0;
+      quick.skipped = 0;
+      quick.failed = 0;
+      quick.note = '';
+      quick.noteKind = '';
+      quick.finished = false;
+      quick.stopped = false;
       renderQuick();
     }
 
     function recordQuickItem(msg) {
-      if (!quick.active) return;
+      if (quick.token != null && msg.token != null && msg.token !== quick.token) return;
+      if (msg.token != null) quick.token = msg.token;
       if (msg.skipped) quick.skipped += 1;
       else if (msg.ok) quick.succeeded += 1;
       else quick.failed += 1;
+      quick.processed += 1;
+    }
+
+    /** 选区变化或下一次操作前清掉「最近结果」，回到选区摘要。 */
+    function resetRunStatus() {
+      quick.running = false;
+      quick.token = null;
+      quick.total = 0;
+      quick.processed = 0;
+      quick.succeeded = 0;
+      quick.skipped = 0;
+      quick.failed = 0;
+      quick.note = '';
+      quick.noteKind = '';
+      quick.finished = false;
+      quick.stopped = false;
+      renderQuick();
     }
     function syncSmartButton() {
       var smart = window.ImageMattingSmart;
@@ -1493,7 +1568,6 @@
       var panel = el('batch-panel');
       if (!batch || batch.total <= 1) {
         panel.hidden = true;
-        el('batch-detail-open').hidden = true;
         el('batch-summary-line').textContent = '';
         return;
       }
@@ -1501,11 +1575,6 @@
       el('batch-progress').textContent = '已处理 ' + batch.processed + ' / ' + batch.total;
       el('batch-counts').textContent =
         '成功 ' + batch.succeeded + ' · 跳过 ' + batch.skippedCount + ' · 失败 ' + batch.failed;
-      // 失败或未处理时给一个可见的详情入口；明细本身仍默认收起，不占据首屏。
-      var issues = batch.failed > 0 || batch.entries.some(function (entry) {
-        return entry.status === 'unprocessed';
-      });
-      el('batch-detail-open').hidden = !issues;
       el('batch-summary-line').textContent = batch.summary
         ? firstSentence(batch.summary)
         : (batch.running ? '正在处理 ' + batch.processed + ' / ' + batch.total + ' 个对象。' : '');
@@ -1539,7 +1608,10 @@
     }
     function endBusy() {
       state.busy = false;
-      if (quick.running) quick.running = false;
+      if (quick.running) {
+        quick.running = false;
+        quick.finished = true;
+      }
       // 大图期间改选会被暂存（pendingSelection）：结束时按最新选区的可用性恢复，
       // 而不是按打开大图前的旧数据提前启用快捷执行（#77）。
       setActions(state.ready && (!pendingSelection || pendingSelection.state === 'ready'));
@@ -1549,15 +1621,20 @@
         cropState.deferredSelection = null;
         applyCropSelection(deferred);
       }
+      renderQuick();
     }
 
     function applySelection(msg) {
       // 大图编辑或大图裁切期间不改编辑对象：新的选区先存下，等关掉大图后再上屏。
       if (editor || editingPending || cropViewActive()) { pendingSelection = msg; return; }
       if (msg.state !== 'ready') {
+        state.selectionState = msg.state;
         state.selectionMessage = msg.message || '';
         clearSelection();
-        if (!state.busy) clearBatch();
+        if (!state.busy) {
+          clearBatch();
+          resetRunStatus();
+        }
         setHint((msg.state !== 'empty' && msg.message) || '请在画布中直接选中只有图片填充的图层。');
         if (msg.state !== 'empty' && msg.message) el('split-hint').textContent = msg.message;
         if (!state.busy) setStatus('');
@@ -1568,6 +1645,7 @@
       }
       var sources = msg.sources && msg.sources.length ? msg.sources : (msg.source ? [msg.source] : []);
       var skipped = msg.skipped || [];
+      state.selectionState = 'ready';
       state.selectionMessage = '';
       clearSelection();
       state.sources = sources;
@@ -1603,6 +1681,8 @@
         el('hint').hidden = true;
       }
       renderSplitSelection(sources, skipped);
+      // 选区变化时清除最近结果，回到「已选中 N 张图片」；运行中不打断本批。
+      if (!state.busy) resetRunStatus();
       setActions(!state.busy && state.ready);
       if (window.ImageMattingCropPanel && typeof window.ImageMattingCropPanel.onSelection === 'function') {
         window.ImageMattingCropPanel.onSelection(msg);
@@ -2765,6 +2845,11 @@
         el('batch-summary').textContent = '';
         el('batch-details').open = false;
       }
+      quick.token = msg.token;
+      quick.total = total;
+      quick.processed = state.batch.processed;
+      // 进度一到就替换掉运行中的临时说明，恢复「处理中 已处理/总数」。
+      if (quick.noteKind !== 'error') { quick.note = ''; quick.noteKind = ''; }
       if (typeof msg.itemIndex === 'number') {
         state.batch.entries.forEach(function (entry) {
           if (entry.index === msg.itemIndex) { entry.name = name; entry.status = 'processing'; }
@@ -2772,6 +2857,7 @@
       }
       state.batch.running = true;
       renderBatch();
+      renderQuick();
       if (state.batch.total > 1) {
         setStatus('正在处理「' + name + '」（第 ' + (index + 1) + ' 个，共 ' + total + ' 个）…');
       }
@@ -3068,6 +3154,10 @@
       var items = (msg.items || []).map(function (item) { return { index: item.index, name: item.name }; });
       state.batch = newBatch(msg.token, msg.total, items, skipped, true);
       state.batch.mode = msg.mode;
+      quick.token = msg.token;
+      quick.total = msg.total;
+      quick.processed = state.batch.processed;
+      if (quick.noteKind !== 'error') { quick.note = ''; quick.noteKind = ''; }
       el('batch-summary').hidden = true;
       el('batch-summary').textContent = '';
       // 新一批从收起的明细开始：先看到计数与一句摘要（#80）。
@@ -3076,6 +3166,7 @@
       setActions(false);
       setOptionsBusy(true);
       renderBatch();
+      renderQuick();
       if (msg.total > 1) {
         setStatus('已开始批量处理：共 ' + msg.total + ' 个对象' +
           (skipped.length ? '（其中 ' + skipped.length + ' 个跳过）' : '') + '，请等待完成。');
@@ -3084,6 +3175,8 @@
 
     function applyDone(msg) {
       recordQuickItem(msg);
+      // 结果或失败回执一到，运行中的临时说明（如重复点击的守卫）让位给最近结果。
+      if (quick.noteKind !== 'error') { quick.note = ''; quick.noteKind = ''; }
       // 单项或整次的回执都表示裁切请求已结束；即使失败也要重新启用生成按钮。
       endCropGenerate();
       var batch = state.batch;
@@ -3104,6 +3197,7 @@
           else batch.failed += 1;
           batch.processed = batch.skippedCount + batch.succeeded + batch.failed;
           renderBatch();
+          renderQuick();
           handled = true;
         }
       }
@@ -3131,13 +3225,25 @@
 
     function applyBatchDone(msg) {
       endCropGenerate();
-      if (quick.active) {
-        // 批次汇总比逐项回执更权威；切页停批也算未完成，保留详情入口。
+      // 批次汇总比逐项回执更权威；切页停批也算未完成，保留详情入口。
+      if (quick.token == null || msg.token == null || quick.token === msg.token) {
+        quick.token = msg.token;
         quick.succeeded = msg.succeeded || 0;
         quick.skipped = msg.skippedCount || 0;
         quick.failed = msg.failedCount || 0;
-        if (msg.stopped) quick.note = '已切换页面，未完成';
+        quick.total = msg.total || 0;
+        quick.processed = typeof msg.processed === 'number' ? msg.processed : 0;
         quick.running = false;
+        quick.finished = true;
+        quick.stopped = msg.stopped === true;
+        if (msg.stopped) {
+          quick.note = '已切换页面，未完成';
+          quick.noteKind = 'error';
+        } else {
+          quick.note = '';
+          quick.noteKind = '';
+        }
+        renderQuick();
       }
       var batch = state.batch;
       if (batch && batch.token === msg.token) {
@@ -3216,7 +3322,7 @@
       if (!isFinite(strength)) strength = 0;
       strength = Math.min(1, Math.max(0, strength));
       state.busy = true;
-      beginQuickRun(fromQuick === true ? (tool || mode) : null, fromQuick === true);
+      beginRun(fromQuick === true ? (tool || mode) : null, fromQuick === true);
       setActions(false);
       setOptionsBusy(true);
       if (mode === 'split') el('split-result').hidden = true;
@@ -3307,30 +3413,11 @@
       setPanelExpanded(true);
       locateFailureDetails();
     });
-    el('batch-detail-open').addEventListener('click', function () {
-      el('batch-details').open = true;
-      renderBatch();
-      el('batch-list').focus();
-    });
     el('open-helper').addEventListener('click', function () {
       var panel = el('helper-panel');
       panel.open = true;
       panel.scrollIntoView({ block: 'nearest' });
       el('helper-token').focus();
-    });
-    Array.prototype.forEach.call(el('quick-bar').querySelectorAll('button'), function (button) {
-      var show = function () {
-        showQuickName(button.getAttribute('title') || button.getAttribute('aria-label'));
-      };
-      button.addEventListener('pointerenter', show);
-      button.addEventListener('focus', show);
-      // 指针移开但按钮仍持有键盘焦点时保留名称，键盘操作不会被悬停打断。
-      button.addEventListener('pointerleave', function () {
-        if (document.activeElement !== button) hideQuickName();
-      });
-      button.addEventListener('blur', function () {
-        if (!button.matches(':hover')) hideQuickName();
-      });
     });
     renderQuick();
     // 改用本地拆分方式也算「改用本地路径」（#77）：恢复入口不再占首屏。

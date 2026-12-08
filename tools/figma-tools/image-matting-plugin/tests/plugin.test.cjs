@@ -1755,6 +1755,9 @@ test('the panel starts collapsed at the quick-bar size and follows Figma themes'
   assert.equal(options.width, QUICK_SIZE.width);
   assert.equal(options.height, QUICK_SIZE.height);
   assert.equal(options.themeColors, true);
+  // #84：收起总高包含工具条与常驻状态提示条，目标区间 70–76px。
+  assert.ok(QUICK_SIZE.height >= 70 && QUICK_SIZE.height <= 76,
+    '收起总高应包含一行状态提示条并保持在 70–76px');
 });
 
 // ---- 抠图快捷条（#78）：同一个窗口在快捷条与完整面板之间开合 ----
@@ -1984,7 +1987,7 @@ test('主线程不再处理方式偏好与方式菜单协议，窗口几何仍�
   assert.equal(env.storage.size, 0, '不再写入“当前方式”偏好');
   assert.equal(env.uiPositions.length, 0);
 
-  // 开合仍只 resize：高度在 360 × 56 与 360 × 624 之间切换，从不调用 reposition。
+  // 开合仍只 resize：高度在 360 × 72（工具条 48 + 状态条 24）与 360 × 624 之间切换，从不调用 reposition。
   await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
