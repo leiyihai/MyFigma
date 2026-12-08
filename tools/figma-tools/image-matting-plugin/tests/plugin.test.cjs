@@ -1590,13 +1590,15 @@ async function openEditor(env) {
   return { preview, editor: latest(env, 'editor-ready') };
 }
 
-test('打开大图编辑：临时放大同一窗口并固定打开时的抠图原图', async () => {
+test('打开大图编辑：临时放大同一窗口并把左上角放回原位，固定打开时的抠图原图', async () => {
   const env = setup({ imageSize: { width: 17, height: 17 } });
-  await ready(env);
+  const preview = await ready(env);
   await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
   const positionsBefore = env.uiPositions.length;
-  const { preview, editor } = await openEditor(env);
+  await env.figma.ui.onmessage({ type: 'editor-open', sourceId: preview.source.id });
+  await flush();
+  const editor = latest(env, 'editor-ready');
 
   assert.ok(editor, '成功打开后要把会话令牌与原图字节交回 UI');
   assert.equal(typeof editor.token, 'number');
@@ -1604,11 +1606,12 @@ test('打开大图编辑：临时放大同一窗口并固定打开时的抠图�
   assert.equal(editor.source.name, '按钮底图');
   assert.deepEqual(Array.from(editor.bytes), Array.from(SOURCE_BYTES));
 
-  // 只放大同一个插件窗口，位置不动；常态面板尺寸是既有约束。
+  // 只放大同一个插件窗口并尽量把左上角放回原位；常态面板尺寸是既有约束。
   assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
   assert.ok(EDITOR_SIZE.width > PANEL_SIZE.width);
   assert.ok(EDITOR_SIZE.height > PANEL_SIZE.height);
-  assert.equal(env.uiPositions.length, positionsBefore);
+  assert.equal(env.uiPositions.length, positionsBefore + 1);
+  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
 });
 
 test('打开时会话必须仍属于当前选区，否则不建会话也不放大窗口', async () => {
@@ -2026,41 +2029,66 @@ test('a clientStorage failure is reported without blocking the next run（#79）
   assert.equal(process.mode, 'white-bg');
 });
 
-test('方式菜单临时加高窗口，关闭后按当前视图恢复（#79）', async () => {
-  const env = setup();
+test('方式菜单让窗口向上加高，关闭后按当前视图恢复原高度与位置（#79）', async () => {
+  // 窗口离屏幕上方还有空间：加高多少就把 y 向上平移多少，快捷条在屏幕上不动。
+  const env = setup({ uiPosition: { x: 120, y: 300 } });
   const options = env.uiOptions();
   assert.equal(options.width, QUICK_SIZE.width);
   assert.equal(options.height, QUICK_SIZE.height, '收起状态从快捷条尺寸启动');
   assert.equal(options.themeColors, true);
 
-  // 收起状态放不下菜单：只加高、宽度不变，并且不改视图状态。
   await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
+  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 300 - (180 - QUICK_SIZE.height) });
   await env.figma.ui.onmessage({ type: 'mode-menu-close' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: QUICK_SIZE.height });
+  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 300 });
 
-  // 展开面板里本来就有空间：关闭只回到面板高度。
-  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  // 屏幕上方空间不足：y 夹到 0，仍然加高并保证菜单可见。
+  const clamped = setup({ uiPosition: { x: 60, y: 40 } });
+  await clamped.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
   await flush();
-  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  assert.deepEqual(clamped.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
+  assert.deepEqual(clamped.uiPositions.at(-1), { x: 60, y: 0 });
+  await clamped.figma.ui.onmessage({ type: 'mode-menu-close' });
   await flush();
-  assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: 180 });
-  await env.figma.ui.onmessage({ type: 'mode-menu-close' });
+  assert.deepEqual(clamped.uiPositions.at(-1), { x: 60, y: 40 });
+
+  // 展开面板里本来就有空间：既不加高也不缩小窗口，关闭仍回到面板尺寸。
+  const panel = setup({ uiPosition: { x: 120, y: 300 } });
+  await panel.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
-  assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
+  const panelPositions = panel.uiPositions.length;
+  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  await flush();
+  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(panel.uiPositions.length, panelPositions);
+  await panel.figma.ui.onmessage({ type: 'mode-menu-close' });
+  await flush();
+  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
 
   // 异常高度被夹取，非数字直接忽略。
-  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await panel.figma.ui.onmessage({ type: 'panel-collapse' });
   await flush();
-  const before = env.uiSizes.length;
-  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 9999 });
+  const before = panel.uiSizes.length;
+  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 9999 });
   await flush();
-  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 360 });
-  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 'tall' });
+  assert.deepEqual(panel.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 360 });
+  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 'tall' });
   await flush();
-  assert.equal(env.uiSizes.length, before + 1);
+  assert.equal(panel.uiSizes.length, before + 1);
+
+  // 宿主读不到位置时仍能加高／还原，只记日志、不抛错。
+  const blind = setup({ positionError: true });
+  await blind.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  await flush();
+  assert.deepEqual(blind.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
+  assert.equal(blind.uiPositions.length, 0);
+  await blind.figma.ui.onmessage({ type: 'mode-menu-close' });
+  await flush();
+  assert.deepEqual(blind.uiSizes.at(-1), QUICK_SIZE);
 });
 
 // ---- 大图裁切（#81）：会话固定输入图层、退出恢复视图、草稿键与晚到回执 ----
@@ -2104,9 +2132,9 @@ test('大图裁切：crop-open 固定当前唯一图片并放大同一窗口（#
   assert.equal(session.draftKey, '0:page-0:source-0:image-0');
   // 从快捷条进入：退出时回到快捷条。
   assert.equal(session.view, 'quick');
-  // 只放大同一个窗口，不移动位置，不开始处理或建图层。
+  // 只放大同一个窗口，并把左上角放回进入前的位置；不开始处理或建图层。
   assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
-  assert.equal(env.uiPositions.length, 0);
+  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
   assert.equal(env.created.length, 0);
 });

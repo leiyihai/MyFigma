@@ -21,7 +21,7 @@ import {
  * 源图与 `draftKey`）。`crop-close` 只恢复视图，不写图层；`crop-generate` 用会话固定的节点
  * 走现有裁切批次与写回（命名、位置、像素尺寸、私有标记、切页保护与失败隔离都不变），
  * 生成后不关会话，可继续微调再生成。切页、源图被删除或填充变化时作废会话。
- * `draftKey` = 页版本 + 页 id + 图层 id + 图片哈希，UI 只在键相同时恢复裁切框与视野，
+ * `draftKey` = 页版本 + 页 id + 图层 id + 图片哈希，UI 只在键相同时恢复保留区与视野，
  * 所以换图、切页（即使切回）或源图被替换都不会把旧框套到新图。
  * 点选去镂空的 `editor-*` 协议与窗口能力保持不变，两套会话互斥。
  *
@@ -342,6 +342,11 @@ type CropSession = {
 };
 let cropSession: CropSession | undefined;
 /**
+ * 方式菜单临时加高前的窗口位置（#77）：关闭菜单时据此把窗口还原。
+ * 菜单打开时宿主向上加高同一个窗口，快捷条在屏幕上的位置因此保持不变。
+ */
+let modeMenuRestore: { x: number; y: number } | undefined;
+/**
  * 同一个插件窗口的三种视图：默认收起为快捷条，展开为完整面板，大图编辑（点选去镂空／
  * 大图裁切）临时放大。尺寸切换只改窗口几何，不重置 UI 里的 Tab、参数或运行状态。
  */
@@ -378,6 +383,8 @@ function applyUiView(next: 'quick' | 'panel'): void {
     return;
   }
   uiView = next;
+  // 视图切换后不再保留菜单加高前的旧位置。
+  modeMenuRestore = undefined;
   if (position) {
     try {
       figma.ui.reposition(position.x, position.y);
@@ -808,10 +815,7 @@ async function startRun(message: {
     return;
   }
   // 新的操作取代尚未结束的批次：旧批不再写入，晚到结果按失效处理。
-  if (activeBatch) {
-    activeBatch.stopped = 'replaced';
-    activeBatch = undefined;
-  }
+  if (activeBatch) stopBatch(activeBatch, 'replaced');
 
   // 快照整批：结构不支持的项进入跳过清单，其余图片记住节点、页坐标与图片哈希。
   const items: BatchItem[] = [];
@@ -1022,6 +1026,50 @@ function stopBatch(batch: Batch, reason: 'page' | 'replaced'): void {
     lastStoppedBatch = batch;
     postBatchDone(batch, 'page');
   }
+}
+
+/**
+ * 单笔批次（点选去镂空、大图裁切）：会话已固定输入图层，批次只有一项，
+ * 写回沿用 applyResult 的结果列、命名、私有标记、尺寸校验与切页保护。
+ * 两处调用只在模式、裁切参数与 token 上不同，其余字段保持一致。
+ */
+function singleItemBatch(options: {
+  token: number;
+  page: PageNode;
+  pageEpoch: number;
+  mode: 'white-bg-holes' | 'crop';
+  item: BatchItem;
+  trim: boolean;
+  crop?: CropRequest;
+  columnX: number;
+  slotY: number;
+}): Batch {
+  const batch: Batch = {
+    token: options.token,
+    page: options.page,
+    pageEpoch: options.pageEpoch,
+    mode: options.mode,
+    defringeStrength: 0,
+    rebuildAlpha: false,
+    trim: options.trim,
+    splitMode: 'auto',
+    total: 1,
+    items: [options.item],
+    skipped: [],
+    columnX: options.columnX,
+    slotY: options.slotY,
+    blocks: [],
+    cursor: 1,
+    succeeded: 0,
+    failed: 0,
+    skippedCount: 0,
+    iconCount: 0,
+    tileCount: 0,
+    created: [],
+    active: options.item
+  };
+  if (options.crop) batch.crop = options.crop;
+  return batch;
 }
 
 /** 结果名称里的底色说明；自动模式会带上实际判出的黑底或白底。 */
@@ -1382,6 +1430,14 @@ async function openEditor(sourceId: unknown): Promise<void> {
     postEditorOpenFailure('无法放大插件窗口，大图编辑没有打开；原图未修改。');
     return;
   }
+  // 先读位置再放大，然后把左上角放回同一坐标（#77）：大图不会因加高而向上／向下跳。
+  if (previousPosition) {
+    try {
+      figma.ui.reposition(previousPosition.x, previousPosition.y);
+    } catch (error) {
+      console.error('恢复插件窗口位置失败', error);
+    }
+  }
   uiView = 'editor';
   const session: EditorSession = {
     token: ++runSequence,
@@ -1507,30 +1563,16 @@ async function generateFromEditor(message: {
     source: session.source,
     bounds
   };
-  const batch: Batch = {
+  const batch = singleItemBatch({
     token: session.token,
     page: session.page,
     pageEpoch: session.pageEpoch,
     mode: 'white-bg-holes',
-    defringeStrength: 0,
-    rebuildAlpha: false,
+    item,
     trim: message.trim !== false,
-    splitMode: 'auto',
-    total: 1,
-    items: [item],
-    skipped: [],
     columnX,
-    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y,
-    blocks: [],
-    cursor: 1,
-    succeeded: 0,
-    failed: 0,
-    skippedCount: 0,
-    iconCount: 0,
-    tileCount: 0,
-    created: [],
-    active: item
-  };
+    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y
+  });
   activeBatch = batch;
   figma.ui.postMessage({
     type: 'process',
@@ -1552,7 +1594,7 @@ async function generateFromEditor(message: {
  * 打开大图裁切（#81）：与点选去镂空同一种宿主能力——把当前唯一选中的图片固定成会话、
  * 读源图字节、记住进入前的视图与位置，再把同一个插件窗口临时放大。
  *
- * 草稿键 = 页版本 + 页 id + 图层 id + 图片哈希：同页同一图层同一源图才能恢复裁切框与视野，
+ * 草稿键 = 页版本 + 页 id + 图层 id + 图片哈希：同页同一图层同一源图才能恢复保留区与视野，
  * 换图、切页（即使切回）或图片填充被替换时键不同，UI 不会把旧框套到新图。
  */
 async function openCropSession(sourceId: unknown): Promise<void> {
@@ -1626,6 +1668,14 @@ async function openCropSession(sourceId: unknown): Promise<void> {
     postCropOpenFailure('无法放大插件窗口，裁切大图没有打开；原图未修改。');
     return;
   }
+  // 与点选去镂空一致：放大后把左上角放回进入前的位置（#77）。
+  if (previousPosition) {
+    try {
+      figma.ui.reposition(previousPosition.x, previousPosition.y);
+    } catch (error) {
+      console.error('恢复插件窗口位置失败', error);
+    }
+  }
   uiView = 'crop';
   const session: CropSession = {
     token: ++runSequence,
@@ -1668,8 +1718,7 @@ function closeCropSession(
   cropSession = undefined;
   if (session.batchToken != null && activeBatch && activeBatch.token === session.batchToken) {
     // 收起即放弃这次生成：晚到的结果按失效处理，不会贴到画布。
-    activeBatch.stopped = 'replaced';
-    activeBatch = undefined;
+    stopBatch(activeBatch, 'replaced');
   }
   const target: 'quick' | 'panel' = options.toQuick === true ? 'quick' : session.previousView;
   uiView = target;
@@ -1753,31 +1802,17 @@ async function generateFromCrop(message: { token?: number; crop?: CropPayload })
     bounds
   };
   const token = ++runSequence;
-  const batch: Batch = {
+  const batch = singleItemBatch({
     token,
     page: session.page,
     pageEpoch: session.pageEpoch,
     mode: 'crop',
-    defringeStrength: 0,
-    rebuildAlpha: false,
+    item,
     trim: false,
-    splitMode: 'auto',
     crop: parsed.crop,
-    total: 1,
-    items: [item],
-    skipped: [],
     columnX,
-    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y,
-    blocks: [],
-    cursor: 1,
-    succeeded: 0,
-    failed: 0,
-    skippedCount: 0,
-    iconCount: 0,
-    tileCount: 0,
-    created: [],
-    active: item
-  };
+    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y
+  });
   activeBatch = batch;
   session.batchToken = token;
   figma.ui.postMessage({
@@ -1863,23 +1898,59 @@ async function handleMattingMode(message: PluginMessage): Promise<void> {
 }
 
 /**
- * 方式菜单（#79）需要临时加高同一个窗口：收起状态只有 56px，菜单放不下就会裁切。
- * 只改高度、保持当前视图状态；关闭时按视图恢复（快捷条 56、展开面板 624）。
+ * 方式菜单（#79／#77）需要临时加高同一个窗口：收起状态只有 56px，菜单放不下就会被裁切。
+ * 加高时把窗口左上角向上平移同样的高度，让快捷条在屏幕上的位置保持不动、菜单在它上方展开
+ * （窗口的底部刚好是原来那条快捷条）；屏幕上方空间不足时 y 夹到 0，仍然保证窗口加高。
+ * 只改高度与 y，宽度与当前视图状态不变；关闭时按当前视图恢复高度并回到加高前的位置。
  */
 function applyModeMenuResize(message: PluginMessage): void {
   // 大图编辑期间界面占满窗口，与开合一样不能被菜单拆掉。
   if (uiView === 'editor' || uiView === 'crop') return;
   const current = viewSize(uiView === 'panel' ? 'panel' : 'quick');
-  let height = current.height;
   if (message.type === 'mode-menu-open') {
     const requested = Math.round(Number(message.height));
     if (!Number.isFinite(requested)) return;
-    height = Math.min(Math.max(requested, QUICK_HEIGHT + 1), MODE_MENU_MAX_HEIGHT);
+    // 菜单只要求「够放」：不把窗口缩到比当前视图更小，也不超过防护性上限。
+    const limit = Math.max(current.height, MODE_MENU_MAX_HEIGHT);
+    const height = Math.min(Math.max(requested, current.height), limit);
+    if (height <= current.height) return;
+    let position: { x: number; y: number } | undefined;
+    try {
+      const current2 = figma.ui.getPosition();
+      position = { x: current2.windowSpace.x, y: current2.windowSpace.y };
+    } catch (error) {
+      // 读不到位置时仍允许加高，只是无法保证快捷条的屏幕位置不动。
+      console.error('读取插件窗口位置失败', error);
+      position = undefined;
+    }
+    try {
+      figma.ui.resize(current.width, height);
+    } catch (error) {
+      console.error('调整方式菜单窗口高度失败', error);
+      return;
+    }
+    if (!position) return;
+    modeMenuRestore = position;
+    try {
+      figma.ui.reposition(position.x, Math.max(0, position.y - (height - current.height)));
+    } catch (error) {
+      console.error('上移插件窗口失败', error);
+    }
+    return;
   }
+  const restore = modeMenuRestore;
+  modeMenuRestore = undefined;
   try {
-    figma.ui.resize(current.width, height);
+    figma.ui.resize(current.width, current.height);
   } catch (error) {
-    console.error('调整方式菜单窗口高度失败', error);
+    console.error('恢复方式菜单窗口高度失败', error);
+  }
+  if (!restore) return;
+  try {
+    figma.ui.reposition(restore.x, restore.y);
+  } catch (error) {
+    // 位置恢复失败只是快捷条可能移动，不影响菜单关闭。
+    console.error('恢复插件窗口位置失败', error);
   }
 }
 
