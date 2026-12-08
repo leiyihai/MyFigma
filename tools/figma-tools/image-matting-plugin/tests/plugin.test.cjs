@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const { builtPath, PANEL_SIZE } = require('./built-plugin.cjs');
+const { builtPath, PANEL_SIZE, QUICK_SIZE } = require('./built-plugin.cjs');
 
 const SOURCE_BYTES = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]);
 const RESULT_BYTES = new Uint8Array([137, 80, 78, 71, 9, 8, 7, 6]);
@@ -1572,6 +1572,9 @@ const EDITOR_SIZE = { width: 720, height: 720 };
 
 async function openEditor(env) {
   const preview = await ready(env);
+  // 大图编辑从完整面板进入（快捷条下不直接打大图）；展开只改窗口尺寸。
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
   await env.figma.ui.onmessage({ type: 'editor-open', sourceId: preview.source.id });
   await flush();
   return { preview, editor: latest(env, 'editor-ready') };
@@ -1579,6 +1582,10 @@ async function openEditor(env) {
 
 test('打开大图编辑：临时放大同一窗口并固定打开时的抠图原图', async () => {
   const env = setup({ imageSize: { width: 17, height: 17 } });
+  await ready(env);
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  const positionsBefore = env.uiPositions.length;
   const { preview, editor } = await openEditor(env);
 
   assert.ok(editor, '成功打开后要把会话令牌与原图字节交回 UI');
@@ -1591,7 +1598,7 @@ test('打开大图编辑：临时放大同一窗口并固定打开时的抠图�
   assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
   assert.ok(EDITOR_SIZE.width > PANEL_SIZE.width);
   assert.ok(EDITOR_SIZE.height > PANEL_SIZE.height);
-  assert.equal(env.uiPositions.length, 0);
+  assert.equal(env.uiPositions.length, positionsBefore);
 });
 
 test('打开时会话必须仍属于当前选区，否则不建会话也不放大窗口', async () => {
@@ -1732,11 +1739,47 @@ test('非法点选坐标整次拒绝，不开始像素处理', async () => {
   }
 });
 
-test('the panel opens at the fixed dimensions used by the browser checks and follows Figma themes', () => {
+test('the panel starts collapsed at the quick-bar size and follows Figma themes', () => {
   const options = setup().uiOptions();
-  assert.equal(options.width, PANEL_SIZE.width);
-  assert.equal(options.height, PANEL_SIZE.height);
+  assert.equal(options.width, QUICK_SIZE.width);
+  assert.equal(options.height, QUICK_SIZE.height);
   assert.equal(options.themeColors, true);
+});
+
+// ---- 抠图快捷条（#78）：同一个窗口在快捷条与完整面板之间开合 ----
+
+test('展开与收起只改同一个窗口的尺寸，并尽量保留左上角', async () => {
+  const env = setup();
+  await ready(env);
+
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
+  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  // 开合只是界面动作：不开始处理、不建图层。
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+});
+
+test('宿主读不到窗口位置时只换尺寸，不阻断开合', async () => {
+  const env = setup({ positionError: true });
+  await ready(env);
+
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(env.uiPositions.length, 0);
 });
 
 // ---- 手动裁切（#74）：完整图片 + 四条边距 → 右侧独立结果图层 ----
@@ -1885,4 +1928,22 @@ test('裁切 regenerate appends below the previous shifted result instead of cov
   const recent = env.created[1];
   assert.equal(recent.x, old.x);
   assert.ok(recent.y >= old.y + old.height + 40, `new crop must sit below the old one, got ${recent.y}`);
+});
+
+// ---- 抠图快捷条（#78）：大图编辑期间不因开合请求改变窗口 ----
+
+test('大图编辑期间的开合请求不改变窗口，退出仍回到完整面板', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 } });
+  const { editor } = await openEditor(env);
+  assert.deepEqual(env.uiSizes.at(-1), { width: 720, height: 720 });
+  const sizesBefore = env.uiSizes.length;
+
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  assert.equal(env.uiSizes.length, sizesBefore);
+  assert.deepEqual(env.uiSizes.at(-1), { width: 720, height: 720 });
+
+  await env.figma.ui.onmessage({ type: 'editor-close', token: editor.token });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
 });

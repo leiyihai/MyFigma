@@ -128,6 +128,9 @@ async function openPanel(page, origin, options = {}) {
   }));
   await page.goto(hostUrl);
   const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  // 从 #78 起默认收起为快捷条；这里的用例都针对完整面板，先展开。
+  await ui.getByRole('button', { name: '展开设置' }).click();
+  await expect(ui.locator('#panel-body')).toBeVisible();
   // 裁边默认开启（#58），开关收在「高级选项」里；这里断言助手返回的整图尺寸，显式关掉。
   await ui.locator('#effect-settings > summary').click();
   await ui.locator('#trim-transparent').uncheck();

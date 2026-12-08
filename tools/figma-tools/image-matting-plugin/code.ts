@@ -15,6 +15,13 @@ import {
  * #74 增加「裁切」Tab，用完整图片与四条整数像素边距产出保留区，可独立使用，
  * 也给自动裁边漏裁兜底。
  *
+ * 快捷条（#78）：同一个窗口默认收起为 360 × 56 的图标横条（白底抠图／图标拆分／裁切
+ * 与最右开合箭头），点箭头展开到既有 360 × 624 完整面板，再点收回。开合只改窗口几何：
+ * 先读 `figma.ui.getPosition()`，resize 后尽量 reposition 回同一左上角；宿主读不到位置
+ * 或 reposition 抛错时只记日志，不阻断开合，也不重置 UI 里的 Tab、参数或运行状态。
+ * 快捷执行与展开面板共用同一 `start` 路径、参数与批次；快捷条只把「最近触发／处理中／
+ * 完成／失败」显示在工具条内，失败详情要设计者自己点开面板才看到。
+ *
  * 白底抠图（#54）只处理「恰好一个可见图片填充」的图层，算法在 `packages/image-matting`
  * 的 `cutoutWhiteBackground`：从边框泛洪判背景、距离场生成软边并反解颜色，被围住的
  * 内部白色保留。它复用同一套批次、逐项失败、切页保护与结果列写回，只是模式与命名不同；
@@ -69,6 +76,9 @@ const PAIRING_KEY = 'imageMatting.pairing.v1';
 /** 常态面板尺寸：既有约束，浏览器回归与 README 都断言 360 × 624。 */
 const PANEL_WIDTH = 360;
 const PANEL_HEIGHT = 624;
+/** 抠图快捷条（#78）：默认收起尺寸；同一窗口展开时回到完整面板。 */
+const QUICK_WIDTH = 360;
+const QUICK_HEIGHT = 56;
 /** 大图编辑时临时放大的同一窗口尺寸；退出、取消、切页都恢复常态面板。 */
 const EDITOR_WIDTH = 720;
 const EDITOR_HEIGHT = 720;
@@ -169,6 +179,8 @@ type PluginMessage =
   | { type: 'editor-open'; sourceId?: string }
   | { type: 'editor-generate'; token?: number; holes?: unknown; trim?: boolean }
   | { type: 'editor-close'; token?: number }
+  | { type: 'panel-expand' }
+  | { type: 'panel-collapse' }
   | { type: 'pairing-load'; requestId?: number }
   | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
   | { type: 'pairing-clear'; requestId?: number };
@@ -275,15 +287,61 @@ type EditorSession = {
   bytes: Uint8Array;
   page: PageNode;
   pageEpoch: number;
+  /** 进入大图前的常态视图：退出时回到快捷条或完整面板。 */
+  previousView: 'quick' | 'panel';
   previousSize: { width: number; height: number };
   previousPosition?: { x: number; y: number };
 };
 let editorSession: EditorSession | undefined;
-/** 当前插件窗口尺寸，用于恢复小窗；与主线程的 resize 调用保持同步。 */
-let uiSize = { width: PANEL_WIDTH, height: PANEL_HEIGHT };
+/**
+ * 同一个插件窗口的三种视图：默认收起为快捷条，展开为完整面板，大图编辑临时放大。
+ * 尺寸切换只改窗口几何，不重置 UI 里的 Tab、参数或运行状态。
+ */
+type UiView = 'quick' | 'panel' | 'editor';
+let uiView: UiView = 'quick';
 
-// 以单张合图预览、圆角副本选项和助手设置全展开的布局为基准；长结果在面板内滚动。
-figma.showUI(__html__, { width: PANEL_WIDTH, height: PANEL_HEIGHT, themeColors: true });
+function viewSize(view: 'quick' | 'panel' | 'editor'): { width: number; height: number } {
+  if (view === 'editor') return { width: EDITOR_WIDTH, height: EDITOR_HEIGHT };
+  if (view === 'panel') return { width: PANEL_WIDTH, height: PANEL_HEIGHT };
+  return { width: QUICK_WIDTH, height: QUICK_HEIGHT };
+}
+
+/**
+ * 切换快捷条／完整面板（#78）：默认从快捷条启动，展开时回到完整面板。
+ * 先读左上角、resize 后再尽量 reposition 回同一角，使工具条入口不跳动；
+ * 宿主不支持 getPosition／reposition 时只记日志，不能因此阻断开合操作。
+ */
+function applyUiView(next: 'quick' | 'panel'): void {
+  // 大图编辑期间界面被临时放大，开合请求不能拆掉正在编辑的窗口。
+  if (uiView === 'editor' || uiView === next) return;
+  const target = viewSize(next);
+  let position: { x: number; y: number } | undefined;
+  try {
+    const current = figma.ui.getPosition();
+    position = { x: current.windowSpace.x, y: current.windowSpace.y };
+  } catch (error) {
+    console.error('读取插件窗口位置失败', error);
+    position = undefined;
+  }
+  try {
+    figma.ui.resize(target.width, target.height);
+  } catch (error) {
+    console.error('切换插件窗口尺寸失败', error);
+    return;
+  }
+  uiView = next;
+  if (position) {
+    try {
+      figma.ui.reposition(position.x, position.y);
+    } catch (error) {
+      // 位置恢复失败只是入口可能移动，不影响开合与后续操作。
+      console.error('恢复插件窗口位置失败', error);
+    }
+  }
+}
+
+// 以收起后的快捷条为初始尺寸；展开面板与大图编辑由开合和编辑会话切换。
+figma.showUI(__html__, { width: QUICK_WIDTH, height: QUICK_HEIGHT, themeColors: true });
 
 function validPairing(value: unknown): value is Pairing {
   if (!value || typeof value !== 'object') return false;
@@ -1248,7 +1306,9 @@ async function openEditor(sourceId: unknown): Promise<void> {
     return;
   }
 
-  const previousSize = { ...uiSize };
+  // 大图只从界面进入：从完整面板进来的退回完整面板；从快捷条进来的退回快捷条。
+  const previousView: 'quick' | 'panel' = uiView === 'quick' ? 'quick' : 'panel';
+  const previousSize = viewSize(previousView);
   let previousPosition: { x: number; y: number } | undefined;
   try {
     const position = figma.ui.getPosition();
@@ -1265,7 +1325,7 @@ async function openEditor(sourceId: unknown): Promise<void> {
     postEditorOpenFailure('无法放大插件窗口，大图编辑没有打开；原图未修改。');
     return;
   }
-  uiSize = { width: EDITOR_WIDTH, height: EDITOR_HEIGHT };
+  uiView = 'editor';
   const session: EditorSession = {
     token: ++runSequence,
     node,
@@ -1274,6 +1334,7 @@ async function openEditor(sourceId: unknown): Promise<void> {
     bytes,
     page,
     pageEpoch: pageVersion,
+    previousView,
     previousSize,
     ...(previousPosition ? { previousPosition } : {})
   };
@@ -1299,9 +1360,10 @@ function closeEditor(
   if (!session) return;
   if (token != null && token !== session.token) return;
   editorSession = undefined;
+  // 即使宿主 resize 抛错，视图状态也要回到进入大图前的常态，避免后续开合被卡住。
+  uiView = session.previousView;
   try {
     figma.ui.resize(session.previousSize.width, session.previousSize.height);
-    uiSize = { ...session.previousSize };
   } catch (error) {
     console.error('恢复面板尺寸失败', error);
   }
@@ -1477,6 +1539,8 @@ figma.ui.onmessage = async (message: PluginMessage) => {
     closeEditor(message.token, false, EDITOR_CANCELLED_MESSAGE, true);
     return;
   }
+  if (message.type === 'panel-expand') { applyUiView('panel'); return; }
+  if (message.type === 'panel-collapse') { applyUiView('quick'); return; }
   if (message.type === 'pairing-load' || message.type === 'pairing-save' || message.type === 'pairing-clear') {
     await handlePairing(message);
     return;
