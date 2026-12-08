@@ -2062,3 +2062,231 @@ test('方式菜单临时加高窗口，关闭后按当前视图恢复（#79）',
   await flush();
   assert.equal(env.uiSizes.length, before + 1);
 });
+
+// ---- 大图裁切（#81）：会话固定输入图层、退出恢复视图、草稿键与晚到回执 ----
+
+async function openCrop(env, options = {}) {
+  const preview = await ready(env);
+  if (options.fromPanel) {
+    await env.figma.ui.onmessage({ type: 'panel-expand' });
+    await flush();
+  }
+  await env.figma.ui.onmessage({
+    type: 'crop-open',
+    sourceId: options.sourceId === undefined
+      ? (preview.source ? preview.source.id : undefined)
+      : options.sourceId
+  });
+  await flush();
+  return { preview, session: latest(env, 'crop-ready'), failure: latest(env, 'crop-open-failed') };
+}
+
+/** 大图裁切生成：主线程派发一项 crop 批次，UI 处理后回传结果。 */
+async function generateCropInView(env, session, crop = { left: 100, right: 20, top: 50, bottom: 30 }) {
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { ...crop, keepSize: false }
+  });
+  await flush();
+  return env.messages.filter(message => message.type === 'process').at(-1);
+}
+
+test('大图裁切：crop-open 固定当前唯一图片并放大同一窗口（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const preview = await ready(env);
+  const { session } = await openCrop(env);
+
+  assert.ok(session, '成功打开后要把会话令牌、源图与字节交回 UI');
+  assert.equal(typeof session.token, 'number');
+  assert.equal(session.source.id, preview.source.id);
+  assert.equal(session.source.name, '按钮底图');
+  assert.deepEqual(Array.from(session.bytes), Array.from(SOURCE_BYTES));
+  // 草稿键 = 页版本 + 页 id + 图层 id + 图片哈希。
+  assert.equal(session.draftKey, '0:page-0:source-0:image-0');
+  // 从快捷条进入：退出时回到快捷条。
+  assert.equal(session.view, 'quick');
+  // 只放大同一个窗口，不移动位置，不开始处理或建图层。
+  assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+});
+
+test('大图裁切：不是恰好一张有效图片时不建会话、不放大窗口（#81）', async () => {
+  // 多选。
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const multi = setup({ nodes: [first, second], imageTable: batchImages() });
+  const multiOpen = await openCrop(multi);
+  assert.equal(multiOpen.session, undefined);
+  assert.match(multiOpen.failure.message, /一张/);
+  assert.equal(multi.uiSizes.length, 0);
+
+  // 选区已变化（传入的 id 不在当前选区里）。
+  const stale = setup({ imageSize: { width: 1280, height: 720 } });
+  const staleOpen = await openCrop(stale, { sourceId: 'other-node' });
+  assert.equal(staleOpen.session, undefined);
+  assert.match(staleOpen.failure.message, /选择/);
+  assert.equal(stale.uiSizes.length, 0);
+
+  // 空选区。
+  const empty = setup({ selection: [] });
+  const emptyOpen = await openCrop(empty);
+  assert.equal(emptyOpen.session, undefined);
+  assert.equal(empty.uiSizes.length, 0);
+});
+
+test('大图裁切：生成按打开时固定的图层走现有裁切写回，且留在大图（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+
+  // 同页改选另一张图：会话不换图（结果仍写到打开时那张的右侧）。
+  const other = makeNode({ id: 'other', name: '另一张底图', x: 700, y: 300 });
+  env.page.appendChild(other);
+  env.page.selection = [other];
+  env.events.selectionchange();
+  await flush();
+
+  const process = await generateCropInView(env, session);
+  assert.ok(process, '生成要把会话固定的源图字节与边距交给 UI');
+  assert.equal(process.mode, 'crop');
+  assert.deepEqual({ ...process.crop }, { left: 100, right: 20, top: 50, bottom: 30, keepSize: false });
+  assert.equal(process.source.id, 'source-0');
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1160, height: 640, offsetX: 100, offsetY: 50, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  const created = env.created[0];
+  assert.equal(created.name, '按钮底图 裁切');
+  assert.equal(created.getPluginData('myfigma.matting'), 'result');
+  // 输入图层的页坐标 x=120、宽 472 → 结果列 632；y 取原图顶边 80 + 偏移。
+  assert.equal(created.x, 632 + 100);
+  assert.equal(created.y, 80 + 50);
+  assert.equal(env.source.fills[0].imageHash, 'image-0');
+  // 生成后不关会话、不恢复小窗：可以继续微调再生成。
+  assert.equal(latest(env, 'crop-closed'), undefined);
+  assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
+});
+
+test('大图裁切：收起不写图层，恢复进入前的尺寸与位置（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 }, uiPosition: { x: 240, y: 130 } });
+  const { session } = await openCrop(env);
+  await env.figma.ui.onmessage({ type: 'crop-close', token: session.token });
+  await flush();
+
+  assert.equal(env.created.length, 0);
+  assert.equal(env.images.length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.deepEqual(env.uiPositions.at(-1), { x: 240, y: 130 });
+  const closed = latest(env, 'crop-closed');
+  assert.equal(closed.cancelled, true);
+  assert.equal(closed.view, 'quick');
+  assert.match(closed.message, /收起|未生成/);
+});
+
+test('大图裁切：从面板进入时退出回到完整面板，toQuick 直接回快捷条（#81）', async () => {
+  const panel = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(panel, { fromPanel: true });
+  assert.equal(session.view, 'panel');
+  await panel.figma.ui.onmessage({ type: 'crop-close', token: session.token });
+  await flush();
+  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(latest(panel, 'crop-closed').view, 'panel');
+
+  // 从面板进入但在大图里直接转去快捷执行：先回快捷条。
+  const quick = setup({ imageSize: { width: 1280, height: 720 } });
+  const opened = await openCrop(quick, { fromPanel: true });
+  await quick.figma.ui.onmessage({ type: 'crop-close', token: opened.session.token, toQuick: true });
+  await flush();
+  assert.deepEqual(quick.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(latest(quick, 'crop-closed').view, 'quick');
+});
+
+test('大图裁切：切页作废会话、拒绝晚到生成并恢复小窗（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+
+  env.figma.currentPage = makePage('page-1');
+  env.events.currentpagechange();
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.match(latest(env, 'crop-closed').message, /页面/);
+
+  // 晚到的生成回执被拒绝，且不会开始像素处理或建图层。
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { left: 10, right: 10, top: 10, bottom: 10 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'crop-generate-failed').message, /失效/);
+});
+
+test('大图裁切：会话 token 不匹配的生成被拒绝，不派发像素处理（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  await openCrop(env);
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: 999, crop: { left: 10, right: 10, top: 10, bottom: 10 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'crop-generate-failed').message, /失效/);
+});
+
+test('大图裁切：非法边距留在大图里报错，会话仍在（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { left: 0, right: 0, top: 0, bottom: 0 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.match(latest(env, 'crop-generate-failed').message, /裁切/);
+  assert.equal(latest(env, 'crop-closed'), undefined);
+
+  // 改正边距后仍可生成。
+  const process = await generateCropInView(env, session, { left: 10, right: 10, top: 10, bottom: 10 });
+  assert.ok(process);
+});
+
+test('大图裁切：源图被替换时作废会话，不写图层（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+  env.source.fills = [{ type: 'IMAGE', imageHash: 'image-1', scaleMode: 'FILL' }];
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { left: 10, right: 10, top: 10, bottom: 10 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'crop-closed').message, /填充/);
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+});
+
+test('大图裁切：处理中不开会话；开始新任务时收起会话且不写裁切（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  await start(env, 'black');
+  const { session, failure } = await openCrop(env);
+  assert.equal(session, undefined);
+  assert.match(failure.message, /处理/);
+  assert.equal(env.uiSizes.length, 0);
+
+  // 会话开着时开始新处理：先收起裁切会话，再按当前选区跑新任务。
+  const second = setup({ imageSize: { width: 1280, height: 720 } });
+  const opened = await openCrop(second);
+  await second.figma.ui.onmessage({
+    type: 'start', sourceId: 'source-0', mode: 'white-bg'
+  });
+  await flush();
+  assert.deepEqual(second.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(latest(second, 'crop-closed').cancelled, true);
+  const process = second.messages.filter(message => message.type === 'process').at(-1);
+  assert.equal(process.mode, 'white-bg');
+  assert.equal(second.messages.filter(message => message.type === 'process' && message.mode === 'crop').length, 0);
+  assert.equal(opened.session.token, latest(second, 'crop-closed').token);
+});

@@ -83,6 +83,25 @@ function hostBody(origin, options = {}) {
     'window.cropResults = [];' +
     'window.cropFailure = null;' +
     'window.cropBatchToken = null;' +
+    // 大图裁切替身（#81）：会话、草稿键与窗口视图都由用例通过 cropFixture 指定。
+    'window.cropFixture = null;' +
+    'window.cropOpens = [];' +
+    'window.cropCloses = [];' +
+    'window.cropViewGenerates = [];' +
+    'window.cropViewResults = [];' +
+    'window.cropViewResult = null;' +
+    'window.cropViewFailure = null;' +
+    'window.cropViewBatchToken = null;' +
+    // 大图切到 720 × 720，退出时按视图回 360 × 624 或 360 × 56（与主线程 resize 一致）。
+    'window.resizeView = function (width, height) {' +
+    '  try {' +
+    '    var bridge = frames[0].frameElement;' +
+    '    bridge.style.width = width + "px";' +
+    '    bridge.style.height = height + "px";' +
+    '    var preview = frames[0].document.querySelector("iframe");' +
+    '    if (preview) { preview.style.width = width + "px"; preview.style.height = height + "px"; }' +
+    '  } catch (error) {}' +
+    '};' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makePng = async function (pixels) {' +
@@ -203,6 +222,37 @@ function hostBody(origin, options = {}) {
     '      message: "已取消大图编辑，未生成图层。" });' +
     '    return;' +
     '  }' +
+    '  if (msg.type === "crop-open") {' +
+    '    window.cropOpens.push({ sourceId: msg.sourceId || null });' +
+    '    if (!window.cropFixture) {' +
+    '      window.postToUI({ type: "crop-open-failed",' +
+    '        message: "画布选择已变化，请重新选中要裁切的图片图层后再进入大图；原图未修改。" });' +
+    '    } else {' +
+    '      window.resizeView(720, 720);' +
+    '      window.postToUI({ type: "crop-ready", token: 801, source: window.cropFixture.source,' +
+    '        bytes: window.cropFixture.bytes, draftKey: window.cropFixture.draftKey || null,' +
+    '        view: window.cropFixture.previousView || "quick" });' +
+    '    }' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "crop-close") {' +
+    '    window.cropCloses.push({ token: msg.token, toQuick: msg.toQuick === true });' +
+    '    var closeView = msg.toQuick === true ? "quick"' +
+    '      : ((window.cropFixture && window.cropFixture.previousView) || "quick");' +
+    '    window.resizeView(360, closeView === "panel" ? 624 : 56);' +
+    '    window.postToUI({ type: "crop-closed", token: msg.token, view: closeView,' +
+    '      cancelled: true, message: "已收起裁切大图，未生成图层。" });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "crop-generate") {' +
+    '    window.cropViewGenerates.push({ token: msg.token, crop: msg.crop || null });' +
+    '    window.cropViewBatchToken = 810 + window.cropViewGenerates.length;' +
+    '    window.cropViewFailure = null;' +
+    '    window.postToUI({ type: "process", token: window.cropViewBatchToken, itemToken: 811,' +
+    '      itemIndex: 0, total: 1, mode: "crop", crop: msg.crop, trim: false,' +
+    '      source: window.cropFixture.source, bytes: window.cropFixture.bytes });' +
+    '    return;' +
+    '  }' +
     '  if (msg.type === "matting-mode-load" && msg.requestId) {' +
     '    window.modeLoads.push(msg.requestId);' +
     '    window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: window.storedMode });' +
@@ -284,6 +334,24 @@ function hostBody(origin, options = {}) {
     '  if (msg.type === "result" && msg.token) window.resultMessages.push({ token: msg.token, failed: !!msg.failed, background: msg.background || null });' +
     '  if (msg.type === "result" && msg.icons) window.splitSingleBlock = msg.singleBlock === true;' +
     '  if (msg.type === "result") window.resultOffsets.push({ width: msg.width || 0, height: msg.height || 0, offsetX: msg.offsetX || 0, offsetY: msg.offsetY || 0 });' +
+    '  if (msg.type === "result" && window.cropViewBatchToken != null' +
+    '      && msg.token === window.cropViewBatchToken) {' +
+    '    if (msg.failed) { window.cropViewFailure = msg.message || ""; }' +
+    '    else {' +
+    '      window.cropViewResult = await window.decodePng(msg.bytes);' +
+    '      window.cropViewResults.push({ width: msg.width || 0, height: msg.height || 0,' +
+    '        offsetX: msg.offsetX || 0, offsetY: msg.offsetY || 0, result: window.cropViewResult });' +
+    '    }' +
+    '    window.postToUI({ type: "done", token: msg.token, itemToken: msg.itemToken, itemIndex: 0, total: 1,' +
+    '      ok: !msg.failed, width: msg.width || 0, height: msg.height || 0,' +
+    '      message: msg.failed ? msg.message' +
+    '        : "✅ 已生成「稀疏图 裁切」，尺寸 " + msg.width + " × " + msg.height + "，位于原图右侧；原图未修改。" });' +
+    '    window.postToUI({ type: "batch-done", token: msg.token, total: 1, succeeded: msg.failed ? 0 : 1,' +
+    '      skippedCount: 0, failedCount: msg.failed ? 1 : 0, processed: 1,' +
+    '      message: "本批 1 个对象，已处理 1 个。原图与已有结果未修改。" });' +
+    '    window.cropViewBatchToken = null;' +
+    '    return;' +
+    '  }' +
     '  if (msg.type === "result" && window.cropBatchToken != null && msg.token === window.cropBatchToken) {' +
     '    if (msg.failed) { window.cropFailure = msg.message || ""; }' +
     '    else {' +
@@ -2238,13 +2306,14 @@ test('启动默认收起为抠图快捷条，最右箭头只开合面板（#78�
   await expect(ui.locator('#panel-split')).toBeVisible();
   await expect(ui.locator('#split-mode-white')).toHaveAttribute('aria-pressed', 'true');
 
-  // 裁切入口本票只打开完整面板并选中裁切 Tab，不执行也不进入大图（#81 才做大图）。
+  // 裁切入口（#81）：没有有效单图时只在快捷条原地提示，不展开面板、不请求大图，也不执行任务。
   await ui.getByRole('button', { name: '收起设置' }).click();
   await ui.getByRole('button', { name: '裁切', exact: true }).click();
-  await expect(ui.locator('#panel-body')).toBeVisible();
-  await expect(ui.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
-  await expect(ui.locator('#crop-hint')).toContainText('选中一张图片');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(ui.locator('#quick-status')).toHaveText('请选择一张图片图层。');
   await expect(ui.locator('#editor')).toBeHidden();
+  await expect(ui.locator('#crop-view')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.cropOpens)).toEqual([]);
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
 });
 
@@ -3037,3 +3106,399 @@ test('360 × 624 首屏（全部收起）没有横向滚动，状态区可见（
   await expect(ui.locator('#panel-matting button.primary')).toHaveCount(0);
   await expect(ui.locator('#panel-split button.primary')).toHaveCount(1);
 });
+
+// ---- 大图裁切（#81）：快捷条入口、大图工作台、草稿恢复与快捷回切 ----
+
+const CONTAINER_TEXT = '请直接选中图片图层本身。插件不会在组、Frame、组件或实例里查找图片。';
+const CROP_VIEW_SIZE = { width: 720, height: 720 };
+
+/** 宿主替身：把一张图设为下一次 crop-open 的会话源图。 */
+async function postCropFixture(page, options = {}) {
+  const width = options.width || 4;
+  const height = options.height || 3;
+  await page.evaluate(async payload => {
+    const bytes = await window.makePngSized(payload.width, payload.height, payload.pixels);
+    window.cropFixture = {
+      source: {
+        id: payload.id, name: payload.name, layerWidth: payload.layerWidth,
+        layerHeight: payload.layerHeight, imageWidth: payload.width, imageHeight: payload.height
+      },
+      bytes,
+      draftKey: payload.draftKey,
+      previousView: payload.previousView
+    };
+  }, {
+    width, height,
+    pixels: cropPixels(width, height),
+    id: options.id || 'panel-art',
+    name: options.name || '光效底图',
+    layerWidth: options.layerWidth || width,
+    layerHeight: options.layerHeight || height,
+    draftKey: options.draftKey === undefined ? 'page-0:panel-art:image-0' : options.draftKey,
+    previousView: options.previousView || 'quick'
+  });
+}
+
+async function expectCropViewFitted(ui) {
+  const stage = await ui.locator('#crop-stage').boundingBox();
+  const canvas = await ui.locator('#crop-canvas').boundingBox();
+  // 进入即适应窗口并居中：图完整落在舞台内，四周尽量等距。
+  expect(canvas.width).toBeLessThanOrEqual(stage.width + 0.5);
+  expect(canvas.height).toBeLessThanOrEqual(stage.height + 0.5);
+  expect(Math.abs((canvas.x - stage.x) - (stage.x + stage.width - (canvas.x + canvas.width))))
+    .toBeLessThan(2);
+}
+
+test('大图裁切：无效选区只在快捷条原地提示，不请求放大窗口（#81）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const crop = ui.getByRole('button', { name: '裁切', exact: true });
+  const notice = ui.locator('#quick-status');
+  const cropOpens = () => page.evaluate(() => window.cropOpens);
+
+  // 没有选区：原地提示，不展开面板，也不请求进入大图。
+  await crop.click();
+  await expect(notice).toHaveText('请选择一张图片图层。');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  expect(await cropOpens()).toEqual([]);
+
+  // 多选沿用现有原因文案：一次只处理一张。
+  await postBatchSelection(page, [
+    { id: 'a', name: '图 A', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 },
+    { id: 'b', name: '图 B', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 }
+  ], []);
+  await crop.click();
+  await expect(notice).toContainText('已选中 2 张图片：裁切一次只处理一张');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  expect(await cropOpens()).toEqual([]);
+
+  // 容器等不支持的对象沿用既有原因。
+  await page.evaluate(message => window.postToUI({
+    type: 'selection', state: 'unsupported', reason: 'container', message
+  }), CONTAINER_TEXT);
+  await crop.click();
+  await expect(notice).toHaveText(CONTAINER_TEXT);
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  expect(await cropOpens()).toEqual([]);
+  await expect(ui.locator('#crop-view')).toBeHidden();
+});
+
+test('大图裁切：有效单图进入同一窗口的大图，显示完整源图与图层信息（#81）', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page);
+  await postCropFixture(page, { width: 2, height: 2, layerWidth: 472, layerHeight: 606 });
+
+  await ui.getByRole('button', { name: '裁切', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.cropOpens)).toEqual([{ sourceId: 'panel-art' }]);
+
+  // 同一窗口临时放大：快捷条仍在上方，下面几乎全部给裁切舞台。
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  expect(await ui.locator('body').evaluate(() => window.innerHeight)).toBe(CROP_VIEW_SIZE.height);
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(ui.locator('#crop-view-name')).toHaveText('光效底图');
+  await expect(ui.locator('#crop-view-meta')).toHaveText('源图 2 × 2 · 图层 472 × 606');
+  await expect(ui.locator('#crop-transform')).toBeVisible();
+  await expect(ui.locator('#crop-output')).toHaveText('输出 2 × 2');
+  await expect(ui.locator('#crop-generate')).toBeDisabled();
+  const stage = await ui.locator('#crop-stage').boundingBox();
+  expect(stage.height).toBeGreaterThan(400);
+  // 进入即适应窗口并居中。
+  await expectCropViewFitted(ui);
+  // 只是工作台：不提交裁切，也不生成任何图层。
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
+  await expect(ui.locator('#crop-view-status')).toContainText('生成后才写回画布');
+});
+
+test('大图裁切：输入、拖线、缩放平移与两种输出都只在大图里，生成后留在原地（#81）', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSizedSelection(page, 40, 20, cropPixels(40, 20));
+  await postCropFixture(page, { width: 40, height: 20, layerWidth: 40, layerHeight: 20 });
+  await ui.getByRole('button', { name: '裁切', exact: true }).click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await expect(ui.locator('#crop-output')).toHaveText('输出 40 × 20');
+
+  // 整数输入与预览双向同步；只改预览，不提交裁切。
+  await ui.locator('#crop-left').fill('2');
+  await ui.locator('#crop-top').fill('1');
+  await expect(ui.locator('#crop-output')).toHaveText('输出 38 × 19');
+  await expect(ui.locator('#crop-generate')).toBeEnabled();
+  const canvasBox = await ui.locator('#crop-canvas').boundingBox();
+  const scale = canvasBox.width / 40;
+  const maskLeft = await ui.locator('#crop-mask-left').boundingBox();
+  expect(Math.abs(maskLeft.width - canvasBox.width * 2 / 40)).toBeLessThan(1);
+  const lineLeft = await ui.locator('#crop-line-left').boundingBox();
+  expect(Math.abs(lineLeft.x + lineLeft.width / 2 - (canvasBox.x + canvasBox.width * 2 / 40)))
+    .toBeLessThan(1);
+  expect(lineLeft.width).toBeLessThanOrEqual(1.5);
+
+  // 拖线吸附整数像素：从第 2 条边界再拖一格。
+  const stage = await ui.locator('#crop-stage').boundingBox();
+  await page.mouse.move(canvasBox.x + scale * 2, canvasBox.y + canvasBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(canvasBox.x + scale * 3, canvasBox.y + canvasBox.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(ui.locator('#crop-left')).toHaveValue('3');
+  await expect(ui.locator('#crop-output')).toHaveText('输出 37 × 19');
+
+  // 以指针为锚放大：锚点下的原图像素不动，线宽保持 1 CSS px（缩放下限就是适应窗口倍数）。
+  const anchor = { x: canvasBox.x + canvasBox.width / 2, y: canvasBox.y + canvasBox.height / 2 };
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.mouse.wheel(0, -400);
+  await expect(ui.locator('#crop-zoom')).not.toHaveText('8×');
+  const zoomed = await ui.locator('#crop-canvas').boundingBox();
+  const zoomedLine = await ui.locator('#crop-line-left').boundingBox();
+  expect(zoomed.width).toBeGreaterThan(canvasBox.width);
+  expect(Math.abs(zoomedLine.width)).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(zoomedLine.x + zoomedLine.width / 2 - (zoomed.x + zoomed.width * 3 / 40)))
+    .toBeLessThan(1.5);
+
+  // 空格拖动只平移：边距不变，线与画布的相对位置不变。
+  const beforePan = await ui.locator('#crop-line-left').boundingBox();
+  const beforeCanvas = await ui.locator('#crop-canvas').boundingBox();
+  await page.keyboard.down('Space');
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width / 2 - 30, stage.y + stage.height / 2 + 16, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  const afterPan = await ui.locator('#crop-line-left').boundingBox();
+  const afterCanvas = await ui.locator('#crop-canvas').boundingBox();
+  expect(Math.abs((afterPan.x - afterCanvas.x) - (beforePan.x - beforeCanvas.x))).toBeLessThan(1);
+  await expect(ui.locator('#crop-left')).toHaveValue('3');
+
+  // 生成：走大图会话的 crop-generate，不经过面板的 start。
+  await ui.locator('#crop-generate').click();
+  await expect.poll(() => page.evaluate(() => window.cropViewResults.length)).toBe(1);
+  const sent = await page.evaluate(() => window.cropViewGenerates[0]);
+  expect(sent.crop).toEqual({ left: 3, right: 0, top: 1, bottom: 0, keepSize: false });
+  const first = await page.evaluate(() => {
+    const entry = window.cropViewResults[0];
+    return {
+      width: entry.width, height: entry.height, offsetX: entry.offsetX, offsetY: entry.offsetY,
+      pixels: entry.result.pixels
+    };
+  });
+  expect(first.width).toBe(37);
+  expect(first.height).toBe(19);
+  expect(first.offsetX).toBe(3);
+  expect(first.offsetY).toBe(1);
+  expect(first.pixels[0]).toEqual([120, 40, 120, 255]);
+  // 生成后留在大图并保留裁切框，可继续微调再生成。
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await expect(ui.locator('#crop-left')).toHaveValue('3');
+  await expect(ui.locator('#crop-generate')).toBeEnabled();
+  expect(await page.evaluate(() => window.cropCloses)).toEqual([]);
+
+  // 第二种输出：保留原尺寸，框外 Alpha 为 0。
+  await ui.locator('#crop-keep-size').check();
+  await expect(ui.locator('#crop-output')).toHaveText('输出 40 × 20（原尺寸）');
+  await ui.locator('#crop-generate').click();
+  await expect.poll(() => page.evaluate(() => window.cropViewResults.length)).toBe(2);
+  const second = await page.evaluate(() => {
+    const entry = window.cropViewResults[1];
+    return { width: entry.width, height: entry.height, pixels: entry.result.pixels };
+  });
+  expect(second.width).toBe(40);
+  expect(second.height).toBe(20);
+  expect(second.pixels[0]).toEqual([0, 0, 120, 0]);
+  expect(second.pixels[1 * 40 + 3]).toEqual([120, 40, 120, 255]);
+  // 全程没有走面板裁切的 start 路径。
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+});
+
+test('大图裁切：收起不生成，同图重开恢复框／开关／视野，换图与切页重置（#81）', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSizedSelection(page, 40, 20, cropPixels(40, 20));
+  await postCropFixture(page, { width: 40, height: 20, layerWidth: 40, layerHeight: 20, draftKey: 'page-0:panel-art:image-0' });
+  const crop = ui.getByRole('button', { name: '裁切', exact: true });
+  const close = ui.getByRole('button', { name: '收起', exact: true });
+
+  await crop.click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await ui.locator('#crop-left').fill('4');
+  await ui.locator('#crop-bottom').fill('2');
+  await ui.locator('#crop-keep-size').check();
+  await expect(ui.locator('#crop-output')).toHaveText('输出 40 × 20（原尺寸）');
+
+  // 放大并平移，作为要恢复的视野。
+  let canvas = await ui.locator('#crop-canvas').boundingBox();
+  const stage = await ui.locator('#crop-stage').boundingBox();
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+  await page.mouse.wheel(0, -300);
+  await page.keyboard.down('Space');
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width / 2 - 36, stage.y + stage.height / 2 + 18, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  const before = await ui.locator('body').evaluate(() => {
+    const canvas = document.getElementById('crop-canvas').getBoundingClientRect();
+    const stage = document.getElementById('crop-stage').getBoundingClientRect();
+    return {
+      zoom: document.getElementById('crop-zoom').textContent,
+      dx: canvas.left - stage.left, dy: canvas.top - stage.top
+    };
+  });
+  expect(before.zoom).not.toBe('8×');
+
+  // 收起：回到快捷条，不生成任何图层、不提交裁切。
+  await close.click();
+  await expect(ui.locator('#crop-view')).toBeHidden();
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.cropCloses.length)).toBe(1);
+  await expect.poll(() => ui.locator('body').evaluate(() => window.innerHeight)).toBe(56);
+  expect(await page.evaluate(() => window.cropCloses[0].toQuick)).toBe(false);
+  expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+
+  // 同一张图重开：恢复四边、保留原尺寸开关与缩放平移。
+  await crop.click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await expect(ui.locator('#crop-view-status')).toContainText('已恢复上次的裁切框');
+  await expect(ui.locator('#crop-left')).toHaveValue('4');
+  await expect(ui.locator('#crop-bottom')).toHaveValue('2');
+  await expect(ui.locator('#crop-keep-size')).toBeChecked();
+  await expect(ui.locator('#crop-output')).toHaveText('输出 40 × 20（原尺寸）');
+  await expect(ui.locator('#crop-zoom')).toHaveText(before.zoom);
+  const restored = await ui.locator('body').evaluate(() => {
+    const canvas = document.getElementById('crop-canvas').getBoundingClientRect();
+    const stage = document.getElementById('crop-stage').getBoundingClientRect();
+    return { dx: canvas.left - stage.left, dy: canvas.top - stage.top };
+  });
+  expect(Math.abs(restored.dx - before.dx)).toBeLessThan(1.5);
+  expect(Math.abs(restored.dy - before.dy)).toBeLessThan(1.5);
+
+  // 换图（同一图层、同一尺寸但源图已替换）：草稿键不同，旧框不套到新图。
+  await ui.getByRole('button', { name: '收起', exact: true }).click();
+  await expect(ui.locator('#crop-view')).toBeHidden();
+  await postCropFixture(page, { width: 40, height: 20, layerWidth: 40, layerHeight: 20, draftKey: 'page-0:panel-art:image-1' });
+  await crop.click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await expect(ui.locator('#crop-left')).toHaveValue('0');
+  await expect(ui.locator('#crop-bottom')).toHaveValue('0');
+  await expect(ui.locator('#crop-keep-size')).not.toBeChecked();
+  await expect(ui.locator('#crop-zoom')).toHaveText('8×');
+
+  // 切页（页版本变化）：即使回到同一图层也不复用旧草稿。
+  await ui.locator('#crop-left').fill('5');
+  await ui.locator('#crop-keep-size').check();
+  await ui.getByRole('button', { name: '收起', exact: true }).click();
+  await postCropFixture(page, { width: 40, height: 20, layerWidth: 40, layerHeight: 20, draftKey: 'page-1:panel-art:image-1' });
+  await crop.click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await expect(ui.locator('#crop-left')).toHaveValue('0');
+  await expect(ui.locator('#crop-keep-size')).not.toBeChecked();
+});
+
+test('大图裁切中点快捷抠图／方式／拆分：先收起，再按当前画布选区执行（#81）', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await postCropFixture(page, { width: 2, height: 2 });
+  const crop = ui.getByRole('button', { name: '裁切', exact: true });
+  const main = ui.getByRole('button', { name: '白底抠图', exact: true });
+
+  await crop.click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+
+  // 大图中的改选不换会话图，但快捷执行要用当前画布选区。
+  await postSelection(page, PURE_WHITE_PIXELS, { id: 'panel-b', name: '按钮底图 B' });
+  await expect(ui.locator('#crop-view-name')).toHaveText('光效底图');
+
+  // 1) 点抠图主区：先收起大图（toQuick），再按当前选区跑白底抠图。
+  await main.click();
+  await expect(ui.locator('#crop-view')).toBeHidden();
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.cropCloses)).toEqual([{ token: 801, toQuick: true }]);
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-b', mode: 'white-bg' }]);
+  expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
+  await expect(ui.locator('#quick-status')).toHaveText('正在处理…');
+  await expect(main).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+
+  // 2) 在大图里从方式菜单选特效：先收起，再按当前选区执行并更新方式偏好。
+  await crop.click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await ui.locator('#quick-mode-arrow').click();
+  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
+  await ui.locator('#mode-option-effect').click();
+  await expect(ui.locator('#crop-view')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+  expect(await page.evaluate(() => window.startMessages[1]))
+    .toEqual({ sourceId: 'panel-b', mode: 'auto' });
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toContain('effect');
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '特效抠图');
+  expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 2, ok: true, message: '✅ 已生成' }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+
+  // 3) 在大图里点图标拆分：同样先收起，再按当前选区拆分。
+  await crop.click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await ui.getByRole('button', { name: '图标拆分', exact: true }).click();
+  await expect(ui.locator('#crop-view')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.splitStarts.length)).toBe(1);
+  expect(await page.evaluate(() => window.splitStarts[0]))
+    .toEqual({ sourceId: 'panel-b', sourceIds: ['panel-b'], splitMode: 'auto', tiles: null });
+  expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
+  expect(await page.evaluate(() => window.cropCloses.length)).toBe(3);
+  // 裁切草稿没有变成裁切提交：start 里始终没有 crop 模式。
+  const modes = await page.evaluate(() => window.startMessages.map(entry => entry.mode));
+  expect(modes).not.toContain('crop');
+});
+
+test('大图裁切：从面板裁切 Tab 进入，收起回到该 Tab 且面板裁切仍可用（#81）', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  const ui = await openPanel(page, TRUSTED);
+  await postSizedSelection(page, 40, 20, cropPixels(40, 20));
+  await postCropFixture(page, {
+    width: 40, height: 20, layerWidth: 40, layerHeight: 20,
+    draftKey: 'page-0:panel-art:image-0', previousView: 'panel'
+  });
+
+  await ui.getByRole('tab', { name: '裁切', exact: true }).click();
+  await expect(ui.locator('#crop-transform')).toBeVisible();
+  await ui.getByRole('button', { name: '放大裁切' }).click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.cropOpens)).toEqual([{ sourceId: 'panel-art' }]);
+  // 同一套舞台与控件搬进大图，面板暂时不可操作（只有一份实现）。
+  await expect(ui.locator('#crop-view-host #crop-stage')).toHaveCount(1);
+  await expect(ui.locator('#panel-body')).toHaveJSProperty('inert', true);
+  await expect(ui.locator('#crop-view-name')).toHaveText('光效底图');
+
+  // 收起：回到完整面板的裁切 Tab，而不是快捷条。
+  await ui.getByRole('button', { name: '收起', exact: true }).click();
+  await expect(ui.locator('#crop-view')).toBeHidden();
+  await expect(ui.locator('#panel-body')).toBeVisible();
+  await expect(ui.locator('#panel-body')).toHaveJSProperty('inert', false);
+  await expect(ui.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.locator('#panel-crop #crop-stage')).toHaveCount(1);
+  await expect(ui.locator('#crop-transform')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.cropCloses)).toEqual([{ token: 801, toQuick: false }]);
+  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
+
+  // 面板裁切自己的生成路径不变：仍走 start + crop 批次。
+  await ui.locator('#crop-left').fill('1');
+  await expect(ui.locator('#crop-output')).toHaveText('输出 39 × 20');
+  await ui.locator('#crop-generate').click();
+  await expect.poll(() => page.evaluate(() => window.cropStarts.length)).toBe(1);
+  expect(await page.evaluate(() => window.cropStarts[0]))
+    .toEqual({ sourceId: 'panel-art', sourceIds: ['panel-art'],
+      crop: { left: 1, right: 0, top: 0, bottom: 0, keepSize: false } });
+
+  // 再进大图：同一源图沿用面板里刚改的保留区，不把框重置。
+  await expect(ui.locator('#crop-generate')).toBeEnabled();
+  await ui.getByRole('button', { name: '放大裁切' }).click();
+  await expect(ui.locator('#crop-view')).toBeVisible();
+  await expect(ui.locator('#crop-left')).toHaveValue('1');
+  await expect(ui.locator('#crop-output')).toHaveText('输出 39 × 20');
+});
+
