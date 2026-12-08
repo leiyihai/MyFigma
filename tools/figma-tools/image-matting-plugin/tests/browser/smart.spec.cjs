@@ -31,6 +31,8 @@ function hostBody(origin, options = {}) {
     'window.sourceBytes = null;' +
     'window.pairingStorage = ' + storedPairing + ';' +
     'window.pluginMessages = [];' +
+    'window.storedMode = null;' +
+    'window.modeSaves = [];' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makeSourcePng = async function () {' +
@@ -94,6 +96,12 @@ function hostBody(origin, options = {}) {
     '      ok: !msg.skipped, width: msg.width || 0, height: msg.height || 0,' +
     '      message: msg.skipped ? (msg.message || "已跳过") : ("✅ 已生成「" + item.name + " 智能抠图」，尺寸 2 × 2；原图未修改。") });' +
     '    window.sendNextItem();' +
+    '  }' +
+    '  if (msg.type === "matting-mode-load" && msg.requestId) window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: window.storedMode });' +
+    '  if (msg.type === "matting-mode-save" && msg.requestId) {' +
+    '    window.modeSaves.push(msg.mode || null);' +
+    '    window.storedMode = msg.mode || null;' +
+    '    window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: true });' +
     '  }' +
     '  if (msg.type === "pairing-load" && msg.requestId) window.replyToUI({ type: "pairing", requestId: msg.requestId, result: window.pairingStorage });' +
     '  if (msg.type === "pairing-save" && msg.requestId) {' +
@@ -238,9 +246,9 @@ test('pairing then smart matting sends the source to the helper and returns a tr
   await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
   await pair(ui);
   await expect(ui.locator('#helper-state')).toHaveText(/已连接/);
-  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' })).toBeEnabled();
 
-  await ui.getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
   await expect.poll(() => page.evaluate(() => window.startMessages))
     .toEqual([{ sourceId: 'panel-art', mode: 'smart' }]);
   await expect.poll(() => page.evaluate(() => window.results.length)).toBe(1);
@@ -262,7 +270,7 @@ test('pairing then smart matting sends the source to the helper and returns a tr
     message: '✅ 已生成「光效底图 智能抠图」，尺寸 2 × 2，位于原图右侧；原图未修改。'
   }));
   await expect(ui.locator('#status')).toContainText('已生成');
-  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' })).toBeEnabled();
 });
 
 test('a missing model is reported separately and never starts a run', async ({ page }) => {
@@ -277,7 +285,7 @@ test('a missing model is reported separately and never starts a run', async ({ p
   await expect(ui.locator('#helper-message')).toContainText('不会自动下载');
   await expect(ui.locator('#helper-message')).toContainText('isnet-general-use.onnx');
 
-  await ui.getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
   await expect(ui.locator('#status')).toContainText('模型缺失');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
   // 智能不可用不影响特效抠图：选区就绪时两个特效按钮仍可用。
@@ -294,7 +302,7 @@ test('an offline helper is actionable and still leaves effect matting usable', a
   await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
   await expect(ui.locator('#helper-message')).toContainText('启动');
 
-  await ui.getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
   await expect(ui.locator('#status')).toContainText('未连接');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
   await expect(ui.locator('#run-black')).toBeEnabled();
@@ -314,7 +322,7 @@ test('a skipped helper result shows the reason and never posts image bytes', asy
   const ui = await openPanel(page, TRUSTED);
   await postSelection(page);
   await pair(ui);
-  await ui.getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
 
   await expect.poll(() => page.evaluate(() => window.results.length)).toBe(1);
   const results = await page.evaluate(() => window.results);
@@ -336,7 +344,7 @@ test('a bad token is reported as a pairing failure with a recovery hint', async 
 
   await expect(ui.locator('#helper-state')).toHaveText(/配对失败/);
   await expect(ui.locator('#helper-message')).toContainText('令牌');
-  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' })).toBeEnabled();
 });
 
 test('forgetting the pairing removes it and disables smart until paired again', async ({ page }) => {
@@ -348,7 +356,7 @@ test('forgetting the pairing removes it and disables smart until paired again', 
 
   await ui.getByRole('button', { name: '忘记配对' }).click();
   await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
-  await ui.getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
   await expect(ui.locator('#status')).toContainText('配对');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
 });
@@ -368,9 +376,9 @@ test('a smart batch sends every selected image to the local helper and reports b
     { id: 'btn-art', name: '按钮底图', layerWidth: 100, layerHeight: 100, imageWidth: 2, imageHeight: 2 }
   ]);
   await pair(ui);
-  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' })).toBeEnabled();
 
-  await ui.getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
   await expect.poll(() => page.evaluate(() => window.results.length)).toBe(2);
   await expect.poll(() => page.evaluate(() => window.lastStartIds)).toEqual(['panel-art', 'btn-art']);
 
@@ -387,7 +395,7 @@ test('a smart batch sends every selected image to the local helper and reports b
   await expect(ui.locator('#batch-counts')).toHaveText('成功 2 · 跳过 0 · 失败 0');
   await expect(ui.locator('#batch-summary')).toContainText('成功 2 张');
   await expect(ui.locator('#batch-list .batch-row.success')).toHaveCount(2);
-  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' })).toBeEnabled();
 });
 
 // #57：没有已保存配对时自动认领并写入 clientStorage，不需要手动粘贴令牌。
@@ -424,7 +432,7 @@ test('with no saved pairing the panel claims a token automatically, shows 连接
   expect(health).toHaveLength(1);
   expect(health[0].authorization).toBe('Bearer ' + TOKEN);
   await postSelection(page);
-  await expect(ui.getByRole('button', { name: '智能抠图' })).toBeEnabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' })).toBeEnabled();
   expect(pageErrors).toEqual([]);
 });
 
@@ -479,4 +487,38 @@ test('a saved pairing is used directly and never claimed again', async ({ page }
     .toHaveLength(1);
   expect(await page.evaluate(() => window.pluginMessages.filter(type => type === 'pairing-save')))
     .toHaveLength(0);
+});
+// #79：快捷条方式菜单切到智能抠图，复用现有助手检查、配对与执行路径，只提交一次。
+test('方式菜单切到智能抠图：复用助手检查并只提交一次（#79）', async ({ page }) => {
+  const seen = await routeHelper(page, {
+    '/v1/health': healthResponse('ready'),
+    '/v1/matting': () => ({ status: 200, contentType: 'image/png', body: RESULT_PNG })
+  });
+  const ui = await openPanel(page, TRUSTED, { storedPairing: { schemaVersion: 1, address: HELPER, token: TOKEN } });
+  await postSelection(page);
+  await expect(ui.locator('#helper-state')).toHaveText(/已连接/);
+
+  // 收起后再用方式菜单：主按钮图标、名称与对勾都跟着当前方式走。
+  await ui.getByRole('button', { name: '收起设置' }).click();
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'white-bg');
+  await ui.locator('#quick-mode-arrow').click();
+  await ui.getByRole('menuitemradio', { name: '智能抠图' }).click();
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'smart');
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '智能抠图');
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'smart' }]);
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['smart']);
+  await expect.poll(() => page.evaluate(() => window.results.length)).toBe(1);
+  // 只发一次助手请求，且仍走同一份 PNG 收尾与回贴约定。
+  expect(seen.filter(entry => entry.path === '/v1/matting')).toHaveLength(1);
+  await expect(ui.locator('#quick-status')).toHaveText('正在处理…');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 1, ok: true, message: '✅ 已生成「光效底图 智能抠图」'
+  }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-pressed', 'true');
 });
