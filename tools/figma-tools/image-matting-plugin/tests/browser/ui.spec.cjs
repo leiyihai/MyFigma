@@ -3959,7 +3959,8 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   // 只换视图：点拆分页签不发任务，也不制造最近记录。
   await ui.getByRole('tab', { name: '图标拆分' }).click();
   await expect(ui.locator('#panel-split')).toBeVisible();
-  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  // 只换视图：不发 start，也不发 crop-open／editor-open。
+  await expectNoQuickRunMessages(page);
   await ui.getByRole('button', { name: '收起设置' }).click();
   await toggle.click();
   await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -4075,6 +4076,7 @@ test('本会话无记录默认抠图；面板切换不写记录，重开不恢�
   await ui.getByRole('button', { name: '展开设置' }).click();
   await expect(await selectedPanelId(ui)).toBe('tab-matting');
   expect(await pressedQuickIds(ui)).toEqual([]);
+  await expectNoQuickRunMessages(page);
 
   // 跑完一次白底抠图：只留淡高亮与抠图默认，不恢复“上次分组”。
   await ui.getByRole('button', { name: '收起设置' }).click();
