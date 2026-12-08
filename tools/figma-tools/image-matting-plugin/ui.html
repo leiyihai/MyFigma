@@ -1396,8 +1396,9 @@
       var masks = {
         left: [0, 0, xLeft, display.height],
         right: [xRight, 0, display.width - xRight, display.height],
-        top: [0, 0, display.width, yTop],
-        bottom: [0, yBottom, display.width, display.height - yBottom]
+        // 上／下只盖两条竖线之间，四角只叠一层遮罩，避免角落比四边更黑。
+        top: [xLeft, 0, xRight - xLeft, yTop],
+        bottom: [xLeft, yBottom, xRight - xLeft, display.height - yBottom]
       };
       Object.keys(masks).forEach(function (edge) {
         var box = masks[edge];
