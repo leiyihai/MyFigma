@@ -451,6 +451,77 @@
   }
   .crop-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 8px; }
   .crop-actions button { min-height: 38px; }
+  /* 裁切舞台与控件（#81）只有一份：在面板里用紧凑网格，在大图里铺满可用高度。 */
+  #crop-surface { display: grid; gap: 10px; min-width: 0; }
+  .crop-expand {
+    justify-self: start;
+    min-height: 28px;
+    padding-inline: 10px;
+    font-size: 12px;
+    font-weight: 650;
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  }
+  .crop-expand:hover:not(:disabled) { background: var(--selected); border-color: var(--accent); }
+  /* 大图裁切：快捷条仍占顶部 56 px，下面几乎全部给舞台。 */
+  #crop-view {
+    position: fixed;
+    inset: 56px 0 0 0;
+    z-index: 9;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .crop-view-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex: none;
+    padding: 8px var(--gutter);
+    border-bottom: 1px solid var(--line);
+  }
+  .crop-view-heading { display: grid; min-width: 0; }
+  .crop-view-tools { display: flex; gap: 6px; margin-left: auto; }
+  .crop-view-tools button { min-height: 30px; }
+  .crop-view-host {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    padding: var(--gutter);
+  }
+  #crop-view #crop-surface {
+    display: grid;
+    flex: 1 1 auto;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(120px, 1fr) auto auto auto;
+    grid-template-areas:
+      "stage stage"
+      "readout readout"
+      "ruler ruler"
+      "keep actions";
+    align-items: end;
+    gap: 8px;
+    min-height: 0;
+  }
+  #crop-view #crop-stage { grid-area: stage; align-self: stretch; height: auto; }
+  #crop-view .crop-readout { grid-area: readout; }
+  #crop-view .crop-ruler { grid-area: ruler; }
+  #crop-view #crop-surface > .check-row { grid-area: keep; }
+  #crop-view .crop-actions { grid-area: actions; }
+  .crop-view-foot {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-height: 30px;
+    padding: 0 var(--gutter) var(--gutter);
+  }
+  #crop-view-status { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  #crop-view-status.error { color: var(--danger); }
+  #crop-view-status.ok { color: var(--ok); }
   [hidden] { display: none !important; }
   /* 抠图快捷条（#78）：默认收起的紧凑横条，只留图标；完整面板从它下方展开。
      图标统一 24px 视觉、1.5px 描边、currentColor，悬停／聚焦才显示名称。 */
@@ -925,8 +996,13 @@
           <span id="crop-source-size" class="source-size"></span>
         </div>
         <p id="crop-hint" class="selection-notice">请在画布中直接选中一张图片图层。</p>
+        <!-- 大图裁切入口（#81）：在同一个窗口里放大舞台，面板内的小舞台仍可继续使用。 -->
+        <button id="crop-expand" class="crop-expand" type="button" hidden
+          title="临时放大同一个插件窗口，在更大的舞台里框选保留区">放大裁切</button>
       </div>
 
+      <!-- 裁切舞台与控件只有这一份（#81）：进大图时整块移到 #crop-view-host，退出时移回这里。 -->
+      <div id="crop-surface">
       <div id="crop-stage" class="crop-stage" aria-label="裁切预览，拖动标记线选择保留区">
         <div id="crop-transform" class="crop-transform" hidden>
           <canvas id="crop-canvas" aria-label="完整图片与裁切标记线"></canvas>
@@ -963,6 +1039,7 @@
       <div class="crop-actions">
         <button id="crop-reset" type="button" disabled>重置裁切</button>
         <button id="crop-generate" class="primary" type="button" disabled>生成裁切结果</button>
+      </div>
       </div>
     </section>
 
@@ -1010,6 +1087,24 @@
   <div id="status" role="status" tabindex="0"></div>
   </div>
 
+  <!-- 大图裁切（#81）：与面板裁切 Tab 共用 #crop-surface。舞台尽可能大，快捷条留在上方，
+       便于在大图里直接转去抠图或拆分（先收起，再按当前画布选区执行）。 -->
+  <section id="crop-view" hidden aria-label="大图裁切">
+    <header class="crop-view-bar">
+      <div class="crop-view-heading">
+        <span id="crop-view-name" class="editor-name"></span>
+        <span id="crop-view-meta" class="editor-meta"></span>
+      </div>
+      <div class="crop-view-tools">
+        <button id="crop-close" type="button" title="收起大图，回到快捷条且不生成图层">收起</button>
+      </div>
+    </header>
+    <div id="crop-view-host" class="crop-view-host"></div>
+    <footer class="crop-view-foot">
+      <span id="crop-view-status" role="status"></span>
+    </footer>
+  </section>
+
   <section id="editor" hidden aria-label="点选去镂空">
     <header class="editor-bar">
       <div class="editor-heading">
@@ -1040,7 +1135,9 @@
     var el = function (id) { return document.getElementById(id); };
     var state = {
       sources: [], skipped: [], total: 0, bytes: null, previewUrl: null,
-      busy: false, ready: false, batch: null
+      busy: false, ready: false, batch: null,
+      // 最近一次选区的不可用原因：快捷条裁切入口在无效选区时原地复用它（#81）。
+      selectionMessage: ''
     };
 
     function setHint(text) {
@@ -1052,6 +1149,8 @@
       status.textContent = text || '';
       status.classList.toggle('error', kind === 'error');
       status.classList.toggle('ok', kind === 'ok');
+      // 大图裁切期间面板被盖住，同一句结果也要出现在大图底部（#81）。
+      if (cropViewActive()) setCropViewStatus(text, kind);
     }
 
     // ---- 抠图快捷条（#78）：默认收起的图标入口、一键执行与结果摘要 ----
@@ -1275,6 +1374,9 @@
 
     /** 主区点击与菜单选择走同一个入口：运行中或没有可处理选区都不排队、不重复提交。 */
     function runMattingMode() {
+      // 大图裁切中点快捷入口（#81）：先收起大图回到快捷条，再按当前画布选区执行；
+      // 不提交裁切，也不把裁切预览当作任务输入。
+      leaveCropForQuick();
       if (state.busy) {
         showQuickNote('正在处理上一批图片，请等本批完成后再试。');
         return;
@@ -1329,9 +1431,9 @@
       label.textContent = '';
     }
 
-    /** 开合只改变界面与窗口请求，不提交任何任务，也不重置 Tab、参数或运行状态。 */
-    function setPanelExpanded(expanded) {
-      if (quickPanelExpanded === expanded) return;
+    /** 只改界面上的开合状态（不请求窗口）：开合箭头与退出大图共用同一份标志。 */
+    function applyViewFlags(view) {
+      var expanded = view === 'panel';
       quickPanelExpanded = expanded;
       el('panel-body').hidden = !expanded;
       var toggle = el('quick-toggle');
@@ -1339,6 +1441,12 @@
       toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
       toggle.setAttribute('aria-label', label);
       toggle.title = label;
+    }
+
+    /** 开合只改变界面与窗口请求，不提交任何任务，也不重置 Tab、参数或运行状态。 */
+    function setPanelExpanded(expanded) {
+      if (quickPanelExpanded === expanded) return;
+      applyViewFlags(expanded ? 'panel' : 'quick');
       // 展开后先回到本会话最近用过的工具；切换本身只换视图，不发任务。
       if (expanded) applyRecentTool();
       parent.postMessage({
@@ -1611,9 +1719,10 @@
     }
 
     function applySelection(msg) {
-      // 大图编辑期间不改编辑对象：新的选区先存下，等关掉大图后再上屏。
-      if (editor || editingPending) { pendingSelection = msg; return; }
+      // 大图编辑或大图裁切期间不改编辑对象：新的选区先存下，等关掉大图后再上屏。
+      if (editor || editingPending || cropViewActive()) { pendingSelection = msg; return; }
       if (msg.state !== 'ready') {
+        state.selectionMessage = msg.message || '';
         clearSelection();
         if (!state.busy) clearBatch();
         setHint((msg.state !== 'empty' && msg.message) || '请在画布中直接选中只有图片填充的图层。');
@@ -1626,6 +1735,7 @@
       }
       var sources = msg.sources && msg.sources.length ? msg.sources : (msg.source ? [msg.source] : []);
       var skipped = msg.skipped || [];
+      state.selectionMessage = '';
       clearSelection();
       state.sources = sources;
       state.skipped = skipped;
@@ -2101,13 +2211,36 @@
     var CROP_EDGES = ['left', 'right', 'top', 'bottom'];
     var NO_CROP_MARGINS = { left: 0, right: 0, top: 0, bottom: 0 };
     var cropState = {
+      source: null,
+      // 当前解码像素属于哪张源图：大图会话的草稿键，面板读入或清空时为 null（未知）。
+      imageKey: null,
       sourceId: null, decoded: null, margins: { left: 0, right: 0, top: 0, bottom: 0 },
       scale: 1, offsetX: 0, offsetY: 0, drag: null, pan: null, space: false,
-      requested: false, needsFit: false, pending: null,
+      requested: false, needsFit: false, pending: null, stageWidth: 0, stageHeight: 0,
       deferredSelection: null, surface: null, imageData: null
     };
 
-    function cropPanelVisible() { return !el('panel-crop').hidden; }
+    // ---- 大图裁切（#81）：同一窗口临时放大后的裁切工作台 ----
+    // 舞台与控件只有一份（`#crop-surface`）：进大图时移到 `#crop-view-host`，退出时移回面板。
+    // 草稿只存在本次插件会话，键由主线程给出（页版本 + 图层 id + 图片哈希），
+    // 换图、切页或源图被替换时键不同，旧框不会被套到新图上。
+    var cropBig = null;
+    var cropOpening = null;
+    var cropDraft = null;
+
+    function cropViewActive() { return !!cropBig; }
+
+    /** 请主线程锁定当前唯一有效图片并放大同一个窗口（失效由 crop-open-failed 说明）。 */
+    function requestCropOpen(sourceId, from) {
+      if (!sourceId || cropOpening || cropBig) return;
+      cropOpening = { from: from === 'panel' ? 'panel' : 'quick', sourceId: sourceId };
+      setStatus('正在打开裁切大图…');
+      postToHost({ type: 'crop-open', sourceId: sourceId });
+    }
+
+    function cropPanelVisible() { return !cropViewActive() && !el('panel-crop').hidden; }
+    /** 面板裁切 Tab 或大图裁切：两者共用一套舞台与控件。 */
+    function cropSurfaceVisible() { return cropViewActive() || !el('panel-crop').hidden; }
     function cropHasImage() { return !!(cropState.decoded && cropState.sourceId); }
     function cropStageSize() {
       var stage = el('crop-stage');
@@ -2136,12 +2269,23 @@
     }
     function fitCrop() {
       if (!cropHasImage()) return;
-      applyCropViewport(cropViewport.fitEditorViewport(cropImageSize(), cropStageSize()));
+      var size = cropStageSize();
+      applyCropViewport(cropViewport.fitEditorViewport(cropImageSize(), size));
+      rememberCropStage(size);
       cropState.needsFit = false;
     }
+    /** 记下视口对应的舞台尺寸：窗口 resize 只在尺寸真变了时才重新适应窗口。
+        进入大图时的 resize 事件可能晚于恢复草稿到达，不能把恢复的视野又改回适应窗口。 */
+    function rememberCropStage(size) {
+      cropState.stageWidth = size.width;
+      cropState.stageHeight = size.height;
+    }
     function cropCanGenerate() {
-      return cropHasImage() && state.ready && state.sources.length === 1
-        && !state.busy && !cropState.requested && cropMath.cropMarginsChanged(cropState.margins);
+      if (!cropHasImage() || state.busy || cropState.requested) return false;
+      if (!cropMath.cropMarginsChanged(cropState.margins)) return false;
+      // 大图会话固定了输入图层，不依赖之后可能变化的画布选区。
+      if (cropViewActive()) return true;
+      return state.ready && state.sources.length === 1;
     }
     function cropInputId(edge) { return 'crop-' + edge; }
     function syncCropInputs() {
@@ -2169,6 +2313,9 @@
       el('crop-reset').disabled = !hasImage || state.busy || cropState.requested
         || !cropMath.cropMarginsChanged(cropState.margins);
       el('crop-keep-size').disabled = !hasImage || state.busy || cropState.requested;
+      el('crop-expand').disabled = !cropState.source || !hasImage || state.busy
+        || cropState.requested || cropViewActive();
+      el('crop-close').disabled = !cropViewActive() || state.busy || cropState.requested;
       CROP_EDGES.forEach(function (edge) { el(cropInputId(edge)).disabled = !hasImage || state.busy || cropState.requested; });
       if (!hasImage) return;
 
@@ -2240,6 +2387,7 @@
     }
 
     function renderCropSource(source) {
+      cropState.source = source;
       el('crop-source').hidden = false;
       el('crop-source-name').textContent = source.name;
       el('crop-source-name').title = source.name;
@@ -2247,10 +2395,19 @@
         '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
         ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
       el('crop-hint').hidden = true;
+      // 大图裁切的顶栏用同一句尺寸信息，但起点是图层名（#81）。
+      el('crop-view-name').textContent = source.name;
+      el('crop-view-name').title = source.name;
+      el('crop-view-meta').textContent =
+        '源图 ' + source.imageWidth + ' × ' + source.imageHeight +
+        ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight);
+      el('crop-expand').hidden = false;
     }
 
     function clearCropView(hint) {
       ++cropLoadVersion;
+      cropState.source = null;
+      cropState.imageKey = null;
       cropState.sourceId = null;
       cropState.decoded = null;
       cropState.surface = null;
@@ -2258,6 +2415,7 @@
       cropState.needsFit = false;
       cropState.pending = null;
       cropState.margins = NO_CROP_MARGINS;
+      el('crop-expand').hidden = true;
       el('crop-source').hidden = true;
       el('crop-hint').hidden = false;
       el('crop-hint').textContent = hint || '请在画布中直接选中一张图片图层。';
@@ -2269,6 +2427,7 @@
 
     function loadCropImage(source, bytes) {
       var version = ++cropLoadVersion;
+      cropState.imageKey = null;
       cropState.sourceId = source.id;
       cropState.decoded = null;
       cropState.surface = null;
@@ -2286,7 +2445,7 @@
           throw new Error('解码后的图片尺寸与源图不一致。');
         }
         cropState.decoded = decoded;
-        if (cropPanelVisible()) fitCrop();
+        if (cropSurfaceVisible()) fitCrop();
         else cropState.needsFit = true;
         drawCrop();
       }).catch(function (error) {
@@ -2299,6 +2458,16 @@
 
     /** 选区变化：只接受恰好一张完整图片；换图时重置四边，同图保留当前裁切框。 */
     function applyCropSelection(msg) {
+      // 大图裁切有自己的固定会话：画布改选不换图，退出后再重新上屏（#81）。
+      if (cropViewActive()) return;
+      // 换图或换到页面外时，丢弃上一个大图草稿，不把旧框套到新图。
+      if (cropDraft) {
+        var nextSources = (msg && msg.sources && msg.sources.length)
+          ? msg.sources
+          : (msg && msg.source ? [msg.source] : []);
+        var nextSource = nextSources.length === 1 ? nextSources[0] : null;
+        if (!nextSource || nextSource.id !== cropDraft.sourceId) cropDraft = null;
+      }
       if (state.busy) {
         // 处理期间改选：等本批结束再上屏，避免预览还是旧图、生成却用新选区。
         cropState.deferredSelection = msg;
@@ -2377,18 +2546,207 @@
 
     function generateCrop() {
       if (!cropCanGenerate()) return;
-      var source = state.sources[0];
+      var keepSize = el('crop-keep-size').checked;
+      var crop = {
+        left: cropState.margins.left, right: cropState.margins.right,
+        top: cropState.margins.top, bottom: cropState.margins.bottom,
+        keepSize: keepSize
+      };
       cropState.requested = true;
       drawCrop();
+      if (cropViewActive()) {
+        // 大图裁切按会话固定的输入图层生成；生成后留在大图，框不重置。
+        setQuickRunEnabled(false);
+        setStatus('正在按保留区裁切整张图片…');
+        parent.postMessage({ pluginMessage: {
+          type: 'crop-generate', token: cropBig.token, crop: crop
+        } }, '*');
+        return;
+      }
+      var source = state.sources[0];
       setStatus('正在准备完整图片…');
       parent.postMessage({ pluginMessage: {
-        type: 'start', sourceId: source.id, sourceIds: [source.id], mode: 'crop',
-        crop: {
-          left: cropState.margins.left, right: cropState.margins.right,
-          top: cropState.margins.top, bottom: cropState.margins.bottom,
-          keepSize: el('crop-keep-size').checked
-        }
+        type: 'start', sourceId: source.id, sourceIds: [source.id], mode: 'crop', crop: crop
       } }, '*');
+    }
+
+    function setCropViewStatus(text, kind) {
+      var node = el('crop-view-status');
+      node.textContent = text || '';
+      node.classList.toggle('error', kind === 'error');
+      node.classList.toggle('ok', kind === 'ok');
+    }
+
+    /** 舞台与控件只有一份：在面板与 #81 大图之间整块移动，不复制第二套逻辑。 */
+    function mountCropSurface(hostId) {
+      var host = el(hostId);
+      if (host && el('crop-surface').parentNode !== host) host.appendChild(el('crop-surface'));
+    }
+
+    /** 收起时把框、开关与视野存成草稿；键由主线程给（页版本 + 图层 + 图片哈希）。 */
+    function saveCropDraft() {
+      if (!cropBig || !cropBig.key || !cropHasImage()) return;
+      cropDraft = {
+        key: cropBig.key,
+        sourceId: cropState.sourceId,
+        margins: {
+          left: cropState.margins.left, right: cropState.margins.right,
+          top: cropState.margins.top, bottom: cropState.margins.bottom
+        },
+        keepSize: el('crop-keep-size').checked,
+        scale: cropState.scale, offsetX: cropState.offsetX, offsetY: cropState.offsetY
+      };
+    }
+
+    /** 退出大图：恢复进入前的视图（或指定的快捷条），不生成任何图层。 */
+    function closeCropView(targetView, message, kind) {
+      if (!cropBig) return;
+      saveCropDraft();
+      cropBig = null;
+      cropOpening = null;
+      cropState.requested = false;
+      cropState.drag = null;
+      cropState.pan = null;
+      cropState.space = false;
+      el('crop-view').hidden = true;
+      setCropViewStatus('');
+      el('panel-body').inert = false;
+      mountCropSurface('panel-crop');
+      // 回到面板时舞台仍可见，后续编辑直接改 live 状态；不再留草稿去覆盖它。
+      if (targetView === 'panel') cropDraft = null;
+      applyViewFlags(targetView === 'panel' ? 'panel' : 'quick');
+      // 舞台从小尺寸大图回到面板（或反之）时尺寸变了：面板可见就重新适应窗口。
+      if (cropHasImage()) {
+        if (cropPanelVisible()) fitCrop();
+        else cropState.needsFit = true;
+      }
+      setActions(!state.busy && state.ready);
+      drawCrop();
+      if (message) {
+        if (targetView === 'panel') setStatus(message, kind);
+        else if (kind === 'error') showQuickNote(message);
+      }
+      // 大图期间累计的选区变化现在才上屏，快捷入口用的是最新选区。
+      if (pendingSelection) {
+        var pending = pendingSelection;
+        pendingSelection = null;
+        applySelection(pending);
+      }
+      if (targetView === 'panel') el('crop-expand').focus();
+      else el('quick-crop').focus();
+    }
+
+    /** 大图裁切中点快捷入口：先回快捷条，再按当前画布选区执行（#81）。 */
+    function leaveCropForQuick() {
+      if (!cropBig) return;
+      var token = cropBig.token;
+      closeCropView('quick', '', '');
+      parent.postMessage({ pluginMessage: { type: 'crop-close', token: token, toQuick: true } }, '*');
+    }
+
+    function requestCropClose() {
+      if (!cropBig) return;
+      var token = cropBig.token;
+      var target = cropBig.previousView;
+      closeCropView(target, '', '');
+      parent.postMessage({ pluginMessage: { type: 'crop-close', token: token } }, '*');
+    }
+
+    function applyCropOpenFailed(msg) {
+      var opening = cropOpening;
+      cropOpening = null;
+      var text = (msg && msg.message) || '大图裁切没有打开；原图未修改。';
+      if (opening && opening.from === 'panel') setStatus(text, 'error');
+      else showQuickNote(text);
+      setActions(!state.busy && state.ready);
+    }
+
+    async function applyCropReady(msg) {
+      var opening = cropOpening;
+      cropOpening = null;
+      if (!msg || !msg.bytes || !msg.source || cropBig) return;
+      var view = msg.view === 'panel' ? 'panel' : 'quick';
+      try {
+        var decoded = await decode(new Blob([msg.bytes], { type: 'image/png' }));
+        if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
+          throw new Error('打开大图时解码尺寸与源图不一致，已停止；原图未修改。');
+        }
+        var draft = cropDraft && msg.draftKey && cropDraft.key === msg.draftKey ? cropDraft : null;
+        cropDraft = null;
+        // 同一源图的当前框（面板里刚改过或上一轮大图）比草稿更新；换图/换页/源图替换则重置。
+        var sameSource = cropState.decoded && cropState.sourceId === msg.source.id
+          && cropState.decoded.width === msg.source.imageWidth
+          && cropState.decoded.height === msg.source.imageHeight
+          && (cropState.imageKey === null || cropState.imageKey === msg.draftKey);
+        var liveMargins = sameSource ? cropState.margins : null;
+        var liveKeepSize = sameSource ? el('crop-keep-size').checked : false;
+        ++cropLoadVersion;
+        cropState.imageKey = msg.draftKey || null;
+        cropState.sourceId = msg.source.id;
+        cropState.decoded = decoded;
+        cropState.surface = null;
+        cropState.imageData = null;
+        cropState.pending = null;
+        cropState.needsFit = false;
+        cropState.requested = false;
+        cropState.margins = liveMargins || (draft ? draft.margins : NO_CROP_MARGINS);
+        el('crop-keep-size').checked = sameSource ? liveKeepSize : (draft ? draft.keepSize === true : false);
+        cropBig = { token: msg.token, key: msg.draftKey || null, previousView: view };
+        renderCropSource(msg.source);
+        el('crop-view').hidden = false;
+        el('panel-body').inert = true;
+        mountCropSurface('crop-view-host');
+        // 先把底部说明写好再量舞台：说明行的出现会改变可用高度。
+        setCropViewStatus(draft
+          ? '已恢复上次的裁切框与视野；生成后才写回画布。'
+          : '生成后才写回画布；收起不会生成图层。', '');
+        if (draft) {
+          // 同一张图重开：先恢复上次的缩放与平移，井保持在可操作范围内。
+          var stageSize = cropStageSize();
+          applyCropViewport(cropViewport.clampEditorViewport({
+            scale: draft.scale, offsetX: draft.offsetX, offsetY: draft.offsetY
+          }, cropImageSize(), stageSize));
+          rememberCropStage(stageSize);
+        } else {
+          fitCrop();
+        }
+        drawCrop();
+        el('crop-generate').focus();
+      } catch (error) {
+        console.error('打开大图裁切失败', error);
+        var text = error && error.message ? error.message : '打开大图裁切失败；原图未修改。';
+        // 主线程已经放大窗口：交回关闭，让窗口恢复常态，并重新启用面板操作。
+        cropBig = null;
+        el('crop-view').hidden = true;
+        el('panel-body').inert = false;
+        mountCropSurface('panel-crop');
+        applyViewFlags(view);
+        parent.postMessage({ pluginMessage: { type: 'crop-close', token: msg.token } }, '*');
+        if (opening && opening.from === 'panel') setStatus(text, 'error');
+        else showQuickNote(text);
+        setActions(!state.busy && state.ready);
+      }
+    }
+
+    function applyCropClosed(msg) {
+      if (!cropBig) return;
+      if (msg.token != null && msg.token !== cropBig.token) return;
+      var view = msg.view === 'panel' ? 'panel' : 'quick';
+      if (msg.cancelled) {
+        closeCropView(view, '', '');
+        return;
+      }
+      closeCropView(view, msg.message || '', msg.ok ? 'ok' : 'error');
+    }
+
+    function applyCropGenerateFailed(msg) {
+      if (!cropBig || (msg.token != null && msg.token !== cropBig.token)) return;
+      cropState.requested = false;
+      drawCrop();
+      setQuickRunEnabled(!state.busy && state.ready);
+      var text = (msg && msg.message) || '生成裁切结果失败；原图未修改。';
+      setCropViewStatus(text, 'error');
+      setStatus(text, 'error');
     }
 
     function cropEdgeAtPointer(event) {
@@ -2493,18 +2851,24 @@
     });
     el('crop-reset').addEventListener('click', resetCrop);
     el('crop-generate').addEventListener('click', generateCrop);
+    // 面板裁切 Tab 的入口（#81）：同一个窗口放大到 720 × 720，退出时回到这个 Tab。
+    el('crop-expand').addEventListener('click', function () {
+      if (!cropState.source || state.busy || cropViewActive() || cropOpening) return;
+      requestCropOpen(cropState.sourceId || (cropState.source && cropState.source.id), 'panel');
+    });
+    el('crop-close').addEventListener('click', requestCropClose);
     el('crop-keep-size').addEventListener('change', drawCrop);
     el('crop-stage').addEventListener('pointerdown', cropPointerDown);
     el('crop-stage').addEventListener('pointermove', cropPointerMove);
     el('crop-stage').addEventListener('pointerup', endCropPointer);
     el('crop-stage').addEventListener('pointercancel', endCropPointer);
     el('crop-stage').addEventListener('wheel', function (event) {
-      if (!cropHasImage() || !cropPanelVisible()) return;
+      if (!cropHasImage() || !cropSurfaceVisible()) return;
       event.preventDefault();
       zoomCrop(Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY);
     }, { passive: false });
     window.addEventListener('keydown', function (event) {
-      if (event.code !== 'Space' || !cropPanelVisible() || cropFormTarget(event.target)) return;
+      if (event.code !== 'Space' || !cropSurfaceVisible() || cropFormTarget(event.target)) return;
       if (!cropHasImage()) return;
       event.preventDefault();
       cropState.space = true;
@@ -2516,7 +2880,13 @@
       el('crop-stage').style.cursor = 'default';
     });
     window.addEventListener('resize', function () {
-      if (!cropPanelVisible() || !cropHasImage()) return;
+      if (!cropSurfaceVisible() || !cropHasImage()) return;
+      var size = cropStageSize();
+      // 只是收到晚到的 resize 事件（尺寸未变）时保留当前视野；真变了才重新适应窗口。
+      if (cropState.stageWidth === size.width && cropState.stageHeight === size.height) {
+        drawCrop();
+        return;
+      }
       fitCrop();
       drawCrop();
     });
@@ -3048,7 +3418,11 @@
     MODE_ORDER.forEach(function (mode) {
       el('mode-option-' + mode).addEventListener('click', function () { chooseMattingMode(mode); });
     });
-    el('quick-split').addEventListener('click', function () { start('split', true); });
+    el('quick-split').addEventListener('click', function () {
+      // 大图裁切中先回快捷条，再按当前画布选区拆分（#81）。
+      leaveCropForQuick();
+      start('split', true);
+    });
     // 菜单键盘：上下移动（循环）、Home／End 到首尾、Enter 选择、Esc 关闭并把焦点还给小箭头。
     el('quick-mode-menu').addEventListener('keydown', function (event) {
       var items = MODE_ORDER.map(function (mode) { return el('mode-option-' + mode); });
@@ -3085,10 +3459,34 @@
     window.addEventListener('resize', function () {
       if (modeMenuOpen()) positionModeMenu();
     });
-    // 裁切入口本票只打开完整面板并切到裁切 Tab，不进入大图（#81）。
+    // 裁切入口（#81）：有效单图直接进入同一窗口的大图工作台；无效时只在快捷条原地提示，
+    // 不展开面板、也不请求放大窗口。
+    function cropQuickNotice() {
+      if (!state.ready || !state.sources.length) {
+        return state.selectionMessage || '请选择一张图片图层。';
+      }
+      if (state.sources.length > 1) {
+        return '已选中 ' + state.sources.length +
+          ' 张图片：裁切一次只处理一张，请在画布中只选一张。';
+      }
+      if (!state.bytes) return '无法读取这张图片的完整像素，请重新选择图片图层。';
+      return '';
+    }
+
     el('quick-crop').addEventListener('click', function () {
-      setPanelExpanded(true);
-      el('tab-crop').click();
+      // 已在大图裁切里：再点同一个入口不重开会话，也不改变窗口。
+      if (cropViewActive() || cropOpening) return;
+      if (state.busy) {
+        showQuickNote('正在处理上一批图片，请等本批完成后再试。');
+        return;
+      }
+      var notice = cropQuickNotice();
+      if (notice) {
+        showQuickNote(notice);
+        return;
+      }
+      showQuickNote('');
+      requestCropOpen(state.sources[0].id, 'quick');
     });
     el('quick-toggle').addEventListener('click', function () {
       setPanelExpanded(!quickPanelExpanded);
@@ -3183,6 +3581,10 @@
       else if (msg.type === 'editor-ready') void applyEditorReady(msg);
       else if (msg.type === 'editor-open-failed') applyEditorOpenFailed(msg);
       else if (msg.type === 'editor-closed') applyEditorClosed(msg);
+      else if (msg.type === 'crop-ready') void applyCropReady(msg);
+      else if (msg.type === 'crop-open-failed') applyCropOpenFailed(msg);
+      else if (msg.type === 'crop-closed') applyCropClosed(msg);
+      else if (msg.type === 'crop-generate-failed') applyCropGenerateFailed(msg);
     };
 
     // 智能抠图面板复用主脚本的开始入口，锁定同一份选区与源图。
