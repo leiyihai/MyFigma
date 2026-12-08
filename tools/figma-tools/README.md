@@ -6,7 +6,7 @@
 | --- | --- |
 | Figwright v0.8.1 | [导入清单](figwright-plugin-v0.8.1/manifest.json)，用于 AI 搭建 Figma 界面；见[原始仓库](https://github.com/awdr74100/figwright)和[发布校验与许可](figwright-plugin-v0.8.1/UPSTREAM.md)。MCP 服务需按[搭建准备](../../README.md#figma-搭建前的环境准备)单独配置。 |
 | Power-Slice | [导入清单](nine-slice-plugin/manifest.json)，独立生成、升级和编辑九宫格。 |
-| 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，支持智能抠图、特效抠图与白底抠图（泛洪保洞），可把图标合图按连通域与白缝拆成多个图标；支持批量处理与统一尺寸副本，另有按像素边界手动裁切的「裁切」页签，可为自动裁边漏裁兜底。抠图结果按抠图原图像素尺寸回贴，图标散图按内容裁到原始像素、按图层缩放摆在合图右侧；见[插件说明](image-matting-plugin/README.md)。 |
+| 图片抠图 | [导入清单](image-matting-plugin/manifest.json)，支持智能抠图、特效抠图与白底抠图（泛洪保洞），可把图标合图按连通域与白缝拆成多个图标；支持批量处理与统一尺寸副本，默认收起为快捷条（图标＋一键执行），展开为精简设置面板；另有按像素边界手动裁切的「裁切」页签与同窗口大图裁切工作台，可为自动裁边漏裁兜底。抠图结果按抠图原图像素尺寸回贴，图标散图按内容裁到原始像素、按图层缩放摆在合图右侧；见[插件说明](image-matting-plugin/README.md)。 |
 | Cutout · 去背景 | [导入清单](icon-cutout-plugin/manifest.json)，自动或手动去除 AI 图标背景，也有批处理 CLI；见[插件说明](icon-cutout-plugin/README.md)。 |
 | 选区导出 HTML | [导入清单](selection-html-export-plugin/manifest.json)，把选中的**一个 Frame** 导出为可双击打开的单文件自包含 HTML：固定设计尺寸的 stage、等比缩放居中、1:1 切换、固化提示词与末尾元数据。按图层还原几何、渐变、描边、圆角、投影、裁剪、图片填充、真实文本与子集字体；无法用 CSS 还原的图层整块贴图为不透明位图。导出后面板显示完整报告（屏数、图层数、素材数、体积、完整性、缺项、整块贴图／降采样／未匹配字族／隐藏／跳过清单），并可「复制提示词」；见[插件说明](selection-html-export-plugin/README.md)。 |
 | 智能抠图助手 | [启动、自启、配对与模型配置](matting-helper/README.md)，为「图片抠图」插件提供本机 ISNet 智能抠图；默认手动启动、可安装登录自启，不下载模型。 |

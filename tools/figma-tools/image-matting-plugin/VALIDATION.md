@@ -483,14 +483,38 @@ TDD 证据：核心首次以「缺少导出」红（3 项点选行为测试在�
 | `image-matting-plugin` Node | 129 | 0 | `node --test tests/*.test.cjs`（主线程、裁切几何、视口、助手、manifest） |
 | `image-matting-plugin` 浏览器 | 74 | 0 | `npx playwright test`（既有 68 项 + #81 新增 6 项） |
 
-- 浏览器覆盖（#81）：空选区／多选／容器点裁切只改 `#quick-status`，面板不展开、`window.cropOpens` 为空；有效单图发 `crop-open`，进入 720 × 720 的 `#crop-view` 并显示 `光效底图` 与「源图 2 × 2 · 图层 472 × 606」，进入即适应窗口居中、只读不提交；40 × 20 样图里四边输入与拖线只改预览、左边距线心落在第 2／3 列之间且线宽 ≤1.5 CSS px、指针锚放大后线仍在同一像素边界、空格拖动只平移且边距不变，生成走 `crop-generate`（不是 `start`）得到 37 × 19、偏移 3／1 的保留区 PNG，再开「保留原尺寸」得到 40 × 20 且框外 Alpha 为 0，两次生成后都留在 `#crop-view` 且裁切框、生成按钮保持可用、`cropCloses` 仍为空；收起后 `#crop-view` 隐藏、回快捷条（`innerHeight` 56）、`cropCloses` 记到 `toQuick: false`、没有生成与 `start`，再开同图恢复四边 4／2、保留原尺寸勾选、缩放文本与画布相对舞台的位移，换成另一图片哈希（草稿键变化）后四边与开关重置、缩放回到 `8×`，页版本变化同样重置；大图里改选 B 图不会换会话图，点抠图主区／方式菜单／图标拆分都先发 `crop-close`（`toQuick: true`）再按 B 图发 `start`／拆分、`crop-generate` 为空、`startMessages` 里没有 `crop`、方式偏好照常保存且主按钮保持选中；面板裁切 Tab 的「放大裁切」进入后 `#panel-body` 为 inert、`#crop-stage` 只有一份且在大图里，收起回面板裁切 Tab、inert 复位，面板裁切仍能输入边距并走原来的 `start` + `crop`。
-- Node 覆盖（#81）：`crop-open` 回 `crop-ready`（token、源图、字节、`0:page-0:source-0:image-0` 的草稿键、`view: 'quick'`）、窗口只 resize 到 720 × 720 且不 reposition；多选／选区已变化／空选区不建会话也不 resize；同页改选后生成仍用会话节点并沿用结果列（`632 + 100`／`80 + 50`）、名称 `按钮底图 裁切` 与 `myfigma.matting=result`，生成后不关会话也不恢复小窗；收起回 360 × 56 并 reposition 回原位置、`cancelled: true`、不产生 `process`／图层；从面板进入 `view: 'panel'` 且退出回 360 × 624，`toQuick` 回 360 × 56；切页后恢复小窗、`crop-closed` 带页面说明、晚到生成回 `crop-generate-failed` 且不派发像素处理；token 不匹配同样拒绝；非法边距报错但会话保留、改正后可生成；源图填充变化时作废会话并回小窗；正在处理时 `crop-open` 失败且不 resize，开始新任务时先收起会话（`cancelled: true`）再跑新任务且没有 `crop` 批次。
+- 浏览器覆盖（#81）：空选区／多选／容器点裁切只改 `#quick-status`，面板不展开、`window.cropOpens` 为空；有效单图发 `crop-open`，进入 720 × 720 的 `#crop-view` 并显示 `光效底图` 与「源图 2 × 2 · 图层 472 × 606」，进入即适应窗口居中、只读不提交；40 × 20 样图里四边输入与拖线只改预览、左边距线心落在第 2／3 列之间且线宽 ≤1.5 CSS px、指针锚放大后线仍在同一像素边界、空格拖动只平移且边距不变，生成走 `crop-generate`（不是 `start`）得到 37 × 19、偏移 3／1 的保留区 PNG，再开「保留原尺寸」得到 40 × 20 且框外 Alpha 为 0，两次生成后都留在 `#crop-view` 且保留区、生成按钮保持可用、`cropCloses` 仍为空；收起后 `#crop-view` 隐藏、回快捷条（`innerHeight` 56）、`cropCloses` 记到 `toQuick: false`、没有生成与 `start`，再开同图恢复四边 4／2、保留原尺寸勾选、缩放文本与画布相对舞台的位移，换成另一图片哈希（草稿键变化）后四边与开关重置、缩放回到 `8×`，页版本变化同样重置；大图里改选 B 图不会换会话图，点抠图主区／方式菜单／图标拆分都先发 `crop-close`（`toQuick: true`）再按 B 图发 `start`／拆分、`crop-generate` 为空、`startMessages` 里没有 `crop`、方式偏好照常保存且主按钮保持选中；面板裁切 Tab 的「放大裁切」进入后 `#panel-body` 为 inert、`#crop-stage` 只有一份且在大图里，收起回面板裁切 Tab、inert 复位，面板裁切仍能输入边距并走原来的 `start` + `crop`。
+- Node 覆盖（#81）：`crop-open` 回 `crop-ready`（token、源图、字节、`0:page-0:source-0:image-0` 的草稿键、`view: 'quick'`）、窗口 resize 到 720 × 720 后 reposition 回进入前的左上角（#77 起）；多选／选区已变化／空选区不建会话也不 resize；同页改选后生成仍用会话节点并沿用结果列（`632 + 100`／`80 + 50`）、名称 `按钮底图 裁切` 与 `myfigma.matting=result`，生成后不关会话也不恢复小窗；收起回 360 × 56 并 reposition 回原位置、`cancelled: true`、不产生 `process`／图层；从面板进入 `view: 'panel'` 且退出回 360 × 624，`toQuick` 回 360 × 56；切页后恢复小窗、`crop-closed` 带页面说明、晚到生成回 `crop-generate-failed` 且不派发像素处理；token 不匹配同样拒绝；非法边距报错但会话保留、改正后可生成；源图填充变化时作废会话并回小窗；正在处理时 `crop-open` 失败且不 resize，开始新任务时先收起会话（`cancelled: true`）再跑新任务且没有 `crop` 批次。
 - 未验证（真实 Figma 客户端）：真实窗口层级与快捷条／`#crop-view` 的布局、`figma.ui.getPosition`／`reposition` 在普通位置与屏幕边缘的锚点与是否避让、720 × 720 在屏幕边缘是否被截断、从 56 px 直接放大再收回时的入口位移、最大倍率下线心与像素缝隙的目测对齐、触控板缩放与空格拖动跟手体感、超大图（4096 × 4096）在大图里的渲染与裁切耗时、深浅主题下的遮罩对比度与 `#crop-view-status` 可读性，以及一次真实写回后的结果位置观感；草稿恢复只在浏览器内存内验证。浏览器宿主的 720 × 720 是把两层 iframe 直接改尺寸，不能替代真实 `figma.ui.resize`。
+
+## 评审修复（#77，2026-12-08）
+
+- 分支：`integration-matting-77`（主工作区 `E:/MyFigma`，已含 #78–#81），未推送。
+- 代码与测试提交：`37cf1a9`（`fix: 修复快捷条菜单可达性、恢复入口复位与大图锚点（#77）`）；本说明与术语文档随后一个提交。
+- 先写的失败用例（实现前均先红）：
+  - 浏览器新增 7 项、改写既有 3 项（`#78`／`#79` 快捷条可用性、键盘 Tab 顺序、`#81` 草稿提示文案）。红灯命令为在原实现上直接跑 `npx playwright test -g "#77"`：7 项新用例与键盘用例全部失败（8 failed），红灯落点分别是恢复入口不收起、`#quick-mode-run`／`#quick-mode-arrow` 仍是原生 `disabled` 导致 `openModeMenu` 点击超时、`#crop-view` 在点开合箭头后仍可见、生成期间入口提前恢复可用、56 px 窗口里菜单被窗口裁切。
+  - Node 改写 3 项：`打开大图编辑…` 断言放大后 reposition 回原左上角（原来断言不 reposition）、`大图裁切：crop-open…` 同样改为 reposition、`方式菜单临时加高窗口…` 改为「向上加高并同幅上移 y、关闭复原、上方空间不足夹到 0、读不到位置仍能加高」。红灯命令：`node --test tests/plugin.test.cjs`，3 项失败（`uiPositions` 为空／只有 resize 没有 reposition）。
+  - 既有语义不变、只把断言从原生 `disabled` 换成 `aria-disabled`：`#78`／`#79` 的 12 处 `toBeDisabled`／`toBeEnabled` 改成 `aria-disabled` 断言，没有删除任何覆盖。
+- 本机实际执行（`cd tools/figma-tools/image-matting-plugin && npm test` 提供 build + Node + Playwright；typecheck 单独执行 `npm run typecheck`；核心包跑 `cd tools/figma-tools/packages/image-matting && npm test`）：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `image-matting-plugin` Node | 129 | 0 | `npm run build`、`npm run typecheck`、`node --test tests/*.test.cjs` |
+| `image-matting-plugin` 浏览器 | 81 | 0 | `npx playwright test`（既有 74 项 + #77 新增 7 项） |
+| `packages/image-matting` 核心 | 57 | 0 | `npm test`（算法未改，仅回归） |
+
+- 浏览器覆盖（#77）：助手恢复入口在改用本地拆分方式、无需助手的白底拆分成功、选区清空后收起（智能模型失败时仍会出现）；无选区时小箭头可打开菜单、当前方式带对勾，选方式只更新主按钮与方式偏好并原地提示「请选择图片图层后再执行。」，`startMessages` 保持为空，主区点击同样只提示；无选区时主区与图标拆分可悬停／聚焦读到名称、点击不执行；从快捷条进入大图裁切记为最近工具，收起再展开默认停在裁切；大图里点最右开合箭头等价「收起」（`crop-close` 带 `toQuick: true`、不提交裁切、不展开面板）；裁切生成期间三个执行入口都不可用、强行派发点击不多提交也不收起大图，回执后按当前选区恢复；生成期间画布被清空时结束后仍保持不可用（`endBusy` 读暂存的最新选区），退出大图也不会提前启用，重新选中后才恢复；把宿主 iframe 缩到 56 px 后打开菜单会发 `mode-menu-open` 加高、菜单完整位于触发按钮上方（`menu.y + height ≤ arrow.y`）且在窗口内，`Esc` 关闭只发 `mode-menu-close`，高度回 56、主按钮与开合箭头的尺寸与 y 复原，全程不执行任务、不写偏好。
+- Node 覆盖（#77）：方式菜单加高向上平移 y（`300 → 300 - (180 - 56)`）、关闭复原、上方空间不足夹到 0、展开面板内不加高也不动位置、`getPosition` 抛错时只加高不 reposition；点选去镂空与大图裁切放大后 reposition 回进入前左上角。
+- 未验证（真实 Figma 客户端）：
+  - 方式菜单「向上加高」只在主线程替身与把 iframe 改高的浏览器宿主里验证：真实客户端中 `figma.ui.resize` 的锚点、`reposition` 在屏幕顶部附近被夹到 `y = 0` 后的观感、快捷条是否真的在屏幕上不动、宿主拒绝 resize 时菜单被窗口裁切的降级都未实测。
+  - `aria-disabled` 的可用性观感（半透明、不可点击光标、悬停名称提示、Tab 顺序里多出无选区也可达的入口）与屏幕阅读器播报顺序未在真实客户端与 VoiceOver／NVDA 上核对。
+  - 大图裁切／点选去镂空打开时的 `reposition` 在真实客户端的入口位移、屏幕边缘行为未实测；浏览器宿主只改 iframe 尺寸，不执行 `reposition`。
+  - 大图生成期间点开合箭头会放弃本次生成（主线程 `stopBatch`），真实时序下是否可能已写回一个结果未实测。
 
 ## 未验证项
 
 - **#78 快捷条真实客户端未验收**：详见上一节；浏览器宿主固定 624 高，不能证明真实收起尺寸、窗口锚点、边缘避让、悬停／聚焦提示与动效观感。
-- **#79 方式菜单真实客户端未验收**：详见上一节；菜单「向上优先」与 56 px 窗口的临时加高在浏览器里都不可达，只有主线程替身证明高度夹取与恢复。
+- **#79 方式菜单真实客户端未验收**：详见上一节；56 px 收起窗口的向上加高与关闭复原只有主线程替身和改 iframe 尺寸的浏览器用例覆盖，真实客户端的窗口锚点、屏幕顶部夹取与入口位移未实测。
 - **#81 大图裁切真实客户端未验收**：详见上一节；浏览器用改 iframe 尺寸模拟宿主 resize，不能证明真实窗口层级、锚点、屏幕边缘避让、最大倍率目测对线、触控板手势与超大图耗时。
 - **#80 精简设置面板真实客户端未验收**：详见上一节；浏览器固定 360 × 624 的宿主 iframe，不能证明真实窗口里的首屏密度、紧凑工具切换的观感、恢复入口与折叠行的播报顺序，也不能证明「收起→快捷执行→再展开」时的入口位移。
 - **点选去镂空真实客户端的剩余缺口（#70／#71／#72）**：2026-12-07 已在真实客户端完成主流程验收（见上一节）；仍未核对 `figma.ui.getPosition` 的位置恢复（插件未主动移动窗口，只确认尺寸恢复）、2048 × 2048 大图每次点选的重算耗时与内存峰值、触控板缩放与拖动跟手体感、连续多次生成的结果列追加，以及生成途中切页的极端时序。
