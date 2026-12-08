@@ -393,6 +393,21 @@ TDD 证据：核心首次以「缺少导出」红（3 项点选行为测试在�
 | `image-matting-plugin` Node | 95 | 0 | `npm run typecheck`、`npm run build`、`node --test tests/*.test.cjs` |
 | `image-matting-plugin` 浏览器 | 39 | 0 | `npx playwright test` |
 
+## 手动裁切（#74／#75／#76，2026-12-08）
+
+- 分支：`feat/image-matting-crop`（集成分支），未推送、未合入 `main`。
+- 先写的失败用例：核心 `crop.test.mjs`（保留区尺寸／偏移／全透明保留区／非法边距）、`crop-margins.test.cjs`（取整夹取／命中边／指针换算）、主线程 `plugin.test.cjs`（裁切模式透传、回贴、非法参数、多选、过期结果）、浏览器 `ui.spec.cjs`（输入边距、拖线、最大倍率线宽、保留原尺寸）；实现前均先红，补实现后转绿。
+- 本机实际执行（`npm test`，含 `npm run build` 与 `npm run typecheck`）：
+
+| 范围 | 通过数 | 失败 | 命令 |
+| --- | --- | --- | --- |
+| `packages/image-matting` 核心 | 57 | 0 | `npm test`（`tsc` + `node --test tests/*.test.mjs`） |
+| `image-matting-plugin` Node | 110 | 0 | `node --test tests/*.test.cjs`（含主线程、裁切几何、视口、助手、manifest） |
+| `image-matting-plugin` 浏览器 | 43 | 0 | `npx playwright test`（含 4 项裁切用例） |
+
+- 浏览器用例覆盖：无选区禁用；四边输入与换图重置；生成 2 × 2 保留区 PNG；拖线吸附整数像素；最大倍率下线宽 ≤1.5 CSS px、线心落在像素边界；空格拖动只平移；保留原尺寸 4 × 3 的框外 Alpha 为 0。
+- 未验证：真实 Figma 客户端、深浅主题遮罩对比度、触控板手势、超大图耗时与真实窗口层级；见 README「未验证项与遗留风险」。
+
 ## 未验证项
 
 - **点选去镂空真实客户端的剩余缺口（#70／#71／#72）**：2026-12-07 已在真实客户端完成主流程验收（见上一节）；仍未核对 `figma.ui.getPosition` 的位置恢复（插件未主动移动窗口，只确认尺寸恢复）、2048 × 2048 大图每次点选的重算耗时与内存峰值、触控板缩放与拖动跟手体感、连续多次生成的结果列追加，以及生成途中切页的极端时序。

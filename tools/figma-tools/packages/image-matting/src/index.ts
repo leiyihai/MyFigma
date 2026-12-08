@@ -20,6 +20,12 @@ export {
   type ContentBounds
 } from './content-bounds.js';
 export {
+  cropToMargins,
+  validateCropMargins,
+  type CropMargins,
+  type CropResult
+} from './crop.js';
+export {
   ICON_ALPHA_THRESHOLD,
   ICON_GAP_MIN_WIDTH,
   ICON_GAP_PEAK_RATIO,
