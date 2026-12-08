@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const { builtPath, PANEL_SIZE } = require('./built-plugin.cjs');
+const { builtPath, PANEL_SIZE, QUICK_SIZE } = require('./built-plugin.cjs');
 
 const SOURCE_BYTES = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]);
 const RESULT_BYTES = new Uint8Array([137, 80, 78, 71, 9, 8, 7, 6]);
@@ -111,9 +111,19 @@ function setup(options = {}) {
     },
     notify(text) { notices.push(text); },
     clientStorage: {
-      async getAsync(key) { return storage.get(key); },
-      async setAsync(key, value) { storage.set(key, value); },
-      async deleteAsync(key) { storage.delete(key); }
+      // storageError 让偏好读写失败，验证主线程只回报错误、不阻断后续操作。
+      async getAsync(key) {
+        if (options.storageError) throw new Error(options.storageError);
+        return storage.get(key);
+      },
+      async setAsync(key, value) {
+        if (options.storageError) throw new Error(options.storageError);
+        storage.set(key, value);
+      },
+      async deleteAsync(key) {
+        if (options.storageError) throw new Error(options.storageError);
+        storage.delete(key);
+      }
     },
     viewport: { scrollAndZoomIntoView(nodes) { scrolled.push(...nodes); } },
     async getNodeByIdAsync(id) { return id === source.id && !source.removed ? source : null; },
@@ -1572,14 +1582,22 @@ const EDITOR_SIZE = { width: 720, height: 720 };
 
 async function openEditor(env) {
   const preview = await ready(env);
+  // 大图编辑从完整面板进入（快捷条下不直接打大图）；展开只改窗口尺寸。
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
   await env.figma.ui.onmessage({ type: 'editor-open', sourceId: preview.source.id });
   await flush();
   return { preview, editor: latest(env, 'editor-ready') };
 }
 
-test('打开大图编辑：临时放大同一窗口并固定打开时的抠图原图', async () => {
+test('打开大图编辑：只放大同一窗口、不调用 reposition，固定打开时的抠图原图', async () => {
   const env = setup({ imageSize: { width: 17, height: 17 } });
-  const { preview, editor } = await openEditor(env);
+  const preview = await ready(env);
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  await env.figma.ui.onmessage({ type: 'editor-open', sourceId: preview.source.id });
+  await flush();
+  const editor = latest(env, 'editor-ready');
 
   assert.ok(editor, '成功打开后要把会话令牌与原图字节交回 UI');
   assert.equal(typeof editor.token, 'number');
@@ -1587,11 +1605,11 @@ test('打开大图编辑：临时放大同一窗口并固定打开时的抠图�
   assert.equal(editor.source.name, '按钮底图');
   assert.deepEqual(Array.from(editor.bytes), Array.from(SOURCE_BYTES));
 
-  // 只放大同一个插件窗口，位置不动；常态面板尺寸是既有约束。
+  // 只放大同一个插件窗口；resize 本身保留左上角，绝不调用 reposition。
   assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
   assert.ok(EDITOR_SIZE.width > PANEL_SIZE.width);
   assert.ok(EDITOR_SIZE.height > PANEL_SIZE.height);
-  assert.equal(env.uiPositions.length, 0);
+  assert.equal(env.uiPositions.length, 0, '窗口位置由 resize 保持，不能调用 reposition');
 });
 
 test('打开时会话必须仍属于当前选区，否则不建会话也不放大窗口', async () => {
@@ -1647,9 +1665,9 @@ test('生成结果沿用裁边、摆放、命名与私有标记，且不受同�
   assert.equal(env.source.fills[0].imageHash, 'image-0', '抠图原图不改');
   assert.equal(env.page.selection.length, 1);
 
-  // 成功后恢复小窗尺寸与位置。
+  // 成功后恢复小窗尺寸；位置仍由 resize 保持，不调用 reposition。
   assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
-  assert.deepEqual(env.uiPositions.at(-1), { x: 120, y: 80 });
+  assert.equal(env.uiPositions.length, 0);
   const closed = latest(env, 'editor-closed');
   assert.equal(closed.ok, true);
   assert.match(closed.message, /白底抠图/);
@@ -1676,7 +1694,7 @@ test('没有点选也走同一条生成路径，基准结果仍命名为白底�
   assert.equal(env.created[0].name, '按钮底图 白底抠图');
 });
 
-test('取消大图编辑：不写图层，恢复小窗尺寸和位置', async () => {
+test('取消大图编辑：不写图层，恢复小窗尺寸且不调用 reposition', async () => {
   const env = setup({ imageSize: { width: 17, height: 17 }, uiPosition: { x: 240, y: 130 } });
   const { editor } = await openEditor(env);
 
@@ -1687,7 +1705,7 @@ test('取消大图编辑：不写图层，恢复小窗尺寸和位置', async ()
   assert.equal(env.images.length, 0);
   assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
   assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
-  assert.deepEqual(env.uiPositions.at(-1), { x: 240, y: 130 });
+  assert.equal(env.uiPositions.length, 0);
   const closed = latest(env, 'editor-closed');
   // 取消不是成功：回执带中性取消语义，UI 不显示成功态。
   assert.equal(closed.ok, false);
@@ -1732,11 +1750,47 @@ test('非法点选坐标整次拒绝，不开始像素处理', async () => {
   }
 });
 
-test('the panel opens at the fixed dimensions used by the browser checks and follows Figma themes', () => {
+test('the panel starts collapsed at the quick-bar size and follows Figma themes', () => {
   const options = setup().uiOptions();
-  assert.equal(options.width, PANEL_SIZE.width);
-  assert.equal(options.height, PANEL_SIZE.height);
+  assert.equal(options.width, QUICK_SIZE.width);
+  assert.equal(options.height, QUICK_SIZE.height);
   assert.equal(options.themeColors, true);
+});
+
+// ---- 抠图快捷条（#78）：同一个窗口在快捷条与完整面板之间开合 ----
+
+test('展开与收起只改同一个窗口的尺寸，且不调用 reposition', async () => {
+  const env = setup();
+  await ready(env);
+
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+  // 开合只是界面动作：不开始处理、不建图层。
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+});
+
+test('宿主没有可用窗口位置时也从不读取，只换尺寸', async () => {
+  const env = setup({ positionError: true });
+  await ready(env);
+
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(env.uiPositions.length, 0);
 });
 
 // ---- 手动裁切（#74）：完整图片 + 四条边距 → 右侧独立结果图层 ----
@@ -1885,4 +1939,369 @@ test('裁切 regenerate appends below the previous shifted result instead of cov
   const recent = env.created[1];
   assert.equal(recent.x, old.x);
   assert.ok(recent.y >= old.y + old.height + 40, `new crop must sit below the old one, got ${recent.y}`);
+});
+
+// ---- 抠图快捷条（#78）：大图编辑期间不因开合请求改变窗口 ----
+
+test('大图编辑期间的开合请求不改变窗口，退出仍回到完整面板', async () => {
+  const env = setup({ imageSize: { width: 17, height: 17 } });
+  const { editor } = await openEditor(env);
+  assert.deepEqual(env.uiSizes.at(-1), { width: 720, height: 720 });
+  const sizesBefore = env.uiSizes.length;
+
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  assert.equal(env.uiSizes.length, sizesBefore);
+  assert.deepEqual(env.uiSizes.at(-1), { width: 720, height: 720 });
+
+  await env.figma.ui.onmessage({ type: 'editor-close', token: editor.token });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
+});
+
+// ---- 抠图方式偏好（#79）：图方式记在 clientStorage，非法值回退，失败不阻断 ----
+
+const MATTING_MODE_KEY = 'imageMatting.mattingMode.v1';
+
+async function modeRpc(env, message) {
+  await env.figma.ui.onmessage(message);
+  await flush();
+  return env.messages.filter(entry => entry.type === 'matting-mode' && entry.requestId === message.requestId).at(-1);
+}
+
+test('抠图方式 is saved to clientStorage and loaded back on the next open（#79）', async () => {
+  const env = setup();
+  const first = await modeRpc(env, { type: 'matting-mode-load', requestId: 1 });
+  assert.equal(first.result, null, '首次打开没有保存值，由 UI 回退白底抠图');
+  assert.equal(first.error, undefined);
+
+  const saved = await modeRpc(env, { type: 'matting-mode-save', requestId: 2, mode: 'effect' });
+  assert.equal(saved.result, true);
+  assert.equal(env.storage.get(MATTING_MODE_KEY), 'effect');
+  // 与配对令牌分开存放，互不覆盖。
+  assert.equal(env.storage.has('imageMatting.pairing.v1'), false);
+
+  const loaded = await modeRpc(env, { type: 'matting-mode-load', requestId: 3 });
+  assert.equal(loaded.result, 'effect');
+});
+
+test('invalid 抠图方式 is rejected and never written（#79）', async () => {
+  const env = setup();
+  const reply = await modeRpc(env, { type: 'matting-mode-save', requestId: 1, mode: 'neon' });
+  assert.equal(reply.result, null);
+  assert.match(reply.error, /抠图方式/);
+  assert.equal(env.storage.size, 0);
+
+  const missing = await modeRpc(env, { type: 'matting-mode-save', requestId: 2 });
+  assert.equal(missing.result, null);
+  assert.equal(env.storage.size, 0);
+});
+
+test('an invalid stored 抠图方式 loads as null so the UI falls back to 白底抠图（#79）', async () => {
+  const env = setup();
+  env.storage.set(MATTING_MODE_KEY, 'neon');
+  const loaded = await modeRpc(env, { type: 'matting-mode-load', requestId: 1 });
+  assert.equal(loaded.result, null);
+});
+
+test('抠图方式 requests without a numeric request id are ignored（#79）', async () => {
+  const env = setup();
+  await env.figma.ui.onmessage({ type: 'matting-mode-save', mode: 'smart' });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'matting-mode').length, 0);
+  assert.equal(env.storage.size, 0);
+});
+
+test('a clientStorage failure is reported without blocking the next run（#79）', async () => {
+  const env = setup({ storageError: '本机偏好存储不可用' });
+  const save = await modeRpc(env, { type: 'matting-mode-save', requestId: 1, mode: 'smart' });
+  assert.equal(save.result, null);
+  assert.match(save.error, /本机偏好存储不可用/);
+  const load = await modeRpc(env, { type: 'matting-mode-load', requestId: 2 });
+  assert.equal(load.result, null);
+  assert.match(load.error, /本机偏好存储不可用/);
+
+  // 偏好失败不影响既有抠图路径。
+  const { process } = await start(env, 'white-bg');
+  assert.ok(process);
+  assert.equal(process.mode, 'white-bg');
+});
+
+test('方式菜单只向下加高窗口、不调用 reposition，关闭后按当前视图恢复高度（#79／#77）', async () => {
+  // 实测该客户端里 reposition 会把窗口送回默认位置：这里只允许 resize。
+  const env = setup({ uiPosition: { x: 120, y: 300 } });
+  const options = env.uiOptions();
+  assert.equal(options.width, QUICK_SIZE.width);
+  assert.equal(options.height, QUICK_SIZE.height, '收起状态从快捷条尺寸启动');
+  assert.equal(options.themeColors, true);
+
+  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
+  assert.equal(env.uiPositions.length, 0, '只加高不移动窗口');
+  await env.figma.ui.onmessage({ type: 'mode-menu-close' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: QUICK_SIZE.height });
+  assert.equal(env.uiPositions.length, 0);
+
+  // 展开面板里本来就有空间：既不加高也不缩小窗口，关闭仍回到面板尺寸。
+  const panel = setup({ uiPosition: { x: 120, y: 300 } });
+  await panel.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  await flush();
+  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(panel.uiPositions.length, 0);
+  await panel.figma.ui.onmessage({ type: 'mode-menu-close' });
+  await flush();
+  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
+
+  // 异常高度被夹取，非数字直接忽略。
+  await panel.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  const before = panel.uiSizes.length;
+  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 9999 });
+  await flush();
+  assert.deepEqual(panel.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 360 });
+  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 'tall' });
+  await flush();
+  assert.equal(panel.uiSizes.length, before + 1);
+
+  // 宿主没有窗口位置能力也照常加高／还原，不抛错。
+  const blind = setup({ positionError: true });
+  await blind.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  await flush();
+  assert.deepEqual(blind.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
+  assert.equal(blind.uiPositions.length, 0);
+  await blind.figma.ui.onmessage({ type: 'mode-menu-close' });
+  await flush();
+  assert.deepEqual(blind.uiSizes.at(-1), QUICK_SIZE);
+});
+
+// ---- 大图裁切（#81）：会话固定输入图层、退出恢复视图、草稿键与晚到回执 ----
+
+async function openCrop(env, options = {}) {
+  const preview = await ready(env);
+  if (options.fromPanel) {
+    await env.figma.ui.onmessage({ type: 'panel-expand' });
+    await flush();
+  }
+  await env.figma.ui.onmessage({
+    type: 'crop-open',
+    sourceId: options.sourceId === undefined
+      ? (preview.source ? preview.source.id : undefined)
+      : options.sourceId
+  });
+  await flush();
+  return { preview, session: latest(env, 'crop-ready'), failure: latest(env, 'crop-open-failed') };
+}
+
+/** 大图裁切生成：主线程派发一项 crop 批次，UI 处理后回传结果。 */
+async function generateCropInView(env, session, crop = { left: 100, right: 20, top: 50, bottom: 30 }) {
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { ...crop, keepSize: false }
+  });
+  await flush();
+  return env.messages.filter(message => message.type === 'process').at(-1);
+}
+
+test('大图裁切：crop-open 固定当前唯一图片并放大同一窗口（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const preview = await ready(env);
+  const { session } = await openCrop(env);
+
+  assert.ok(session, '成功打开后要把会话令牌、源图与字节交回 UI');
+  assert.equal(typeof session.token, 'number');
+  assert.equal(session.source.id, preview.source.id);
+  assert.equal(session.source.name, '按钮底图');
+  assert.deepEqual(Array.from(session.bytes), Array.from(SOURCE_BYTES));
+  // 草稿键 = 页版本 + 页 id + 图层 id + 图片哈希。
+  assert.equal(session.draftKey, '0:page-0:source-0:image-0');
+  // 从快捷条进入：退出时回到快捷条。
+  assert.equal(session.view, 'quick');
+  // 只放大同一个窗口，不调用 reposition；不开始处理或建图层。
+  assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+});
+
+test('大图裁切：不是恰好一张有效图片时不建会话、不放大窗口（#81）', async () => {
+  // 多选。
+  const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
+  const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
+  const multi = setup({ nodes: [first, second], imageTable: batchImages() });
+  const multiOpen = await openCrop(multi);
+  assert.equal(multiOpen.session, undefined);
+  assert.match(multiOpen.failure.message, /一张/);
+  assert.equal(multi.uiSizes.length, 0);
+
+  // 选区已变化（传入的 id 不在当前选区里）。
+  const stale = setup({ imageSize: { width: 1280, height: 720 } });
+  const staleOpen = await openCrop(stale, { sourceId: 'other-node' });
+  assert.equal(staleOpen.session, undefined);
+  assert.match(staleOpen.failure.message, /选择/);
+  assert.equal(stale.uiSizes.length, 0);
+
+  // 空选区。
+  const empty = setup({ selection: [] });
+  const emptyOpen = await openCrop(empty);
+  assert.equal(emptyOpen.session, undefined);
+  assert.equal(empty.uiSizes.length, 0);
+});
+
+test('大图裁切：生成按打开时固定的图层走现有裁切写回，且留在大图（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+
+  // 同页改选另一张图：会话不换图（结果仍写到打开时那张的右侧）。
+  const other = makeNode({ id: 'other', name: '另一张底图', x: 700, y: 300 });
+  env.page.appendChild(other);
+  env.page.selection = [other];
+  env.events.selectionchange();
+  await flush();
+
+  const process = await generateCropInView(env, session);
+  assert.ok(process, '生成要把会话固定的源图字节与边距交给 UI');
+  assert.equal(process.mode, 'crop');
+  assert.deepEqual({ ...process.crop }, { left: 100, right: 20, top: 50, bottom: 30, keepSize: false });
+  assert.equal(process.source.id, 'source-0');
+  assert.deepEqual(Array.from(process.bytes), Array.from(SOURCE_BYTES));
+
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 1160, height: 640, offsetX: 100, offsetY: 50, bytes: RESULT_BYTES
+  });
+  await flush();
+  assert.equal(env.created.length, 1);
+  const created = env.created[0];
+  assert.equal(created.name, '按钮底图 裁切');
+  assert.equal(created.getPluginData('myfigma.matting'), 'result');
+  // 输入图层的页坐标 x=120、宽 472 → 结果列 632；y 取原图顶边 80 + 偏移。
+  assert.equal(created.x, 632 + 100);
+  assert.equal(created.y, 80 + 50);
+  assert.equal(env.source.fills[0].imageHash, 'image-0');
+  // 生成后不关会话、不恢复小窗：可以继续微调再生成。
+  assert.equal(latest(env, 'crop-closed'), undefined);
+  assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
+});
+
+test('大图裁切：收起不写图层，恢复进入前的尺寸且不调用 reposition（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 }, uiPosition: { x: 240, y: 130 } });
+  const { session } = await openCrop(env);
+  await env.figma.ui.onmessage({ type: 'crop-close', token: session.token });
+  await flush();
+
+  assert.equal(env.created.length, 0);
+  assert.equal(env.images.length, 0);
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+  const closed = latest(env, 'crop-closed');
+  assert.equal(closed.cancelled, true);
+  assert.equal(closed.view, 'quick');
+  assert.match(closed.message, /收起|未生成/);
+});
+
+test('大图裁切：从面板进入时退出回到完整面板，toQuick 直接回快捷条（#81）', async () => {
+  const panel = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(panel, { fromPanel: true });
+  assert.equal(session.view, 'panel');
+  await panel.figma.ui.onmessage({ type: 'crop-close', token: session.token });
+  await flush();
+  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(latest(panel, 'crop-closed').view, 'panel');
+
+  // 从面板进入但在大图里直接转去快捷执行：先回快捷条。
+  const quick = setup({ imageSize: { width: 1280, height: 720 } });
+  const opened = await openCrop(quick, { fromPanel: true });
+  await quick.figma.ui.onmessage({ type: 'crop-close', token: opened.session.token, toQuick: true });
+  await flush();
+  assert.deepEqual(quick.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(latest(quick, 'crop-closed').view, 'quick');
+});
+
+test('大图裁切：切页作废会话、拒绝晚到生成并恢复小窗（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+
+  env.figma.currentPage = makePage('page-1');
+  env.events.currentpagechange();
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.match(latest(env, 'crop-closed').message, /页面/);
+
+  // 晚到的生成回执被拒绝，且不会开始像素处理或建图层。
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { left: 10, right: 10, top: 10, bottom: 10 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'crop-generate-failed').message, /失效/);
+});
+
+test('大图裁切：会话 token 不匹配的生成被拒绝，不派发像素处理（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  await openCrop(env);
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: 999, crop: { left: 10, right: 10, top: 10, bottom: 10 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'crop-generate-failed').message, /失效/);
+});
+
+test('大图裁切：非法边距留在大图里报错，会话仍在（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { left: 0, right: 0, top: 0, bottom: 0 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.match(latest(env, 'crop-generate-failed').message, /裁切/);
+  assert.equal(latest(env, 'crop-closed'), undefined);
+
+  // 改正边距后仍可生成。
+  const process = await generateCropInView(env, session, { left: 10, right: 10, top: 10, bottom: 10 });
+  assert.ok(process);
+});
+
+test('大图裁切：源图被替换时作废会话，不写图层（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  const { session } = await openCrop(env);
+  env.source.fills = [{ type: 'IMAGE', imageHash: 'image-1', scaleMode: 'FILL' }];
+  await env.figma.ui.onmessage({
+    type: 'crop-generate', token: session.token, crop: { left: 10, right: 10, top: 10, bottom: 10 }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'crop-closed').message, /填充/);
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+});
+
+test('大图裁切：处理中不开会话；开始新任务时收起会话且不写裁切（#81）', async () => {
+  const env = setup({ imageSize: { width: 1280, height: 720 } });
+  await start(env, 'black');
+  const { session, failure } = await openCrop(env);
+  assert.equal(session, undefined);
+  assert.match(failure.message, /处理/);
+  assert.equal(env.uiSizes.length, 0);
+
+  // 会话开着时开始新处理：先收起裁切会话，再按当前选区跑新任务。
+  const second = setup({ imageSize: { width: 1280, height: 720 } });
+  const opened = await openCrop(second);
+  await second.figma.ui.onmessage({
+    type: 'start', sourceId: 'source-0', mode: 'white-bg'
+  });
+  await flush();
+  assert.deepEqual(second.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(latest(second, 'crop-closed').cancelled, true);
+  const process = second.messages.filter(message => message.type === 'process').at(-1);
+  assert.equal(process.mode, 'white-bg');
+  assert.equal(second.messages.filter(message => message.type === 'process' && message.mode === 'crop').length, 0);
+  assert.equal(opened.session.token, latest(second, 'crop-closed').token);
 });

@@ -15,6 +15,24 @@ import {
  * #74 增加「裁切」Tab，用完整图片与四条整数像素边距产出保留区，可独立使用，
  * 也给自动裁边漏裁兜底。
  *
+ * 大图裁切（#81）：把「裁切」从面板页签升级成同一窗口里的大图工作台。快捷条在有且只有
+ * 一张有效图片时发 `crop-open`；主线程像点选去镂空那样锁定这张图、读源图字节、记住进入前
+ * 的视图／尺寸／位置，把同一个窗口临时放大到 720 × 720 并回 `crop-ready`（带会话 token、
+ * 源图与 `draftKey`）。`crop-close` 只恢复视图，不写图层；`crop-generate` 用会话固定的节点
+ * 走现有裁切批次与写回（命名、位置、像素尺寸、私有标记、切页保护与失败隔离都不变），
+ * 生成后不关会话，可继续微调再生成。切页、源图被删除或填充变化时作废会话。
+ * `draftKey` = 页版本 + 页 id + 图层 id + 图片哈希，UI 只在键相同时恢复保留区与视野，
+ * 所以换图、切页（即使切回）或源图被替换都不会把旧框套到新图。
+ * 点选去镂空的 `editor-*` 协议与窗口能力保持不变，两套会话互斥。
+ *
+ * 快捷条（#78）：同一个窗口默认收起为 360 × 56 的图标横条（白底抠图／图标拆分／裁切
+ * 与最右开合箭头），点箭头展开到既有 360 × 624 完整面板，再点收回。开合只改窗口几何：
+ * 只调用 `figma.ui.resize`：保留窗口当前左上角，不调用 `figma.ui.reposition`。
+ * 实测该客户端里 reposition 会把窗口送回默认位置；resize 本身会保持位置。
+ * 也不重置 UI 里的 Tab、参数或运行状态。
+ * 快捷执行与展开面板共用同一 `start` 路径、参数与批次；快捷条只把「最近触发／处理中／
+ * 完成／失败」显示在工具条内，失败详情要设计者自己点开面板才看到。
+ *
  * 白底抠图（#54）只处理「恰好一个可见图片填充」的图层，算法在 `packages/image-matting`
  * 的 `cutoutWhiteBackground`：从边框泛洪判背景、距离场生成软边并反解颜色，被围住的
  * 内部白色保留。它复用同一套批次、逐项失败、切页保护与结果列写回，只是模式与命名不同；
@@ -65,13 +83,20 @@ const ICON_MARKER_VALUE = 'icon';
 /** 统一尺寸副本的私有标记值，与散图区分。 */
 const ICON_TILE_MARKER_VALUE = 'icon-tile';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
+/** 当前抠图方式的偏好键（#79）：只存合法方式，与配对令牌分开。 */
+const MATTING_MODE_KEY = 'imageMatting.mattingMode.v1';
 
 /** 常态面板尺寸：既有约束，浏览器回归与 README 都断言 360 × 624。 */
 const PANEL_WIDTH = 360;
 const PANEL_HEIGHT = 624;
+/** 抠图快捷条（#78）：默认收起尺寸；同一窗口展开时回到完整面板。 */
+const QUICK_WIDTH = 360;
+const QUICK_HEIGHT = 56;
 /** 大图编辑时临时放大的同一窗口尺寸；退出、取消、切页都恢复常态面板。 */
 const EDITOR_WIDTH = 720;
 const EDITOR_HEIGHT = 720;
+/** 收起状态只有 56px 高，方式菜单放不下时临时加高；上限只防异常请求。 */
+const MODE_MENU_MAX_HEIGHT = 360;
 /** 一次编辑最多接受的点的数量（防护性上限，不是交互限制）。 */
 const EDITOR_MAX_HOLES = 512;
 
@@ -86,6 +111,13 @@ const EDITOR_CANCELLED_MESSAGE = '已取消大图编辑，未生成图层；原�
 
 /** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底／点选去镂空或图标拆分。 */
 type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split' | 'crop';
+
+/**
+ * 抠图方式的偏好值（#79）：主按钮代表当前方式，重复打开插件时记住它。
+ * 特效方式不记底色，执行时仍用面板里当前选中的自动／黑底／白底。
+ */
+type MattingMode = 'white-bg' | 'effect' | 'smart';
+const MATTING_MODES: readonly MattingMode[] = ['white-bg', 'effect', 'smart'];
 
 /** 图标拆分的抠图方式：自动按白底判定选本地白底抠图或模型；白底抠图只走本地；智能模型只走助手。 */
 type SplitMode = 'auto' | 'white' | 'model';
@@ -169,6 +201,15 @@ type PluginMessage =
   | { type: 'editor-open'; sourceId?: string }
   | { type: 'editor-generate'; token?: number; holes?: unknown; trim?: boolean }
   | { type: 'editor-close'; token?: number }
+  | { type: 'crop-open'; sourceId?: string }
+  | { type: 'crop-generate'; token?: number; crop?: CropPayload }
+  | { type: 'crop-close'; token?: number; toQuick?: boolean }
+  | { type: 'panel-expand' }
+  | { type: 'panel-collapse' }
+  | { type: 'mode-menu-open'; height?: number }
+  | { type: 'mode-menu-close' }
+  | { type: 'matting-mode-load'; requestId?: number }
+  | { type: 'matting-mode-save'; requestId?: number; mode?: string }
   | { type: 'pairing-load'; requestId?: number }
   | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
   | { type: 'pairing-clear'; requestId?: number };
@@ -275,15 +316,64 @@ type EditorSession = {
   bytes: Uint8Array;
   page: PageNode;
   pageEpoch: number;
+  /** 进入大图前的常态视图：退出时回到快捷条或完整面板。 */
+  previousView: 'quick' | 'panel';
   previousSize: { width: number; height: number };
-  previousPosition?: { x: number; y: number };
 };
 let editorSession: EditorSession | undefined;
-/** 当前插件窗口尺寸，用于恢复小窗；与主线程的 resize 调用保持同步。 */
-let uiSize = { width: PANEL_WIDTH, height: PANEL_HEIGHT };
+/**
+ * 大图裁切会话（#81）：与点选去镂空共用同一套宿主能力（锁定输入图层、临时放大窗口、
+ * 退出恢复视图与位置），但不共享会话；生成沿用现有裁切批次与写回，关掉大图不写图层。
+ */
+type CropSession = {
+  token: number;
+  node: SceneNode;
+  imageHash: string;
+  source: SourceInfo;
+  bytes: Uint8Array;
+  page: PageNode;
+  pageEpoch: number;
+  /** 进入大图前的常态视图：退出时回到快捷条或完整面板的裁切 Tab。 */
+  previousView: 'quick' | 'panel';
+  previousSize: { width: number; height: number };
+  /** 本会话最近一次生成用的批次 token，收起时据此放弃未完成的批次。 */
+  batchToken?: number;
+};
+let cropSession: CropSession | undefined;
+/**
+ * 同一个插件窗口的三种视图：默认收起为快捷条，展开为完整面板，大图编辑（点选去镂空／
+ * 大图裁切）临时放大。尺寸切换只改窗口几何，不重置 UI 里的 Tab、参数或运行状态。
+ */
+type UiView = 'quick' | 'panel' | 'editor' | 'crop';
+let uiView: UiView = 'quick';
 
-// 以单张合图预览、圆角副本选项和助手设置全展开的布局为基准；长结果在面板内滚动。
-figma.showUI(__html__, { width: PANEL_WIDTH, height: PANEL_HEIGHT, themeColors: true });
+function viewSize(view: 'quick' | 'panel' | 'editor' | 'crop'): { width: number; height: number } {
+  if (view === 'editor' || view === 'crop') return { width: EDITOR_WIDTH, height: EDITOR_HEIGHT };
+  if (view === 'panel') return { width: PANEL_WIDTH, height: PANEL_HEIGHT };
+  return { width: QUICK_WIDTH, height: QUICK_HEIGHT };
+}
+
+/**
+ * 切换快捷条／完整面板（#78）：默认从快捷条启动，展开时回到完整面板。
+ * 只调用 `figma.ui.resize`：实测该客户端里 resize 会保留窗口左上角，而
+ * `figma.ui.reposition` 的坐标与 `getPosition` 不一致，会把窗口送回默认位置；
+ * 因此这里绝不调用 reposition，界面开合不得移动窗口。
+ */
+function applyUiView(next: 'quick' | 'panel'): void {
+  // 大图编辑／大图裁切期间界面被临时放大，开合请求不能拆掉正在编辑的窗口。
+  if (uiView === 'editor' || uiView === 'crop' || uiView === next) return;
+  const target = viewSize(next);
+  try {
+    figma.ui.resize(target.width, target.height);
+  } catch (error) {
+    console.error('切换插件窗口尺寸失败', error);
+    return;
+  }
+  uiView = next;
+}
+
+// 以收起后的快捷条为初始尺寸；展开面板与大图编辑由开合和编辑会话切换。
+figma.showUI(__html__, { width: QUICK_WIDTH, height: QUICK_HEIGHT, themeColors: true });
 
 function validPairing(value: unknown): value is Pairing {
   if (!value || typeof value !== 'object') return false;
@@ -643,6 +733,11 @@ async function startRun(message: {
   if (editorSession) {
     closeEditor(editorSession.token, false, '已开始新的抠图，大图编辑已关闭；原图未修改。');
   }
+  // 大图裁切也一样：开始新的处理时收起会话，且不写裁切图层。
+  if (cropSession) {
+    closeCropSession(cropSession.token, '已开始新的处理，大图裁切已收起；未生成裁切图层。',
+      { cancelled: true });
+  }
   const requestedDefringe = message.defringeStrength ?? 0;
   if (typeof requestedDefringe !== 'number' || !Number.isFinite(requestedDefringe)) {
     postRunFailure('去边强度必须是 0 到 1 之间的有限数值。');
@@ -697,10 +792,7 @@ async function startRun(message: {
     return;
   }
   // 新的操作取代尚未结束的批次：旧批不再写入，晚到结果按失效处理。
-  if (activeBatch) {
-    activeBatch.stopped = 'replaced';
-    activeBatch = undefined;
-  }
+  if (activeBatch) stopBatch(activeBatch, 'replaced');
 
   // 快照整批：结构不支持的项进入跳过清单，其余图片记住节点、页坐标与图片哈希。
   const items: BatchItem[] = [];
@@ -911,6 +1003,50 @@ function stopBatch(batch: Batch, reason: 'page' | 'replaced'): void {
     lastStoppedBatch = batch;
     postBatchDone(batch, 'page');
   }
+}
+
+/**
+ * 单笔批次（点选去镂空、大图裁切）：会话已固定输入图层，批次只有一项，
+ * 写回沿用 applyResult 的结果列、命名、私有标记、尺寸校验与切页保护。
+ * 两处调用只在模式、裁切参数与 token 上不同，其余字段保持一致。
+ */
+function singleItemBatch(options: {
+  token: number;
+  page: PageNode;
+  pageEpoch: number;
+  mode: 'white-bg-holes' | 'crop';
+  item: BatchItem;
+  trim: boolean;
+  crop?: CropRequest;
+  columnX: number;
+  slotY: number;
+}): Batch {
+  const batch: Batch = {
+    token: options.token,
+    page: options.page,
+    pageEpoch: options.pageEpoch,
+    mode: options.mode,
+    defringeStrength: 0,
+    rebuildAlpha: false,
+    trim: options.trim,
+    splitMode: 'auto',
+    total: 1,
+    items: [options.item],
+    skipped: [],
+    columnX: options.columnX,
+    slotY: options.slotY,
+    blocks: [],
+    cursor: 1,
+    succeeded: 0,
+    failed: 0,
+    skippedCount: 0,
+    iconCount: 0,
+    tileCount: 0,
+    created: [],
+    active: options.item
+  };
+  if (options.crop) batch.crop = options.crop;
+  return batch;
 }
 
 /** 结果名称里的底色说明；自动模式会带上实际判出的黑底或白底。 */
@@ -1210,6 +1346,10 @@ async function openEditor(sourceId: unknown): Promise<void> {
     postEditorOpenFailure('已经有一个大图编辑会话，请先取消或生成结果。');
     return;
   }
+  if (cropSession) {
+    postEditorOpenFailure('大图裁切还开着，请先收起它再打开点选去镂空。');
+    return;
+  }
   if (activeBatch) {
     postEditorOpenFailure('正在处理上一批图片，请等本批完成后再打开大图。');
     return;
@@ -1248,16 +1388,9 @@ async function openEditor(sourceId: unknown): Promise<void> {
     return;
   }
 
-  const previousSize = { ...uiSize };
-  let previousPosition: { x: number; y: number } | undefined;
-  try {
-    const position = figma.ui.getPosition();
-    previousPosition = { x: position.windowSpace.x, y: position.windowSpace.y };
-  } catch (error) {
-    // getPosition 在部分版本里会抛错；位置未改动时仍然满足“退出恢复位置”。
-    console.error('读取插件窗口位置失败', error);
-    previousPosition = undefined;
-  }
+  // 大图只从界面进入：从完整面板进来的退回完整面板；从快捷条进来的退回快捷条。
+  const previousView: 'quick' | 'panel' = uiView === 'quick' ? 'quick' : 'panel';
+  const previousSize = viewSize(previousView);
   try {
     figma.ui.resize(EDITOR_WIDTH, EDITOR_HEIGHT);
   } catch (error) {
@@ -1265,7 +1398,7 @@ async function openEditor(sourceId: unknown): Promise<void> {
     postEditorOpenFailure('无法放大插件窗口，大图编辑没有打开；原图未修改。');
     return;
   }
-  uiSize = { width: EDITOR_WIDTH, height: EDITOR_HEIGHT };
+  uiView = 'editor';
   const session: EditorSession = {
     token: ++runSequence,
     node,
@@ -1274,8 +1407,8 @@ async function openEditor(sourceId: unknown): Promise<void> {
     bytes,
     page,
     pageEpoch: pageVersion,
-    previousSize,
-    ...(previousPosition ? { previousPosition } : {})
+    previousView,
+    previousSize
   };
   editorSession = session;
   figma.ui.postMessage({
@@ -1299,18 +1432,12 @@ function closeEditor(
   if (!session) return;
   if (token != null && token !== session.token) return;
   editorSession = undefined;
+  // 即使宿主 resize 抛错，视图状态也要回到进入大图前的常态，避免后续开合被卡住。
+  uiView = session.previousView;
   try {
     figma.ui.resize(session.previousSize.width, session.previousSize.height);
-    uiSize = { ...session.previousSize };
   } catch (error) {
     console.error('恢复面板尺寸失败', error);
-  }
-  if (session.previousPosition) {
-    try {
-      figma.ui.reposition(session.previousPosition.x, session.previousPosition.y);
-    } catch (error) {
-      console.error('恢复插件窗口位置失败', error);
-    }
   }
   figma.ui.postMessage({ type: 'editor-closed', token: session.token, ok, cancelled, message });
 }
@@ -1388,30 +1515,16 @@ async function generateFromEditor(message: {
     source: session.source,
     bounds
   };
-  const batch: Batch = {
+  const batch = singleItemBatch({
     token: session.token,
     page: session.page,
     pageEpoch: session.pageEpoch,
     mode: 'white-bg-holes',
-    defringeStrength: 0,
-    rebuildAlpha: false,
+    item,
     trim: message.trim !== false,
-    splitMode: 'auto',
-    total: 1,
-    items: [item],
-    skipped: [],
     columnX,
-    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y,
-    blocks: [],
-    cursor: 1,
-    succeeded: 0,
-    failed: 0,
-    skippedCount: 0,
-    iconCount: 0,
-    tileCount: 0,
-    created: [],
-    active: item
-  };
+    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y
+  });
   activeBatch = batch;
   figma.ui.postMessage({
     type: 'process',
@@ -1424,6 +1537,222 @@ async function generateFromEditor(message: {
     rebuildAlpha: batch.rebuildAlpha,
     trim: batch.trim,
     holes: message.holes,
+    source: session.source,
+    bytes: session.bytes
+  });
+}
+
+/**
+ * 打开大图裁切（#81）：与点选去镂空同一种宿主能力——把当前唯一选中的图片固定成会话、
+ * 读源图字节、记住进入前的视图与位置，再把同一个插件窗口临时放大。
+ *
+ * 草稿键 = 页版本 + 页 id + 图层 id + 图片哈希：同页同一图层同一源图才能恢复保留区与视野，
+ * 换图、切页（即使切回）或图片填充被替换时键不同，UI 不会把旧框套到新图。
+ */
+async function openCropSession(sourceId: unknown): Promise<void> {
+  if (cropSession) {
+    postCropOpenFailure('已经有一个大图裁切会话，请先收起或生成结果。');
+    return;
+  }
+  if (editorSession) {
+    postCropOpenFailure('点选去镂空的大图还开着，请先完成或取消它再进入裁切。');
+    return;
+  }
+  if (activeBatch) {
+    postCropOpenFailure('正在处理上一批图片，请等本批完成后再进入裁切大图。');
+    return;
+  }
+  const page = figma.currentPage;
+  try {
+    await page.loadAsync();
+  } catch (error) {
+    console.error('加载当前页失败', error);
+    postCropOpenFailure('无法加载当前页的选区，裁切大图没有打开；原图未修改。');
+    return;
+  }
+  if (page !== figma.currentPage) {
+    postCropOpenFailure('已切换页面，裁切大图没有打开；原图未修改。');
+    return;
+  }
+  const selection = [...page.selection];
+  if (selection.length !== 1) {
+    postCropOpenFailure('裁切大图一次只处理一张图片：请在画布中只选中一张图片图层后再试。');
+    return;
+  }
+  const node = typeof sourceId === 'string'
+    ? selection.find(candidate => candidate.id === sourceId)
+    : undefined;
+  if (!node) {
+    postCropOpenFailure('画布选择已变化，请重新选中要裁切的图片图层后再进入大图；原图未修改。');
+    return;
+  }
+  const inspection = await inspectNode(node, true);
+  if (!inspection.ok) {
+    postCropOpenFailure(UNSUPPORTED_TEXT[inspection.reason].prompt);
+    return;
+  }
+  const bytes = inspection.bytes;
+  if (!bytes || bytes.length === 0) {
+    postCropOpenFailure(UNSUPPORTED_TEXT.unreadable.prompt);
+    return;
+  }
+  if (page !== figma.currentPage) {
+    postCropOpenFailure('已切换页面，裁切大图没有打开；原图未修改。');
+    return;
+  }
+
+  // 从快捷条进来的退回快捷条，从完整面板裁切 Tab 进来的退回那个 Tab。
+  const previousView: 'quick' | 'panel' = uiView === 'quick' ? 'quick' : 'panel';
+  const previousSize = viewSize(previousView);
+  try {
+    figma.ui.resize(EDITOR_WIDTH, EDITOR_HEIGHT);
+  } catch (error) {
+    console.error('放大插件窗口失败', error);
+    postCropOpenFailure('无法放大插件窗口，裁切大图没有打开；原图未修改。');
+    return;
+  }
+  uiView = 'crop';
+  const session: CropSession = {
+    token: ++runSequence,
+    node,
+    imageHash: inspection.imageHash,
+    source: inspection.source,
+    bytes,
+    page,
+    pageEpoch: pageVersion,
+    previousView,
+    previousSize
+  };
+  cropSession = session;
+  figma.ui.postMessage({
+    type: 'crop-ready',
+    token: session.token,
+    source: session.source,
+    bytes,
+    draftKey: `${pageVersion}:${page.id}:${node.id}:${inspection.imageHash}`,
+    view: previousView
+  });
+}
+
+function postCropOpenFailure(message: string): void {
+  figma.ui.postMessage({ type: 'crop-open-failed', message });
+}
+
+/**
+ * 收起大图裁切：恢复进入前的视图尺寸与位置，告知 UI；`toQuick` 用于从大图直接转去快捷
+ * 执行（先回快捷条再跑当前选区）。本会话尚未完成的裁切批次一并作废，不写任何图层。
+ */
+function closeCropSession(
+  token: number | undefined, message: string,
+  options: { cancelled?: boolean; toQuick?: boolean } = {}
+): void {
+  const session = cropSession;
+  if (!session) return;
+  if (token != null && token !== session.token) return;
+  cropSession = undefined;
+  if (session.batchToken != null && activeBatch && activeBatch.token === session.batchToken) {
+    // 收起即放弃这次生成：晚到的结果按失效处理，不会贴到画布。
+    stopBatch(activeBatch, 'replaced');
+  }
+  const target: 'quick' | 'panel' = options.toQuick === true ? 'quick' : session.previousView;
+  uiView = target;
+  try {
+    figma.ui.resize(viewSize(target).width, viewSize(target).height);
+  } catch (error) {
+    console.error('恢复面板尺寸失败', error);
+  }
+  figma.ui.postMessage({
+    type: 'crop-closed', token: session.token, ok: false,
+    cancelled: options.cancelled === true, view: target, message
+  });
+}
+
+/**
+ * 「生成裁切结果」在大图里（#81）：只为会话固定的那张图开一个单项裁切批次，
+ * 边距、写回、命名、私有标记、切页保护与失败隔离全部沿用现有裁切路径；
+ * 生成后不关会话，便于继续微调再生成。
+ */
+async function generateFromCrop(message: { token?: number; crop?: CropPayload }): Promise<void> {
+  const session = cropSession;
+  if (!session || message.token !== session.token) {
+    figma.ui.postMessage({
+      type: 'crop-generate-failed', token: message.token,
+      message: '这次大图裁切已经失效，请重新进入后再生成；原图未修改。'
+    });
+    return;
+  }
+  const parsed = parseCrop(message.crop, session.source.imageWidth, session.source.imageHeight);
+  if (!parsed.ok) {
+    // 参数不对时留在大图让设计者改边距，不拆掉会话。
+    figma.ui.postMessage({
+      type: 'crop-generate-failed', token: session.token, message: parsed.message + '原图未修改。'
+    });
+    return;
+  }
+  if (figma.currentPage !== session.page || pageVersion !== session.pageEpoch) {
+    closeCropSession(session.token, EDITOR_PAGE_CHANGED_MESSAGE);
+    return;
+  }
+  if (session.node.removed || !isOnPage(session.node, session.page)) {
+    closeCropSession(session.token, '裁切原图已被删除或移出当前页，未生成图层。');
+    return;
+  }
+  const fill = visibleFills(session.node).find((entry): entry is ImagePaint => entry.type === 'IMAGE');
+  if (!fill || fill.imageHash !== session.imageHash) {
+    closeCropSession(session.token, '裁切原图的图片填充已变化，未生成图层；请重新进入大图后再试。');
+    return;
+  }
+  if (activeBatch) {
+    figma.ui.postMessage({
+      type: 'crop-generate-failed', token: session.token,
+      message: '正在处理上一批图片，本次裁切未生成图层；请稍后再试。'
+    });
+    return;
+  }
+
+  let bounds = { x: 0, y: 0, width: 0, height: 0 };
+  try {
+    bounds = pageBounds(session.node);
+  } catch (error) {
+    console.error('读取裁切原图位置失败', error);
+  }
+  const columnX = bounds.x + bounds.width + RESULT_GAP;
+  const existingBottom = existingResultsBottom(
+    session.page, columnX, columnX + session.source.imageWidth
+  );
+  const item: BatchItem = {
+    index: 0,
+    itemToken: ++runSequence,
+    node: session.node,
+    imageHash: session.imageHash,
+    source: session.source,
+    bounds
+  };
+  const token = ++runSequence;
+  const batch = singleItemBatch({
+    token,
+    page: session.page,
+    pageEpoch: session.pageEpoch,
+    mode: 'crop',
+    item,
+    trim: false,
+    crop: parsed.crop,
+    columnX,
+    slotY: Number.isFinite(existingBottom) ? Math.max(bounds.y, existingBottom) : bounds.y
+  });
+  activeBatch = batch;
+  session.batchToken = token;
+  figma.ui.postMessage({
+    type: 'process',
+    token,
+    itemToken: item.itemToken,
+    itemIndex: 0,
+    total: 1,
+    mode: 'crop',
+    crop: parsed.crop,
+    trim: false,
+    defringeStrength: 0,
+    rebuildAlpha: false,
     source: session.source,
     bytes: session.bytes
   });
@@ -1455,6 +1784,78 @@ async function handlePairing(message: PluginMessage): Promise<void> {
   }
 }
 
+/**
+ * 当前抠图方式（#79）只存在 figma.clientStorage；读不到或值不合法时回 null，
+ * 由 UI 回退白底抠图。UI 侧也校验一次，保存值不合法不会阻断执行。
+ */
+function validMattingMode(value: unknown): MattingMode | null {
+  return typeof value === 'string' && (MATTING_MODES as readonly string[]).includes(value)
+    ? value as MattingMode
+    : null;
+}
+
+/** 跨 realm 的宿主错误不一定是本 realm 的 Error 实例；只取可用的 message。 */
+function errorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object' && 'message' in error) {
+    const text = String((error as { message?: unknown }).message ?? '');
+    if (text) return text;
+  }
+  return fallback;
+}
+
+async function handleMattingMode(message: PluginMessage): Promise<void> {
+  if (message.type !== 'matting-mode-load' && message.type !== 'matting-mode-save') return;
+  const requestId = message.requestId;
+  if (!Number.isInteger(requestId)) return;
+  const reply = (result: unknown, error?: string) =>
+    figma.ui.postMessage({ type: 'matting-mode', requestId, result, error });
+  try {
+    if (message.type === 'matting-mode-load') {
+      const stored = await figma.clientStorage.getAsync(MATTING_MODE_KEY);
+      reply(validMattingMode(stored));
+      return;
+    }
+    const mode = validMattingMode(message.mode);
+    if (!mode) throw new Error('抠图方式无效：只支持白底抠图、特效抠图或智能抠图。');
+    await figma.clientStorage.setAsync(MATTING_MODE_KEY, mode);
+    reply(true);
+  } catch (error) {
+    reply(null, errorMessage(error, '抠图方式保存失败'));
+  }
+}
+
+/**
+ * 方式菜单（#79／#77）需要临时加高同一个窗口：收起状态只有 56px，菜单放不下就会被裁切。
+ * 加高时把窗口左上角向上平移同样的高度，让快捷条在屏幕上的位置保持不动、菜单在它上方展开
+ * （窗口的底部刚好是原来那条快捷条）；屏幕上方空间不足时 y 夹到 0，仍然保证窗口加高。
+ * 只改高度与 y，宽度与当前视图状态不变；关闭时按当前视图恢复高度并回到加高前的位置。
+ */
+function applyModeMenuResize(message: PluginMessage): void {
+  // 大图编辑期间界面占满窗口，与开合一样不能被菜单拆掉。
+  if (uiView === 'editor' || uiView === 'crop') return;
+  const current = viewSize(uiView === 'panel' ? 'panel' : 'quick');
+  if (message.type === 'mode-menu-open') {
+    const requested = Math.round(Number(message.height));
+    if (!Number.isFinite(requested)) return;
+    // 菜单只要求「够放」：不把窗口缩到比当前视图更小，也不超过防护性上限。
+    // 只加高、不移动窗口：左上角由宿主 resize 保持，快捷条不会跳到默认位置。
+    const limit = Math.max(current.height, MODE_MENU_MAX_HEIGHT);
+    const height = Math.min(Math.max(requested, current.height), limit);
+    if (height <= current.height) return;
+    try {
+      figma.ui.resize(current.width, height);
+    } catch (error) {
+      console.error('调整方式菜单窗口高度失败', error);
+    }
+    return;
+  }
+  try {
+    figma.ui.resize(current.width, current.height);
+  } catch (error) {
+    console.error('恢复方式菜单窗口高度失败', error);
+  }
+}
+
 figma.on('selectionchange', () => { void sendSelectionToUI(); });
 figma.on('currentpagechange', () => {
   ++pageVersion;
@@ -1462,6 +1863,7 @@ figma.on('currentpagechange', () => {
   if (activeBatch) stopBatch(activeBatch, 'page');
   // 大图编辑也随切页作废：不把旧页的会话语到新页，并恢复小窗。
   if (editorSession) closeEditor(editorSession.token, false, EDITOR_PAGE_CHANGED_MESSAGE);
+  if (cropSession) closeCropSession(cropSession.token, EDITOR_PAGE_CHANGED_MESSAGE);
   void sendSelectionToUI();
 });
 void sendSelectionToUI();
@@ -1475,6 +1877,23 @@ figma.ui.onmessage = async (message: PluginMessage) => {
   if (message.type === 'editor-generate') { await generateFromEditor(message); return; }
   if (message.type === 'editor-close') {
     closeEditor(message.token, false, EDITOR_CANCELLED_MESSAGE, true);
+    return;
+  }
+  if (message.type === 'crop-open') { await openCropSession(message.sourceId); return; }
+  if (message.type === 'crop-generate') { await generateFromCrop(message); return; }
+  if (message.type === 'crop-close') {
+    closeCropSession(message.token, '已收起大图裁切，未生成图层。',
+      { cancelled: true, toQuick: message.toQuick === true });
+    return;
+  }
+  if (message.type === 'panel-expand') { applyUiView('panel'); return; }
+  if (message.type === 'panel-collapse') { applyUiView('quick'); return; }
+  if (message.type === 'mode-menu-open' || message.type === 'mode-menu-close') {
+    applyModeMenuResize(message);
+    return;
+  }
+  if (message.type === 'matting-mode-load' || message.type === 'matting-mode-save') {
+    await handleMattingMode(message);
     return;
   }
   if (message.type === 'pairing-load' || message.type === 'pairing-save' || message.type === 'pairing-clear') {
