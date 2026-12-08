@@ -28,7 +28,7 @@ async function openAdvanced(ui) {
 async function runEffect(ui, modeName) {
   await openAdvanced(ui);
   await ui.getByRole('button', { name: modeName }).click();
-  await ui.getByRole('button', { name: '特效抠图', exact: true }).click();
+  await ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true }).click();
 }
 
 function hostBody(origin, options = {}) {
@@ -51,6 +51,17 @@ function hostBody(origin, options = {}) {
     'window.resultOffsets = [];' +
     'window.sourceBytes = null;' +
     'window.pairingStorage = null;' +
+    // 抠图方式偏好替身（#79）：宿主用 localStorage 记住保存值，重开页面仍能返回它。
+    'window.readStoredMode = function () {' +
+    '  try { return JSON.parse(localStorage.getItem("mattingMode") || "null"); } catch (error) { return null; }' +
+    '};' +
+    (options.storedMode !== undefined
+      ? 'window.storedMode = ' + JSON.stringify(options.storedMode) + ';'
+      : 'window.storedMode = window.readStoredMode();') +
+    'window.modeLoads = [];' +
+    'window.modeSaves = [];' +
+    'window.modeResizes = [];' +
+    'window.modeSaveFailure = null;' +
     'window.splitSource = null;' +
     'window.splitBytes = null;' +
     'window.splitResult = null;' +
@@ -190,6 +201,30 @@ function hostBody(origin, options = {}) {
     '    window.editorCloses.push({ token: msg.token });' +
     '    window.postToUI({ type: "editor-closed", token: msg.token, ok: false, cancelled: true,' +
     '      message: "已取消大图编辑，未生成图层。" });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "matting-mode-load" && msg.requestId) {' +
+    '    window.modeLoads.push(msg.requestId);' +
+    '    window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: window.storedMode });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "matting-mode-save" && msg.requestId) {' +
+    '    window.modeSaves.push(msg.mode || null);' +
+    '    if (window.modeSaveFailure) {' +
+    '      window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: null, error: window.modeSaveFailure });' +
+    '      return;' +
+    '    }' +
+    '    window.storedMode = msg.mode || null;' +
+    '    try { localStorage.setItem("mattingMode", JSON.stringify(window.storedMode)); } catch (error) {}' +
+    '    window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: true });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "mode-menu-open") {' +
+    '    window.modeResizes.push({ open: true, height: msg.height || 0 });' +
+    '    return;' +
+    '  }' +
+    '  if (msg.type === "mode-menu-close") {' +
+    '    window.modeResizes.push({ open: false });' +
     '    return;' +
     '  }' +
     '  if (msg.type === "start") {' +
@@ -552,7 +587,7 @@ test('an unsupported selection shows the reason and disables every action', asyn
   await expect(ui.locator('#run-auto')).toBeDisabled();
   await expect(ui.locator('#run-black')).toBeDisabled();
   await expect(ui.locator('#run-white')).toBeDisabled();
-  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
 });
 
 test('effect controls default to auto, 0 and off, and send the chosen options with the run', async ({ page }) => {
@@ -561,7 +596,7 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   await expect(ui.locator('#defringe')).toBeHidden();
   await expect(ui.locator('#run-auto')).toBeHidden();
   await expect(ui.locator('#effect-summary')).toHaveText('自动判断');
-  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
   await expect(ui.locator('#run-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'false');
   await expect(ui.locator('#defringe')).toHaveValue('0');
@@ -569,7 +604,7 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   await expect(ui.locator('#rebuild-alpha')).not.toBeChecked();
 
   await postSelection(page, DARK_PIXELS);
-  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeEnabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeEnabled();
   // 三种抠图方式平级：同一高度、同一底色与描边，任何一项都不比其它项更醒目。
   const actionStyles = await ui.locator('.actions button').evaluateAll(nodes => nodes.map(node => {
     const style = getComputedStyle(node);
@@ -811,7 +846,7 @@ test('live Figma theme tokens override the system theme without resetting contro
   await applyTheme('light', { bg: '#ffffff', 'bg-secondary': '#f5f5f5', 'bg-tertiary': '#e6e6e6', 'bg-selected': '#e5f4ff' });
   await expect(ui.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(ui.locator('#quick-bar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(ui.locator('#quick-white-bg')).toHaveCSS('color', 'rgb(34, 34, 34)');
+  await expect(ui.locator('#quick-mode-run')).toHaveCSS('color', 'rgb(34, 34, 34)');
   await expect(ui.locator('html')).toHaveCSS('color-scheme', 'light');
   await expect(ui.locator('#run-black')).toHaveCSS('background-color', 'rgb(229, 244, 255)');
   await expect(ui.locator('#preview-wrap')).toHaveCSS('background-image', /rgb\(230, 230, 230\)/);
@@ -819,7 +854,7 @@ test('live Figma theme tokens override the system theme without resetting contro
   await applyTheme('dark', { bg: '#2c2c2c', 'bg-secondary': '#383838', 'bg-tertiary': '#444444', 'bg-selected': '#203d53' });
   await expect(ui.locator('body')).toHaveCSS('background-color', 'rgb(44, 44, 44)');
   await expect(ui.locator('#quick-bar')).toHaveCSS('background-color', 'rgb(44, 44, 44)');
-  await expect(ui.locator('#quick-white-bg')).toHaveCSS('color', 'rgb(245, 245, 245)');
+  await expect(ui.locator('#quick-mode-run')).toHaveCSS('color', 'rgb(245, 245, 245)');
   await expect(ui.locator('html')).toHaveCSS('color-scheme', 'dark');
   await expect(ui.locator('#run-black')).toHaveCSS('background-color', 'rgb(32, 61, 83)');
   await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'true');
@@ -838,7 +873,7 @@ test('白底抠图 is disabled without a selection, then posts mode white-bg and
   // 没有选区：入口可见但禁用，与特效、智能按钮一致。
   await expect(whiteBg).toBeVisible();
   await expect(whiteBg).toBeDisabled();
-  await expect(ui.getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
 
   // 选中图片后启用；白底抠图不依赖本机助手。
   await postSelection(page, PURE_WHITE_PIXELS);
@@ -2343,4 +2378,415 @@ test('快捷条键盘可达：焦点显示名称，开合箭头语义正确（#7
   await expect(ui.locator('#panel-body')).toBeVisible();
   await expect(ui.getByRole('button', { name: '收起设置' })).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+});
+
+// ---- 抠图方式菜单（#79）：分体按钮、贴边菜单、切换即执行与偏好记忆 ----
+
+const MODE_ORDER = ['white-bg', 'effect', 'smart'];
+const MODE_LABELS = { 'white-bg': '白底抠图', effect: '特效抠图', smart: '智能抠图' };
+
+async function openModeMenu(ui) {
+  await ui.locator('#quick-mode-arrow').click();
+  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
+}
+
+/** 主按钮与菜单项同一组图标：读 SVG 内容比较，避免断言内部变量或类名。 */
+async function iconMarkup(locator) {
+  return locator.locator('svg').first().evaluate(node => node.innerHTML.replace(/\s+/g, ' ').trim());
+}
+
+async function modeState(page) {
+  return page.evaluate(() => ({
+    starts: window.startMessages,
+    saves: window.modeSaves.slice(),
+    resizes: window.modeResizes.slice()
+  }));
+}
+
+test('抠图方式默认白底：分体按钮、菜单只开合不执行（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const main = ui.locator('#quick-mode-run');
+  const arrow = ui.locator('#quick-mode-arrow');
+
+  // 宿主没有保存过方式：启动按白底抠图，且不恢复上次高亮或运行状态。
+  await expect.poll(() => page.evaluate(() => window.modeLoads.length)).toBe(1);
+  await expect(main).toHaveAttribute('aria-label', '白底抠图');
+  await expect(main).toHaveAttribute('title', '白底抠图');
+  await expect(main).toHaveAttribute('data-mode', 'white-bg');
+  await expect(main).toHaveAttribute('aria-pressed', 'false');
+  await expect(arrow).toHaveAttribute('aria-haspopup', 'menu');
+  await expect(arrow).toHaveAttribute('aria-expanded', 'false');
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  // 没有可执行选区时主区与方式箭头一起禁用，避免切一个不会执行的方式。
+  await expect(main).toBeDisabled();
+  await expect(arrow).toBeDisabled();
+
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await expect(main).toBeEnabled();
+  await expect(arrow).toBeEnabled();
+
+  // 小箭头只打开菜单：列三种方式，当前方式带对勾，图标与主按钮同组。
+  await openModeMenu(ui);
+  await expect(arrow).toHaveAttribute('aria-expanded', 'true');
+  await expect(ui.getByRole('menu', { name: '抠图方式' })).toBeVisible();
+  const items = ui.getByRole('menuitemradio');
+  await expect(items).toHaveCount(3);
+  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' })).toHaveAttribute('aria-checked', 'true');
+  await expect(ui.getByRole('menuitemradio', { name: '特效抠图' })).toHaveAttribute('aria-checked', 'false');
+  await expect(ui.getByRole('menuitemradio', { name: '智能抠图' })).toHaveAttribute('aria-checked', 'false');
+  expect(await iconMarkup(main)).toBe(await iconMarkup(ui.getByRole('menuitemradio', { name: '白底抠图' })));
+  // 三种方式各自有可区分的 24px 图标。
+  const modeIcons = await Promise.all(['白底抠图', '特效抠图', '智能抠图'].map(async name =>
+    iconMarkup(ui.getByRole('menuitemradio', { name }))));
+  expect(new Set(modeIcons).size).toBe(3);
+
+  // 快捷条贴在窗口顶部，上方空间不足时向下贴住触发按钮；菜单不越出窗口。
+  const trigger = await arrow.boundingBox();
+  const menuBox = await ui.locator('#quick-mode-menu').boundingBox();
+  expect(menuBox.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(PANEL_SIZE.height);
+  expect(menuBox.x).toBeGreaterThanOrEqual(0);
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(QUICK_SIZE.width);
+  // 浏览器宿主视口足够高，不需要临时加高窗口；收起后的 56px 窗口由 Node 用例覆盖。
+  expect(await page.evaluate(() => window.modeResizes)).toEqual([]);
+
+  // 再点小箭头只关闭；点外部只关闭；按 Esc 只关闭并把焦点还给小箭头。
+  await arrow.click();
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  await expect(arrow).toHaveAttribute('aria-expanded', 'false');
+
+  await openModeMenu(ui);
+  await ui.locator('body').click({ position: { x: 4, y: 4 } });
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+
+  await openModeMenu(ui);
+  await page.keyboard.press('Escape');
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  await expect(arrow).toBeFocused();
+
+  // 全程不提交任务，也不开合面板、不发窗口尺寸请求。
+  await expect.poll(() => modeState(page)).toEqual({ starts: [], saves: [], resizes: [] });
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(main).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('方式菜单选择特效抠图：更新主按钮，只提交一次并沿用面板已选底色（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  const main = ui.locator('#quick-mode-run');
+  const arrow = ui.locator('#quick-mode-arrow');
+  await postSelection(page);
+  const whiteBgIcon = await iconMarkup(main);
+
+  // 先在展开面板里把特效底色改成黑底再收起：换底色不算换方式。
+  await ui.getByRole('button', { name: '展开设置' }).click();
+  await ui.locator('#effect-settings > summary').click();
+  await ui.getByRole('button', { name: '去黑底' }).click();
+  await expect(main).toHaveAttribute('data-mode', 'white-bg');
+  await ui.getByRole('button', { name: '收起设置' }).click();
+  expect(await page.evaluate(() => window.modeSaves)).toEqual([]);
+
+  await openModeMenu(ui);
+  await ui.getByRole('menuitemradio', { name: '特效抠图' }).click();
+  // 菜单关闭、主按钮换成特效方式的图标与名称，并立即执行。
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  await expect(arrow).toHaveAttribute('aria-expanded', 'false');
+  await expect(main).toHaveAttribute('data-mode', 'effect');
+  await expect(main).toHaveAttribute('aria-label', '特效抠图');
+  await expect(main).toHaveAttribute('title', '特效抠图');
+  await expect(main).toHaveAttribute('aria-pressed', 'true');
+  expect(await iconMarkup(main)).not.toBe(whiteBgIcon);
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'black' }]);
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect']);
+  // 运行中方式菜单不能再打开，避免重复提交或排队。
+  await expect(arrow).toBeDisabled();
+  await expect(main).toBeDisabled();
+
+  // 运行结束后对勾只跟着当前方式走，主按钮与该项共用同一组图标。
+  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 1, ok: true, message: '✅ 已生成「光效底图 特效抠图（黑底）」，位于原图右侧；原图未修改。'
+  }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+  await openModeMenu(ui);
+  await expect(ui.getByRole('menuitemradio', { name: '特效抠图' })).toHaveAttribute('aria-checked', 'true');
+  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' })).toHaveAttribute('aria-checked', 'false');
+  await expect(ui.getByRole('menuitemradio', { name: '智能抠图' })).toHaveAttribute('aria-checked', 'false');
+  expect(await iconMarkup(main))
+    .toBe(await iconMarkup(ui.getByRole('menuitemradio', { name: '特效抠图' })));
+  // 只是打开菜单，不会补发任务。
+  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
+});
+
+test('方式菜单键盘：上下移动、Home／End、Enter 选择、Esc 关闭并把焦点还给小箭头（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page);
+  const arrow = ui.locator('#quick-mode-arrow');
+  const white = ui.getByRole('menuitemradio', { name: '白底抠图' });
+  const effect = ui.getByRole('menuitemradio', { name: '特效抠图' });
+  const smart = ui.getByRole('menuitemradio', { name: '智能抠图' });
+
+  await arrow.focus();
+  await expect(ui.locator('#quick-label')).toHaveText('切换抠图方式');
+  await page.keyboard.press('Enter');
+  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
+  await expect(white).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(effect).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(smart).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(white).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(smart).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(white).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(smart).toBeFocused();
+
+  // Esc 只关闭，不提交任务，焦点回到小箭头。
+  await page.keyboard.press('Escape');
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  await expect(arrow).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'white-bg');
+
+  // Enter 选择：关闭菜单、更新主按钮并只提交一次。
+  await page.keyboard.press('Enter');
+  await expect(ui.locator('#quick-mode-menu')).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(effect).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'effect');
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '特效抠图');
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'auto' }]);
+});
+
+test('方式记忆：跨重开恢复上次方式，但不恢复高亮、运行状态或面板开合（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page);
+  await openModeMenu(ui);
+  await ui.getByRole('menuitemradio', { name: '特效抠图' }).click();
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect']);
+  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+
+  // 重新加载页面相当于重新打开插件：宿主替身从持久化里返回保存值。
+  await page.reload();
+  const reopened = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  const main = reopened.locator('#quick-mode-run');
+  await expect.poll(() => page.evaluate(() => window.modeLoads.length)).toBe(1);
+  await expect(main).toHaveAttribute('data-mode', 'effect');
+  await expect(main).toHaveAttribute('aria-label', '特效抠图');
+  await expect(reopened.locator('#mode-option-effect')).toHaveAttribute('aria-checked', 'true');
+  // 高亮、状态、面板开合、运行状态都不恢复。
+  await expect(main).toHaveAttribute('aria-pressed', 'false');
+  await expect(reopened.locator('#quick-status')).toHaveText('');
+  await expect(reopened.locator('#quick-details')).toBeHidden();
+  await expect(reopened.locator('#panel-body')).toBeHidden();
+  await expect(reopened.locator('#quick-mode-menu')).toBeHidden();
+  await expect(main).toBeDisabled();
+  await expect(reopened.locator('#quick-mode-arrow')).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+});
+
+test('非法方式偏好回落白底抠图，且不打扰执行（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true, storedMode: 'neon' });
+  const main = ui.locator('#quick-mode-run');
+  await expect.poll(() => page.evaluate(() => window.modeLoads.length)).toBe(1);
+  await expect(main).toHaveAttribute('data-mode', 'white-bg');
+  await expect(main).toHaveAttribute('aria-label', '白底抠图');
+  await expect(ui.locator('#quick-status')).toHaveText('');
+  // 非法值只在内部回退，不改写偏好、不阻断后续执行。
+  expect(await page.evaluate(() => window.modeSaves)).toEqual([]);
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await main.click();
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
+});
+
+test('偏好保存失败仍按所选方式执行，只在快捷条给不打断的说明（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page);
+  await page.evaluate(() => { window.modeSaveFailure = '插件没有写入本机偏好。'; });
+  await openModeMenu(ui);
+  await ui.getByRole('menuitemradio', { name: '特效抠图' }).click();
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'effect');
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'auto' }]);
+  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  // 说明可见但不打断：不自动展开面板，详情仍需用户点开。
+  await expect(ui.locator('#quick-status')).toContainText('抠图方式未保存');
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect(ui.getByRole('button', { name: '查看详情' })).toBeVisible();
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '特效抠图');
+
+  // 这次写入失败：重开时没有保存值，仍回退白底抠图。
+  await page.reload();
+  const reopened = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
+  await expect(reopened.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'white-bg');
+});
+
+test('方式菜单运行中禁用且不排队，结束后恢复可用（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page, PURE_WHITE_PIXELS);
+  const main = ui.locator('#quick-mode-run');
+  const arrow = ui.locator('#quick-mode-arrow');
+  await main.click();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(1);
+  await expect(main).toBeDisabled();
+  await expect(arrow).toBeDisabled();
+
+  // 运行中即使强行派发点击也不会多提交、不排队。
+  await main.dispatchEvent('click');
+  await arrow.dispatchEvent('click');
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
+
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expect(main).toBeEnabled();
+  await expect(arrow).toBeEnabled();
+  await main.click();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+});
+
+test('分体按钮语义不变：小箭头不执行、主区直接执行、最右箭头只开合（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page, PURE_WHITE_PIXELS);
+  const main = ui.locator('#quick-mode-run');
+  const toggle = ui.locator('#quick-toggle');
+
+  // 打开菜单不发任务、不展开面板；点当前方式也只执行这一次。
+  await openModeMenu(ui);
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+  await ui.getByRole('menuitemradio', { name: '白底抠图' }).click();
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expect(main).toBeEnabled();
+
+  // 主区直接执行当前方式，不打开菜单。
+  await main.click();
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 2, ok: true, message: '✅ 已生成' }));
+
+  // 最右箭头只开合：不打开方式菜单，也不执行。
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(ui.locator('#panel-body')).toBeVisible();
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+  await toggle.click();
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+});
+
+test('方式菜单选智能抠图但助手未配对：给出可见说明、不提交任务，方式仍被记住（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page);
+  await openModeMenu(ui);
+  await ui.getByRole('menuitemradio', { name: '智能抠图' }).click();
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'smart');
+  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '智能抠图');
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['smart']);
+  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  // 助手检查与错误入口复用现有智能抠图路径：说明落在快捷条，可点详情看面板里的原因。
+  await expect(ui.locator('#quick-status')).toContainText('智能抠图助手');
+  await expect(ui.getByRole('button', { name: '查看详情' })).toBeVisible();
+  await expect(ui.locator('#panel-body')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
+  // 没提交任务，入口立即恢复可用，可以改选别的方式。
+  await expect(ui.locator('#quick-mode-run')).toBeEnabled();
+  await expect(ui.locator('#quick-mode-arrow')).toBeEnabled();
+});
+
+test('展开面板执行也更新当前方式并保存，换特效底色不算换方式（#79）', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page, PURE_WHITE_PIXELS);
+  const main = ui.locator('#quick-mode-run');
+  await expect(main).toHaveAttribute('data-mode', 'white-bg');
+
+  // 只在展开区切换特效底色：方式不变、不写偏好。
+  await openAdvanced(ui);
+  await ui.getByRole('button', { name: '去黑底' }).click();
+  await ui.getByRole('button', { name: '去白底' }).click();
+  await expect(main).toHaveAttribute('data-mode', 'white-bg');
+  expect(await page.evaluate(() => window.modeSaves)).toEqual([]);
+
+  // 面板里执行特效：当前方式跟着变，并按面板已选底色（去白底）提交一次。
+  await ui.locator('#options').getByRole('button', { name: '特效抠图', exact: true }).click();
+  await expect(main).toHaveAttribute('data-mode', 'effect');
+  await expect(main).toHaveAttribute('aria-label', '特效抠图');
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect']);
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'white' }]);
+  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+
+  // 面板里执行白底：方式回到白底并保存，快捷条主区随之更新。
+  await ui.locator('#options').getByRole('button', { name: '白底抠图', exact: true }).click();
+  await expect(main).toHaveAttribute('data-mode', 'white-bg');
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect', 'white-bg']);
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+
+  // 面板里点智能：方式立即更新（助手未配对，只给错误说明，不提交任务）。
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 2, ok: true, message: '✅ 已生成' }));
+  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
+  await expect(main).toHaveAttribute('data-mode', 'smart');
+  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['effect', 'white-bg', 'smart']);
+  await expect(ui.locator('#status')).toContainText('智能抠图助手');
+  await expect.poll(() => page.evaluate(() => window.startMessages.length)).toBe(2);
+});
+
+test('方式菜单只用主题 token：深浅主题都读得清，对勾不只靠颜色（#79）', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page);
+  const applyTheme = (name, palette) => ui.locator('html').evaluate((root, theme) => {
+    root.classList.remove('figma-light', 'figma-dark');
+    root.classList.add('figma-' + theme.name);
+    let style = root.querySelector('#figma-style');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'figma-style';
+      document.head.appendChild(style);
+    }
+    style.textContent = ':root{' + Object.entries(theme.palette).map(([key, value]) =>
+      `--figma-color-${key}:${value}`
+    ).join(';') + '}';
+  }, { name, palette });
+
+  await applyTheme('light', {
+    bg: '#ffffff', 'bg-secondary': '#f5f5f5', 'bg-selected': '#e5f4ff', text: '#222222', border: '#dedede'
+  });
+  await openModeMenu(ui);
+  const menu = ui.locator('#quick-mode-menu');
+  const item = ui.getByRole('menuitemradio', { name: '智能抠图' });
+  await expect(menu).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  // Figma 工具下拉的观感：8px 内边距、圆角与轻阴影。
+  await expect(menu).toHaveCSS('padding', '8px');
+  await expect(menu).toHaveCSS('border-radius', '8px');
+  expect(await menu.evaluate(node => getComputedStyle(node).boxShadow)).not.toBe('none');
+  await expect(item).toHaveCSS('color', 'rgb(34, 34, 34)');
+
+  // 主题热切换时菜单与文字都跟着变，不需要重开。
+  await applyTheme('dark', {
+    bg: '#2c2c2c', 'bg-secondary': '#383838', 'bg-selected': '#203d53', text: '#f5f5f5', border: '#505050'
+  });
+  await expect(menu).toHaveCSS('background-color', 'rgb(44, 44, 44)');
+  await expect(item).toHaveCSS('color', 'rgb(245, 245, 245)');
+  await item.hover();
+  await expect(item).toHaveCSS('background-color', 'rgb(32, 61, 83)');
+  // 当前方式除颜色外还有对勾，不靠颜色单独表达。
+  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' })).toHaveAttribute('aria-checked', 'true');
+  await expect(ui.getByRole('menuitemradio', { name: '白底抠图' }).locator('.mode-menu-check'))
+    .toHaveCSS('visibility', 'visible');
+  await expect(item.locator('.mode-menu-check')).toHaveCSS('visibility', 'hidden');
 });

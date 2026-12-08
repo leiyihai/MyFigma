@@ -111,9 +111,19 @@ function setup(options = {}) {
     },
     notify(text) { notices.push(text); },
     clientStorage: {
-      async getAsync(key) { return storage.get(key); },
-      async setAsync(key, value) { storage.set(key, value); },
-      async deleteAsync(key) { storage.delete(key); }
+      // storageError 让偏好读写失败，验证主线程只回报错误、不阻断后续操作。
+      async getAsync(key) {
+        if (options.storageError) throw new Error(options.storageError);
+        return storage.get(key);
+      },
+      async setAsync(key, value) {
+        if (options.storageError) throw new Error(options.storageError);
+        storage.set(key, value);
+      },
+      async deleteAsync(key) {
+        if (options.storageError) throw new Error(options.storageError);
+        storage.delete(key);
+      }
     },
     viewport: { scrollAndZoomIntoView(nodes) { scrolled.push(...nodes); } },
     async getNodeByIdAsync(id) { return id === source.id && !source.removed ? source : null; },
@@ -1946,4 +1956,109 @@ test('大图编辑期间的开合请求不改变窗口，退出仍回到完整�
   await env.figma.ui.onmessage({ type: 'editor-close', token: editor.token });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
+});
+
+// ---- 抠图方式偏好（#79）：图方式记在 clientStorage，非法值回退，失败不阻断 ----
+
+const MATTING_MODE_KEY = 'imageMatting.mattingMode.v1';
+
+async function modeRpc(env, message) {
+  await env.figma.ui.onmessage(message);
+  await flush();
+  return env.messages.filter(entry => entry.type === 'matting-mode' && entry.requestId === message.requestId).at(-1);
+}
+
+test('抠图方式 is saved to clientStorage and loaded back on the next open（#79）', async () => {
+  const env = setup();
+  const first = await modeRpc(env, { type: 'matting-mode-load', requestId: 1 });
+  assert.equal(first.result, null, '首次打开没有保存值，由 UI 回退白底抠图');
+  assert.equal(first.error, undefined);
+
+  const saved = await modeRpc(env, { type: 'matting-mode-save', requestId: 2, mode: 'effect' });
+  assert.equal(saved.result, true);
+  assert.equal(env.storage.get(MATTING_MODE_KEY), 'effect');
+  // 与配对令牌分开存放，互不覆盖。
+  assert.equal(env.storage.has('imageMatting.pairing.v1'), false);
+
+  const loaded = await modeRpc(env, { type: 'matting-mode-load', requestId: 3 });
+  assert.equal(loaded.result, 'effect');
+});
+
+test('invalid 抠图方式 is rejected and never written（#79）', async () => {
+  const env = setup();
+  const reply = await modeRpc(env, { type: 'matting-mode-save', requestId: 1, mode: 'neon' });
+  assert.equal(reply.result, null);
+  assert.match(reply.error, /抠图方式/);
+  assert.equal(env.storage.size, 0);
+
+  const missing = await modeRpc(env, { type: 'matting-mode-save', requestId: 2 });
+  assert.equal(missing.result, null);
+  assert.equal(env.storage.size, 0);
+});
+
+test('an invalid stored 抠图方式 loads as null so the UI falls back to 白底抠图（#79）', async () => {
+  const env = setup();
+  env.storage.set(MATTING_MODE_KEY, 'neon');
+  const loaded = await modeRpc(env, { type: 'matting-mode-load', requestId: 1 });
+  assert.equal(loaded.result, null);
+});
+
+test('抠图方式 requests without a numeric request id are ignored（#79）', async () => {
+  const env = setup();
+  await env.figma.ui.onmessage({ type: 'matting-mode-save', mode: 'smart' });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'matting-mode').length, 0);
+  assert.equal(env.storage.size, 0);
+});
+
+test('a clientStorage failure is reported without blocking the next run（#79）', async () => {
+  const env = setup({ storageError: '本机偏好存储不可用' });
+  const save = await modeRpc(env, { type: 'matting-mode-save', requestId: 1, mode: 'smart' });
+  assert.equal(save.result, null);
+  assert.match(save.error, /本机偏好存储不可用/);
+  const load = await modeRpc(env, { type: 'matting-mode-load', requestId: 2 });
+  assert.equal(load.result, null);
+  assert.match(load.error, /本机偏好存储不可用/);
+
+  // 偏好失败不影响既有抠图路径。
+  const { process } = await start(env, 'white-bg');
+  assert.ok(process);
+  assert.equal(process.mode, 'white-bg');
+});
+
+test('方式菜单临时加高窗口，关闭后按当前视图恢复（#79）', async () => {
+  const env = setup();
+  const options = env.uiOptions();
+  assert.equal(options.width, QUICK_SIZE.width);
+  assert.equal(options.height, QUICK_SIZE.height, '收起状态从快捷条尺寸启动');
+  assert.equal(options.themeColors, true);
+
+  // 收起状态放不下菜单：只加高、宽度不变，并且不改视图状态。
+  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
+  await env.figma.ui.onmessage({ type: 'mode-menu-close' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: QUICK_SIZE.height });
+
+  // 展开面板里本来就有空间：关闭只回到面板高度。
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  await flush();
+  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: 180 });
+  await env.figma.ui.onmessage({ type: 'mode-menu-close' });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
+
+  // 异常高度被夹取，非数字直接忽略。
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await flush();
+  const before = env.uiSizes.length;
+  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 9999 });
+  await flush();
+  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 360 });
+  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 'tall' });
+  await flush();
+  assert.equal(env.uiSizes.length, before + 1);
 });
