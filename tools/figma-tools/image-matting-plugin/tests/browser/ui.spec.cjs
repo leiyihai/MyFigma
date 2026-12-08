@@ -3723,6 +3723,8 @@ test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#7
   await page.evaluate(() => { window.holdCropDone = true; });
   await ui.locator('#crop-generate').click();
   await expect.poll(() => page.evaluate(() => window.cropViewGenerates.length)).toBe(1);
+  // 生成是异步解码后才有回执；等替身真正挂起回执，避免提交后立刻释放的竞态。
+  await expect.poll(() => page.evaluate(() => typeof window.pendingCropDone)).toBe('function');
 
   // 生成中：三个执行入口都不可用，强行派发点击也不会多提交、不会收起大图。
   await expectQuickUnavailable(main);
@@ -3755,6 +3757,7 @@ test('大图裁切生成期间快捷执行保持不可用，结束后恢复（#7
   await page.evaluate(() => { window.holdCropDone = true; });
   await ui.locator('#crop-generate').click();
   await expect.poll(() => page.evaluate(() => window.cropViewGenerates.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => typeof window.pendingCropDone)).toBe('function');
   await page.evaluate(() => window.postToUI({ type: 'selection', state: 'empty' }));
   await page.evaluate(() => {
     window.holdCropDone = false;
