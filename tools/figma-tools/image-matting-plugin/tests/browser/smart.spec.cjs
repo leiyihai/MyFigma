@@ -503,7 +503,7 @@ test('工具条智能抠图：复用助手检查并只提交一次（#83）', as
   await expect.poll(() => page.evaluate(() => window.results.length)).toBe(1);
   // 只发一次助手请求，且仍走同一份 PNG 收尾与回贴约定。
   expect(seen.filter(entry => entry.path === '/v1/matting')).toHaveLength(1);
-  await expect(ui.locator('#quick-status')).toHaveText('正在处理…');
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
   await expect(ui.locator('#panel-body')).toBeHidden();
   // 工具条不再读写方式偏好，也不发方式菜单协议。
   expect(await page.evaluate(() => window.pluginMessages.filter(type =>

@@ -1755,6 +1755,9 @@ test('the panel starts collapsed at the quick-bar size and follows Figma themes'
   assert.equal(options.width, QUICK_SIZE.width);
   assert.equal(options.height, QUICK_SIZE.height);
   assert.equal(options.themeColors, true);
+  // #84：收起总高包含工具条与常驻状态提示条，目标区间 70–76px。
+  assert.ok(QUICK_SIZE.height >= 70 && QUICK_SIZE.height <= 76,
+    '收起总高应包含一行状态提示条并保持在 70–76px');
 });
 
 // ---- 抠图快捷条（#78）：同一个窗口在快捷条与完整面板之间开合 ----
