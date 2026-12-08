@@ -379,10 +379,175 @@
   .crop-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 8px; }
   .crop-actions button { min-height: 38px; }
   [hidden] { display: none !important; }
-  @media (prefers-reduced-motion: reduce) { button:active:not(:disabled) { transform: none; } }
+  /* 抠图快捷条（#78）：默认收起的紧凑横条，只留图标；完整面板从它下方展开。
+     图标统一 24px 视觉、1.5px 描边、currentColor，悬停／聚焦才显示名称。 */
+  .quick-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    min-height: 56px;
+    padding: 0 8px 0 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .quick-actions { display: flex; align-items: center; gap: 2px; }
+  button.quick-button {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-color: transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--ink);
+  }
+  button.quick-button svg { display: block; width: 24px; height: 24px; }
+  button.quick-button:hover:not(:disabled) {
+    border-color: var(--line);
+    background: var(--surface-hover);
+  }
+  /* 最近触发只是“选中态”，不表示处理成功；再次点击仍会执行。 */
+  button.quick-button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--selected);
+    color: var(--selected-ink);
+  }
+  button.quick-button[aria-pressed="true"]:hover:not(:disabled) { background: var(--selected-hover); }
+  /* 运行中保留可辨的处理指示：文字说“正在处理”，图标外加一圈旋转弧。 */
+  button.quick-button[data-running="true"] { position: relative; opacity: 1; cursor: progress; }
+  button.quick-button[data-running="true"]::after {
+    content: '';
+    position: absolute;
+    inset: 1px;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: quick-spin 900ms linear infinite;
+  }
+  @keyframes quick-spin { to { transform: rotate(360deg); } }
+  .quick-feedback {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  #quick-status {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #quick-status.ok { color: var(--ok); }
+  #quick-status.error { color: var(--danger); }
+  #quick-details {
+    flex: none;
+    min-height: 26px;
+    max-width: 100%;
+    padding: 0 8px;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+  }
+  /* 悬停／键盘聚焦时的名称提示盖住反馈区，不撑高快捷条、不溢出窗口。 */
+  #quick-label {
+    position: absolute;
+    inset: 3px 0;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  button.quick-toggle {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted);
+  }
+  button.quick-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+  button.quick-toggle svg { display: block; width: 20px; height: 20px; transition: transform 160ms ease; }
+  button.quick-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+  /* 展开只做内容淡入，不做整窗滑动或连续尺寸动画。 */
+  #panel-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+  #panel-body:not([hidden]) { animation: panel-fade 140ms ease-out; }
+  @keyframes panel-fade { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    button:active:not(:disabled) { transform: none; }
+    button.quick-button[data-running="true"]::after { animation: none; }
+    button.quick-toggle svg { transition: none; }
+    #panel-body:not([hidden]) { animation: none; }
+  }
 </style>
 </head>
 <body>
+  <!-- 抠图快捷条（#78）：默认收起；最右箭头只开合下面的完整面板，不执行任务。 -->
+  <header id="quick-bar" class="quick-bar" role="toolbar" aria-label="抠图快捷操作" aria-orientation="horizontal">
+    <div class="quick-actions">
+      <button id="quick-white-bg" class="quick-button" type="button" title="白底抠图"
+        aria-label="白底抠图" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M4.75 3.25h14.5a1.5 1.5 0 0 1 1.5 1.5v14.5a1.5 1.5 0 0 1-1.5 1.5H4.75a1.5 1.5 0 0 1-1.5-1.5V4.75a1.5 1.5 0 0 1 1.5-1.5Z" stroke-dasharray="2.4 2.6" />
+          <rect x="7.25" y="7.25" width="9.5" height="9.5" rx="2" fill="currentColor" fill-opacity=".18" />
+          <path d="M9.5 15.5 12.25 12l2.75 3.5" />
+        </svg>
+      </button>
+      <button id="quick-split" class="quick-button" type="button" title="图标拆分"
+        aria-label="图标拆分" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <rect x="3.25" y="3.25" width="7.5" height="7.5" rx="2" />
+          <rect x="13.25" y="3.25" width="7.5" height="7.5" rx="2" />
+          <rect x="3.25" y="13.25" width="7.5" height="7.5" rx="2" />
+          <rect x="15" y="15" width="6" height="6" rx="1.6" />
+        </svg>
+      </button>
+      <button id="quick-crop" class="quick-button" type="button" title="裁切" aria-label="裁切">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M6.75 3.25v14h14" />
+          <path d="M3.25 6.75h14v14" />
+        </svg>
+      </button>
+    </div>
+    <div class="quick-feedback">
+      <span id="quick-status" role="status"></span>
+      <button id="quick-details" type="button" hidden>查看详情</button>
+      <span id="quick-label" hidden aria-hidden="true"></span>
+    </div>
+    <button id="quick-toggle" class="quick-toggle" type="button" aria-expanded="false"
+      aria-controls="panel-body" aria-label="展开设置" title="展开设置">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M6 9.5 12 15.5 18 9.5" />
+      </svg>
+    </button>
+  </header>
+
+  <div id="panel-body" hidden>
   <header class="tabs" role="tablist" aria-label="图片抠图">
     <button id="tab-matting" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-matting">抠图</button>
     <button id="tab-split" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-split" tabindex="-1">图标拆分</button>
@@ -579,6 +744,7 @@
   </main>
 
   <div id="status" role="status" tabindex="0"></div>
+  </div>
 
   <section id="editor" hidden aria-label="点选去镂空">
     <header class="editor-bar">
@@ -623,6 +789,102 @@
       status.classList.toggle('error', kind === 'error');
       status.classList.toggle('ok', kind === 'ok');
     }
+
+    // ---- 抠图快捷条（#78）：默认收起的图标入口、一键执行与结果摘要 ----
+    // 快捷条状态与「当前抠图方式」「最近触发」分开：高亮只表示最近触发，不表示成功。
+    var QUICK_MODES = { 'quick-white-bg': 'white-bg', 'quick-split': 'split' };
+    var quickPanelExpanded = false;
+    var quick = {
+      tool: null, running: false, active: false,
+      succeeded: 0, skipped: 0, failed: 0, note: ''
+    };
+
+    function renderQuick() {
+      Object.keys(QUICK_MODES).forEach(function (id) {
+        var button = el(id);
+        var active = quick.tool === QUICK_MODES[id];
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        var running = active && quick.running;
+        if (running) button.setAttribute('data-running', 'true');
+        else button.removeAttribute('data-running');
+        if (running) button.setAttribute('aria-busy', 'true');
+        else button.removeAttribute('aria-busy');
+      });
+      // aria-busy 只放在执行入口上：若放到 toolbar，会压住下方状态区的播报。
+      var status = el('quick-status');
+      status.classList.remove('ok', 'error');
+      var text = '';
+      if (quick.running) {
+        text = '正在处理…';
+      } else {
+        var parts = [];
+        if (quick.succeeded > 0) parts.push('完成 ' + quick.succeeded + ' 张');
+        if (quick.skipped > 0) parts.push('跳过 ' + quick.skipped + ' 张');
+        if (quick.failed > 0) parts.push('失败 ' + quick.failed + ' 张');
+        text = parts.join(' · ');
+        if (quick.note) text = quick.note + (text ? ' · ' + text : '');
+        if (text) status.classList.add(quick.failed > 0 || quick.note ? 'error' : 'ok');
+      }
+      status.textContent = text;
+      // 失败或部分失败保留可点开的详情；成功只在快捷条给摘要，不自动展开。
+      el('quick-details').hidden = quick.running || !(quick.failed > 0 || quick.note);
+    }
+
+    /** 悬停或键盘聚焦时在反馈区显示完整名称；可访问名称始终由 aria-label 提供。 */
+    function showQuickName(text) {
+      if (!text) return;
+      var label = el('quick-label');
+      label.textContent = text;
+      label.hidden = false;
+    }
+    function hideQuickName() {
+      var label = el('quick-label');
+      label.hidden = true;
+      label.textContent = '';
+    }
+
+    /** 开合只改变界面与窗口请求，不提交任何任务，也不重置 Tab、参数或运行状态。 */
+    function setPanelExpanded(expanded) {
+      if (quickPanelExpanded === expanded) return;
+      quickPanelExpanded = expanded;
+      el('panel-body').hidden = !expanded;
+      var toggle = el('quick-toggle');
+      var label = expanded ? '收起设置' : '展开设置';
+      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
+      parent.postMessage({
+        pluginMessage: { type: expanded ? 'panel-expand' : 'panel-collapse' }
+      }, '*');
+    }
+
+    function beginQuickRun(mode, fromQuick) {
+      if (fromQuick) {
+        quick.tool = mode === 'split' ? 'split' : 'white-bg';
+        quick.running = true;
+        quick.active = true;
+        quick.succeeded = 0;
+        quick.skipped = 0;
+        quick.failed = 0;
+        quick.note = '';
+      } else {
+        // 展开面板里的执行不改快捷条高亮，但清掉上一次快捷执行的结果摘要。
+        quick.running = false;
+        quick.active = false;
+        quick.succeeded = 0;
+        quick.skipped = 0;
+        quick.failed = 0;
+        quick.note = '';
+      }
+      renderQuick();
+    }
+
+    function recordQuickItem(msg) {
+      if (!quick.active) return;
+      if (msg.skipped) quick.skipped += 1;
+      else if (msg.ok) quick.succeeded += 1;
+      else quick.failed += 1;
+    }
     function syncSmartButton() {
       var smart = window.ImageMattingSmart;
       if (smart && typeof smart.refresh === 'function') smart.refresh();
@@ -635,6 +897,10 @@
       el('run-white-bg').disabled = !enabled;
       // 图标拆分从 #56 起支持多选批量：有任意可处理合图即可开始。
       el('run-split').disabled = !enabled;
+      // 快捷条的两个执行入口与展开面板同步可用性；裁切入口只是导航。
+      el('quick-white-bg').disabled = !enabled;
+      el('quick-split').disabled = !enabled;
+      renderQuick();
       syncSmartButton();
       if (window.ImageMattingCropPanel && typeof window.ImageMattingCropPanel.refresh === 'function') {
         window.ImageMattingCropPanel.refresh();
@@ -787,6 +1053,7 @@
     }
     function endBusy() {
       state.busy = false;
+      if (quick.running) quick.running = false;
       setActions(state.ready);
       setOptionsBusy(false);
       if (cropState.deferredSelection) {
@@ -2034,6 +2301,7 @@
     }
 
     function applyDone(msg) {
+      recordQuickItem(msg);
       // 单项或整次的回执都表示裁切请求已结束；即使失败也要重新启用生成按钮。
       cropState.requested = false;
       var batch = state.batch;
@@ -2081,6 +2349,14 @@
 
     function applyBatchDone(msg) {
       cropState.requested = false;
+      if (quick.active) {
+        // 批次汇总比逐项回执更权威；切页停批也算未完成，保留详情入口。
+        quick.succeeded = msg.succeeded || 0;
+        quick.skipped = msg.skippedCount || 0;
+        quick.failed = msg.failedCount || 0;
+        if (msg.stopped) quick.note = '已切换页面，未完成';
+        quick.running = false;
+      }
       var batch = state.batch;
       if (batch && batch.token === msg.token) {
         batch.running = false;
@@ -2149,12 +2425,13 @@
       return { size: size, shape: selectedTileShape(), radiusRatio: ratio };
     }
 
-    function start(mode) {
+    function start(mode, fromQuick) {
       if (state.busy || !state.ready || !state.sources.length) return false;
       var strength = parseFloat(el('defringe').value);
       if (!isFinite(strength)) strength = 0;
       strength = Math.min(1, Math.max(0, strength));
       state.busy = true;
+      beginQuickRun(mode, fromQuick);
       setActions(false);
       setOptionsBusy(true);
       if (mode === 'split') el('split-result').hidden = true;
@@ -2197,6 +2474,32 @@
     el('run-effect').addEventListener('click', function () { start(selectedEffectMode()); });
     el('run-white-bg').addEventListener('click', function () { start('white-bg'); });
     el('run-split').addEventListener('click', function () { start('split'); });
+
+    // ---- 抠图快捷条（#78）：一键执行、开合与名称提示 ----
+    el('quick-white-bg').addEventListener('click', function () { start('white-bg', true); });
+    el('quick-split').addEventListener('click', function () { start('split', true); });
+    // 裁切入口本票只打开完整面板并切到裁切 Tab，不进入大图（#81）。
+    el('quick-crop').addEventListener('click', function () {
+      setPanelExpanded(true);
+      el('tab-crop').click();
+    });
+    el('quick-toggle').addEventListener('click', function () {
+      setPanelExpanded(!quickPanelExpanded);
+    });
+    el('quick-details').addEventListener('click', function () { setPanelExpanded(true); });
+    Array.prototype.forEach.call(el('quick-bar').querySelectorAll('button'), function (button) {
+      var show = function () { showQuickName(button.getAttribute('aria-label')); };
+      button.addEventListener('pointerenter', show);
+      button.addEventListener('focus', show);
+      // 指针移开但按钮仍持有键盘焦点时保留名称，键盘操作不会被悬停打断。
+      button.addEventListener('pointerleave', function () {
+        if (document.activeElement !== button) hideQuickName();
+      });
+      button.addEventListener('blur', function () {
+        if (!button.matches(':hover')) hideQuickName();
+      });
+    });
+    renderQuick();
     el('split-mode-auto').addEventListener('click', function () { selectSplitMode('auto'); });
     el('split-mode-white').addEventListener('click', function () { selectSplitMode('white'); });
     el('split-mode-model').addEventListener('click', function () { selectSplitMode('model'); });
