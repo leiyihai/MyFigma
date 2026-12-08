@@ -1939,9 +1939,18 @@ test('裁切：输入四边像素、预览不写入，生成后得到保留区 P
   const maskLeft = await ui.locator('#crop-mask-left').boundingBox();
   const maskRight = await ui.locator('#crop-mask-right').boundingBox();
   const maskTop = await ui.locator('#crop-mask-top').boundingBox();
+  const maskBottom = await ui.locator('#crop-mask-bottom').boundingBox();
   expect(Math.abs(maskLeft.width - canvasBox.width / 4)).toBeLessThan(1);
   expect(Math.abs(maskRight.width - canvasBox.width / 4)).toBeLessThan(1);
   expect(Math.abs(maskTop.height - canvasBox.height / 3)).toBeLessThan(1);
+  // 四角只叠一层遮罩：上／下遮罩只覆盖两条竖线之间的横向范围，
+  // 否则角落会被左右与上下两块同时盖住，看起来比四边更黑。
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+    * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  expect(overlap(maskTop, maskLeft)).toBeLessThan(0.5);
+  expect(overlap(maskTop, maskRight)).toBeLessThan(0.5);
+  expect(overlap(maskBottom, maskLeft)).toBeLessThan(0.5);
+  expect(overlap(maskBottom, maskRight)).toBeLessThan(0.5);
   // 拖动或输入只改预览，不写画布。
   expect(await page.evaluate(() => window.cropStarts.length)).toBe(0);
 
