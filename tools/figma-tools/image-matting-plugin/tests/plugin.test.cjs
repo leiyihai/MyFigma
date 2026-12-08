@@ -1987,7 +1987,7 @@ test('主线程不再处理方式偏好与方式菜单协议，窗口几何仍�
   assert.equal(env.storage.size, 0, '不再写入“当前方式”偏好');
   assert.equal(env.uiPositions.length, 0);
 
-  // 开合仍只 resize：高度在 360 × 56 与 360 × 624 之间切换，从不调用 reposition。
+  // 开合仍只 resize：高度在 360 × 72（工具条 48 + 状态条 24）与 360 × 624 之间切换，从不调用 reposition。
   await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
