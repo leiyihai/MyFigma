@@ -1101,8 +1101,6 @@
     // 直接跑批次的工具用 aria-disabled 表示不可用；镂空与裁切是大图入口，点击后由守卫说明。
     var QUICK_RUN_TOOLS = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-split'];
     var quickPanelExpanded = false;
-    // 本会话最近点过的工具（#83）：只记在内存里，重开不恢复；改选图片也不清除。
-    var recentTool = null;
     var quick = {
       tool: null, running: false, active: false, token: null,
       total: 0, processed: 0,
@@ -1114,18 +1112,24 @@
       parent.postMessage({ pluginMessage: message }, '*');
     }
 
-    /** 本会话最近使用的面板工具（#80）：只记在 UI 内，不写偏好，重开不恢复。 */
-    function noteToolUsed(toolId) {
+    // 本会话最近点过的工具（#83／#85）：只记在内存里，重开不恢复；改选图片也不清除。
+    // 六工具到面板分组的映射由顶部工具切换模块持有，这里只按六工具 id 记录。
+    function noteRecentTool(toolId) {
       var tools = window.ImageMattingTools;
       if (tools && typeof tools.note === 'function') tools.note(toolId);
     }
 
-    /** 展开时回到最近用过的工具；本会话还没有记录就保持默认的抠图。 */
+    function recentToolId() {
+      var tools = window.ImageMattingTools;
+      return tools && typeof tools.recent === 'function' ? tools.recent() : null;
+    }
+
+    /** 展开时回到本会话最近点过的工具；没有记录就显式落在默认抠图设置。 */
     function applyRecentTool() {
       var tools = window.ImageMattingTools;
       if (!tools || typeof tools.select !== 'function') return;
-      var recent = typeof tools.recent === 'function' ? tools.recent() : null;
-      if (recent) tools.select(recent, false);
+      var tabId = typeof tools.recentTab === 'function' ? tools.recentTab() : null;
+      tools.select(tabId || 'tab-matting', false);
     }
 
     function showQuickNote(text, kind) {
@@ -1201,9 +1205,10 @@
 
     function renderQuick() {
       // 淡高亮只表示「本会话最近点过这个工具」：不表示成功，也不阻止再次执行。
+      var recent = recentToolId();
       QUICK_TOOLS.forEach(function (entry) {
         var button = el(entry.id);
-        button.setAttribute('aria-pressed', entry.id === recentTool ? 'true' : 'false');
+        button.setAttribute('aria-pressed', entry.id === recent ? 'true' : 'false');
         setRunningIndicator(button, quick.active && quick.running && quick.tool === entry.tool);
       });
       // aria-busy 只放在执行入口上：若放到 toolbar，会压住状态提示条的播报。
@@ -1220,9 +1225,20 @@
     }
 
     /** 最近点过的工具只更新淡高亮，不改运行状态、不写偏好。 */
-    function markRecentTool(id) {
-      recentTool = id;
+    function markRecentTool(toolId) {
+      noteRecentTool(toolId);
       renderQuick();
+    }
+
+    /** 执行入口与面板控件对应的六工具 id：用于淡高亮与展开默认分组（#85）。 */
+    function quickToolIdOf(tool) {
+      if (tool === 'split') return 'quick-split';
+      if (tool === 'crop') return 'quick-crop';
+      if (tool === 'smart') return 'quick-smart';
+      if (tool === 'auto' || tool === 'black' || tool === 'white' || tool === 'effect') return 'quick-effect';
+      if (tool === 'white-bg') return 'quick-white-bg';
+      if (tool === 'hole' || tool === 'white-bg-holes') return 'quick-hole';
+      return null;
     }
 
     function quickToolOf(id) {
@@ -1307,7 +1323,7 @@
       // 大图裁切中点镂空（#81）：先回工具条，再打开同一窗口的大图编辑。
       leaveCropForQuick();
       showQuickNote('');
-      noteToolUsed('tab-matting');
+      noteRecentTool('quick-hole');
       openEditor();
     }
 
@@ -1341,10 +1357,8 @@
     function beginRun(tool, fromQuick) {
       quick.active = fromQuick === true;
       quick.tool = quick.active ? tool : null;
-      if (quick.active) {
-        // 快捷执行也算用过了对应工具：下次展开面板先回到它（#80）。
-        noteToolUsed(tool === 'split' ? 'tab-split' : 'tab-matting');
-      }
+      // 执行任意工具都算本会话最近用过它：淡高亮与展开默认分组都按它（#85）。
+      noteRecentTool(quickToolIdOf(tool));
       quick.running = true;
       quick.token = null;
       quick.total = state.total || state.sources.length || 0;
@@ -1905,6 +1919,7 @@
 
     function openEditor() {
       if (editor || editingPending || state.busy || !state.ready || state.sources.length !== 1) return;
+      markRecentTool('quick-hole');
       editingPending = true;
       setActions(false);
       setStatus('正在打开大图编辑…');
@@ -2628,8 +2643,6 @@
         cropState.generating = false;
         cropState.margins = liveMargins || (draft ? draft.margins : NO_CROP_MARGINS);
         el('crop-keep-size').checked = sameSource ? liveKeepSize : (draft ? draft.keepSize === true : false);
-        // 进入大图裁切也算用过裁切工具：收起面板后再展开默认回到裁切（#77）。
-        noteToolUsed('tab-crop');
         cropSession = { token: msg.token, key: msg.draftKey || null, previousView: view };
         renderCropSource(msg.source);
         el('crop-view').hidden = false;
@@ -2793,6 +2806,7 @@
     // 面板裁切 Tab 的入口（#81）：同一个窗口放大到 720 × 720，退出时回到这个 Tab。
     el('crop-expand').addEventListener('click', function () {
       if (!cropState.source || state.busy || cropViewActive() || cropOpening) return;
+      markRecentTool('quick-crop');
       requestCropOpen(cropState.sourceId || (cropState.source && cropState.source.id), 'panel');
     });
     el('crop-close').addEventListener('click', requestCropClose);
@@ -3322,7 +3336,7 @@
       if (!isFinite(strength)) strength = 0;
       strength = Math.min(1, Math.max(0, strength));
       state.busy = true;
-      beginRun(fromQuick === true ? (tool || mode) : null, fromQuick === true);
+      beginRun(tool || mode, fromQuick === true);
       setActions(false);
       setOptionsBusy(true);
       if (mode === 'split') el('split-result').hidden = true;
@@ -3751,7 +3765,7 @@
     }
 
     /**
-     * 智能抠图入口（#79 起快捷条方式菜单也走这里）：先做助手可用性检查，再复用主面板同一个
+     * 智能抠图入口（快捷条智能工具也走这里）：先做助手可用性检查，再复用主面板同一个
      * `start`。返回是否真的提交了任务，便于快捷条给出「不打断」的说明；
      * 配对、模型缺失、助手不可用等错误仍由原有 #status 与助手卡片承担。
      */
@@ -3910,9 +3924,9 @@
   })();
 </script>
 <script>
-  // 顶部工具切换（#53／#74／#80）：抠图、图标拆分与手动裁切。
-  // 切换只改面板可见性与 ARIA 状态，不发起处理；本会话内记下最近用过的工具，
-  // 展开面板时先回到它（#80），不写偏好、跨重开不恢复。
+  // 顶部工具切换（#53／#74／#80／#85）：抠图、图标拆分与手动裁切。
+  // 切换只改面板可见性与 ARIA 状态，不发起处理；页签点击不写最近工具。
+  // 本会话最近点过的六工具只用于淡高亮与展开面板默认分组，不写偏好、跨重开不恢复。
   (function () {
     var tabs = [
       document.getElementById('tab-matting'),
@@ -3924,20 +3938,28 @@
       'tab-split': document.getElementById('panel-split'),
       'tab-crop': document.getElementById('panel-crop')
     };
-    var lastTool = null;
+    // 六工具到展开面板默认分组的固定映射（#85）：任意抠图工具回抠图设置。
+    var TOOL_TABS = {
+      'quick-white-bg': 'tab-matting',
+      'quick-effect': 'tab-matting',
+      'quick-smart': 'tab-matting',
+      'quick-hole': 'tab-matting',
+      'quick-split': 'tab-split',
+      'quick-crop': 'tab-crop'
+    };
+    var recentTool = null;
 
     function isTool(id) {
       return tabs.some(function (entry) { return entry.id === id; });
     }
 
-    function selectTab(tab, focus, options) {
+    function selectTab(tab, focus) {
       tabs.forEach(function (entry) {
         var selected = entry === tab;
         entry.setAttribute('aria-selected', selected ? 'true' : 'false');
         entry.tabIndex = selected ? 0 : -1;
         panels[entry.id].hidden = !selected;
       });
-      if (!options || options.record !== false) lastTool = tab.id;
       // 裁切舞台在隐藏时不量尺寸；切回来再按可用区域适应窗口并重绘。
       if (tab.id === 'tab-crop' && window.ImageMattingCropPanel) {
         window.ImageMattingCropPanel.activate();
@@ -3955,14 +3977,14 @@
       });
     });
 
-    // 快捷条执行也算用过对应工具；展开面板据此回到最近使用的工具。
     window.ImageMattingTools = {
       select: function (id, focus) {
         if (!isTool(id)) return;
-        selectTab(document.getElementById(id), focus === true, { record: false });
+        selectTab(document.getElementById(id), focus === true);
       },
-      note: function (id) { if (isTool(id)) lastTool = id; },
-      recent: function () { return lastTool; }
+      note: function (toolId) { if (TOOL_TABS[toolId]) recentTool = toolId; },
+      recent: function () { return recentTool; },
+      recentTab: function () { return recentTool ? TOOL_TABS[recentTool] : null; }
     };
   })();
 </script>
