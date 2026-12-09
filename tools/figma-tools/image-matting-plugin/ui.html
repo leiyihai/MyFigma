@@ -66,41 +66,6 @@
   button:active:not(:disabled) { transform: translateY(1px); }
   button.primary:not(:disabled) { background: var(--action); border-color: var(--action); color: var(--on-action); }
   button.primary:hover:not(:disabled) { background: var(--action-hover); }
-  /* 工具切换（#80）：紧凑分段控件，图标＋名称；只换视图，不执行。 */
-  .tabs {
-    display: flex;
-    gap: 2px;
-    flex: none;
-    padding: 6px var(--gutter);
-    border-bottom: 1px solid var(--line);
-  }
-  button.tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 30px;
-    padding: 0 9px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--muted);
-    font-size: 12px;
-  }
-  button.tab svg { display: block; flex: none; width: 15px; height: 15px; }
-  button.tab:hover:not(:disabled) {
-    border-color: var(--line);
-    background: var(--surface-hover);
-    color: var(--ink);
-  }
-  button.tab[aria-selected="true"] {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-    background: var(--selected);
-    color: var(--selected-ink);
-    font-weight: 650;
-  }
-  button.tab[aria-selected="true"] svg { color: var(--accent); }
-  button.tab[aria-selected="true"]:hover:not(:disabled) { background: var(--selected-hover); }
-  button.tab:focus-visible { outline-offset: -1px; }
   #app-scroll {
     flex: 0 1 auto;
     min-height: 0;
@@ -607,6 +572,9 @@
   }
   #quick-status.ok { color: var(--ok); }
   #quick-status.error { color: var(--danger); }
+  #quick-status.warn { color: var(--warn); }
+  #quick-details[data-kind="warn"] { color: var(--warn); }
+  #quick-details[data-kind="ok"] { color: var(--muted); }
   #quick-details-sep { flex: none; color: var(--muted); font-size: 12px; line-height: 20px; }
   #quick-details {
     flex: none;
@@ -655,6 +623,46 @@
   /* 展开只做内容淡入，不做整窗滑动或连续尺寸动画。 */
   #panel-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
   #panel-body:not([hidden]) { animation: panel-fade 140ms ease-out; }
+  /* 一层导航、一列参数；预览不再占一整块工作台。 */
+  #app-scroll { flex: 1 1 auto; padding: 10px 12px; }
+  .selection-stage:has(.preview:not([hidden])) { grid-template-columns: 44px minmax(0, 1fr); column-gap: 10px; }
+  .selection-stage .preview { grid-column: 1; grid-row: 1; width: 44px; height: 44px; cursor: default; }
+  .selection-stage:has(.preview:not([hidden])) > .source { grid-column: 2; grid-row: 1; align-self: center; }
+  .selection-stage > .selection-notice, .selection-stage > details { grid-column: 1 / -1; }
+  .selection-stage:has(.source:not([hidden])) > .selection-notice { display: none; }
+  .source-size { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .source-name { font-size: 12px; font-weight: 550; }
+  .actions { grid-template-columns: 1fr; order: 10; }
+  .actions button, #run-split, .crop-actions button { min-height: 32px; font-weight: 550; }
+  #options { gap: 8px; }
+  #trim-main:empty, #effect-mode-main:empty { display: none; }
+  .utility { border-top: 0; }
+  .disclosure { min-height: 28px; font-size: 12px; }
+  .disclosure-body { padding: 4px 0 2px; gap: 6px; }
+  .option-row { grid-template-columns: 54px minmax(0, 1fr); gap: 6px; }
+  .check-row { min-height: 24px; font-size: 12px; gap: 6px; }
+  #split-tile-note { display: none; }
+  #split-advanced-body .section-head { display: block; }
+  .crop-stage { height: 192px; }
+  #crop-surface { gap: 8px; }
+  .crop-expand { position: absolute; z-index: 3; right: 6px; top: 6px; min-height: 26px; width: 26px; padding: 0; font-size: 20px; }
+  #crop-view .crop-expand { display: none; }
+  .crop-readout { min-height: 16px; font-size: 11px; }
+  #crop-output { font-weight: 500; }
+  #batch-panel > .section-head, #batch-panel > .batch-line { display: none; }
+  #batch-panel { padding-top: 0; border-top: 0; }
+  #split-result { display: none; }
+  button.quick-button[aria-selected="true"] { background: var(--selected); border-color: var(--accent); }
+  button.quick-button[role="tab"] { opacity: 1; cursor: pointer; }
+  #status[hidden] { display: none !important; }
+  body:not([data-panel-tool="quick-effect"]) :is(#run-effect, #effect-mode-main, #defringe-row, #rebuild-row) { display: none !important; }
+  body:not([data-panel-tool="quick-white-bg"]) #run-white-bg { display: none !important; }
+  body:not([data-panel-tool="quick-smart"]) #run-smart { display: none !important; }
+  body:not([data-panel-tool="quick-hole"]) :is(#open-editor, #hole-help) { display: none !important; }
+  body[data-panel-tool="quick-white-bg"] #effect-settings, body[data-panel-tool="quick-smart"] #effect-settings { display: none; }
+  body[data-panel-tool="quick-hole"] #hole-help { display: block !important; }
+  #run-effect, #run-white-bg, #run-smart, #open-editor { background: var(--action); color: var(--on-action); border-color: var(--action); }
+  .actions button:hover:not(:disabled) { background: var(--action-hover); }
   @keyframes panel-fade { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) {
     button:active:not(:disabled) { transform: none; }
@@ -667,7 +675,7 @@
 <body>
   <!-- 抠图工具条（#82／#83）：默认收起时一行平铺六个工具，各自直接执行；最右箭头只开合面板。 -->
   <header id="quick-bar" class="quick-bar" role="toolbar" aria-label="抠图工具条" aria-orientation="horizontal">
-    <div class="quick-actions">
+    <div id="tool-tabs" class="quick-actions">
       <!-- 六张彩色 PNG 在构建时内嵌，离线加载，不分组、不隐藏为「当前方式」。 -->
       <button id="quick-white-bg" class="quick-button" type="button" data-tool="white-bg"
         data-hint="白底抠图" aria-label="白底抠图" aria-pressed="false" aria-disabled="true">
@@ -712,41 +720,8 @@
   </div>
 
   <div id="panel-body" hidden>
-  <!-- 工具切换（#80）：紧凑分段控件，图标＋名称；只换视图，不执行。 -->
-  <header class="tabs" role="tablist" aria-label="图片抠图">
-    <button id="tab-matting" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-matting">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-        <path d="M9 3.25H6.25a3 3 0 0 0-3 3V9" />
-        <path d="M15 3.25h2.75a3 3 0 0 1 3 3V9" />
-        <path d="M3.25 15v2.75a3 3 0 0 0 3 3H9" />
-        <path d="M20.75 15v2.75a3 3 0 0 1-3 3H15" />
-        <circle cx="12" cy="12" r="2.75" />
-      </svg>
-      <span>抠图</span>
-    </button>
-    <button id="tab-split" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-split" tabindex="-1">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-        <rect x="3.25" y="3.25" width="7.5" height="7.5" rx="2" />
-        <rect x="13.25" y="3.25" width="7.5" height="7.5" rx="2" />
-        <rect x="3.25" y="13.25" width="7.5" height="7.5" rx="2" />
-        <rect x="15" y="15" width="6" height="6" rx="1.6" />
-      </svg>
-      <span>图标拆分</span>
-    </button>
-    <button id="tab-crop" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-crop" tabindex="-1">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-        <path d="M6.75 3.25v14h14" />
-        <path d="M3.25 6.75h14v14" />
-      </svg>
-      <span>裁切</span>
-    </button>
-  </header>
-
   <main id="app-scroll">
-    <section id="panel-matting" role="tabpanel" aria-labelledby="tab-matting">
+    <section id="panel-matting" role="tabpanel" aria-labelledby="quick-white-bg">
       <div class="selection-stage">
         <div id="source-meta" class="source" hidden>
           <span id="source-name" class="source-name"></span>
@@ -754,8 +729,7 @@
         </div>
         <div id="preview-wrap" class="preview" hidden>
           <img id="preview-img" alt="所选图片预览">
-          <button id="open-editor" class="preview-open" type="button" hidden
-            title="临时放大插件窗口，在白底抠图结果上点掉封闭白区">点选去镂空</button>
+
         </div>
         <p id="hint" class="selection-notice">请在画布中直接选中图片图层。</p>
         <details id="selection-details" class="utility" hidden>
@@ -765,33 +739,38 @@
       </div>
 
       <section id="options" class="control-stack compact" aria-label="抠图操作">
+        <div id="trim-main"></div>
+        <div id="effect-mode-main"></div>
+        <p id="hole-help" class="help" hidden>在大图中点掉封闭白区，可撤销，生成后才写回。</p>
         <div class="actions">
           <button id="run-effect" type="button" disabled>特效抠图</button>
           <button id="run-white-bg" type="button" title="去除白底，保留被围住的内部白色" disabled>白底抠图</button>
           <button id="run-smart" type="button" title="通过本机助手识别主体或去除底色" disabled>智能抠图</button>
+          <button id="open-editor" type="button" hidden>开始镂空</button>
         </div>
         <details id="effect-settings" class="utility">
-          <summary class="disclosure">高级选项<span id="effect-summary" class="disclosure-meta">自动判断</span></summary>
-          <div class="disclosure-body">
-            <div class="option-row">
-              <span class="option-label">特效底色</span>
+
+          <summary class="disclosure">更多设置<span id="effect-summary" class="disclosure-meta">自动判断</span></summary>
+          <div id="matting-more" class="disclosure-body">
+            <div id="effect-mode-row" class="option-row">
+              <span class="option-label">底色</span>
               <div class="mode-buttons" role="group" aria-label="特效底色">
                 <button id="run-auto" type="button" aria-pressed="true" disabled title="按四边亮度判断黑底或白底">自动判断</button>
                 <button id="run-black" type="button" aria-pressed="false" disabled>去黑底</button>
                 <button id="run-white" type="button" aria-pressed="false" disabled>去白底</button>
               </div>
             </div>
-            <div class="option-row">
+            <div id="defringe-row" class="option-row">
               <label class="option-label" for="defringe">去边强度</label>
               <div class="slider-field">
                 <input id="defringe" type="range" min="0" max="1" step="0.05" value="0">
                 <output id="defringe-value" for="defringe">0（关闭）</output>
               </div>
             </div>
-            <label class="check-row" for="rebuild-alpha">
-              <input id="rebuild-alpha" type="checkbox"> 重建 Alpha（忽略原图 Alpha）
+            <label id="rebuild-row" class="check-row" for="rebuild-alpha">
+              <input id="rebuild-alpha" type="checkbox"> 重建 Alpha
             </label>
-            <label class="check-row" for="trim-transparent" title="关闭时结果保持抠图原图的像素尺寸">
+            <label id="trim-row" class="check-row" for="trim-transparent" title="关闭时结果保持抠图原图的像素尺寸">
               <input id="trim-transparent" type="checkbox" checked> 裁掉多余透明边
             </label>
           </div>
@@ -799,7 +778,7 @@
       </section>
     </section>
 
-    <section id="panel-split" role="tabpanel" aria-labelledby="tab-split" hidden>
+    <section id="panel-split" role="tabpanel" aria-labelledby="quick-split" hidden>
       <div class="selection-stage">
         <div id="split-source" class="source" hidden>
           <span id="split-source-name" class="source-name"></span>
@@ -826,14 +805,14 @@
         </div>
         <div class="utility">
           <button id="split-advanced-toggle" class="disclosure" type="button" aria-expanded="false" aria-controls="split-advanced-body">
-            高级选项<span class="disclosure-meta">统一尺寸副本</span>
+            更多设置<span id="split-settings-summary" class="disclosure-meta">不输出副本</span>
           </button>
           <div id="split-advanced-body" class="disclosure-body" hidden>
             <div class="section-head">
               <label class="check-row" for="split-tile-enabled">
                 <input id="split-tile-enabled" type="checkbox" aria-describedby="split-tile-note"> 输出统一尺寸副本
               </label>
-              <span id="split-tile-note" class="help">收起后不输出副本</span>
+              <span id="split-tile-note" class="help">独立副本，不替换散图</span>
             </div>
             <div id="split-tile-options" class="control-stack compact" hidden>
               <div class="option-row">
@@ -869,7 +848,7 @@
       </section>
     </section>
 
-    <section id="panel-crop" role="tabpanel" aria-labelledby="tab-crop" hidden>
+    <section id="panel-crop" role="tabpanel" aria-labelledby="quick-crop" hidden>
       <div class="selection-stage">
         <div id="crop-source" class="source" hidden>
           <span id="crop-source-name" class="source-name"></span>
@@ -877,13 +856,13 @@
         </div>
         <p id="crop-hint" class="selection-notice">请在画布中直接选中一张图片图层。</p>
         <!-- 大图裁切入口（#81）：在同一个窗口里放大舞台，面板内的小舞台仍可继续使用。 -->
-        <button id="crop-expand" class="crop-expand" type="button" hidden
-          title="临时放大同一个插件窗口，在更大的舞台里框选保留区">放大裁切</button>
+
       </div>
 
       <!-- 裁切舞台与控件只有这一份（#81）：进大图时整块移到 #crop-view-host，退出时移回这里。 -->
       <div id="crop-surface">
-      <div id="crop-stage" class="crop-stage" aria-label="裁切预览，拖动标记线选择保留区">
+      <div id="crop-stage" class="crop-stage" aria-label="裁切预览，拖动标记线选择保留区" title="拖线选择保留区 · 滚轮缩放 · 空格拖动平移">
+        <button id="crop-expand" class="crop-expand" type="button" hidden title="放大裁切" aria-label="放大裁切">⤢</button>
         <div id="crop-transform" class="crop-transform" hidden>
           <canvas id="crop-canvas" aria-label="完整图片与裁切标记线"></canvas>
           <div id="crop-mask-left" class="crop-mask"></div>
@@ -896,10 +875,10 @@
           <div id="crop-line-bottom" class="crop-line horizontal"></div>
         </div>
         <p id="crop-empty" class="crop-empty">选中一张图片后，这里显示完整图片。</p>
-        <p class="crop-tip">拖动标记线定位；滚轮缩放，空格拖动平移</p>
+
       </div>
 
-      <div class="crop-readout">
+      <div id="crop-readout" class="crop-readout">
         <output id="crop-output">输出 0 × 0</output>
         <span id="crop-zoom">适应窗口</span>
       </div>
@@ -963,7 +942,7 @@
     <button id="open-helper" type="button">打开本机助手</button>
   </div>
 
-  <div id="status" role="status" tabindex="0"></div>
+  <div id="status" role="status" tabindex="0" hidden></div>
   </div>
 
   <!-- 大图裁切（#81）：与面板裁切 Tab 共用 #crop-surface。舞台尽可能大，快捷条留在上方，
@@ -1029,6 +1008,8 @@
       status.textContent = text || '';
       status.classList.toggle('error', kind === 'error');
       status.classList.toggle('ok', kind === 'ok');
+      // Details stay out of the compact panel, but their errors remain visible in its status strip.
+      if (typeof quick !== 'undefined') syncStatusNote(text, kind);
       // 大图裁切期间面板被盖住，同一句结果也要出现在大图底部（#81）。
       if (cropViewActive()) setCropViewStatus(text, kind);
     }
@@ -1036,13 +1017,13 @@
     // ---- 抠图工具条（#82／#83）：六个工具平铺，各自直接执行 ----
     // 工具只按固定顺序平铺，不做视觉分组；高亮只表示本会话最近点过，不表示成功。
     var QUICK_TOOLS = [
-      { id: 'quick-white-bg', tool: 'white-bg', tab: 'tab-matting' },
+      { id: 'quick-white-bg', tool: 'white-bg', tab: 'panel-matting' },
       // 面板里执行特效时按当前底色传 auto／black／white，都算同一个「特效抠图」工具。
-      { id: 'quick-effect', tool: 'effect', tab: 'tab-matting', modes: ['auto', 'black', 'white'] },
-      { id: 'quick-smart', tool: 'smart', tab: 'tab-matting' },
-      { id: 'quick-hole', tool: 'hole', tab: 'tab-matting', modes: ['white-bg-holes'] },
-      { id: 'quick-split', tool: 'split', tab: 'tab-split' },
-      { id: 'quick-crop', tool: 'crop', tab: 'tab-crop' }
+      { id: 'quick-effect', tool: 'effect', tab: 'panel-matting', modes: ['auto', 'black', 'white'] },
+      { id: 'quick-smart', tool: 'smart', tab: 'panel-matting' },
+      { id: 'quick-hole', tool: 'hole', tab: 'panel-matting', modes: ['white-bg-holes'] },
+      { id: 'quick-split', tool: 'split', tab: 'panel-split' },
+      { id: 'quick-crop', tool: 'crop', tab: 'panel-crop' }
     ];
     // 直接跑批次的工具用 aria-disabled 表示不可用；镂空与裁切是大图入口，点击后由守卫说明。
     var QUICK_RUN_TOOLS = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-split'];
@@ -1051,7 +1032,7 @@
       tool: null, running: false, active: false, token: null,
       total: 0, processed: 0,
       succeeded: 0, skipped: 0, failed: 0,
-      note: '', noteKind: '', stopped: false
+      note: '', noteKind: '', warning: '', stopped: false
     };
 
     function postToHost(message) {
@@ -1074,14 +1055,18 @@
     function applyRecentTool() {
       var tools = window.ImageMattingTools;
       if (!tools || typeof tools.select !== 'function') return;
-      var tabId = typeof tools.recentTab === 'function' ? tools.recentTab() : null;
-      tools.select(tabId || 'tab-matting', false);
+      tools.select(tools.recent() || 'quick-white-bg', false);
     }
 
     function showQuickNote(text, kind) {
       quick.note = text || '';
       quick.noteKind = text ? (kind || '') : '';
       renderQuick();
+    }
+
+    function syncStatusNote(text, kind) {
+      if (kind === 'error') showQuickNote(text, 'error');
+      else if (quick.noteKind === 'error') showQuickNote('');
     }
 
     // 名称临时占用底部状态条，不改状态数据；离开后重新计算最新状态。
@@ -1162,6 +1147,9 @@
       if (quick.stopped) {
         return { text: '已切换页面，未完成', kind: 'error', details: true };
       }
+      if (quick.warning) {
+        return { text: '拆分结果需检查白缝', kind: 'warn', details: true };
+      }
       var nameTarget = quickName.focus || quickName.hover;
       if (nameTarget) {
         return { text: nameTarget.getAttribute('data-hint') || '', kind: '', details: false };
@@ -1173,7 +1161,8 @@
       if (succeeded > 0) parts.push('完成 ' + succeeded + ' 张');
       if (skipped > 0) parts.push('跳过 ' + skipped + ' 张');
       if (parts.length) {
-        return { text: parts.join(' · '), kind: succeeded > 0 ? 'ok' : '', details: false };
+        return { text: parts.join(' · '), kind: succeeded > 0 ? 'ok' : '',
+          details: succeeded > 0 && !!batch && batch.mode === 'split' && !el('split-result').hidden };
       }
       if (state.ready && state.sources.length) {
         return { text: '已选中 ' + state.sources.length + ' 张图片', kind: '', details: false };
@@ -1189,7 +1178,8 @@
       var recent = recentToolId();
       QUICK_TOOLS.forEach(function (entry) {
         var button = el(entry.id);
-        button.setAttribute('aria-pressed', entry.id === recent ? 'true' : 'false');
+        if (quickPanelExpanded && !cropViewActive()) button.removeAttribute('aria-pressed');
+        else button.setAttribute('aria-pressed', entry.id === recent ? 'true' : 'false');
         setRunningIndicator(button, quick.active && quick.running && quick.tool === entry.tool);
       });
       // aria-busy 只放在执行入口上：若放到 toolbar，会压住状态提示条的播报。
@@ -1197,7 +1187,11 @@
       var view = quickStatusView();
       status.classList.toggle('ok', view.kind === 'ok');
       status.classList.toggle('error', view.kind === 'error');
+      status.classList.toggle('warn', view.kind === 'warn');
       status.textContent = view.text;
+      el('quick-details').setAttribute('aria-label', view.kind === 'warn' ? '查看拆分提示'
+        : (view.kind === 'ok' ? '查看拆分结果' : '查看失败详情'));
+      el('quick-details').setAttribute('data-kind', view.kind);
       // 失败详情只从这里进入；没有失败时不显示入口。
       el('quick-details').hidden = !view.details;
       el('quick-details-sep').hidden = !view.details;
@@ -1247,6 +1241,10 @@
      * 运行中、无效选区与重复点击由现有守卫拦下，只在反馈位置说明，不排队。
      */
     function runQuickTool(id) {
+      if (quickPanelExpanded && !cropViewActive()) {
+        window.ImageMattingTools.select(id, false);
+        return;
+      }
       var tool = quickToolOf(id);
       if (tool === 'crop') { runQuickCrop(); return; }
       if (tool === 'hole') { runQuickHole(); return; }
@@ -1329,6 +1327,9 @@
       toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
       toggle.setAttribute('aria-label', label);
       toggle.setAttribute('data-hint', label);
+      if (window.ImageMattingTools) window.ImageMattingTools.expanded(expanded);
+      setQuickRunEnabled(!state.busy && state.ready);
+      renderQuick();
       // 箭头正被悬停或聚焦时，名称区跟着开合文案更新。
       if (quickName.hover === toggle || quickName.focus === toggle) renderQuickName();
     }
@@ -1349,6 +1350,8 @@
      * 状态提示条先显示处理中；快捷执行额外记下工具与最近使用。
      */
     function beginRun(tool, fromQuick) {
+      el('status').hidden = true;
+      quick.warning = '';
       quick.active = fromQuick === true;
       quick.tool = quick.active ? tool : null;
       // 执行任意工具都算本会话最近用过它：淡高亮与展开默认分组都按它（#85）。
@@ -1377,6 +1380,8 @@
 
     /** 选区变化或下一次操作前清掉「最近结果」，回到选区摘要。 */
     function resetRunStatus() {
+      el('status').hidden = true;
+      quick.warning = '';
       quick.running = false;
       quick.token = null;
       quick.total = 0;
@@ -1402,7 +1407,7 @@
       QUICK_RUN_TOOLS.forEach(function (id) { setQuickAvailability(el(id), enabled); });
     }
     function setQuickAvailability(button, enabled) {
-      if (enabled) button.removeAttribute('aria-disabled');
+      if (enabled || (quickPanelExpanded && !cropViewActive())) button.removeAttribute('aria-disabled');
       else button.setAttribute('aria-disabled', 'true');
     }
 
@@ -1886,7 +1891,7 @@
       editor = null;
       editingPending = false;
       el('editor').hidden = true;
-      document.querySelector('.tabs').inert = false;
+      el('tool-tabs').inert = false;
       el('app-scroll').inert = false;
       el('status').inert = false;
       var canvas = el('editor-canvas');
@@ -1944,7 +1949,7 @@
         el('editor-name').title = msg.source.name;
         el('editor-meta').textContent =
           '抠图原图 ' + decoded.width + ' × ' + decoded.height;
-        document.querySelector('.tabs').inert = true;
+        el('tool-tabs').inert = true;
         el('app-scroll').inert = true;
         el('status').inert = true;
         setEditorStatus('棋盘格就是透明区域；先点一个应透明的封闭白区。', '');
@@ -2635,6 +2640,8 @@
         cropSession = { token: msg.token, key: msg.draftKey || null, previousView: view };
         renderCropSource(msg.source);
         el('crop-view').hidden = false;
+        if (window.ImageMattingTools) window.ImageMattingTools.expanded(false);
+        renderQuick();
         el('panel-body').inert = true;
         mountCropSurface('crop-view-host');
         // 先把底部说明写好再量舞台：说明行的出现会改变可用高度。
@@ -2700,6 +2707,8 @@
     }
 
     function cropPointerDown(event) {
+      // Stage overlays keep their native clicks; only image gestures capture the pointer.
+      if (event.target.closest('button')) return;
       if (!cropHasImage() || state.busy || cropState.requested) return;
       var stage = el('crop-stage');
       if (typeof stage.setPointerCapture === 'function') stage.setPointerCapture(event.pointerId);
@@ -3108,6 +3117,11 @@
         }
         var singleBigBlock = boxes.length === 1
           && (boxes[0].width > minEdge || boxes[0].height > minEdge);
+        if (singleBigBlock) {
+          quick.warning += (quick.warning ? '\n' : '') + msg.source.name + '：只拆出 1 个图标（' +
+            boxes[0].width + ' × ' + boxes[0].height + '，超过 ' + minEdge +
+            'px 阈值）；如果合图里有多个图标，请先补白缝再重试。';
+        }
         var icons = [];
         for (var index = 0; index < boxes.length; index += 1) {
           var box = boxes[index];
@@ -3305,9 +3319,8 @@
       });
       el('split-radius-row').hidden = shape !== 'rounded';
     }
-    /** 高级选项收起时不传副本参数；展开且勾选后才返回完整参数。 */
+    /** 折叠只控制显示，副本输出由独立开关决定。 */
     function splitTileOptions() {
-      if (el('split-advanced-toggle').getAttribute('aria-expanded') !== 'true') return null;
       if (!el('split-tile-enabled').checked) return null;
       var size = parseInt(el('split-tile-size').value, 10);
       if (!isFinite(size)) size = 128;
@@ -3357,8 +3370,7 @@
       EFFECT_MODES.forEach(function (name) {
         el('run-' + name).setAttribute('aria-pressed', name === mode ? 'true' : 'false');
       });
-      // 底色收在「高级选项」里，收起时用摘要显示当前选择，避免看不出会按哪种底色抠图。
-      el('effect-summary').textContent = EFFECT_MODE_LABELS[mode] || EFFECT_MODE_LABELS.auto;
+      // 底色始终可见；更多设置摘要只说明隐藏的输出选项。
     }
 
     el('run-auto').addEventListener('click', function () { selectEffectMode('auto'); });
@@ -3421,6 +3433,7 @@
     });
     el('open-helper').addEventListener('click', function () {
       var panel = el('helper-panel');
+      panel.hidden = false;
       panel.open = true;
       panel.scrollIntoView({ block: 'nearest' });
       el('helper-token').focus();
@@ -3455,10 +3468,7 @@
       event.stopPropagation();
       openEditor();
     });
-    el('preview-wrap').addEventListener('click', function (event) {
-      if (event.target === el('open-editor')) return;
-      openEditor();
-    });
+
     el('editor-undo').addEventListener('click', undoEditorHole);
     el('editor-cancel').addEventListener('click', cancelEditor);
     el('editor-generate').addEventListener('click', generateEditorResult);
@@ -3501,6 +3511,9 @@
     // 智能抠图面板复用主脚本的开始入口，锁定同一份选区与源图。
     window.ImageMattingPanel = {
       start: start,
+      isExpanded: function () { return quickPanelExpanded && !cropViewActive(); },
+      navigationChanged: function () { setQuickRunEnabled(!state.busy && state.ready); renderQuick(); },
+      statusNote: syncStatusNote,
       isBusy: function () { return state.busy; },
       isBatchRunning: function () { return !!(state.batch && state.batch.running); },
       // 智能抠图的 PNG 来自助手：在同一套解码/裁边/编码里收尾，保证三种方式结果规则一致。
@@ -3528,7 +3541,21 @@
 
     /** 快捷条失败详情：展开面板后直接定位到批次明细；单张失败或只是说明则定位到底部状态区。 */
     function locateFailureDetails() {
+      if (quick.warning && !quick.failed && quick.noteKind !== 'error') {
+        el('status').textContent = quick.warning;
+        el('status').classList.remove('error', 'ok');
+        el('status').hidden = false;
+        el('status').focus();
+        return;
+      }
       var batch = state.batch;
+      if (batch && batch.mode === 'split' && quick.succeeded && !quick.failed && quick.noteKind !== 'error') {
+        el('status').textContent = el('split-count').textContent + ' · ' + el('split-summary-text').textContent;
+        el('status').classList.remove('error');
+        el('status').hidden = false;
+        el('status').focus();
+        return;
+      }
       var batchIssues = !!batch && batch.entries.some(function (entry) {
         return entry.status === 'failed' || entry.status === 'unprocessed';
       });
@@ -3539,6 +3566,7 @@
         el('batch-list').focus();
         return;
       }
+      el('status').hidden = false;
       el('status').scrollIntoView({ block: 'nearest' });
       el('status').focus();
     }
@@ -3593,6 +3621,8 @@
       node.textContent = text || '';
       node.classList.toggle('error', kind === 'error');
       node.classList.toggle('ok', kind === 'ok');
+      var panel = window.ImageMattingPanel;
+      if (panel) panel.statusNote(text, kind);
     }
     function refreshSmart() {
       var panel = window.ImageMattingPanel;
@@ -3915,67 +3945,6 @@
     var pairingReady = startPairing();
   })();
 </script>
-<script>
-  // 顶部工具切换（#53／#74／#80／#85）：抠图、图标拆分与手动裁切。
-  // 切换只改面板可见性与 ARIA 状态，不发起处理；页签点击不写最近工具。
-  // 本会话最近点过的六工具只用于淡高亮与展开面板默认分组，不写偏好、跨重开不恢复。
-  (function () {
-    var tabs = [
-      document.getElementById('tab-matting'),
-      document.getElementById('tab-split'),
-      document.getElementById('tab-crop')
-    ];
-    var panels = {
-      'tab-matting': document.getElementById('panel-matting'),
-      'tab-split': document.getElementById('panel-split'),
-      'tab-crop': document.getElementById('panel-crop')
-    };
-    // 六工具到展开面板分组的映射只读顶层工具条公开的那一份，不再复制第二张表。
-    var quickTools = window.ImageMattingQuickTools;
-    var recentTool = null;
-
-    function isTool(id) {
-      return tabs.some(function (entry) { return entry.id === id; });
-    }
-
-    function selectTab(tab, focus) {
-      tabs.forEach(function (entry) {
-        var selected = entry === tab;
-        entry.setAttribute('aria-selected', selected ? 'true' : 'false');
-        entry.tabIndex = selected ? 0 : -1;
-        panels[entry.id].hidden = !selected;
-      });
-      // 裁切舞台在隐藏时不量尺寸；切回来再按可用区域适应窗口并重绘。
-      if (tab.id === 'tab-crop' && window.ImageMattingCropPanel) {
-        window.ImageMattingCropPanel.activate();
-      }
-      if (focus) tab.focus();
-    }
-
-    tabs.forEach(function (tab) {
-      tab.addEventListener('click', function () { selectTab(tab, false); });
-      tab.addEventListener('keydown', function (event) {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-        event.preventDefault();
-        var step = event.key === 'ArrowRight' ? 1 : tabs.length - 1;
-        selectTab(tabs[(tabs.indexOf(tab) + step) % tabs.length], true);
-      });
-    });
-
-    window.ImageMattingTools = {
-      select: function (id, focus) {
-        if (!isTool(id)) return;
-        selectTab(document.getElementById(id), focus === true);
-      },
-      note: function (toolId) {
-        if (quickTools && quickTools.tabOf(toolId)) recentTool = toolId;
-      },
-      recent: function () { return recentTool; },
-      recentTab: function () {
-        return recentTool && quickTools ? quickTools.tabOf(recentTool) : null;
-      }
-    };
-  })();
-</script>
+<!--__PANEL_NAVIGATION__-->
 </body>
 </html>

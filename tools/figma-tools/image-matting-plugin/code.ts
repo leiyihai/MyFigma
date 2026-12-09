@@ -195,6 +195,7 @@ type PluginMessage =
   | { type: 'crop-close'; token?: number; toQuick?: boolean }
   | { type: 'panel-expand' }
   | { type: 'panel-collapse' }
+  | { type: 'panel-resize'; height: number }
   | { type: 'pairing-load'; requestId?: number }
   | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
   | { type: 'pairing-clear'; requestId?: number };
@@ -331,10 +332,12 @@ let cropSession: CropSession | undefined;
  */
 type UiView = 'quick' | 'panel' | 'editor' | 'crop';
 let uiView: UiView = 'quick';
+// UI owns the panel content; the host only validates and remembers its height.
+let panelHeight = PANEL_HEIGHT;
 
 function viewSize(view: 'quick' | 'panel' | 'editor' | 'crop'): { width: number; height: number } {
   if (view === 'editor' || view === 'crop') return { width: EDITOR_WIDTH, height: EDITOR_HEIGHT };
-  if (view === 'panel') return { width: PANEL_WIDTH, height: PANEL_HEIGHT };
+  if (view === 'panel') return { width: PANEL_WIDTH, height: panelHeight };
   return { width: QUICK_WIDTH, height: QUICK_HEIGHT };
 }
 
@@ -1801,6 +1804,18 @@ figma.ui.onmessage = async (message: PluginMessage) => {
   }
   if (message.type === 'panel-expand') { applyUiView('panel'); return; }
   if (message.type === 'panel-collapse') { applyUiView('quick'); return; }
+  if (message.type === 'panel-resize') {
+    if (uiView !== 'panel' || typeof message.height !== 'number' || !Number.isFinite(message.height)) return;
+    const height = Math.max(200, Math.min(PANEL_HEIGHT, Math.round(message.height)));
+    if (height === panelHeight) return;
+    try {
+      figma.ui.resize(PANEL_WIDTH, height);
+      panelHeight = height;
+    } catch (error) {
+      console.error('调整功能面板高度失败', error);
+    }
+    return;
+  }
   if (message.type === 'pairing-load' || message.type === 'pairing-save' || message.type === 'pairing-clear') {
     await handlePairing(message);
     return;

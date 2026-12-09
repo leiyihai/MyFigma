@@ -21,6 +21,7 @@ const MID_BLACK_OUTPUT = [[255, 255, 255, 128], [255, 255, 255, 128], [255, 255,
 
 // 特效抠图分两步：先在「高级选项」里选背景模式，再点「特效抠图」运行。
 async function openAdvanced(ui) {
+  await ui.locator('#quick-effect').click();
   if (await ui.locator('#defringe').isHidden()) {
     await ui.locator('#effect-settings > summary').click();
     await expect(ui.locator('#defringe')).toBeVisible();
@@ -36,7 +37,7 @@ async function runEffect(ui, modeName) {
 function hostBody(origin, options = {}) {
   const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
   return '<iframe title="bridge" src="' + origin + '/image-matting-bridge.html" ' +
-    'style="' + panelFrameStyle + '"></iframe>' +
+    'style="' + panelFrameStyle.replace('height:624px', 'height:72px') + '"></iframe>' +
     '<script>' +
     'window.pluginMessages = [];' +
     'window.startMessages = [];' +
@@ -46,6 +47,7 @@ function hostBody(origin, options = {}) {
     'window.batchToken = 0;' +
     'window.batchIndex = 0;' +
     'window.resultCount = 0;' +
+    'window.panelHeight = 200; window.panelExpanded = false; window.panelSizes = [];' +
     'window.batchInfos = [];' +
     'window.resultInfo = null;' +
     'window.resultFailure = null;' +
@@ -86,7 +88,7 @@ function hostBody(origin, options = {}) {
     // 裁切生成回执可以按住（#77）：验证生成期间快捷执行一直不可用。
     'window.holdCropDone = false;' +
     'window.pendingCropDone = null;' +
-    // 大图切到 720 × 720，退出时按视图回 360 × 624 或 360 × 72（与主线程 resize 一致）。
+    // 大图切到 720 × 720，退出时恢复最近请求的面板高度或 360 × 72。
     'window.resizeView = function (width, height) {' +
     '  try {' +
     '    var bridge = frames[0].frameElement;' +
@@ -206,8 +208,17 @@ function hostBody(origin, options = {}) {
     '  var msg = event.data && event.data.pluginMessage;' +
     '  if (!msg || event.source !== frames[0]) return;' +
     '  window.pluginMessages.push({ type: msg.type, mode: msg.mode || null, token: msg.token || 0 });' +
+    '  if (msg.type === "panel-expand" || msg.type === "panel-collapse" || msg.type === "panel-resize") {' +
+    '    if (msg.type === "panel-expand") window.panelExpanded = true;' +
+    '    if (msg.type === "panel-collapse") window.panelExpanded = false;' +
+    '    if (msg.type === "panel-resize") window.panelHeight = Math.max(200, Math.min(624, Math.round(msg.height)));' +
+    '    var height = window.panelExpanded ? window.panelHeight : 72;' +
+    '    window.panelSizes.push({ type: msg.type, height: height, requested: msg.height, keys: Object.keys(msg) });' +
+    '    window.resizeView(360, height); return;' +
+    '  }' +
     '  if (msg.type === "editor-open") {' +
     '    window.editorOpens.push({ sourceId: msg.sourceId || null });' +
+    '    window.resizeView(720, 720);' +
     '    if (window.editorFixture) window.postToUI({ type: "editor-ready", token: 701,' +
     '      source: window.editorFixture.source, bytes: window.editorFixture.bytes });' +
     '    return;' +
@@ -222,6 +233,7 @@ function hostBody(origin, options = {}) {
     '  }' +
     '  if (msg.type === "editor-close") {' +
     '    window.editorCloses.push({ token: msg.token });' +
+    '    window.resizeView(360, window.panelExpanded ? window.panelHeight : 72);' +
     '    window.postToUI({ type: "editor-closed", token: msg.token, ok: false, cancelled: true,' +
     '      message: "已取消大图编辑，未生成图层。" });' +
     '    return;' +
@@ -243,7 +255,7 @@ function hostBody(origin, options = {}) {
     '    window.cropCloses.push({ token: msg.token, toQuick: msg.toQuick === true });' +
     '    var closeView = msg.toQuick === true ? "quick"' +
     '      : ((window.cropFixture && window.cropFixture.previousView) || "quick");' +
-    '    window.resizeView(360, closeView === "panel" ? 624 : 72);' +
+    '    window.resizeView(360, closeView === "panel" ? window.panelHeight : 72);' +
     '    window.postToUI({ type: "crop-closed", token: msg.token, view: closeView,' +
     '      cancelled: true, message: "已收起裁切大图，未生成图层。" });' +
     '    return;' +
@@ -354,6 +366,7 @@ function hostBody(origin, options = {}) {
     '    window.postToUI({ type: "batch-done", token: msg.token, total: 1, succeeded: msg.failed ? 0 : 1,' +
     '      skippedCount: 0, failedCount: msg.failed ? 1 : 0, processed: 1,' +
     '      message: "本批 1 个对象，已处理 1 个：成功 " + (msg.failed ? 0 : 1) + " 张。原图与已有结果未修改。" });' +
+    '    window.resizeView(360, window.panelExpanded ? window.panelHeight : 72);' +
     '    window.postToUI({ type: "editor-closed", token: msg.token, ok: !msg.failed,' +
     '      message: msg.failed ? msg.message : "✅ 已生成「甜甜圈底图 白底抠图」，位于原图右侧；已恢复小窗，原图未修改。" });' +
     '    return;' +
@@ -418,6 +431,8 @@ function hostBody(origin, options = {}) {
 }
 
 async function openPanel(page, origin, options = {}) {
+  // The desktop host must fit the real 720px editor window as well as the 360px panel.
+  await page.setViewportSize({ width: 900, height: 900 });
   const uiUrl = origin + '/image-matting-ui.html';
   const bridgeUrl = origin + '/image-matting-bridge.html';
   const hostUrl = origin + '/image-matting-acceptance';
@@ -428,7 +443,7 @@ async function openPanel(page, origin, options = {}) {
     contentType: 'text/html; charset=utf-8',
     body: '<style>body{margin:0;overflow:hidden}iframe{display:block}</style>' +
       '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
-      'style="' + panelFrameStyle + '"></iframe>' +
+      'style="' + panelFrameStyle.replace('height:624px', 'height:72px') + '"></iframe>' +
       '<script>addEventListener("message", function (event) {' +
       '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
       '});</script>'
@@ -437,6 +452,7 @@ async function openPanel(page, origin, options = {}) {
     contentType: 'text/html; charset=utf-8', body: hostBody(origin, options)
   }));
   await page.goto(hostUrl);
+  await page.evaluate(() => window.resizeView(360, 72));
   const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
   // 从 #78 起插件默认收起为快捷条；既有用例都针对完整面板，先点最右箭头展开。
   // 只有专门验证收起状态的用例传 `collapsed: true`。
@@ -444,11 +460,9 @@ async function openPanel(page, origin, options = {}) {
     await ui.getByRole('button', { name: '展开设置' }).click();
     await expect(ui.locator('#panel-body')).toBeVisible();
   }
-  // 裁边默认开启（#58）；断言整图尺寸的旧用例显式关掉，保持原期望。开关收在「高级选项」里。
+  // 裁边默认开启（#58）；整图像素用例在默认白底页显式关掉，保持原期望。
   if (options.collapsed !== true && options.keepTrim !== true) {
-    await ui.locator('#effect-settings > summary').click();
     await ui.locator('#trim-transparent').uncheck();
-    await ui.locator('#effect-settings > summary').click();
   }
   return ui;
 }
@@ -632,7 +646,7 @@ test('an unsupported selection shows the reason and disables every action', asyn
   await expect(ui.locator('#run-auto')).toBeDisabled();
   await expect(ui.locator('#run-black')).toBeDisabled();
   await expect(ui.locator('#run-white')).toBeDisabled();
-  await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#run-effect')).toBeDisabled();
 });
 
 test('effect controls default to auto, 0 and off, and send the chosen options with the run', async ({ page }) => {
@@ -640,8 +654,8 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
 
   await expect(ui.locator('#defringe')).toBeHidden();
   await expect(ui.locator('#run-auto')).toBeHidden();
-  await expect(ui.locator('#effect-summary')).toHaveText('自动判断');
-  await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#effect-summary')).toHaveText('保留原尺寸');
+  await expect(ui.locator('#run-effect')).toBeDisabled();
   await expect(ui.locator('#run-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'false');
   await expect(ui.locator('#defringe')).toHaveValue('0');
@@ -649,14 +663,12 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   await expect(ui.locator('#rebuild-alpha')).not.toBeChecked();
 
   await postSelection(page, DARK_PIXELS);
+  await ui.locator('#quick-effect').click();
   await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeEnabled();
-  // 三种抠图方式平级：同一高度、同一底色与描边，任何一项都不比其它项更醒目。
-  const actionStyles = await ui.locator('.actions button').evaluateAll(nodes => nodes.map(node => {
-    const style = getComputedStyle(node);
-    return [style.height, style.backgroundColor, style.borderColor, style.fontWeight].join('|');
-  }));
-  expect(actionStyles).toHaveLength(3);
-  expect(new Set(actionStyles).size).toBe(1);
+  await expect(ui.locator('#run-white-bg')).toBeHidden();
+  await expect(ui.locator('#run-smart')).toBeHidden();
+  await expect(ui.locator('#open-editor')).toBeHidden();
+  await expect(ui.locator('#run-auto')).toBeVisible();
 
   const effectSettings = ui.locator('#effect-settings > summary');
   await effectSettings.click();
@@ -671,9 +683,9 @@ test('effect controls default to auto, 0 and off, and send the chosen options wi
   await expect(ui.locator('#defringe-value')).toHaveText('0.50');
   await ui.locator('#rebuild-alpha').check();
   await ui.locator('#run-white').click();
-  await expect(ui.locator('#effect-summary')).toHaveText('去白底');
+  await expect(ui.locator('#effect-summary')).toHaveText('保留原尺寸');
   await ui.locator('#run-auto').click();
-  await expect(ui.locator('#effect-summary')).toHaveText('自动判断');
+  await expect(ui.locator('#effect-summary')).toHaveText('保留原尺寸');
   await effectSettings.click();
   await expect(ui.locator('#rebuild-alpha')).toBeHidden();
 
@@ -763,6 +775,7 @@ test('an offline helper still leaves the effect batch fully usable', async ({ pa
   await page.route(HELPER + '/**', route => route.abort('connectionrefused'));
   const ui = await openPanel(page, TRUSTED, { batchPlan: BLACK_BATCH_PLAN });
   await postBatchSelection(page, BATCH_SOURCES, BATCH_SKIPPED);
+  await ui.locator('#quick-smart').click();
   await ui.locator('#helper-panel > summary').click();
   await ui.locator('#helper-token').fill('a'.repeat(64));
   await ui.getByRole('button', { name: '配对并连接' }).click();
@@ -775,98 +788,24 @@ test('an offline helper still leaves the effect batch fully usable', async ({ pa
   await expect(ui.locator('#batch-summary')).toContainText('原图与已有结果未修改');
 });
 
-test('the expanded panel fills the fixed window below the quick bar and keeps status visible on overflow', async ({ page }) => {
-  await page.route(HELPER + '/**', route => route.abort('connectionrefused'));
+test('展开窗口真实响应 panel-resize，页签和更多设置改变高度而悬停不改变', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
-  const panelSize = () => ui.locator('body').evaluate(() => ({ width: innerWidth, height: innerHeight }));
-  // 展开后仍是既有 360 × 624 窗口；顶部工具条占 48px，工具条下方还有 24px 常驻状态提示条，
-  // 因此最展开的组合允许在内容区滚动，但溢出不应超过这两行自身的高度。
-  const bar = await ui.locator('#quick-bar').boundingBox();
-  expect(bar.height).toBe(QUICK_BAR_HEIGHT);
-  await expect(ui.locator('#quick-status-bar')).toBeVisible();
-  const getAppMetrics = () => ui.locator('#app-scroll').evaluate(node => ({
-    visible: node.clientHeight,
-    content: node.scrollHeight,
-    spaceBelow: document.getElementById('status').offsetTop - node.getBoundingClientRect().bottom
-  }));
-  expect(await panelSize()).toEqual(PANEL_SIZE);
-  await expect(ui.getByRole('tab', { name: '抠图' })).toHaveAttribute('aria-selected', 'true');
-  await expect(ui.getByRole('tab', { name: '图标拆分' })).toHaveAttribute('aria-selected', 'false');
-  await expect(ui.locator('#panel-matting')).toBeVisible();
-  await expect(ui.locator('#panel-split')).toBeHidden();
-  await expect(ui.locator('#defringe')).toBeHidden();
-
-  await expect(ui.locator('#helper-token')).toBeHidden();
-  await expect(ui.locator('#helper-state')).toBeVisible();
-  await ui.getByRole('tab', { name: '抠图', exact: true }).press('ArrowRight');
-  await expect(ui.getByRole('tab', { name: '图标拆分' })).toBeFocused();
-  await expect(ui.locator('#helper-state')).toBeVisible();
-  await ui.getByRole('tab', { name: '图标拆分' }).press('ArrowLeft');
+  const size = () => ui.locator('body').evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await expect.poll(size).toEqual({ width: 360, height: 200 });
   await postSelection(page);
-  await expect(ui.locator('#preview-wrap')).toBeVisible();
+  await ui.locator('#quick-effect').click();
+  const compact = (await size()).height;
   await ui.locator('#effect-settings > summary').click();
-  await ui.locator('#helper-panel > summary').click();
-  await expect(ui.locator('#helper-message')).toContainText('手动配对');
-  await expect(ui.locator('#helper-forget')).toBeVisible();
-  const matting = await getAppMetrics();
-
-  // 展开较高的组合：单张合图预览、圆角副本（含比例）、助手手动配对。
-  await ui.getByRole('tab', { name: '图标拆分' }).click();
-  await expect(ui.locator('#split-preview-wrap')).toBeVisible();
-  await ui.locator('#split-advanced-toggle').click();
-  await ui.locator('#split-tile-enabled').check();
-  await ui.locator('#split-shape-rounded').click();
-  await expect(ui.locator('#split-radius')).toBeVisible();
-  await expect.poll(panelSize).toEqual(PANEL_SIZE);
-  const split = await getAppMetrics();
-  await expect(ui.locator('#helper-forget')).toBeVisible();
-  expect(split.content).toBeLessThanOrEqual(split.visible + QUICK_SIZE.height);
-  expect(matting.content).toBeLessThanOrEqual(matting.visible + QUICK_SIZE.height);
-  expect(split.spaceBelow).toBeLessThanOrEqual(24);
-
-  // 超长提示与批次清单仅在内容区滚动，不改变窗口尺寸。
-  const longSkip = { name: '标题文字', message: '没有图片填充。'.repeat(240) };
-  await postBatchSelection(page, BATCH_SOURCES, [longSkip]);
-  await expect(ui.locator('#batch-list')).toContainText('按钮底图');
-  expect(await panelSize()).toEqual(PANEL_SIZE);
-
-  const metrics = await ui.locator('body').evaluate(() => {
-    const scroller = document.getElementById('app-scroll');
-    return {
-      innerWidth: window.innerWidth,
-      rootScrollWidth: document.documentElement.scrollWidth,
-      rootClientWidth: document.documentElement.clientWidth,
-      bodyScrollWidth: document.body.scrollWidth,
-      bodyClientWidth: document.body.clientWidth,
-      scrollerScrollWidth: scroller.scrollWidth,
-      scrollerClientWidth: scroller.clientWidth,
-      scrollerScrollHeight: scroller.scrollHeight,
-      scrollerClientHeight: scroller.clientHeight
-    };
-  });
-  expect(metrics.innerWidth).toBe(PANEL_SIZE.width);
-  expect(metrics.rootScrollWidth).toBeLessThanOrEqual(metrics.rootClientWidth);
-  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
-  expect(metrics.scrollerScrollWidth).toBeLessThanOrEqual(metrics.scrollerClientWidth);
-  expect(metrics.scrollerScrollHeight).toBeGreaterThan(metrics.scrollerClientHeight);
-
-  await ui.locator('#app-scroll').evaluate(node => { node.scrollTop = node.scrollHeight; });
-  const status = await ui.locator('#status').evaluate(node => {
-    const rect = node.getBoundingClientRect();
-    return {
-      top: rect.top,
-      bottom: rect.bottom,
-      visible: rect.top >= 0 && rect.bottom <= window.innerHeight
-    };
-  });
-  expect(status.visible).toBe(true);
-
-  const afterScroll = await ui.locator('#app-scroll').evaluate(node => node.scrollTop);
-  expect(afterScroll).toBeGreaterThan(0);
-  await page.evaluate(() => window.postToUI({ type: 'selection', state: 'empty' }));
-  await expect(ui.locator('#batch-panel')).toBeHidden();
-  expect(await panelSize()).toEqual(PANEL_SIZE);
-  expect(await page.evaluate(() => window.pluginMessages.some(msg => msg.type === 'fit-panel'))).toBe(false);
+  await expect.poll(async () => (await size()).height).toBeGreaterThan(compact);
+  const expanded = (await size()).height;
+  expect(expanded).toBeLessThanOrEqual(624);
+  await ui.locator('#quick-white-bg').hover();
+  await page.waitForTimeout(100);
+  expect((await size()).height).toBe(expanded);
+  await ui.locator('#effect-settings > summary').click();
+  await expect.poll(async () => (await size()).height).toBe(compact);
+  await ui.locator('#quick-toggle').click();
+  await expect.poll(size).toEqual({ width: 360, height: 72 });
 });
 
 test('live Figma theme tokens override the system theme without resetting controls', async ({ page }) => {
@@ -919,7 +858,7 @@ test('白底抠图 is disabled without a selection, then posts mode white-bg and
   // 没有选区：入口可见但禁用，与特效、智能按钮一致。
   await expect(whiteBg).toBeVisible();
   await expect(whiteBg).toBeDisabled();
-  await expect(ui.locator('#panel-matting').getByRole('button', { name: '特效抠图', exact: true })).toBeDisabled();
+  await expect(ui.locator('#run-effect')).toBeDisabled();
 
   // 选中图片后启用；白底抠图不依赖本机助手。
   await postSelection(page, PURE_WHITE_PIXELS);
@@ -1035,9 +974,13 @@ test('图标拆分 turns one white montage into icon PNGs and reports the result
   }), token);
   await expect(ui.locator('#status')).toContainText('拆出 2 个图标');
   await expect(ui.locator('#status')).toContainText('原合图未修改');
-  await expect(ui.locator('#split-result')).toBeVisible();
+  await expect(ui.locator('#split-result')).toBeHidden();
   await expect(ui.locator('#split-count')).toHaveText('2 个图标');
   await expect(splitButton).toBeEnabled();
+  await ui.getByRole('button', { name: '查看拆分结果' }).click();
+  await expect(ui.locator('#status')).toBeVisible();
+  await expect(ui.locator('#status')).toContainText('2 个图标');
+  await expect(ui.locator('#status')).toBeFocused();
 });
 
 // #56：图标拆分支持多选批量，每张合图各自处理并在批次清单里逐项报告。
@@ -1089,7 +1032,7 @@ test('图标拆分 支持多选批量，清单逐项处理且每张各自成块'
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
 
   // 切回抠图 Tab：同一选区仍可做特效抠图；切换本身不发 start。
-  await ui.getByRole('tab', { name: '抠图' }).click();
+  await ui.getByRole('tab', { name: '白底抠图', exact: true }).click();
   await expect(ui.locator('#panel-matting')).toBeVisible();
   await expect(ui.locator('#panel-split')).toBeHidden();
   await expect(ui.locator('#run-black')).toBeEnabled();
@@ -1153,6 +1096,14 @@ test('图标拆分：单个大图标也输出一个图标，并提示只拆出 1
   // 回执带上 singleBlock，主线程据此在成功提示里补「只拆出 1 个图标」。
   await expect.poll(() => page.evaluate(() => window.splitSingleBlock)).toBe(true);
   await expect(splitButton).toBeEnabled();
+  await expect(ui.locator('#quick-status')).toHaveText('拆分结果需检查白缝');
+  await ui.getByRole('button', { name: '查看拆分提示' }).click();
+  await expect(ui.locator('#status')).toBeVisible();
+  const output = await page.evaluate(() => window.splitResult[0]);
+  expect(output.width).toBeGreaterThan(300);
+  await expect(ui.locator('#status')).toContainText(output.width + ' × ' + output.height);
+  await expect(ui.locator('#status')).toContainText('300px');
+  await expect(ui.locator('#status')).toContainText('补白缝');
 });
 
 test('图标拆分 fails with 疑似白缝不足 and returns no icons when nothing is segmentable', async ({ page }) => {
@@ -1221,6 +1172,9 @@ test('图标拆分 高级选项默认收起，勾选后才传副本参数并输�
   await ui.locator('#split-shape-rounded').click();
   await expect(ui.locator('#split-radius-row')).toBeVisible();
   await ui.locator('#split-radius').fill('0.2');
+  await ui.locator('#split-advanced-toggle').click();
+  await expect(ui.locator('#split-advanced-body')).toBeHidden();
+  await expect(ui.locator('#split-settings-summary')).toHaveText('副本：128px · 圆角');
 
   await splitButton.click();
   await expect.poll(() => page.evaluate(() => window.splitStarts.length)).toBe(2);
@@ -1461,7 +1415,8 @@ test('点选去镂空：打开大图、点掉内洞，只有生成结果才回�
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await postDonutSelection(page);
   await expect(ui.locator('#preview-wrap')).toBeVisible();
-  const entry = ui.getByRole('button', { name: '点选去镂空' });
+  await ui.locator('#quick-hole').click();
+  const entry = ui.locator('#open-editor');
   await expect(entry).toBeVisible();
 
   await entry.click();
@@ -1511,8 +1466,9 @@ test('点选去镂空：打开大图、点掉内洞，只有生成结果才回�
   await expect(ui.locator('#status')).toContainText('已生成');
   await expect(ui.locator('#status')).toContainText('原图未修改');
 
-  // 缩略图本身也能再次打开大图，且新会话从白底抠图结果开始。
-  await ui.locator('#preview-wrap').click();
+  // 再点明确的镂空执行入口，新会话从白底抠图结果开始；缩略图不执行。
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
   await expect(ui.locator('#editor-undo')).toBeDisabled();
   expect(await page.evaluate(() => window.editorOpens.length)).toBe(2);
@@ -1523,7 +1479,8 @@ test('点选去镂空：打开大图、点掉内洞，只有生成结果才回�
 test('点选去镂空：非白底与已透明有提示，撤销回退，取消不写入且不同页改选不换图', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await postDonutSelection(page);
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
 
   // 黑环上的点不通过现有白底判定：提示且不改图。
@@ -1582,7 +1539,8 @@ test('点选去镂空：非白底与已透明有提示，撤销回退，取消�
 test('点选去镂空：取消回执带中性取消语义，不显示成功态（#69）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await postDonutSelection(page);
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
 
   // 主线程回执带 cancelled 语义：UI 用普通样式显示取消，不当作成功也不当失败。
@@ -1599,7 +1557,8 @@ test('点选去镂空：取消回执带中性取消语义，不显示成功态�
 test('点选去镂空：大图适应窗口，滚轮以指针为锚点缩放，拖动只平移不误点（#71）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await postZoomSelection(page);
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
 
   // 打开时适应可用窗口：画布完整落在舞台内，并大致居中。
@@ -1652,7 +1611,8 @@ test('点选去镂空：大图适应窗口，滚轮以指针为锚点缩放，�
 test('点选去镂空：连续点掉多个洞，撤销只回退最近一次，生成 PNG 与最终预览一致（#71）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await postZoomSelection(page);
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
 
   // 先放大并平移，再在真实缩放/平移后的画布上连续点选。
@@ -1735,7 +1695,8 @@ test('点选去镂空：连续点掉多个洞，撤销只回退最近一次，�
   expect(resultAlpha).toEqual(previewAlpha);
 
   // 取消不写入：重新打开、点一个洞后取消，结果数量与回传的 PNG 都不变。
-  await ui.locator('#preview-wrap').click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
   boxes = await editorBoxes(ui, page);
   await clickSource(ZOOM_HOLES[0].x, ZOOM_HOLES[0].y);
@@ -1798,7 +1759,8 @@ async function plateAlpha(ui, x, y, size = PLATE_SIZE) {
 test('点选去镂空：打开即适应窗口，连续点掉两处、撤销保留先前修改，生成沿用原图与裁边规则', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await postPlateSelection(page);
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
 
   // 适应窗口：33 × 33 按 min(可用宽, 可用高, 8) 放大并居中，不留空白偏移。
@@ -1885,7 +1847,8 @@ test('点选去镂空：打开即适应窗口，连续点掉两处、撤销保�
   await ui.locator('#effect-settings > summary').click();
   await ui.locator('#trim-transparent').uncheck();
   await ui.locator('#effect-settings > summary').click();
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
   const fullA = await imagePixelPoint(ui, 8, 16);
   await page.mouse.click(fullA.x, fullA.y);
@@ -1909,7 +1872,8 @@ test('点选去镂空：打开即适应窗口，连续点掉两处、撤销保�
 test('点选去镂空：缩放平移后仍按原图像素命中，拖动只平移不误触', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await postPlateSelection(page);
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
   const fitBox = await ui.locator('#editor-canvas').boundingBox();
 
@@ -1966,11 +1930,11 @@ test('点选去镂空：比可用窗口大的图按比例缩小并居中', async
   const ui = await openPanel(page, TRUSTED, { keepTrim: true });
   await page.evaluate(async () => {
     const pixels = [];
-    for (let index = 0; index < 400 * 200; index += 1) pixels.push([255, 255, 255, 255]);
-    const bytes = await window.makePngSized(400, 200, pixels);
+    for (let index = 0; index < 1200 * 600; index += 1) pixels.push([255, 255, 255, 255]);
+    const bytes = await window.makePngSized(1200, 600, pixels);
     const source = {
-      id: 'wide', name: '宽底图', layerWidth: 400, layerHeight: 200,
-      imageWidth: 400, imageHeight: 200
+      id: 'wide', name: '宽底图', layerWidth: 1200, layerHeight: 600,
+      imageWidth: 1200, imageHeight: 600
     };
     window.editorFixture = { source, bytes };
     window.editorOpens = [];
@@ -1978,9 +1942,10 @@ test('点选去镂空：比可用窗口大的图按比例缩小并居中', async
     window.editorResult = null;
     window.postToUI({ type: 'selection', state: 'ready', source, bytes });
   });
-  await ui.getByRole('button', { name: '点选去镂空' }).click();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#open-editor').click();
   await expect(ui.locator('#editor')).toBeVisible();
-  await expect(ui.locator('#editor-meta')).toHaveText('抠图原图 400 × 200');
+  await expect(ui.locator('#editor-meta')).toHaveText('抠图原图 1200 × 600');
 
   const box = await ui.locator('#editor-stage').evaluate(stage => {
     const canvas = document.getElementById('editor-canvas');
@@ -1992,14 +1957,14 @@ test('点选去镂空：比可用窗口大的图按比例缩小并居中', async
       top: canvas.getBoundingClientRect().top - stage.getBoundingClientRect().top - stage.clientTop
     };
   });
-  const scale = Math.min(box.stageWidth / 400, box.stageHeight / 200, 8);
+  const scale = Math.min(box.stageWidth / 1200, box.stageHeight / 600, 8);
   expect(scale).toBeLessThan(1);
-  expect(box.canvasWidth).toBe(Math.round(400 * scale));
-  expect(box.canvasHeight).toBe(Math.round(200 * scale));
+  expect(box.canvasWidth).toBe(Math.round(1200 * scale));
+  expect(box.canvasHeight).toBe(Math.round(600 * scale));
   expect(box.canvasWidth).toBeLessThanOrEqual(box.stageWidth);
   expect(box.canvasHeight).toBeLessThanOrEqual(box.stageHeight);
-  expect(Math.abs(box.left - (box.stageWidth - 400 * scale) / 2)).toBeLessThanOrEqual(1);
-  expect(Math.abs(box.top - (box.stageHeight - 200 * scale) / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.left - (box.stageWidth - 1200 * scale) / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.top - (box.stageHeight - 600 * scale) / 2)).toBeLessThanOrEqual(1);
 
   await ui.locator('#editor-cancel').click();
   await expect(ui.locator('#editor')).toBeHidden();
@@ -2353,7 +2318,7 @@ test('启动默认收起为抠图工具条：六个工具一行平铺、最右�
   await expect(ui.locator('#panel-body')).toBeVisible();
   await expect(ui.getByRole('button', { name: '收起设置' })).toHaveAttribute('aria-expanded', 'true');
   // 刚才六个工具都被无选区守卫拦下，没有记成最近工具：展开落在默认的抠图设置（#85）。
-  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-matting')).toBeVisible();
   await expect(ui.locator('#quick-bar button[aria-pressed="true"]')).toHaveCount(0);
   await expect.poll(() => panelMessages(page)).toEqual(['panel-expand']);
@@ -2429,6 +2394,7 @@ test('特效工具直接执行并沿用面板当前底色，不经过方式菜�
 
   // 先在展开面板里把特效底色改成黑底再收起：工具直接用这份设置。
   await ui.getByRole('button', { name: '展开设置' }).click();
+  await ui.locator('#quick-effect').click();
   await ui.locator('#effect-settings > summary').click();
   await ui.getByRole('button', { name: '去黑底' }).click();
   await ui.getByRole('button', { name: '收起设置' }).click();
@@ -2922,7 +2888,7 @@ test('展开默认最近使用的工具：无记录为抠图，展开前用过�
 
   // 没有本会话记录：展开是抠图。
   await ui.getByRole('button', { name: '展开设置' }).click();
-  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-matting')).toBeVisible();
 
   // 面板里切换工具只换视图，不发任务。
@@ -2930,7 +2896,7 @@ test('展开默认最近使用的工具：无记录为抠图，展开前用过�
   await expect(ui.locator('#panel-split')).toBeVisible();
   await expect(ui.locator('#panel-matting')).toBeHidden();
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
-  await ui.getByRole('tab', { name: '抠图', exact: true }).click();
+  await ui.getByRole('tab', { name: '白底抠图', exact: true }).click();
   await expect(ui.locator('#panel-matting')).toBeVisible();
 
   // 收起后用快捷条跑一次图标拆分：本会话最近使用的工具变成拆分。
@@ -2970,38 +2936,43 @@ test('展开默认最近使用的工具：无记录为抠图，展开前用过�
   expect(await page.evaluate(() => window.startMessages.length)).toBe(1);
 });
 
-test('工具切换是紧凑的图标分段控件：只换视图、不执行，primary 不重复（#80）', async ({ page }) => {
+test('展开六个 PNG 页签只切换逻辑面板，键盘和无选区仍可导航', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
-  await postSelection(page);
-
-  // 每个工具入口都是「图标＋名称」，高度小于旧的大号文字 Tab。
-  for (const name of ['抠图', '图标拆分', '裁切']) {
-    const tab = name === '抠图'
-      ? ui.getByRole('tab', { name: '抠图', exact: true })
-      : ui.getByRole('tab', { name, exact: true });
-    await expect(tab).toContainText(name);
-    await expect(tab.locator('svg')).toHaveCount(1);
-    const box = await tab.boundingBox();
-    expect(box.height).toBeLessThanOrEqual(32);
+  const tabs = ui.getByRole('tab');
+  await expect(tabs).toHaveCount(6);
+  await expect(ui.locator('#tab-matting, #tab-split, #tab-crop')).toHaveCount(0);
+  const ids = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop'];
+  const panels = ['panel-matting', 'panel-matting', 'panel-matting', 'panel-matting', 'panel-split', 'panel-crop'];
+  const actions = ['run-white-bg', 'run-effect', 'run-smart', 'open-editor', 'run-split', 'crop-generate'];
+  for (let i = 0; i < ids.length; i++) {
+    const tab = ui.locator('#' + ids[i]);
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await expect(tab).toHaveAttribute('aria-controls', panels[i]);
+    await expect(tab.locator('img')).toHaveCount(1);
+    await expect(ui.locator('#' + panels[i])).toBeVisible();
+    await expect(ui.locator('[role="tab"][aria-selected="true"]')).toHaveCount(1);
   }
-  await expect(ui.locator('[role="tab"][aria-selected="true"]')).toHaveCount(1);
-
-  // 抠图页的三种方式是既有平级执行入口（#54），不新增第二个 primary 主按钮。
-  await expect(ui.locator('#panel-matting button.primary')).toHaveCount(0);
-  await expect(ui.locator('#options').getByRole('button', { name: '白底抠图', exact: true })).toBeVisible();
-
-  await ui.getByRole('tab', { name: '图标拆分' }).click();
-  await expect(ui.locator('#panel-split')).toBeVisible();
-  await expect(ui.locator('#panel-split button.primary')).toHaveCount(1);
-  await expect(ui.locator('#panel-split button.primary')).toHaveText('图标拆分');
-
-  await ui.getByRole('tab', { name: '裁切' }).click();
-  await expect(ui.locator('#panel-crop')).toBeVisible();
-  await expect(ui.locator('#panel-crop button.primary')).toHaveCount(1);
-  await expect(ui.locator('#panel-crop button.primary')).toHaveText('生成裁切结果');
-
-  // 切换工具一次都不执行。
-  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  await expectNoQuickRunMessages(page);
+  await postSelection(page);
+  for (let i = 0; i < ids.length; i++) {
+    await ui.locator('#' + ids[i]).click();
+    await expect(ui.locator('#' + actions[i])).toBeVisible();
+    for (let j = 0; j < 4; j++) {
+      if (j !== i) await expect(ui.locator('#' + actions[j])).toBeHidden();
+    }
+  }
+  await ui.locator('#quick-crop').press('Home');
+  await expect(ui.locator('#quick-white-bg')).toBeFocused();
+  await ui.locator('#quick-white-bg').press('ArrowRight');
+  await expect(ui.locator('#quick-effect')).toBeFocused();
+  await ui.locator('#quick-effect').press('End');
+  await expect(ui.locator('#quick-crop')).toBeFocused();
+  await ui.locator('#quick-crop').press('ArrowRight');
+  await expect(ui.locator('#quick-white-bg')).toBeFocused();
+  await ui.locator('#quick-white-bg').press('ArrowLeft');
+  await expect(ui.locator('#quick-crop')).toBeFocused();
+  await expectNoQuickRunMessages(page);
 });
 
 test('批次失败只在首屏留计数与一句摘要，逐项原因收进可点开的批次明细（#80）', async ({ page }) => {
@@ -3015,7 +2986,7 @@ test('批次失败只在首屏留计数与一句摘要，逐项原因收进可�
 
   await postBatchOutcome(page);
   await expect(ui.locator('#batch-counts')).toHaveText('成功 1 · 跳过 0 · 失败 1');
-  await expect(ui.locator('#batch-summary-line')).toBeVisible();
+  await expect(ui.locator('#batch-summary-line')).toBeHidden();
   await expect(ui.locator('#batch-summary-line')).toContainText('本批 2 个对象');
   // 明细默认收起：首屏看不到逐项原因。
   await expect(ui.locator('#batch-list')).toBeHidden();
@@ -3069,7 +3040,8 @@ test('助手异常只影响依赖它的路径：首屏出现「打开本机助�
   const whiteBg = ui.locator('#panel-matting').getByRole('button', { name: '白底抠图', exact: true });
   await expect(whiteBg).toBeEnabled();
 
-  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#quick-smart').click();
+  await ui.locator('#run-smart').click();
   await expect(ui.locator('#status')).toContainText('智能抠图助手');
   // 对应错误附近出现恢复入口，仍不展开助手卡片。
   const recovery = ui.locator('#helper-recovery');
@@ -3087,12 +3059,13 @@ test('助手异常只影响依赖它的路径：首屏出现「打开本机助�
   await expect(ui.locator('#helper-state')).toHaveText(/未连接/);
 
   // 本地路径没有被助手异常阻断。
+  await ui.locator('#quick-white-bg').click();
   await whiteBg.click();
   await expect.poll(() => page.evaluate(() => window.startMessages))
     .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
 });
 
-test('360 × 624 首屏（全部收起）没有横向滚动，状态区可见（#80）', async ({ page }) => {
+test('紧凑白底首屏没有横向滚动，44px 静态预览与唯一执行按钮可见（#80）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   await postSelection(page);
   // 低频内容的折叠容器都在，且默认收起。
@@ -3124,20 +3097,27 @@ test('360 × 624 首屏（全部收起）没有横向滚动，状态区可见（
     };
   });
   expect(metrics.innerWidth).toBe(PANEL_SIZE.width);
-  expect(metrics.innerHeight).toBe(PANEL_SIZE.height);
+  expect(metrics.innerHeight).toBeGreaterThanOrEqual(200);
+  expect(metrics.innerHeight).toBeLessThan(624);
   expect(metrics.rootScrollWidth).toBeLessThanOrEqual(metrics.rootClientWidth);
   expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
   expect(metrics.scrollerScrollWidth).toBeLessThanOrEqual(metrics.scrollerClientWidth);
   // 首屏全部收起时不需要纵向滚动，底部状态区完整可见。
   expect(metrics.scrollerScrollHeight).toBeLessThanOrEqual(metrics.scrollerClientHeight + 1);
-  expect(metrics.statusTop).toBeGreaterThan(0);
+  await expect(ui.locator('#status')).toBeHidden();
   expect(metrics.statusBottom).toBeLessThanOrEqual(PANEL_SIZE.height);
 
   // 首屏保留：紧凑工具切换、选区摘要、单图缩略图与点选去镂空入口、唯一主执行按钮。
   await expect(ui.getByRole('tablist')).toBeVisible();
   await expect(ui.locator('#source-name')).toHaveText('光效底图');
   await expect(ui.locator('#preview-wrap')).toBeVisible();
-  await expect(ui.locator('#open-editor')).toBeVisible();
+  await expect(ui.locator('#open-editor')).toBeHidden();
+  await expect(ui.locator('#run-white-bg')).toBeVisible();
+  const preview = ui.locator('#preview-wrap');
+  await expect(preview).toHaveCSS('width', '44px');
+  await expect(preview).toHaveCSS('height', '44px');
+  await preview.click();
+  expect(await page.evaluate(() => window.editorOpens)).toEqual([]);
   await expect(ui.locator('#panel-matting button.primary')).toHaveCount(0);
   await expect(ui.locator('#panel-split button.primary')).toHaveCount(1);
 });
@@ -3502,6 +3482,15 @@ test('大图裁切：从面板裁切 Tab 进入，收起回到该 Tab 且面板�
 
   await ui.getByRole('tab', { name: '裁切', exact: true }).click();
   await expect(ui.locator('#crop-transform')).toBeVisible();
+  await expect(ui.locator('#crop-stage')).toHaveCSS('height', '192px');
+  // The compact stage still generates a real PNG before opening the same controls at 720px.
+  await ui.locator('#crop-left').fill('1');
+  await ui.locator('#crop-generate').click();
+  await expect.poll(() => page.evaluate(() => window.cropResults.length)).toBe(1);
+  expect(await page.evaluate(() => ({ width: window.cropResult.width, height: window.cropResult.height })))
+    .toEqual({ width: 39, height: 20 });
+  await expect(ui.locator('#crop-generate')).toBeEnabled();
+  await ui.locator('#crop-reset').click();
   await ui.getByRole('button', { name: '放大裁切' }).click();
   await expect(ui.locator('#crop-view')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.cropOpens)).toEqual([{ sourceId: 'panel-art' }]);
@@ -3519,15 +3508,15 @@ test('大图裁切：从面板裁切 Tab 进入，收起回到该 Tab 且面板�
   await expect(ui.locator('#panel-crop #crop-stage')).toHaveCount(1);
   await expect(ui.locator('#crop-transform')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.cropCloses)).toEqual([{ token: 801, toQuick: false }]);
-  expect(await page.evaluate(() => window.startMessages)).toEqual([]);
+  expect(await page.evaluate(() => window.startMessages)).toEqual([{ sourceId: 'panel-art', mode: 'crop' }]);
   expect(await page.evaluate(() => window.cropViewGenerates)).toEqual([]);
 
   // 面板裁切自己的生成路径不变：仍走 start + crop 批次。
   await ui.locator('#crop-left').fill('1');
   await expect(ui.locator('#crop-output')).toHaveText('输出 39 × 20');
   await ui.locator('#crop-generate').click();
-  await expect.poll(() => page.evaluate(() => window.cropStarts.length)).toBe(1);
-  expect(await page.evaluate(() => window.cropStarts[0]))
+  await expect.poll(() => page.evaluate(() => window.cropStarts.length)).toBe(2);
+  expect(await page.evaluate(() => window.cropStarts[1]))
     .toEqual({ sourceId: 'panel-art', sourceIds: ['panel-art'],
       crop: { left: 1, right: 0, top: 0, bottom: 0, keepSize: false } });
 
@@ -3595,9 +3584,10 @@ test('助手恢复入口在改用本地路径、无需助手的成功或选区�
   await expect(recovery).toBeHidden();
 
   // 选区清空时也收起：先用智能抠图把入口叫出来，再清空选区。
-  await ui.getByRole('tab', { name: '抠图', exact: true }).click();
+  await ui.getByRole('tab', { name: '白底抠图', exact: true }).click();
   await postSelection(page);
-  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#quick-smart').click();
+  await ui.locator('#run-smart').click();
   await expect(recovery).toBeVisible();
   await page.evaluate(() => window.postToUI({ type: 'selection', state: 'empty' }));
   await expect(recovery).toBeHidden();
@@ -4049,7 +4039,7 @@ test('状态优先级为失败 > 处理中 > 结果 > 选区摘要，详情是�
   await expect(ui.locator('#quick-details')).toBeHidden();
 });
 
-test('展开面板中提示条仍可见，浅／深主题下可读且使用 role=status（#84）', async ({ page }) => {
+test('展开面板中提示条仍可见，浅／深主题下可读且使用 role=status（#84）', async ({ page }, testInfo) => {
   const ui = await openPanel(page, TRUSTED);
   await expect(ui.locator('#quick-status-bar')).toBeVisible();
   const layout = await ui.locator('body').evaluate(() => {
@@ -4064,7 +4054,8 @@ test('展开面板中提示条仍可见，浅／深主题下可读且使用 role
       panelTop: panel.top
     };
   });
-  expect(layout.innerHeight).toBe(PANEL_SIZE.height);
+  expect(layout.innerHeight).toBeGreaterThanOrEqual(200);
+  expect(layout.innerHeight).toBeLessThan(624);
   expect(layout.lineTop).toBeGreaterThanOrEqual(layout.barBottom - 0.5);
   expect(layout.panelTop).toBeGreaterThanOrEqual(layout.lineBottom - 0.5);
 
@@ -4082,6 +4073,8 @@ test('展开面板中提示条仍可见，浅／深主题下可读且使用 role
   await expect(ui.locator('#quick-status')).toHaveCSS('background-color', 'rgb(245, 245, 245)');
   await expect(ui.locator('#quick-status')).toHaveCSS('color', 'rgb(189, 41, 21)');
 
+  await page.screenshot({ path: testInfo.outputPath('panel-light.png') });
+
   await setFigmaTheme(ui, 'dark', {
     bg: '#2c2c2c', 'bg-secondary': '#383838', border: '#505050',
     text: '#f5f5f5', 'text-secondary': '#c2c2c2', 'text-danger': '#ffaaa4'
@@ -4090,6 +4083,7 @@ test('展开面板中提示条仍可见，浅／深主题下可读且使用 role
   await expect(ui.locator('#quick-status')).toHaveCSS('background-color', 'rgb(56, 56, 56)');
   await expect(ui.locator('#quick-status')).toHaveCSS('color', 'rgb(255, 170, 164)');
   await expect(ui.locator('#quick-status')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('panel-dark.png') });
 });
 
 // ---- 展开面板跟随最近工具（#85）：六工具映射、只换视图与 72px 接缝 ----
@@ -4112,7 +4106,7 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
 
   // 本会话还没有记录：展开落在抠图设置，六个工具都不高亮。
   await toggle.click();
-  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-matting')).toBeVisible();
   expect(await pressedQuickIds(ui)).toEqual([]);
 
@@ -4123,7 +4117,7 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   await expectNoQuickRunMessages(page);
   await ui.getByRole('button', { name: '收起设置' }).click();
   await toggle.click();
-  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-matting')).toBeVisible();
   await ui.getByRole('button', { name: '收起设置' }).click();
 
@@ -4139,9 +4133,9 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   await expect(ui.locator('#panel-split')).toBeVisible();
 
   // 展开后切回抠图看设置再收起：最近工具仍是拆分，不被页签点击改写。
-  await ui.getByRole('tab', { name: '抠图', exact: true }).click();
+  await ui.getByRole('tab', { name: '白底抠图', exact: true }).click();
   await expect(ui.locator('#panel-matting')).toBeVisible();
-  expect(await pressedQuickIds(ui)).toEqual(['quick-split']);
+  expect(await pressedQuickIds(ui)).toEqual([]);
   await ui.getByRole('button', { name: '收起设置' }).click();
   await toggle.click();
   await expect(ui.getByRole('tab', { name: '图标拆分' })).toHaveAttribute('aria-selected', 'true');
@@ -4158,7 +4152,7 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   await toggle.click();
   await expect(ui.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-crop')).toBeVisible();
-  expect(await pressedQuickIds(ui)).toEqual(['quick-crop']);
+  expect(await pressedQuickIds(ui)).toEqual([]);
 
   // 任意抠图工具真正提交任务后才映射回抠图设置组：被守卫拦下的点击不再改写记录。
   await ui.getByRole('button', { name: '收起设置' }).click();
@@ -4172,11 +4166,6 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   await expect(ui.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-crop')).toBeVisible();
   await ui.getByRole('button', { name: '收起设置' }).click();
-
-  // 四个抠图工具共用同一份「回抠图设置」映射（合并后的唯一一张表）。
-  expect(await ui.locator('body').evaluate(() => ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole']
-    .map(id => window.ImageMattingQuickTools.tabOf(id))))
-    .toEqual(['tab-matting', 'tab-matting', 'tab-matting', 'tab-matting']);
 
   // 白底与特效实际提交任务；镂空在有效单图时打开大图。
   await postSelection(page, PURE_WHITE_PIXELS);
@@ -4196,9 +4185,9 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
     }), token);
     await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
     await toggle.click();
-    await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(ui.locator('#' + id)).toHaveAttribute('aria-selected', 'true');
     await expect(ui.locator('#panel-matting')).toBeVisible();
-    expect(await pressedQuickIds(ui)).toEqual([id]);
+    expect(await pressedQuickIds(ui)).toEqual([]);
     await ui.getByRole('button', { name: '收起设置' }).click();
   }
   await postDonutSelection(page);
@@ -4209,9 +4198,9 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   await expect(ui.locator('#editor')).toBeHidden();
   await expect(ui.locator('#quick-hole')).toHaveAttribute('aria-pressed', 'true');
   await toggle.click();
-  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.locator('#quick-hole')).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-matting')).toBeVisible();
-  expect(await pressedQuickIds(ui)).toEqual(['quick-hole']);
+  expect(await pressedQuickIds(ui)).toEqual([]);
   await ui.getByRole('button', { name: '收起设置' }).click();
   // 展开与切换全程没有补发任务：只有前面的拆分和白底／特效两次真实执行。
   expect(await page.evaluate(() => window.startMessages.length)).toBe(3);
@@ -4219,7 +4208,7 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
 
 test('面板内显式执行也记为本会话最近工具：展开回到该组，改选与完成不恢复旧分组（#85）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
-  await expect(ui.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(ui.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   expect(await pressedQuickIds(ui)).toEqual([]);
 
   // 面板里执行图标拆分：淡高亮跟着更新，面板保持拆分组不被切走。
@@ -4230,15 +4219,15 @@ test('面板内显式执行也记为本会话最近工具：展开回到该组�
   await ui.getByRole('tab', { name: '图标拆分' }).click();
   await ui.locator('#run-split').click();
   await expect.poll(() => page.evaluate(() => window.splitStarts.length)).toBe(1);
-  await expect(ui.locator('#quick-split')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#quick-split')).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-split')).toBeVisible();
-  // 结果卡片仍可用。
+  // 重复结果卡片隐藏，但结果细节仍保留可读。
   await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBeGreaterThan(0);
-  await expect(ui.locator('#split-result')).toBeVisible();
+  await expect(ui.locator('#split-result')).toBeHidden();
   await expect(ui.locator('#split-count')).toContainText('2');
 
   // 切回抠图设置、收起再展开：仍按最近执行过的拆分打开；改选不恢复旧分组。
-  await ui.getByRole('tab', { name: '抠图', exact: true }).click();
+  await ui.getByRole('tab', { name: '白底抠图', exact: true }).click();
   await ui.getByRole('button', { name: '收起设置' }).click();
   await postSelection(page);
   await expect(ui.locator('#quick-split')).toHaveAttribute('aria-pressed', 'true');
@@ -4247,12 +4236,12 @@ test('面板内显式执行也记为本会话最近工具：展开回到该组�
   await expect(ui.locator('#panel-split')).toBeVisible();
 
   // 面板里显式点白底抠图：记录白底，收起再展开回到抠图设置。
-  await ui.getByRole('tab', { name: '抠图', exact: true }).click();
+  await ui.getByRole('tab', { name: '白底抠图', exact: true }).click();
   await expect(ui.locator('#run-white-bg')).toBeEnabled();
   await ui.locator('#run-white-bg').click();
   await expect.poll(() => page.evaluate(() => window.startMessages.at(-1)))
     .toEqual({ sourceId: 'panel-art', mode: 'white-bg' });
-  await expect(ui.locator('#quick-white-bg')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#quick-white-bg')).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(2);
   await page.evaluate(() => window.postToUI({
     type: 'done', token: 2, ok: true, message: '✅ 已生成「光效底图 白底抠图」，尺寸 2 × 2；原图未修改。'
@@ -4260,7 +4249,7 @@ test('面板内显式执行也记为本会话最近工具：展开回到该组�
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
   await ui.getByRole('button', { name: '收起设置' }).click();
   await ui.getByRole('button', { name: '展开设置' }).click();
-  await expect(await selectedPanelId(ui)).toBe('tab-matting');
+  await expect(await selectedPanelId(ui)).toBe('quick-white-bg');
 });
 
 test('本会话无记录默认抠图；面板切换不写记录，重开不恢复上次分组与高亮（#85）', async ({ page }) => {
@@ -4273,7 +4262,7 @@ test('本会话无记录默认抠图；面板切换不写记录，重开不恢�
   await expect(ui.locator('#panel-split')).toBeVisible();
   await ui.getByRole('button', { name: '收起设置' }).click();
   await ui.getByRole('button', { name: '展开设置' }).click();
-  await expect(await selectedPanelId(ui)).toBe('tab-matting');
+  await expect(await selectedPanelId(ui)).toBe('quick-white-bg');
   expect(await pressedQuickIds(ui)).toEqual([]);
   await expectNoQuickRunMessages(page);
 
@@ -4296,17 +4285,17 @@ test('本会话无记录默认抠图；面板切换不写记录，重开不恢�
   expect(await reopened.locator('#quick-bar button[aria-pressed="true"]').count()).toBe(0);
   await reopened.getByRole('button', { name: '展开设置' }).click();
   await expect(reopened.locator('#panel-matting')).toBeVisible();
-  await expect(reopened.getByRole('tab', { name: '抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(reopened.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(reopened.locator('#panel-split')).toBeHidden();
   await expect(reopened.locator('#panel-crop')).toBeHidden();
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
 });
 
-test('72px 顶部占用下展开面板无横向溢出，624 高时内容滚动且底部状态与助手恢复可见（#84／#85）', async ({ page }) => {
+test('72px 顶部占用下动态面板无横向溢出，达到624上限后内容滚动且助手恢复可见（#84／#85）', async ({ page }) => {
   await page.route(HELPER + '/**', route => route.abort('connectionrefused'));
   const ui = await openPanel(page, TRUSTED);
 
-  // 顶部工具条 48px + 常驻提示条 24px 固定占用，面板从 72px 开始，窗口仍是 360 × 624。
+  // 顶部工具条 48px + 常驻提示条 24px 固定占用，面板从 72px 开始，窗口按内容缩高。
   const top = await ui.locator('body').evaluate(() => {
     const bar = document.getElementById('quick-bar').getBoundingClientRect();
     const line = document.getElementById('quick-status-bar').getBoundingClientRect();
@@ -4318,22 +4307,27 @@ test('72px 顶部占用下展开面板无横向溢出，624 高时内容滚动�
       panelTop: panel.top
     };
   });
-  expect(top.inner).toEqual(PANEL_SIZE);
+  expect(top.inner.width).toBe(360);
+  expect(top.inner.height).toBeGreaterThanOrEqual(200);
+  expect(top.inner.height).toBeLessThan(624);
   expect(top.barHeight).toBe(QUICK_BAR_HEIGHT);
   expect(top.lineHeight).toBe(QUICK_STATUS_HEIGHT);
   expect(top.lineTop).toBeGreaterThanOrEqual(top.barBottom - 0.5);
   expect(top.lineBottom).toBe(QUICK_BAR_HEIGHT + QUICK_STATUS_HEIGHT);
   expect(top.panelTop).toBeGreaterThanOrEqual(top.lineBottom - 0.5);
 
-  // 长批次清单把内容撑出面板：只在 #app-scroll 内滚动。
+  // 展开长选区原因，内容达到 624px 上限后只在 #app-scroll 内滚动。
   const longSkip = { name: '标题文字', message: '没有图片填充。'.repeat(240) };
   await postBatchSelection(page, BATCH_SOURCES, [longSkip]);
   await ui.locator('#batch-details > summary').click();
   await expect(ui.locator('#batch-list')).toContainText('按钮底图');
 
   // 助手未配对时点智能抠图：恢复入口出现在底部状态区上方。
-  await ui.locator('#panel-matting').getByRole('button', { name: '智能抠图' }).click();
+  await ui.locator('#quick-smart').click();
+  await ui.locator('#run-smart').click();
   await expect(ui.locator('#helper-recovery')).toBeVisible();
+  await ui.locator('#selection-details > summary').click();
+  await expect.poll(() => ui.locator('body').evaluate(() => innerHeight)).toBe(624);
 
   const metrics = await ui.locator('body').evaluate(() => {
     const scroller = document.getElementById('app-scroll');
@@ -4371,14 +4365,15 @@ test('72px 顶部占用下展开面板无横向溢出，624 高时内容滚动�
   expect(bottom.status.bottom).toBeLessThanOrEqual(PANEL_SIZE.height);
   expect(bottom.recovery.height).toBeGreaterThan(0);
   expect(bottom.recovery.top).toBeGreaterThanOrEqual(0);
-  expect(bottom.recovery.bottom).toBeLessThanOrEqual(bottom.status.top + 0.5);
+  expect(bottom.recovery.bottom).toBeLessThanOrEqual(624);
+  await expect(ui.locator('#status')).toBeHidden();
   await expect(ui.locator('#helper-recovery').getByRole('button', { name: '打开本机助手' })).toBeVisible();
 });
 
 test('最近工具只改展开默认分组：显式执行、设置、批次明细与结果卡片仍可用（#85）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
 
-  // 先记录拆分并把它拆完，展开默认拆分组且结果卡片可见。
+  // 先记录拆分并把它拆完，展开默认拆分页；重复结果卡片隐藏，细节保留。
   await postSplitMontage(page, 240, 140, [
     { x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] },
     { x: 140, y: 30, w: 80, h: 80, rgba: [200, 50, 50, 255] }
@@ -4387,14 +4382,15 @@ test('最近工具只改展开默认分组：显式执行、设置、批次明�
   await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBeGreaterThan(0);
   await ui.getByRole('button', { name: '展开设置' }).click();
   await expect(ui.getByRole('tab', { name: '图标拆分' })).toHaveAttribute('aria-selected', 'true');
-  await expect(ui.locator('#split-result')).toBeVisible();
+  await expect(ui.locator('#split-result')).toBeHidden();
   await expect(ui.locator('#split-count')).toContainText('2');
   await expect(ui.locator('#split-summary-text')).toContainText('2');
 
   // 切回抠图：高亮不变，特效高级选项仍可改，显式执行按钮按这份设置提交。
-  await ui.getByRole('tab', { name: '抠图', exact: true }).click();
-  expect(await pressedQuickIds(ui)).toEqual(['quick-split']);
+  await ui.getByRole('tab', { name: '白底抠图', exact: true }).click();
+  expect(await pressedQuickIds(ui)).toEqual([]);
   await postSelection(page);
+  await ui.locator('#quick-effect').click();
   await ui.locator('#effect-settings > summary').click();
   await ui.locator('#defringe').evaluate(input => {
     input.value = '0.5';
@@ -4420,4 +4416,186 @@ test('最近工具只改展开默认分组：显式执行、设置、批次明�
   await ui.locator('#batch-details > summary').click();
   await expect(ui.locator('#batch-list')).toContainText('光效底图');
   await expect(ui.locator('#batch-list')).toContainText('标题文字');
+});
+
+test('展开运行中仍能切六页签且不提交第二个任务，收起后恢复快捷守卫', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page, PURE_WHITE_PIXELS);
+  await ui.locator('#run-white-bg').click();
+  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
+  const ids = ['quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop', 'quick-white-bg'];
+  for (const id of ids) {
+    const tab = ui.locator('#' + id);
+    await expect(tab).not.toHaveAttribute('aria-disabled', 'true');
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
+  }
+  expect(await page.evaluate(() => window.startMessages)).toHaveLength(1);
+  expect(await page.evaluate(() => window.editorOpens)).toEqual([]);
+  expect(await page.evaluate(() => window.cropOpens)).toEqual([]);
+  await ui.locator('#quick-toggle').click();
+  await expectQuickUnavailable(ui.locator('#quick-effect'));
+  // ARIA-disabled remains focusable; force sends the real pointer event to exercise its guard.
+  await ui.locator('#quick-effect').click({ force: true });
+  expect(await page.evaluate(() => window.startMessages)).toHaveLength(1);
+  await page.evaluate(() => window.postToUI({ type: 'done', token: 1, ok: true, message: '✅ 已生成' }));
+  await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
+  await ui.locator('#quick-toggle').click();
+  await expect(ui.locator('#quick-white-bg')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('共享设置跨逻辑页保持，更多设置折叠不会重置执行参数', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page, DARK_PIXELS);
+  await ui.locator('#trim-transparent').check();
+  await openAdvanced(ui);
+  await ui.locator('#run-black').click();
+  await ui.locator('#defringe').fill('0.5');
+  await ui.locator('#rebuild-alpha').check();
+  await ui.locator('#effect-settings > summary').click();
+  await expect(ui.locator('#defringe')).toBeHidden();
+  await expect(ui.locator('#effect-summary')).toHaveText('裁透明边');
+  await ui.locator('#quick-smart').click();
+  await expect(ui.locator('#trim-transparent')).toBeChecked();
+  await ui.locator('#trim-transparent').uncheck();
+  await ui.locator('#quick-hole').click();
+  await ui.locator('#quick-white-bg').click();
+  await expect(ui.locator('#trim-transparent')).not.toBeChecked();
+  await ui.locator('#quick-effect').click();
+  await expect(ui.locator('#run-black')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui.locator('#effect-summary')).toHaveText('保留原尺寸');
+  await expect(ui.locator('#effect-settings')).not.toHaveAttribute('open', '');
+  await ui.locator('#run-effect').click();
+  await expect.poll(() => page.evaluate(() => window.lastStartMessage)).toEqual({
+    sourceId: 'panel-art', mode: 'black', defringeStrength: 0.5, rebuildAlpha: true, trim: false
+  });
+  await expect.poll(() => page.evaluate(() => window.resultInfo && window.resultInfo.pixels)).toEqual(DARK_OUTPUT);
+});
+
+test('助手只在相关页面显示，拆分更多设置改变真实高度且收起保留摘要', async ({ page }) => {
+  await page.route(HELPER + '/**', route => route.abort('connectionrefused'));
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page);
+  const height = () => ui.locator('body').evaluate(() => innerHeight);
+  for (const id of ['quick-white-bg', 'quick-effect', 'quick-hole', 'quick-crop']) {
+    await ui.locator('#' + id).click();
+    await expect(ui.locator('#helper-panel')).toBeHidden();
+  }
+  await ui.locator('#quick-smart').click();
+  await expect(ui.locator('#helper-panel')).toBeVisible();
+  await ui.locator('#quick-split').click();
+  await expect(ui.locator('#helper-panel')).toBeVisible();
+  await ui.locator('#split-mode-white').click();
+  await expect(ui.locator('#helper-panel')).toBeHidden();
+  const compact = await height();
+  await ui.locator('#split-advanced-toggle').click();
+  await ui.locator('#split-tile-enabled').check();
+  await ui.locator('#split-shape-rounded').click();
+  await ui.locator('#split-tile-size').fill('256');
+  await expect.poll(height).toBeGreaterThan(compact);
+  await ui.locator('#quick-crop').click();
+  await expect(ui.locator('#crop-stage')).toHaveCSS('height', '192px');
+  await ui.locator('#quick-split').click();
+  await expect(ui.locator('#split-tile-enabled')).toBeChecked();
+  await expect(ui.locator('#split-tile-size')).toHaveValue('256');
+  await expect(ui.locator('#split-shape-rounded')).toHaveAttribute('aria-pressed', 'true');
+  await ui.locator('#split-advanced-toggle').click();
+  await expect(ui.locator('#split-settings-summary')).toHaveText('副本：256px · 圆角');
+  await expect.poll(height).toBe(compact);
+  await ui.locator('#split-mode-model').click();
+  await expect(ui.locator('#helper-panel')).toBeVisible();
+  const requests = await page.evaluate(() => window.panelSizes.filter(entry => entry.type === 'panel-resize'));
+  expect(requests.length).toBeGreaterThan(2);
+  for (const entry of requests) {
+    expect(entry.requested).toBeGreaterThanOrEqual(200);
+    expect(entry.requested).toBeLessThanOrEqual(624);
+    expect(entry.keys.sort()).toEqual(['height', 'type']);
+  }
+  await expectNoQuickRunMessages(page);
+});
+
+test('详细状态默认隐藏，失败摘要不撑高窗口，点击唯一详情入口后才显示', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page);
+  await expect(ui.locator('#status')).toBeHidden();
+  const height = () => ui.locator('body').evaluate(() => innerHeight);
+  await expect.poll(height).toBe(210);
+  const before = await height();
+  await ui.locator('#run-white-bg').click();
+  await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
+  await page.evaluate(() => window.postToUI({
+    type: 'done', token: 1, ok: false, message: '四边不是白底：本次没有生成图层；原图未修改。'.repeat(8)
+  }));
+  await expect(ui.locator('#quick-status')).toHaveText('失败 1 张');
+  await expect(ui.locator('#status')).toBeHidden();
+  await page.waitForTimeout(100);
+  expect(await height()).toBe(before);
+  await ui.locator('#quick-white-bg').hover();
+  await expect(ui.locator('#quick-status')).toHaveText('失败 1 张');
+  expect(await height()).toBe(before);
+  await ui.locator('#quick-details').click();
+  await expect(ui.locator('#status')).toBeVisible();
+  await expect(ui.locator('#status')).toContainText('四边不是白底');
+  await expect(ui.locator('#status')).toBeFocused();
+});
+
+test('已展开批次详情中的长短状态替换不改变窗口高度', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postBatchOutcome(page, { failedReason: '短原因' });
+  await ui.locator('#batch-details > summary').click();
+  await ui.locator('body').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const height = await ui.locator('body').evaluate(() => innerHeight);
+  const requests = await page.evaluate(() => window.panelSizes.length);
+  for (const message of ['很长的失败原因与恢复建议。'.repeat(50), '短原因']) {
+    await page.evaluate(message => window.postToUI({
+      type: 'done', token: 7, itemIndex: 1, total: 2, ok: false, message
+    }), message);
+    await expect(ui.locator('#batch-list')).toContainText(message);
+    await page.waitForTimeout(100);
+    expect(await ui.locator('body').evaluate(() => innerHeight)).toBe(height);
+    expect(await page.evaluate(() => window.panelSizes.length)).toBe(requests);
+  }
+});
+
+test('六个逻辑页在浅深主题下保持紧凑几何并保存真实窗口截图', async ({ page }, testInfo) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSelection(page);
+  const frame = page.locator('iframe[title="bridge"]');
+  const origin = await frame.boundingBox();
+  for (const theme of ['light', 'dark']) {
+    await setFigmaTheme(ui, theme, theme === 'light' ? {
+      bg: '#ffffff', 'bg-secondary': '#f5f5f5', border: '#dedede',
+      text: '#222222', 'text-secondary': '#595959'
+    } : {
+      bg: '#2c2c2c', 'bg-secondary': '#383838', border: '#505050',
+      text: '#f5f5f5', 'text-secondary': '#c2c2c2'
+    });
+    for (const id of ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop']) {
+      await ui.locator('#' + id).click();
+      await ui.locator('body').evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // Wait for the asynchronous resize request and the nested host viewport to agree.
+      await expect.poll(async () => {
+        const requested = await page.evaluate(() => window.panelHeight);
+        return ui.locator('body').evaluate((node, value) => innerHeight === value, requested);
+      }).toBe(true);
+      const metrics = await ui.locator('body').evaluate(() => ({
+        width: innerWidth, height: innerHeight,
+        client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth
+      }));
+      expect(metrics.width).toBe(360);
+      expect(metrics.height).toBeGreaterThanOrEqual(200);
+      expect(metrics.height).toBeLessThanOrEqual(624);
+      expect(metrics.scroll).toBeLessThanOrEqual(metrics.client);
+      const host = await frame.boundingBox();
+      expect(host.x).toBe(origin.x);
+      expect(host.y).toBe(origin.y);
+      expect(host.width).toBe(metrics.width);
+      expect(host.height).toBe(metrics.height);
+      await frame.screenshot({ path: testInfo.outputPath(theme + '-' + id + '.png') });
+    }
+  }
+  await expectNoQuickRunMessages(page);
 });

@@ -66,6 +66,9 @@ for (const name of ['white-bg', 'effect', 'smart', 'hole', 'split', 'crop']) {
   const png = await readFile(new URL(`assets/${name}.png`, import.meta.url));
   html = html.replace(placeholder, () => `data:image/png;base64,${png.toString('base64')}`);
 }
+const navigation = await readFile('src/panel-navigation.js', 'utf8');
+if (!html.includes('<!--__PANEL_NAVIGATION__-->')) throw new Error('Missing panel navigation placeholder');
+html = html.replace('<!--__PANEL_NAVIGATION__-->', () => `<script>${navigation}</script>`);
 await writeFile('dist/ui.html', html);
 
 // Keep one canonical manifest at the plugin root; stale copies point at the wrong main path.

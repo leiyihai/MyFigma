@@ -18,8 +18,13 @@ function hostBody(origin, options = {}) {
   const batchPlan = options.batchPlan ? JSON.stringify(options.batchPlan) : 'null';
   const storedPairing = options.storedPairing ? JSON.stringify(options.storedPairing) : 'null';
   return '<iframe title="bridge" src="' + origin + '/matting-smart-bridge.html" ' +
-    'style="' + panelFrameStyle + '"></iframe>' +
+    'style="' + panelFrameStyle.replace('height:624px', 'height:72px') + '"></iframe>' +
     '<script>' +
+    'window.panelHeight = 200; window.panelExpanded = false;' +
+    'window.resizeView = function (width, height) {' +
+    '  frames[0].frameElement.style.width = width + "px"; frames[0].frameElement.style.height = height + "px";' +
+    '  var iframe = frames[0].document.querySelector("iframe"); iframe.style.width = width + "px"; iframe.style.height = height + "px";' +
+    '};' +
     'window.startMessages = [];' +
     'window.results = [];' +
     'window.lastStartIds = null;' +
@@ -65,6 +70,12 @@ function hostBody(origin, options = {}) {
     '  var msg = event.data && event.data.pluginMessage;' +
     '  if (!msg || event.source !== frames[0]) return;' +
     '  window.pluginMessages.push(msg.type);' +
+    '  if (msg.type === "panel-expand" || msg.type === "panel-collapse" || msg.type === "panel-resize") {' +
+    '    if (msg.type === "panel-expand") window.panelExpanded = true;' +
+    '    if (msg.type === "panel-collapse") window.panelExpanded = false;' +
+    '    if (msg.type === "panel-resize") window.panelHeight = Math.max(200, Math.min(624, Math.round(msg.height)));' +
+    '    window.resizeView(360, window.panelExpanded ? window.panelHeight : 72); return;' +
+    '  }' +
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
     '    window.lastStartIds = msg.sourceIds || null;' +
@@ -117,8 +128,9 @@ async function openPanel(page, origin, options = {}) {
   }));
   await page.route(bridgeUrl, route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
-    body: '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
-      'style="' + panelFrameStyle + '"></iframe>' +
+    body: '<style>body{margin:0;overflow:hidden}iframe{display:block}</style>' +
+      '<iframe title="preview" sandbox="allow-scripts" src="' + uiUrl + '" ' +
+      'style="' + panelFrameStyle.replace('height:624px', 'height:72px') + '"></iframe>' +
       '<script>addEventListener("message", function (event) {' +
       '  if (event.source === frames[0] && event.data && event.data.pluginMessage) parent.postMessage(event.data, "*");' +
       '});</script>'
@@ -127,14 +139,14 @@ async function openPanel(page, origin, options = {}) {
     contentType: 'text/html; charset=utf-8', body: hostBody(origin, options)
   }));
   await page.goto(hostUrl);
+  await page.evaluate(() => window.resizeView(360, 72));
   const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
   // 从 #78 起默认收起为快捷条；这里的用例都针对完整面板，先展开。
   await ui.getByRole('button', { name: '展开设置' }).click();
   await expect(ui.locator('#panel-body')).toBeVisible();
   // 裁边默认开启（#58），开关收在「高级选项」里；这里断言助手返回的整图尺寸，显式关掉。
-  await ui.locator('#effect-settings > summary').click();
+  await ui.locator('#quick-smart').click();
   await ui.locator('#trim-transparent').uncheck();
-  await ui.locator('#effect-settings > summary').click();
   return ui;
 }
 
@@ -480,6 +492,22 @@ test('a saved pairing is used directly and never claimed again', async ({ page }
   expect(await page.evaluate(() => window.pluginMessages.filter(type => type === 'pairing-save')))
     .toHaveLength(0);
 });
+test('空令牌配对错误在成功配对后清除，不残留失败详情入口', async ({ page }) => {
+  await routeHelper(page, {
+    '/v1/claim': () => ({ status: 403, body: JSON.stringify({ error: { code: 'forbidden', message: '需手动配对' } }) }),
+    '/v1/health': healthResponse('ready')
+  });
+  const ui = await openPanel(page, TRUSTED);
+  await ui.locator('#helper-panel > summary').click();
+  await ui.locator('#helper-pair').click();
+  await expect(ui.locator('#quick-status')).toContainText('没有填写配对令牌');
+  await expect(ui.locator('#quick-details')).toBeVisible();
+  await pair(ui);
+  await expect(ui.locator('#helper-state')).toHaveText('已连接');
+  await expect(ui.locator('#quick-status')).not.toContainText('没有填写配对令牌');
+  await expect(ui.locator('#quick-details')).toBeHidden();
+});
+
 // #83：工具条的智能工具直接执行，复用现有助手检查、配对与执行路径，只提交一次。
 test('工具条智能抠图：复用助手检查并只提交一次（#83）', async ({ page }) => {
   const seen = await routeHelper(page, {

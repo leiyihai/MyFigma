@@ -2229,3 +2229,48 @@ test('大图裁切：处理中不开会话；开始新任务时收起会话且�
   assert.equal(second.messages.filter(message => message.type === 'process' && message.mode === 'crop').length, 0);
   assert.equal(opened.session.token, latest(second, 'crop-closed').token);
 });
+
+test('紧凑面板高度只在展开时接收，校验类型并夹取范围，不移动窗口', async () => {
+  const env = setup();
+  await env.figma.ui.onmessage({ type: 'panel-resize', height: 300 });
+  assert.equal(env.uiSizes.length, 0);
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  for (const height of [undefined, null, '300', NaN, Infinity, -Infinity]) {
+    await env.figma.ui.onmessage({ type: 'panel-resize', height });
+  }
+  assert.equal(env.uiSizes.length, 1);
+  for (const [height, expected] of [[210.6, 211], [1, 200], [99999, 624], [300, 300]]) {
+    await env.figma.ui.onmessage({ type: 'panel-resize', height });
+    assert.deepEqual(env.uiSizes.at(-1), { width: 360, height: expected });
+  }
+  const count = env.uiSizes.length;
+  await env.figma.ui.onmessage({ type: 'panel-resize', height: 300 });
+  assert.equal(env.uiSizes.length, count);
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
+  await env.figma.ui.onmessage({ type: 'panel-resize', height: 500 });
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
+  assert.deepEqual(env.uiSizes.at(-1), { width: 360, height: 300 });
+  assert.equal(env.uiPositions.length, 0);
+});
+
+test('两种大图忽略迟到的面板高度请求，退出恢复进入前的紧凑高度', async () => {
+  for (const type of ['editor', 'crop']) {
+    const env = setup({ imageSize: { width: 17, height: 17 } });
+    const preview = await ready(env);
+    await env.figma.ui.onmessage({ type: 'panel-expand' });
+    await env.figma.ui.onmessage({ type: 'panel-resize', height: 312 });
+    await env.figma.ui.onmessage({ type: type + '-open', sourceId: preview.source.id });
+    await flush();
+    const opened = latest(env, type + '-ready');
+    assert.ok(opened);
+    assert.deepEqual(env.uiSizes.at(-1), EDITOR_SIZE);
+    const count = env.uiSizes.length;
+    await env.figma.ui.onmessage({ type: 'panel-resize', height: 200 });
+    assert.equal(env.uiSizes.length, count);
+    await env.figma.ui.onmessage({ type: type + '-close', token: opened.token });
+    await flush();
+    assert.deepEqual(env.uiSizes.at(-1), { width: 360, height: 312 });
+    assert.equal(env.uiPositions.length, 0);
+  }
+});
