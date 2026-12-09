@@ -1755,6 +1755,8 @@ test('the panel starts collapsed at the quick-bar size and follows Figma themes'
   assert.equal(options.width, QUICK_SIZE.width);
   assert.equal(options.height, QUICK_SIZE.height);
   assert.equal(options.themeColors, true);
+  // #84：收起总高固定为工具条 48px + 常驻状态提示条 24px = 72px，不留区间。
+  assert.equal(QUICK_SIZE.height, 72, '收起总高应为工具条 48px + 状态提示条 24px');
 });
 
 // ---- 抠图快捷条（#78）：同一个窗口在快捷条与完整面板之间开合 ----
@@ -1959,123 +1961,45 @@ test('大图编辑期间的开合请求不改变窗口，退出仍回到完整�
   assert.deepEqual(env.uiSizes.at(-1), { width: PANEL_SIZE.width, height: PANEL_SIZE.height });
 });
 
-// ---- 抠图方式偏好（#79）：图方式记在 clientStorage，非法值回退，失败不阻断 ----
+// ---- 抠图工具条（#83）：方式菜单、方式偏好与菜单加高协议全部移除 ----
 
-const MATTING_MODE_KEY = 'imageMatting.mattingMode.v1';
-
-async function modeRpc(env, message) {
-  await env.figma.ui.onmessage(message);
-  await flush();
-  return env.messages.filter(entry => entry.type === 'matting-mode' && entry.requestId === message.requestId).at(-1);
-}
-
-test('抠图方式 is saved to clientStorage and loaded back on the next open（#79）', async () => {
-  const env = setup();
-  const first = await modeRpc(env, { type: 'matting-mode-load', requestId: 1 });
-  assert.equal(first.result, null, '首次打开没有保存值，由 UI 回退白底抠图');
-  assert.equal(first.error, undefined);
-
-  const saved = await modeRpc(env, { type: 'matting-mode-save', requestId: 2, mode: 'effect' });
-  assert.equal(saved.result, true);
-  assert.equal(env.storage.get(MATTING_MODE_KEY), 'effect');
-  // 与配对令牌分开存放，互不覆盖。
-  assert.equal(env.storage.has('imageMatting.pairing.v1'), false);
-
-  const loaded = await modeRpc(env, { type: 'matting-mode-load', requestId: 3 });
-  assert.equal(loaded.result, 'effect');
-});
-
-test('invalid 抠图方式 is rejected and never written（#79）', async () => {
-  const env = setup();
-  const reply = await modeRpc(env, { type: 'matting-mode-save', requestId: 1, mode: 'neon' });
-  assert.equal(reply.result, null);
-  assert.match(reply.error, /抠图方式/);
-  assert.equal(env.storage.size, 0);
-
-  const missing = await modeRpc(env, { type: 'matting-mode-save', requestId: 2 });
-  assert.equal(missing.result, null);
-  assert.equal(env.storage.size, 0);
-});
-
-test('an invalid stored 抠图方式 loads as null so the UI falls back to 白底抠图（#79）', async () => {
-  const env = setup();
-  env.storage.set(MATTING_MODE_KEY, 'neon');
-  const loaded = await modeRpc(env, { type: 'matting-mode-load', requestId: 1 });
-  assert.equal(loaded.result, null);
-});
-
-test('抠图方式 requests without a numeric request id are ignored（#79）', async () => {
-  const env = setup();
-  await env.figma.ui.onmessage({ type: 'matting-mode-save', mode: 'smart' });
-  await flush();
-  assert.equal(env.messages.filter(message => message.type === 'matting-mode').length, 0);
-  assert.equal(env.storage.size, 0);
-});
-
-test('a clientStorage failure is reported without blocking the next run（#79）', async () => {
-  const env = setup({ storageError: '本机偏好存储不可用' });
-  const save = await modeRpc(env, { type: 'matting-mode-save', requestId: 1, mode: 'smart' });
-  assert.equal(save.result, null);
-  assert.match(save.error, /本机偏好存储不可用/);
-  const load = await modeRpc(env, { type: 'matting-mode-load', requestId: 2 });
-  assert.equal(load.result, null);
-  assert.match(load.error, /本机偏好存储不可用/);
-
-  // 偏好失败不影响既有抠图路径。
-  const { process } = await start(env, 'white-bg');
-  assert.ok(process);
-  assert.equal(process.mode, 'white-bg');
-});
-
-test('方式菜单只向下加高窗口、不调用 reposition，关闭后按当前视图恢复高度（#79／#77）', async () => {
-  // 实测该客户端里 reposition 会把窗口送回默认位置：这里只允许 resize。
+test('主线程不再处理方式偏好与方式菜单协议，窗口几何仍只 resize（#83）', async () => {
   const env = setup({ uiPosition: { x: 120, y: 300 } });
   const options = env.uiOptions();
   assert.equal(options.width, QUICK_SIZE.width);
   assert.equal(options.height, QUICK_SIZE.height, '收起状态从快捷条尺寸启动');
   assert.equal(options.themeColors, true);
 
-  await env.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
-  await flush();
-  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
-  assert.equal(env.uiPositions.length, 0, '只加高不移动窗口');
-  await env.figma.ui.onmessage({ type: 'mode-menu-close' });
-  await flush();
-  assert.deepEqual(env.uiSizes.at(-1), { width: QUICK_SIZE.width, height: QUICK_SIZE.height });
+  // 旧协议（#79／#77）：一律忽略，不回包、不读也不写 clientStorage、不改窗口尺寸。
+  const sizesBefore = env.uiSizes.length;
+  for (const message of [
+    { type: 'matting-mode-load', requestId: 1 },
+    { type: 'matting-mode-save', requestId: 2, mode: 'effect' },
+    { type: 'mode-menu-open', height: 180 },
+    { type: 'mode-menu-close' }
+  ]) {
+    await env.figma.ui.onmessage(message);
+    await flush();
+  }
+  assert.equal(env.messages.filter(entry => entry.type === 'matting-mode').length, 0);
+  assert.equal(env.uiSizes.length, sizesBefore, '工具条不再请求窗口加高');
+  assert.equal(env.storage.size, 0, '不再写入“当前方式”偏好');
   assert.equal(env.uiPositions.length, 0);
 
-  // 展开面板里本来就有空间：既不加高也不缩小窗口，关闭仍回到面板尺寸。
-  const panel = setup({ uiPosition: { x: 120, y: 300 } });
-  await panel.figma.ui.onmessage({ type: 'panel-expand' });
+  // 开合仍只 resize：高度在 360 × 72（工具条 48 + 状态条 24）与 360 × 624 之间切换，从不调用 reposition。
+  await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
-  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
+  assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
+  assert.equal(env.uiPositions.length, 0);
+  await env.figma.ui.onmessage({ type: 'panel-collapse' });
   await flush();
-  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
-  assert.equal(panel.uiPositions.length, 0);
-  await panel.figma.ui.onmessage({ type: 'mode-menu-close' });
-  await flush();
-  assert.deepEqual(panel.uiSizes.at(-1), PANEL_SIZE);
+  assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
+  assert.equal(env.uiPositions.length, 0);
 
-  // 异常高度被夹取，非数字直接忽略。
-  await panel.figma.ui.onmessage({ type: 'panel-collapse' });
-  await flush();
-  const before = panel.uiSizes.length;
-  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 9999 });
-  await flush();
-  assert.deepEqual(panel.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 360 });
-  await panel.figma.ui.onmessage({ type: 'mode-menu-open', height: 'tall' });
-  await flush();
-  assert.equal(panel.uiSizes.length, before + 1);
-
-  // 宿主没有窗口位置能力也照常加高／还原，不抛错。
-  const blind = setup({ positionError: true });
-  await blind.figma.ui.onmessage({ type: 'mode-menu-open', height: 180 });
-  await flush();
-  assert.deepEqual(blind.uiSizes.at(-1), { width: QUICK_SIZE.width, height: 180 });
-  assert.equal(blind.uiPositions.length, 0);
-  await blind.figma.ui.onmessage({ type: 'mode-menu-close' });
-  await flush();
-  assert.deepEqual(blind.uiSizes.at(-1), QUICK_SIZE);
+  // 运行仍能照常开始：移除偏好不影响既有抠图路径。
+  const { process } = await start(env, 'white-bg');
+  assert.ok(process);
+  assert.equal(process.mode, 'white-bg');
 });
 
 // ---- 大图裁切（#81）：会话固定输入图层、退出恢复视图、草稿键与晚到回执 ----

@@ -25,13 +25,13 @@ import {
  * 所以换图、切页（即使切回）或源图被替换都不会把旧框套到新图。
  * 点选去镂空的 `editor-*` 协议与窗口能力保持不变，两套会话互斥。
  *
- * 快捷条（#78）：同一个窗口默认收起为 360 × 56 的图标横条（白底抠图／图标拆分／裁切
- * 与最右开合箭头），点箭头展开到既有 360 × 624 完整面板，再点收回。开合只改窗口几何：
- * 只调用 `figma.ui.resize`：保留窗口当前左上角，不调用 `figma.ui.reposition`。
- * 实测该客户端里 reposition 会把窗口送回默认位置；resize 本身会保持位置。
- * 也不重置 UI 里的 Tab、参数或运行状态。
- * 快捷执行与展开面板共用同一 `start` 路径、参数与批次；快捷条只把「最近触发／处理中／
- * 完成／失败」显示在工具条内，失败详情要设计者自己点开面板才看到。
+ * 抠图工具条（#78／#83）与状态提示条（#84）：默认收起为 360 × 72——上层 48 px
+ * 平铺六个工具与最右开合箭头，下层固定 24 px 常驻状态提示条。点箭头展开到既有
+ * 360 × 624 完整面板，再点收回。开合只改窗口几何：只调用 `figma.ui.resize`，保留
+ * 窗口当前左上角，不调用 `figma.ui.reposition`。实测该客户端里 reposition 会把窗口
+ * 送回默认位置；resize 本身会保持位置。也不重置 UI 里的 Tab、参数或运行状态。
+ * 快捷执行与展开面板共用同一 `start` 路径、参数与批次；提示条按失败 > 处理中 >
+ * 最近结果 > 选区摘要显示，失败详情从提示条进入，文字变化不改变窗口高度。
  *
  * 白底抠图（#54）只处理「恰好一个可见图片填充」的图层，算法在 `packages/image-matting`
  * 的 `cutoutWhiteBackground`：从边框泛洪判背景、距离场生成软边并反解颜色，被围住的
@@ -83,20 +83,16 @@ const ICON_MARKER_VALUE = 'icon';
 /** 统一尺寸副本的私有标记值，与散图区分。 */
 const ICON_TILE_MARKER_VALUE = 'icon-tile';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
-/** 当前抠图方式的偏好键（#79）：只存合法方式，与配对令牌分开。 */
-const MATTING_MODE_KEY = 'imageMatting.mattingMode.v1';
 
 /** 常态面板尺寸：既有约束，浏览器回归与 README 都断言 360 × 624。 */
 const PANEL_WIDTH = 360;
 const PANEL_HEIGHT = 624;
-/** 抠图快捷条（#78）：默认收起尺寸；同一窗口展开时回到完整面板。 */
+/** 抠图工具条（#78／#84）：默认收起尺寸 = 48px 工具条 + 24px 常驻状态提示条。 */
 const QUICK_WIDTH = 360;
-const QUICK_HEIGHT = 56;
+const QUICK_HEIGHT = 72;
 /** 大图编辑时临时放大的同一窗口尺寸；退出、取消、切页都恢复常态面板。 */
 const EDITOR_WIDTH = 720;
 const EDITOR_HEIGHT = 720;
-/** 收起状态只有 56px 高，方式菜单放不下时临时加高；上限只防异常请求。 */
-const MODE_MENU_MAX_HEIGHT = 360;
 /** 一次编辑最多接受的点的数量（防护性上限，不是交互限制）。 */
 const EDITOR_MAX_HOLES = 512;
 
@@ -111,13 +107,6 @@ const EDITOR_CANCELLED_MESSAGE = '已取消大图编辑，未生成图层；原�
 
 /** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底／点选去镂空或图标拆分。 */
 type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split' | 'crop';
-
-/**
- * 抠图方式的偏好值（#79）：主按钮代表当前方式，重复打开插件时记住它。
- * 特效方式不记底色，执行时仍用面板里当前选中的自动／黑底／白底。
- */
-type MattingMode = 'white-bg' | 'effect' | 'smart';
-const MATTING_MODES: readonly MattingMode[] = ['white-bg', 'effect', 'smart'];
 
 /** 图标拆分的抠图方式：自动按白底判定选本地白底抠图或模型；白底抠图只走本地；智能模型只走助手。 */
 type SplitMode = 'auto' | 'white' | 'model';
@@ -206,10 +195,6 @@ type PluginMessage =
   | { type: 'crop-close'; token?: number; toQuick?: boolean }
   | { type: 'panel-expand' }
   | { type: 'panel-collapse' }
-  | { type: 'mode-menu-open'; height?: number }
-  | { type: 'mode-menu-close' }
-  | { type: 'matting-mode-load'; requestId?: number }
-  | { type: 'matting-mode-save'; requestId?: number; mode?: string }
   | { type: 'pairing-load'; requestId?: number }
   | { type: 'pairing-save'; requestId?: number; pairing?: Pairing }
   | { type: 'pairing-clear'; requestId?: number };
@@ -1784,78 +1769,6 @@ async function handlePairing(message: PluginMessage): Promise<void> {
   }
 }
 
-/**
- * 当前抠图方式（#79）只存在 figma.clientStorage；读不到或值不合法时回 null，
- * 由 UI 回退白底抠图。UI 侧也校验一次，保存值不合法不会阻断执行。
- */
-function validMattingMode(value: unknown): MattingMode | null {
-  return typeof value === 'string' && (MATTING_MODES as readonly string[]).includes(value)
-    ? value as MattingMode
-    : null;
-}
-
-/** 跨 realm 的宿主错误不一定是本 realm 的 Error 实例；只取可用的 message。 */
-function errorMessage(error: unknown, fallback: string): string {
-  if (error && typeof error === 'object' && 'message' in error) {
-    const text = String((error as { message?: unknown }).message ?? '');
-    if (text) return text;
-  }
-  return fallback;
-}
-
-async function handleMattingMode(message: PluginMessage): Promise<void> {
-  if (message.type !== 'matting-mode-load' && message.type !== 'matting-mode-save') return;
-  const requestId = message.requestId;
-  if (!Number.isInteger(requestId)) return;
-  const reply = (result: unknown, error?: string) =>
-    figma.ui.postMessage({ type: 'matting-mode', requestId, result, error });
-  try {
-    if (message.type === 'matting-mode-load') {
-      const stored = await figma.clientStorage.getAsync(MATTING_MODE_KEY);
-      reply(validMattingMode(stored));
-      return;
-    }
-    const mode = validMattingMode(message.mode);
-    if (!mode) throw new Error('抠图方式无效：只支持白底抠图、特效抠图或智能抠图。');
-    await figma.clientStorage.setAsync(MATTING_MODE_KEY, mode);
-    reply(true);
-  } catch (error) {
-    reply(null, errorMessage(error, '抠图方式保存失败'));
-  }
-}
-
-/**
- * 方式菜单（#79／#77）需要临时加高同一个窗口：收起状态只有 56px，菜单放不下就会被裁切。
- * 加高时把窗口左上角向上平移同样的高度，让快捷条在屏幕上的位置保持不动、菜单在它上方展开
- * （窗口的底部刚好是原来那条快捷条）；屏幕上方空间不足时 y 夹到 0，仍然保证窗口加高。
- * 只改高度与 y，宽度与当前视图状态不变；关闭时按当前视图恢复高度并回到加高前的位置。
- */
-function applyModeMenuResize(message: PluginMessage): void {
-  // 大图编辑期间界面占满窗口，与开合一样不能被菜单拆掉。
-  if (uiView === 'editor' || uiView === 'crop') return;
-  const current = viewSize(uiView === 'panel' ? 'panel' : 'quick');
-  if (message.type === 'mode-menu-open') {
-    const requested = Math.round(Number(message.height));
-    if (!Number.isFinite(requested)) return;
-    // 菜单只要求「够放」：不把窗口缩到比当前视图更小，也不超过防护性上限。
-    // 只加高、不移动窗口：左上角由宿主 resize 保持，快捷条不会跳到默认位置。
-    const limit = Math.max(current.height, MODE_MENU_MAX_HEIGHT);
-    const height = Math.min(Math.max(requested, current.height), limit);
-    if (height <= current.height) return;
-    try {
-      figma.ui.resize(current.width, height);
-    } catch (error) {
-      console.error('调整方式菜单窗口高度失败', error);
-    }
-    return;
-  }
-  try {
-    figma.ui.resize(current.width, current.height);
-  } catch (error) {
-    console.error('恢复方式菜单窗口高度失败', error);
-  }
-}
-
 figma.on('selectionchange', () => { void sendSelectionToUI(); });
 figma.on('currentpagechange', () => {
   ++pageVersion;
@@ -1888,14 +1801,6 @@ figma.ui.onmessage = async (message: PluginMessage) => {
   }
   if (message.type === 'panel-expand') { applyUiView('panel'); return; }
   if (message.type === 'panel-collapse') { applyUiView('quick'); return; }
-  if (message.type === 'mode-menu-open' || message.type === 'mode-menu-close') {
-    applyModeMenuResize(message);
-    return;
-  }
-  if (message.type === 'matting-mode-load' || message.type === 'matting-mode-save') {
-    await handleMattingMode(message);
-    return;
-  }
   if (message.type === 'pairing-load' || message.type === 'pairing-save' || message.type === 'pairing-clear') {
     await handlePairing(message);
     return;

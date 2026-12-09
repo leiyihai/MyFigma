@@ -31,8 +31,6 @@ function hostBody(origin, options = {}) {
     'window.sourceBytes = null;' +
     'window.pairingStorage = ' + storedPairing + ';' +
     'window.pluginMessages = [];' +
-    'window.storedMode = null;' +
-    'window.modeSaves = [];' +
     'window.postToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.replyToUI = function (msg) { frames[0].frames[0].postMessage({ pluginMessage: msg }, "*"); };' +
     'window.makeSourcePng = async function () {' +
@@ -96,12 +94,6 @@ function hostBody(origin, options = {}) {
     '      ok: !msg.skipped, width: msg.width || 0, height: msg.height || 0,' +
     '      message: msg.skipped ? (msg.message || "已跳过") : ("✅ 已生成「" + item.name + " 智能抠图」，尺寸 2 × 2；原图未修改。") });' +
     '    window.sendNextItem();' +
-    '  }' +
-    '  if (msg.type === "matting-mode-load" && msg.requestId) window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: window.storedMode });' +
-    '  if (msg.type === "matting-mode-save" && msg.requestId) {' +
-    '    window.modeSaves.push(msg.mode || null);' +
-    '    window.storedMode = msg.mode || null;' +
-    '    window.replyToUI({ type: "matting-mode", requestId: msg.requestId, result: true });' +
     '  }' +
     '  if (msg.type === "pairing-load" && msg.requestId) window.replyToUI({ type: "pairing", requestId: msg.requestId, result: window.pairingStorage });' +
     '  if (msg.type === "pairing-save" && msg.requestId) {' +
@@ -488,8 +480,8 @@ test('a saved pairing is used directly and never claimed again', async ({ page }
   expect(await page.evaluate(() => window.pluginMessages.filter(type => type === 'pairing-save')))
     .toHaveLength(0);
 });
-// #79：快捷条方式菜单切到智能抠图，复用现有助手检查、配对与执行路径，只提交一次。
-test('方式菜单切到智能抠图：复用助手检查并只提交一次（#79）', async ({ page }) => {
+// #83：工具条的智能工具直接执行，复用现有助手检查、配对与执行路径，只提交一次。
+test('工具条智能抠图：复用助手检查并只提交一次（#83）', async ({ page }) => {
   const seen = await routeHelper(page, {
     '/v1/health': healthResponse('ready'),
     '/v1/matting': () => ({ status: 200, contentType: 'image/png', body: RESULT_PNG })
@@ -498,27 +490,28 @@ test('方式菜单切到智能抠图：复用助手检查并只提交一次（#7
   await postSelection(page);
   await expect(ui.locator('#helper-state')).toHaveText(/已连接/);
 
-  // 收起后再用方式菜单：主按钮图标、名称与对勾都跟着当前方式走。
+  // 收起后直接点智能工具：不再有方式菜单或「当前方式」偏好。
   await ui.getByRole('button', { name: '收起设置' }).click();
   await expect(ui.locator('#panel-body')).toBeHidden();
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'white-bg');
-  await ui.locator('#quick-mode-arrow').click();
-  await ui.getByRole('menuitemradio', { name: '智能抠图' }).click();
-  await expect(ui.locator('#quick-mode-menu')).toBeHidden();
+  const smart = ui.locator('#quick-smart');
+  await expect(smart).toHaveAttribute('aria-label', '智能抠图');
+  await smart.click();
 
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('data-mode', 'smart');
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-label', '智能抠图');
   await expect.poll(() => page.evaluate(() => window.startMessages))
     .toEqual([{ sourceId: 'panel-art', mode: 'smart' }]);
-  await expect.poll(() => page.evaluate(() => window.modeSaves)).toEqual(['smart']);
+  await expect(smart).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => page.evaluate(() => window.results.length)).toBe(1);
   // 只发一次助手请求，且仍走同一份 PNG 收尾与回贴约定。
   expect(seen.filter(entry => entry.path === '/v1/matting')).toHaveLength(1);
-  await expect(ui.locator('#quick-status')).toHaveText('正在处理…');
+  await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
   await expect(ui.locator('#panel-body')).toBeHidden();
+  // 工具条不再读写方式偏好，也不发方式菜单协议。
+  expect(await page.evaluate(() => window.pluginMessages.filter(type =>
+    type === 'matting-mode-load' || type === 'matting-mode-save' ||
+    type === 'mode-menu-open' || type === 'mode-menu-close'))).toEqual([]);
   await page.evaluate(() => window.postToUI({
     type: 'done', token: 1, ok: true, message: '✅ 已生成「光效底图 智能抠图」'
   }));
   await expect(ui.locator('#quick-status')).toHaveText('完成 1 张');
-  await expect(ui.locator('#quick-mode-run')).toHaveAttribute('aria-pressed', 'true');
+  await expect(smart).toHaveAttribute('aria-pressed', 'true');
 });
