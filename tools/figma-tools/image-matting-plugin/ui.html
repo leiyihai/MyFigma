@@ -555,7 +555,9 @@
     background: var(--bg);
   }
   #quick-status {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     flex: 1 1 auto;
     min-width: 0;
     height: 20px;
@@ -565,11 +567,12 @@
     color: var(--muted);
     font-size: 12px;
     line-height: 20px;
-    text-align: left;
+    text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  #quick-status-text { min-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
   #quick-status.ok { color: var(--ok); }
   #quick-status.error { color: var(--danger); }
   #quick-status.warn { color: var(--warn); }
@@ -625,11 +628,23 @@
   #panel-body:not([hidden]) { animation: panel-fade 140ms ease-out; }
   /* 一层导航、一列参数；预览不再占一整块工作台。 */
   #app-scroll { flex: 1 1 auto; padding: 10px 12px; }
-  .selection-stage:has(.preview:not([hidden])) { grid-template-columns: 44px minmax(0, 1fr); column-gap: 10px; }
-  .selection-stage .preview { grid-column: 1; grid-row: 1; width: 44px; height: 44px; cursor: default; }
-  .selection-stage:has(.preview:not([hidden])) > .source { grid-column: 2; grid-row: 1; align-self: center; }
-  .selection-stage > .selection-notice, .selection-stage > details { grid-column: 1 / -1; }
-  .selection-stage:has(.source:not([hidden])) > .selection-notice { display: none; }
+  /* 选图说明与元数据统一由顶部状态提示条呈现，不再重复占一行。 */
+  body:has(#panel-body:not([hidden])) { --quick-status-height: 40px; }
+  body:has(#panel-body:not([hidden])) #quick-status {
+    height: 36px; line-height: 16px; padding-top: 2px; padding-bottom: 2px;
+    white-space: pre-line;
+  }
+  body:has(#panel-body:not([hidden])) #quick-status-text {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
+  #panel-body .selection-stage { display: contents; }
+  #panel-body .selection-stage > .source,
+  #panel-body .selection-stage > .selection-notice { display: none; }
+  #panel-body .selection-stage .preview {
+    position: fixed; top: 52px; left: 10px; z-index: 2;
+    width: 32px; height: 32px; cursor: default;
+  }
+  body:has(#panel-body:not([hidden]) [role="tabpanel"]:not([hidden]) .preview:not([hidden])) #quick-status { padding-left: 44px; }
   .source-size { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .source-name { font-size: 12px; font-weight: 550; }
   .actions { grid-template-columns: 1fr; order: 10; }
@@ -714,7 +729,7 @@
   <!-- 状态提示条（#84）：工具条下方独立的一行窄条，始终存在、高度固定；文字原位替换。
        失败详情只从这里进入，没有失败时不显示入口。 -->
   <div id="quick-status-bar" class="quick-status-bar">
-    <span id="quick-status" role="status" aria-atomic="true"></span>
+    <span id="quick-status" role="status" aria-atomic="true"><span id="quick-status-text"></span></span>
     <span id="quick-details-sep" aria-hidden="true" hidden>·</span>
     <button id="quick-details" type="button" hidden aria-label="查看失败详情">详情</button>
   </div>
@@ -874,7 +889,7 @@
           <div id="crop-line-top" class="crop-line horizontal"></div>
           <div id="crop-line-bottom" class="crop-line horizontal"></div>
         </div>
-        <p id="crop-empty" class="crop-empty">选中一张图片后，这里显示完整图片。</p>
+        <p id="crop-empty" class="crop-empty">裁切预览</p>
 
       </div>
 
@@ -1165,12 +1180,23 @@
           details: succeeded > 0 && !!batch && batch.mode === 'split' && !el('split-result').hidden };
       }
       if (state.ready && state.sources.length) {
+        if (quickPanelExpanded && !cropViewActive()) {
+          if (document.body.dataset.panelTool === 'quick-crop' && state.sources.length !== 1) {
+            return { text: '裁切请只选中一张图片（当前 ' + state.sources.length + ' 张）', kind: '', details: false };
+          }
+          if (state.sources.length === 1) {
+            var source = state.sources[0];
+            return { text: source.name + '\n源图 ' + source.imageWidth + ' × ' + source.imageHeight +
+              ' · 图层 ' + Math.round(source.layerWidth) + ' × ' + Math.round(source.layerHeight),
+              kind: '', details: false };
+          }
+        }
         return { text: '已选中 ' + state.sources.length + ' 张图片', kind: '', details: false };
       }
       if (state.selectionState === 'unsupported' && state.selectionMessage) {
         return { text: state.selectionMessage, kind: '', details: false };
       }
-      return { text: '未选择图片', kind: '', details: false };
+      return { text: quickPanelExpanded ? '请在画布中选中图片图层' : '未选择图片', kind: '', details: false };
     }
 
     function renderQuick() {
@@ -1188,7 +1214,7 @@
       status.classList.toggle('ok', view.kind === 'ok');
       status.classList.toggle('error', view.kind === 'error');
       status.classList.toggle('warn', view.kind === 'warn');
-      status.textContent = view.text;
+      el('quick-status-text').textContent = view.text;
       el('quick-details').setAttribute('aria-label', view.kind === 'warn' ? '查看拆分提示'
         : (view.kind === 'ok' ? '查看拆分结果' : '查看失败详情'));
       el('quick-details').setAttribute('data-kind', view.kind);
@@ -2345,7 +2371,7 @@
       el('crop-source').hidden = true;
       el('crop-hint').hidden = false;
       el('crop-hint').textContent = hint || '请在画布中直接选中一张图片图层。';
-      el('crop-empty').textContent = '选中一张图片后，这里显示完整图片。';
+      el('crop-empty').textContent = '裁切预览';
       el('crop-canvas').width = 0;
       el('crop-canvas').height = 0;
       drawCrop();

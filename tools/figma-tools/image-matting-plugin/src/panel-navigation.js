@@ -40,7 +40,8 @@
   }
 
   function contentHeight() {
-    var height = 72;
+    var height = el('quick-bar').getBoundingClientRect().height +
+      el('quick-status-bar').getBoundingClientRect().height;
     Array.from(el('app-scroll').children).forEach(function (node) {
       var box = node.getBoundingClientRect();
       if (!box.height) return;

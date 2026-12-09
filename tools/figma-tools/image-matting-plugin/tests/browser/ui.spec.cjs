@@ -3065,7 +3065,7 @@ test('助手异常只影响依赖它的路径：首屏出现「打开本机助�
     .toEqual([{ sourceId: 'panel-art', mode: 'white-bg' }]);
 });
 
-test('紧凑白底首屏没有横向滚动，44px 静态预览与唯一执行按钮可见（#80）', async ({ page }) => {
+test('紧凑白底首屏没有横向滚动，顶部32px静态预览与唯一执行按钮可见（#80）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   await postSelection(page);
   // 低频内容的折叠容器都在，且默认收起。
@@ -3114,8 +3114,8 @@ test('紧凑白底首屏没有横向滚动，44px 静态预览与唯一执行按
   await expect(ui.locator('#open-editor')).toBeHidden();
   await expect(ui.locator('#run-white-bg')).toBeVisible();
   const preview = ui.locator('#preview-wrap');
-  await expect(preview).toHaveCSS('width', '44px');
-  await expect(preview).toHaveCSS('height', '44px');
+  await expect(preview).toHaveCSS('width', '32px');
+  await expect(preview).toHaveCSS('height', '32px');
   await preview.click();
   expect(await page.evaluate(() => window.editorOpens)).toEqual([]);
   await expect(ui.locator('#panel-matting button.primary')).toHaveCount(0);
@@ -4018,7 +4018,7 @@ test('状态优先级为失败 > 处理中 > 结果 > 选区摘要，详情是�
 
   // 选区变化清除最近结果，回到选区摘要；没有失败就不再有详情入口。
   await postSelection(page, SOURCE_PIXELS, { id: 'panel-b', name: '按钮底图 B' });
-  await expect(ui.locator('#quick-status')).toHaveText('已选中 1 张图片');
+  await expect(ui.locator('#quick-status')).toHaveText('按钮底图 B\n源图 2 × 2 · 图层 472 × 606');
   await expect(ui.locator('#quick-details')).toBeHidden();
 
   // 结果覆盖选区摘要，并保留到下一次操作。
@@ -4291,7 +4291,7 @@ test('本会话无记录默认抠图；面板切换不写记录，重开不恢�
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
 });
 
-test('72px 顶部占用下动态面板无横向溢出，达到624上限后内容滚动且助手恢复可见（#84／#85）', async ({ page }) => {
+test('88px顶部占用下动态面板无横向溢出，达到624上限后内容滚动且助手恢复可见（#84／#85）', async ({ page }) => {
   await page.route(HELPER + '/**', route => route.abort('connectionrefused'));
   const ui = await openPanel(page, TRUSTED);
 
@@ -4311,9 +4311,9 @@ test('72px 顶部占用下动态面板无横向溢出，达到624上限后内容
   expect(top.inner.height).toBeGreaterThanOrEqual(200);
   expect(top.inner.height).toBeLessThan(624);
   expect(top.barHeight).toBe(QUICK_BAR_HEIGHT);
-  expect(top.lineHeight).toBe(QUICK_STATUS_HEIGHT);
+  expect(top.lineHeight).toBe(40);
   expect(top.lineTop).toBeGreaterThanOrEqual(top.barBottom - 0.5);
-  expect(top.lineBottom).toBe(QUICK_BAR_HEIGHT + QUICK_STATUS_HEIGHT);
+  expect(top.lineBottom).toBe(QUICK_BAR_HEIGHT + 40);
   expect(top.panelTop).toBeGreaterThanOrEqual(top.lineBottom - 0.5);
 
   // 展开长选区原因，内容达到 624px 上限后只在 #app-scroll 内滚动。
@@ -4521,7 +4521,7 @@ test('详细状态默认隐藏，失败摘要不撑高窗口，点击唯一详�
   await postSelection(page);
   await expect(ui.locator('#status')).toBeHidden();
   const height = () => ui.locator('body').evaluate(() => innerHeight);
-  await expect.poll(height).toBe(210);
+  await expect.poll(height).toBe(200);
   const before = await height();
   await ui.locator('#run-white-bg').click();
   await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
@@ -4557,6 +4557,47 @@ test('已展开批次详情中的长短状态替换不改变窗口高度', async
     expect(await ui.locator('body').evaluate(() => innerHeight)).toBe(height);
     expect(await page.evaluate(() => window.panelSizes.length)).toBe(requests);
   }
+});
+
+test('六页共用顶部两行选图提示，名称尺寸不重复，小预览保留在提示条内', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  const ids = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop'];
+  for (const id of ids) {
+    await ui.locator('#' + id).click();
+    await expect(ui.locator('#quick-status')).toHaveText('请在画布中选中图片图层');
+    await expect(ui.locator('#quick-status-bar')).toHaveCSS('height', '40px');
+    await expect(ui.locator('#quick-status')).toHaveCSS('text-align', 'center');
+    await expect(ui.locator('#quick-status')).toHaveCSS('align-items', 'center');
+    const centers = await ui.locator('#quick-status').evaluate(node => {
+      const outer = node.getBoundingClientRect();
+      const inner = node.firstElementChild.getBoundingClientRect();
+      return { outer: outer.y + outer.height / 2, inner: inner.y + inner.height / 2 };
+    });
+    expect(Math.abs(centers.outer - centers.inner)).toBeLessThanOrEqual(1);
+    for (const selector of ['#hint', '#split-hint', '#crop-hint']) {
+      await expect(ui.locator(selector)).toBeHidden();
+    }
+  }
+  await postSelection(page);
+  for (const id of ids) {
+    await ui.locator('#' + id).click();
+    await expect(ui.locator('#quick-status')).toHaveText('光效底图\n源图 2 × 2 · 图层 472 × 606');
+    for (const selector of ['#source-meta', '#split-source', '#crop-source']) {
+      await expect(ui.locator(selector)).toBeHidden();
+    }
+    if (id !== 'quick-crop') {
+      const preview = ui.locator(id === 'quick-split' ? '#split-preview-wrap' : '#preview-wrap');
+      await expect(preview).toBeVisible();
+      const box = await preview.boundingBox();
+      const status = await ui.locator('#quick-status-bar').boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(status.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(status.y + status.height);
+    }
+  }
+  await ui.getByRole('button', { name: '收起设置' }).click();
+  await expect(ui.locator('#quick-status-bar')).toHaveCSS('height', '24px');
+  await expect(ui.locator('#quick-status')).toHaveText('已选中 1 张图片');
+  await expectNoQuickRunMessages(page);
 });
 
 test('六个逻辑页在浅深主题下保持紧凑几何并保存真实窗口截图', async ({ page }, testInfo) => {
