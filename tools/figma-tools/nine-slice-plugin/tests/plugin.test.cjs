@@ -157,6 +157,25 @@ test('original batch skips a mixed selection, keeps every source, and generates 
   assert.deepEqual([result.success, result.skipped, result.failed], [1, 1, 0]);
   assert.equal(result.issues[0].name, '说明');
 });
+test('original batch sizes the component from the source layer, not the native image pixels', async () => {
+  // The designer scaled the layer to 714×595.44 on the canvas while its image
+  // fill is still 1084×904; the marked guides are in layer coordinates, so the
+  // generated component must be that layer size instead of 1084×904.
+  const env = setup([[714, 595.4390869140625]], { imageSize: { width: 1084, height: 904 } });
+  const preview = await batchPreview(env);
+  await runBatch(env, preview, { margins: { left: 20, right: 20, top: 164, bottom: 122 } });
+  const component = env.created[0];
+  assert.deepEqual([component.width, component.height], [714, 595]);
+  assert.deepEqual(component.children.map(slice => [slice.x, slice.y, slice.width, slice.height]),
+    [[0, 0, 20, 164], [20, 0, 674, 164], [694, 0, 20, 164],
+      [0, 164, 20, 309], [20, 164, 674, 309], [694, 164, 20, 309],
+      [0, 473, 20, 122], [20, 473, 674, 122], [694, 473, 20, 122]]);
+  const record = JSON.parse(component.data['myfigma.nineSlice.v1']);
+  assert.deepEqual([record.width, record.height], [714, 595]);
+  assert.deepEqual(record.margins, { left: 20, right: 20, top: 164, bottom: 122 });
+  assert.equal(env.images.length, 0);
+});
+
 test('original batch places a group to the right of the sources and unrelated siblings, retains names and honors gap settings', async () => {
   const env = setup([[100, 80], [60, 60]]);
   const [first, second] = env.sources;
@@ -171,7 +190,7 @@ test('original batch places a group to the right of the sources and unrelated si
   assert.ok(env.sources.every(source => !source.removed));
   assert.equal(obstacle.x, 300);
   assert.equal(env.images.length, 0);
-  assert.equal(env.created[1].width, 100); // Uses native pixels, not the 60px canvas width.
+  assert.equal(env.created[1].width, 60); // Uses the source layer size, not the 100px image.
   assert.equal(JSON.parse(env.created[1].data['myfigma.nineSlice.v1']).overlap, true);
 });
 

@@ -12,7 +12,7 @@ async function openPreview(page, batchMode = false) {
     const blob = await new Promise(resolve => canvas.toBlob(resolve));
     const preview = {
       type: 'update-preview', bytes: new Uint8Array(await blob.arrayBuffer()), width: 100, height: 80,
-      originalSize: { width: 200, height: 160 }, batchAvailable: true,
+      batchAvailable: true,
       plainImage: { id: 'layer-1', name: '测试图片', width: 100, height: 80 }
     };
     window.addEventListener('message', ({ data }) => {
@@ -319,7 +319,10 @@ test('original batch restores legacy gap settings and explains deletion, while c
   await expect(page.locator('#compact-btn')).toBeVisible();
   await expect(page.locator('#batch-warning')).toBeHidden();
   await page.getByRole('radio', { name: '原图直出' }).check();
-  await expect(page.locator('#preview-img')).toHaveCSS('width', '200px');
+  // 原图直出 keeps the selected layer's box and stretches the raw image inside
+  // it, so the guides stay in the coordinates the designer marked.
+  await expect(page.locator('#preview-img')).toHaveCSS('width', '100px');
+  await expect(page.locator('#preview-img')).toHaveCSS('object-fit', 'fill');
   await expect(page.locator('#compact-btn')).toBeHidden();
   await expect(page.locator('#deleteOriginal')).not.toBeChecked();
   await expect(page.locator('#overlap')).toBeChecked();

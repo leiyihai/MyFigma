@@ -305,10 +305,9 @@ async function sendBatchPreview(snapshot: BatchSnapshot) {
       const image = figma.getImageByHash(source.hash);
       if (!image) continue;
       const bytes = await image.getBytesAsync();
-      const originalSize = await image.getSizeAsync().catch(() => undefined);
       if (!sameBatchSource(source, page) || !bytes.length) continue;
       if (token === previewVersion && batchMatches(snapshot))
-        figma.ui.postMessage({ type: 'update-preview', batch, bytes, originalSize,
+        figma.ui.postMessage({ type: 'update-preview', batch, bytes,
           width: source.width, height: source.height, plainImage: batchImagePreview(source) });
       return;
     } catch (error) {
@@ -470,6 +469,13 @@ function batchSource(node: SceneNode, page: PageNode): BatchSource | null {
     destination: outerLayout ? page : parent as Container, name: node.name,
     hash: fill.imageHash, scaleMode: fill.scaleMode, appearance: sourceAppearance(node),
     width: node.width, height: node.height };
+}
+
+// Whole-pixel canvas for 原图直出; the UI samples and previews plain layers at
+// the same rounded size, so guides, slices and the record share one grid.
+function layerPixelSize({ width, height }: { width: number; height: number }): Size {
+  const whole = (value: number) => Math.max(1, Math.round(value));
+  return { width: whole(width), height: whole(height) };
 }
 
 function sameBatchSource(source: BatchSource, page: PageNode): boolean {
@@ -682,7 +688,12 @@ async function generateBatch(msg: BatchStart) {
       try {
         const image = figma.getImageByHash(source.hash);
         if (!image) { fail('unreadable'); continue; }
-        size = original ? await image.getSizeAsync() : { width: source.width, height: source.height };
+        // The guides are marked in layer coordinates, so the output canvas is the
+        // source layer's own box — rounded to whole pixels like the compact
+        // raster — not the image fill's native pixel size. A layer scaled with K
+        // on the canvas therefore produces a K-scaled component while the raw
+        // image is still reused unchanged.
+        size = original ? layerPixelSize(source) : { width: source.width, height: source.height };
         if (original && !planFits(size, margins, overlap)) { skip('margins'); continue; }
         bytes = await image.getBytesAsync();
         if (!bytes.length) { fail('unreadable'); continue; }

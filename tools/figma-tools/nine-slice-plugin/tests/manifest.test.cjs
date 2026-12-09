@@ -15,6 +15,6 @@ test('canonical manifest points at built main and UI files', () => {
     assert.ok(target.startsWith(pluginRoot + path.sep), field + ' must stay inside the plugin');
     assert.ok(existsSync(target), field + ' target does not exist; run npm run build first: ' + manifest[field]);
   }
-  assert.equal(manifest.main, 'dist/code-v4.js');
-  assert.equal(manifest.ui, 'dist/ui-v4.html');
+  assert.equal(manifest.main, 'dist/code-v5.js');
+  assert.equal(manifest.ui, 'dist/ui-v5.html');
 });

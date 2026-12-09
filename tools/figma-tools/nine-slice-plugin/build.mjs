@@ -19,5 +19,5 @@ await writeFile('dist/ui.html', source.replace(placeholder, () => `<script>${cor
 await rm('dist/manifest.json', { force: true });
 // Cache-busted entry points: Figma can keep an old dist/code.js after
 // re-importing the same manifest path, even when the plugin name changes.
-await copyFile('dist/code.js', 'dist/code-v4.js');
-await copyFile('dist/ui.html', 'dist/ui-v4.html');
+await copyFile('dist/code.js', 'dist/code-v5.js');
+await copyFile('dist/ui.html', 'dist/ui-v5.html');
