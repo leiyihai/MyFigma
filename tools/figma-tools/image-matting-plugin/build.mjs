@@ -57,6 +57,15 @@ let html = source.replace(corePlaceholder, () => `<script>${core.outputFiles[0].
 html = html.replace(helperPlaceholder, () => `<script>${helper.outputFiles[0].text}</script>`);
 html = html.replace(viewportPlaceholder, () => `<script>${viewport.outputFiles[0].text}</script>`);
 html = html.replace(cropPlaceholder, () => `<script>${crop.outputFiles[0].text}</script>`);
+// Figma receives a single HTML string: toolbar PNGs must not use relative URLs.
+for (const name of ['white-bg', 'effect', 'smart', 'hole', 'split', 'crop']) {
+  const placeholder = `__TOOL_ICON_${name.replaceAll('-', '_').toUpperCase()}__`;
+  if (html.split(placeholder).length !== 2) {
+    throw new Error(`ui.html must contain exactly one ${placeholder}`);
+  }
+  const png = await readFile(new URL(`assets/${name}.png`, import.meta.url));
+  html = html.replace(placeholder, () => `data:image/png;base64,${png.toString('base64')}`);
+}
 await writeFile('dist/ui.html', html);
 
 // Keep one canonical manifest at the plugin root; stale copies point at the wrong main path.

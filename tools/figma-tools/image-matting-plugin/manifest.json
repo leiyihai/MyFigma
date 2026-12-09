@@ -1,5 +1,5 @@
 {
-  "name": "图片抠图",
+  "name": "图片工具箱",
   "api": "1.0.0",
   "main": "dist/code-v1.js",
   "capabilities": [],

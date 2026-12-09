@@ -4,8 +4,8 @@ const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { manifest, pluginRoot, builtPath } = require('./built-plugin.cjs');
 
-test('canonical manifest exposes 图片抠图 with its own plugin ID', () => {
-  assert.equal(manifest.name, '图片抠图');
+test('canonical manifest exposes 图片工具箱 with its own plugin ID', () => {
+  assert.equal(manifest.name, '图片工具箱');
   assert.equal(manifest.id, 'figma-project-assets-image-matting');
   assert.deepEqual(manifest.networkAccess.allowedDomains, ['none']);
   assert.deepEqual(manifest.networkAccess.devAllowedDomains, ['http://localhost:38474']);

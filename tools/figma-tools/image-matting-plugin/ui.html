@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>图片抠图</title>
+<title>图片工具箱</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -527,7 +527,7 @@
   #crop-view-status.ok { color: var(--ok); }
   [hidden] { display: none !important; }
   /* 抠图工具条（#82／#83）：默认收起的一行横条，平铺六个工具；完整面板从它下方展开。
-     图标统一 20px 视觉、1.5px 描边、currentColor，悬停／聚焦才显示完整名称。 */
+     六张彩色 PNG 统一 28px 视觉，悬停／聚焦名称复用底部状态提示条。 */
   .quick-bar {
     position: relative;
     display: flex;
@@ -538,37 +538,21 @@
     padding: 0 8px;
     background: var(--bg);
   }
-  .quick-actions { display: flex; flex: none; align-items: center; gap: 0; }
+  .quick-actions { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: 4px; }
   button.quick-button {
     position: relative;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 40px;
+    flex: none;
     padding: 0;
     border-color: transparent;
     border-radius: var(--radius);
     background: transparent;
     color: var(--ink);
   }
-  /* 名称区：六个图标右侧、开合箭头左侧的固定留白。只在悬停或聚焦时写入完整名称，
-     文字在工具条内部换行，不越出窗口，也不盖住下方 24px 状态提示条。 */
-  .quick-name {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    justify-content: flex-end;
-    min-width: 0;
-    max-height: calc(var(--quick-bar-height) - 8px);
-    overflow: hidden;
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 14px;
-    text-align: right;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-  button.quick-button svg { display: block; width: 20px; height: 20px; }
+  button.quick-button img { display: block; width: 28px; height: 28px; pointer-events: none; }
   button.quick-button:hover:not(:disabled) {
     border-color: var(--line);
     background: var(--surface-hover);
@@ -643,7 +627,7 @@
   /* 大图编辑与大图裁切各用自己的状态行，提示条让位，不重复显示。 */
   body:has(#editor:not([hidden])) #quick-status-bar,
   body:has(#crop-view:not([hidden])) #quick-status-bar { display: none; }
-  /* 悬停／键盘聚焦的名称写在工具条内部的名称区，不再用越出按钮的伪元素。 */
+  /* 名称与状态共用底部提示条，箭头始终独立保留。 */
   button.quick-toggle {
     position: relative;
     display: grid;
@@ -684,65 +668,32 @@
   <!-- 抠图工具条（#82／#83）：默认收起时一行平铺六个工具，各自直接执行；最右箭头只开合面板。 -->
   <header id="quick-bar" class="quick-bar" role="toolbar" aria-label="抠图工具条" aria-orientation="horizontal">
     <div class="quick-actions">
-      <!-- 六个工具只用同一套 20px 视觉、1.5px 描边的 UI3 几何图标，不分组、不隐藏为「当前方式」。 -->
+      <!-- 六张彩色 PNG 在构建时内嵌，离线加载，不分组、不隐藏为「当前方式」。 -->
       <button id="quick-white-bg" class="quick-button" type="button" data-tool="white-bg"
         data-hint="白底抠图" aria-label="白底抠图" aria-pressed="false" aria-disabled="true">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <rect x="2.5" y="2.5" width="15" height="15" rx="3" />
-          <path d="M10 10h3.3v3.3H10z" fill="currentColor" stroke="none" fill-opacity=".45" />
-          <path d="M13.3 13.3h3.3v3.3h-3.3z" fill="currentColor" stroke="none" fill-opacity=".45" />
-          <path d="M13.3 10h3.3v3.3h-3.3zM10 13.3h3.3v3.3H10z" fill="none"
-            stroke="currentColor" stroke-opacity=".45" />
-        </svg>
+        <img src="__TOOL_ICON_WHITE_BG__" alt="" width="28" height="28" draggable="false" />
       </button>
       <button id="quick-effect" class="quick-button" type="button" data-tool="effect"
         data-hint="特效抠图" aria-label="特效抠图" aria-pressed="false" aria-disabled="true">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <rect x="2.5" y="6.5" width="11" height="11" rx="3" />
-          <rect x="6.5" y="2.5" width="11" height="11" rx="3" fill="currentColor" fill-opacity=".18" />
-        </svg>
+        <img src="__TOOL_ICON_EFFECT__" alt="" width="28" height="28" draggable="false" />
       </button>
       <button id="quick-smart" class="quick-button" type="button" data-tool="smart"
         data-hint="智能抠图" aria-label="智能抠图" aria-pressed="false" aria-disabled="true">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <circle cx="8" cy="7.5" r="2.75" />
-          <path d="M3 17.25c0-2.8 2.24-4.75 5-4.75s5 1.95 5 4.75" />
-          <path d="M15.35 2.6l.9 2.15 2.15.9-2.15.9-.9 2.15-.9-2.15-2.15-.9 2.15-.9z"
-            fill="currentColor" fill-opacity=".24" />
-        </svg>
+        <img src="__TOOL_ICON_SMART__" alt="" width="28" height="28" draggable="false" />
       </button>
       <button id="quick-hole" class="quick-button" type="button" data-tool="hole"
-        data-hint="点选去镂空：点掉封闭白区" aria-label="镂空" aria-pressed="false">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <circle cx="10" cy="10" r="7.25" />
-          <circle cx="10" cy="10" r="3.75" />
-          <circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none" />
-        </svg>
+        data-hint="镂空" aria-label="镂空" aria-pressed="false">
+        <img src="__TOOL_ICON_HOLE__" alt="" width="28" height="28" draggable="false" />
       </button>
       <button id="quick-split" class="quick-button" type="button" data-tool="split"
         data-hint="图标拆分" aria-label="图标拆分" aria-pressed="false" aria-disabled="true">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <rect x="2.5" y="2.5" width="6" height="6" rx="1.75" />
-          <rect x="11.5" y="2.5" width="6" height="6" rx="1.75" />
-          <rect x="2.5" y="11.5" width="6" height="6" rx="1.75" />
-          <rect x="11.5" y="11.5" width="6" height="6" rx="1.75" />
-        </svg>
+        <img src="__TOOL_ICON_SPLIT__" alt="" width="28" height="28" draggable="false" />
       </button>
       <button id="quick-crop" class="quick-button" type="button" data-tool="crop"
         data-hint="裁切" aria-label="裁切" aria-pressed="false">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <path d="M6.25 2.5v11.25H17.5" />
-          <path d="M2.5 6.25h11.25V17.5" />
-        </svg>
+        <img src="__TOOL_ICON_CROP__" alt="" width="28" height="28" draggable="false" />
       </button>
     </div>
-    <span id="quick-name" class="quick-name" aria-hidden="true"></span>
     <button id="quick-toggle" class="quick-toggle" type="button" aria-expanded="false"
       aria-controls="panel-body" aria-label="展开设置" data-hint="展开设置">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
@@ -1133,14 +1084,18 @@
       renderQuick();
     }
 
-    // 名称区只在悬停或聚焦时显示当前按钮的完整名称；两个来源分开记，移出或失焦各自清除。
+    // 名称临时占用底部状态条，不改状态数据；离开后重新计算最新状态。
     var quickName = { hover: null, focus: null };
     function renderQuickName() {
-      var target = quickName.focus || quickName.hover;
-      var name = target && target.getAttribute('data-hint');
-      el('quick-name').textContent = name || '';
+      renderQuick();
     }
     function bindQuickName(button) {
+      // 激活按钮后让位给操作反馈，下一次悬停／聚焦再显示名称。
+      button.addEventListener('click', function () {
+        quickName.hover = null;
+        quickName.focus = null;
+        renderQuickName();
+      }, true);
       button.addEventListener('pointerenter', function () {
         // 悬停到另一个按钮时，前一个按钮残留的焦点名称让位给当前悬停目标。
         if (quickName.focus && quickName.focus !== button) quickName.focus = null;
@@ -1152,7 +1107,8 @@
         renderQuickName();
       });
       button.addEventListener('focus', function () {
-        quickName.focus = button;
+        // 鼠标点击不留下名称焦点，移出即可恢复状态；键盘焦点仍可读名称。
+        quickName.focus = button.matches(':focus-visible') ? button : null;
         renderQuickName();
       });
       button.addEventListener('blur', function () {
@@ -1172,7 +1128,7 @@
     }
 
     /**
-     * 状态提示条的优先级（#84）：失败 > 处理中 > 最近一次结果 > 当前选区摘要。
+     * 状态提示条优先级：失败 > 处理中 > 悬停／聚焦名称 > 临时说明 > 最近结果 > 选区摘要。
      * 批次与选区都只读公开的 UI 状态；失败保留到下一次操作或选区变化。
      */
     function quickStatusView() {
@@ -1203,6 +1159,13 @@
           kind: '', details: false
         };
       }
+      if (quick.stopped) {
+        return { text: '已切换页面，未完成', kind: 'error', details: true };
+      }
+      var nameTarget = quickName.focus || quickName.hover;
+      if (nameTarget) {
+        return { text: nameTarget.getAttribute('data-hint') || '', kind: '', details: false };
+      }
       if (quick.note) {
         return { text: quick.note, kind: '', details: false };
       }
@@ -1211,9 +1174,6 @@
       if (skipped > 0) parts.push('跳过 ' + skipped + ' 张');
       if (parts.length) {
         return { text: parts.join(' · '), kind: succeeded > 0 ? 'ok' : '', details: false };
-      }
-      if (quick.stopped) {
-        return { text: '已切换页面，未完成', kind: 'error', details: true };
       }
       if (state.ready && state.sources.length) {
         return { text: '已选中 ' + state.sources.length + ' 张图片', kind: '', details: false };
