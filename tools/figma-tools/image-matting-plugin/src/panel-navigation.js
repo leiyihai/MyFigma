@@ -19,12 +19,12 @@
   }
 
   function extraSummary() {
-    var enabled = el('split-tile-enabled').checked;
+    var enabled = el('split-output-skill').getAttribute('aria-pressed') === 'true';
     var shape = ['square', 'circle', 'rounded'].find(function (name) {
       return el('split-shape-' + name).getAttribute('aria-pressed') === 'true';
     });
     var labels = { square: '方形', circle: '圆形', rounded: '圆角' };
-    var text = enabled ? '副本：' + el('split-tile-size').value + 'px · ' + labels[shape] : '不输出副本';
+    var text = enabled ? '技能裁切 · ' + labels[shape] : '技能裁切';
     if (el('split-settings-summary').textContent !== text) el('split-settings-summary').textContent = text;
     var trim = el('trim-transparent').checked ? '裁透明边' : '保留原尺寸';
     if (el('effect-summary').textContent !== trim) el('effect-summary').textContent = trim;

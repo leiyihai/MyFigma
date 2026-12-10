@@ -121,12 +121,11 @@ type CropRequest = {
 };
 type CropPayload = { left?: number; right?: number; top?: number; bottom?: number; keepSize?: boolean };
 
-/** 统一尺寸副本参数；只接受 UI 提供的三种形状。 */
-type SplitTiles = {
-  size: number;
-  shape: IconTileShape;
-  radiusRatio: number;
-};
+/** 一次只允许一种副本模式；只有技能裁切接收形状参数。 */
+type SplitTiles = { size: number } & (
+  | { mode: 'normalize' | 'fit' }
+  | { mode?: never; shape: IconTileShape; radiusRatio: number }
+);
 
 const SPLIT_MODES = new Set<string>(['auto', 'white', 'model']);
 const TILE_SHAPES = new Set<string>(['square', 'circle', 'rounded']);
@@ -173,11 +172,11 @@ type SplitIconPayload = {
   width?: number;
   height?: number;
   bytes?: Uint8Array;
-  /** 勾选统一尺寸副本时随图标回传的副本 PNG（边长为批次参数 size）。 */
+  /** 所选模式需要副本时随图标回传的 PNG（边长为批次参数 size）。 */
   tile?: Uint8Array;
 };
 
-type SplitTilesPayload = { size?: number; shape?: string; radiusRatio?: number };
+type SplitTilesPayload = { size?: number; mode?: string; shape?: string; radiusRatio?: number };
 
 type PluginMessage =
   | { type: 'ui-ready' }
@@ -256,7 +255,7 @@ type Batch = {
   trim: boolean;
   /** 图标拆分的抠图方式；其它模式固定为 auto。 */
   splitMode: SplitMode;
-  /** 图标拆分的统一尺寸副本参数；未勾选高级选项时为 undefined。 */
+  /** 图标拆分的副本参数；原样拆分时为 undefined。 */
   tiles?: SplitTiles;
   /** 手动裁切的边距与输出方式；其它模式为 undefined。 */
   crop?: CropRequest;
@@ -637,13 +636,13 @@ function containsSelection(nodes: readonly SceneNode[], requested: readonly stri
 }
 
 /**
- * 解析高级选项里的统一尺寸副本参数。未传表示不输出副本；尺寸非法或形状未知时
- * 整批不开始（避免悄悄用错参数），圆角比例按 1%–50% 夹取。
+ * 解析所选输出模式的副本参数；未传表示原样拆分。
+ * 参数非法时整批不开始，技能裁切的圆角比例按 1%–50% 夹取。
  */
 function parseSplitTiles(value: unknown): { ok: true; tiles?: SplitTiles } | { ok: false; message: string } {
   if (value === undefined || value === null) return { ok: true };
   if (typeof value !== 'object') {
-    return { ok: false, message: '统一尺寸副本参数无效：请重新勾选高级选项后再试。' };
+    return { ok: false, message: '副本参数无效：请重新选择输出模式。' };
   }
   const raw = value as SplitTilesPayload;
   if (typeof raw.size !== 'number' || !Number.isInteger(raw.size)
@@ -653,6 +652,13 @@ function parseSplitTiles(value: unknown): { ok: true; tiles?: SplitTiles } | { o
       message: `统一尺寸副本的边长必须是 ${ICON_TILE_MIN_SIZE}–${ICON_TILE_MAX_SIZE} 的整数。`
     };
   }
+  if (raw.mode !== undefined) {
+    if ((raw.mode !== 'normalize' && raw.mode !== 'fit')
+      || raw.shape !== undefined || raw.radiusRatio !== undefined) {
+      return { ok: false, message: '副本输出模式无效：请只选择一种输出模式。' };
+    }
+    return { ok: true, tiles: { size: raw.size, mode: raw.mode } };
+  }
   if (typeof raw.shape !== 'string' || !TILE_SHAPES.has(raw.shape)) {
     return { ok: false, message: '统一尺寸副本的形状只能是方形、圆形或圆角。' };
   }
@@ -660,7 +666,7 @@ function parseSplitTiles(value: unknown): { ok: true; tiles?: SplitTiles } | { o
     ok: true,
     tiles: {
       size: raw.size,
-      shape: raw.shape as SplitTiles['shape'],
+      shape: raw.shape as IconTileShape,
       radiusRatio: clampIconCornerRatio(raw.radiusRatio ?? ICON_TILE_DEFAULT_CORNER_RATIO)
     }
   };

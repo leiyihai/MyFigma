@@ -62,6 +62,7 @@ export {
   ICON_TILE_SUPERSAMPLE,
   clampIconCornerRatio,
   cropIconToSize,
+  sizeIconToCanvas,
   type IconTileShape,
   type TilePixels
 } from './icon-tile.js';

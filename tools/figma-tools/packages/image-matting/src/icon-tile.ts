@@ -1,5 +1,5 @@
 /**
- * 统一尺寸副本裁切（#56）纯像素核心。
+ * 图标副本纯像素核心。技能裁切沿用 #56 规则。
  *
  * 规则对齐 ArtistToolkit `tools/icon_export/core.py` 的 `crop_icon`：
  * - `square`：以最小边为基准撑满目标边长，再放大 {@link ICON_TILE_FIT_SCALE} 倍，
@@ -11,6 +11,8 @@
  * 重采样按通道独立做 Lanczos3（与 Pillow 的 RGBA 缩放一致，不做预乘），
  * 保证透明边缘的半透明像素不因预乘被压暗。本模块不依赖 DOM、Canvas 或 Figma。
  */
+
+import { contentBounds, CONTENT_ALPHA_THRESHOLD } from './content-bounds.js';
 
 /** 默认统一尺寸边长。 */
 export const ICON_TILE_DEFAULT_SIZE = 128;
@@ -180,6 +182,40 @@ function cropRegion(
     output.set(data.subarray(start, start + width * 4), row * width * 4);
   }
   return { width, height, data: output };
+}
+
+/** 等比缩放内容并居中贴到透明方形画布，不做形状裁切。 */
+export function sizeIconToCanvas(
+  icon: TilePixels, size: number, mode: 'normalize' | 'fit'
+): TilePixels {
+  validateIcon(icon);
+  validateSize(size, '副本边长', ICON_TILE_MAX_SIZE);
+  const bounds = contentBounds(icon.data, icon.width, icon.height);
+  const output = { width: size, height: size, data: new Uint8ClampedArray(size * size * 4) };
+  if (!bounds) return output;
+  const { x, y, width, height } = bounds;
+  let scale = size / Math.max(width, height);
+  if (mode === 'normalize') {
+    let area = 0;
+    for (let row = y; row < y + height; row += 1) {
+      for (let col = x; col < x + width; col += 1) {
+        if (icon.data[(row * icon.width + col) * 4 + 3] > CONTENT_ALPHA_THRESHOLD) area += 1;
+      }
+    }
+    // 沿用旧脚本的可见面积目标，改以统一输出画布为基准；碰边即停止放大。
+    scale = Math.min(scale, Math.sqrt((size * size * 0.5) / area));
+  }
+  const targetWidth = Math.min(size, Math.max(1, Math.round(width * scale)));
+  const targetHeight = Math.min(size, Math.max(1, Math.round(height * scale)));
+  const cropped = cropRegion(icon.data, icon.width, x, y, width, height);
+  const resized = resizeLanczos(cropped.data, width, height, targetWidth, targetHeight);
+  const left = Math.floor((size - targetWidth) / 2);
+  const top = Math.floor((size - targetHeight) / 2);
+  for (let row = 0; row < targetHeight; row += 1) {
+    const offset = row * targetWidth * 4;
+    output.data.set(resized.subarray(offset, offset + targetWidth * 4), ((top + row) * size + left) * 4);
+  }
+  return output;
 }
 
 function insideShape(

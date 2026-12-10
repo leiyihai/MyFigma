@@ -1409,7 +1409,23 @@ test('非法抠图方式或副本参数在开始前被拒绝，不派发任何�
   const tilesFailure = latest(env, 'done');
   assert.equal(tilesFailure.ok, false);
   assert.match(tilesFailure.message, /统一尺寸/);
+
+  await env.figma.ui.onmessage({
+    type: 'start', sourceIds: [preview.source.id], mode: 'split',
+    tiles: { size: 128, mode: 'normalize', shape: 'square' }
+  });
+  await flush();
+  assert.equal(env.messages.filter(message => message.type === 'process').length, 0);
+  assert.match(latest(env, 'done').message, /只选择一种输出模式/);
   assert.equal(env.created.length, 0);
+});
+
+test('视觉对齐和等比满幅的参数原样交给 UI', async () => {
+  for (const mode of ['normalize', 'fit']) {
+    const tiles = { size: 96, mode };
+    const { process } = await startSplit(setup(), { tiles });
+    assert.deepEqual({ ...process.tiles }, tiles);
+  }
 });
 
 test('统一尺寸副本排在散图块右侧，保持行列关系并带尺寸后缀与独立标记', async () => {

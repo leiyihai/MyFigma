@@ -384,7 +384,9 @@ function hostBody(origin, options = {}) {
     '        if (icon.tile) {' +
     '          var decodedTile = await window.decodePng(icon.tile);' +
     '          tiles.push({ width: decodedTile.width, height: decodedTile.height,' +
-    '            cornerAlpha: decodedTile.pixels[0][3], centerAlpha: decodedTile.pixels[Math.floor(decodedTile.pixels.length / 2)][3] });' +
+    '            cornerAlpha: decodedTile.pixels[0][3],' +
+    '            centerAlpha: decodedTile.pixels[Math.floor(decodedTile.height / 2) * decodedTile.width + Math.floor(decodedTile.width / 2)][3],' +
+    '            visibleArea: decodedTile.pixels.filter(pixel => pixel[3] > 10).length });' +
     '        }' +
     '      }' +
     '      window.splitResult = icons;' +
@@ -1010,7 +1012,7 @@ test('图标拆分 支持多选批量，清单逐项处理且每张各自成块'
 
   await splitButton.click();
   await expect.poll(() => page.evaluate(() => window.splitStarts)).toEqual([{
-    sourceId: null, sourceIds: ['montage-a', 'montage-b'], splitMode: 'auto', tiles: null
+    sourceId: null, sourceIds: ['montage-a', 'montage-b'], splitMode: 'auto', tiles: { size: 128, mode: 'normalize' }
   }]);
 
   await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBe(2);
@@ -1022,7 +1024,7 @@ test('图标拆分 支持多选批量，清单逐项处理且每张各自成块'
   await expect(ui.locator('#batch-summary')).toContainText('成功 2 张');
   await expect(ui.locator('#batch-summary')).toContainText('共拆出 2 个图标');
   await expect(ui.locator('#batch-summary')).toContainText('原合图与已有结果未修改');
-  await expect(ui.locator('#split-count')).toHaveText('2 个图标');
+  await expect(ui.locator('#split-count')).toHaveText('2 个图标 · 2 个副本');
   await expect(splitButton).toBeEnabled();
 
   const metrics = await ui.locator('body').evaluate(() => ({
@@ -1128,19 +1130,18 @@ test('图标拆分 fails with 疑似白缝不足 and returns no icons when nothi
   await expect(splitButton).toBeEnabled();
 });
 
-// #56：高级选项默认收起；勾选后才传副本参数并输出统一尺寸副本。
-test('图标拆分 高级选项默认收起，勾选后才传副本参数并输出统一尺寸副本', async ({ page }) => {
+test('图标拆分 四种输出模式互斥，默认视觉对齐，技能裁切藏在更多设置', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const splitButton = ui.locator('#panel-split').getByRole('button', { name: '图标拆分', exact: true });
   await ui.getByRole('tab', { name: '图标拆分' }).click();
 
-  // 默认：自动、高级选项收起、不勾选统一尺寸。
+  // 默认：自动抠图、视觉对齐、更多设置收起。
   await expect(ui.locator('#split-mode-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(ui.locator('#split-mode-white')).toHaveAttribute('aria-pressed', 'false');
   await expect(ui.locator('#split-mode-model')).toHaveAttribute('aria-pressed', 'false');
   await expect(ui.locator('#split-advanced-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(ui.locator('#split-advanced-body')).toBeHidden();
-  await expect(ui.locator('#split-tile-enabled')).not.toBeChecked();
+  await expect(ui.locator('#split-output-normalize')).toHaveAttribute('aria-pressed', 'true');
 
   await postSplitMontage(page, 240, 140, [
     { x: 20, y: 20, w: 80, h: 80, rgba: [30, 60, 90, 255] },
@@ -1148,20 +1149,33 @@ test('图标拆分 高级选项默认收起，勾选后才传副本参数并输�
   ]);
   await expect(splitButton).toBeEnabled();
 
-  // 收起时运行：start 消息里没有 tiles，结果不含副本。
-  await splitButton.click();
-  await expect.poll(() => page.evaluate(() => window.splitStarts.at(-1))).toEqual({
-    sourceId: 'montage', sourceIds: ['montage'], splitMode: 'auto', tiles: null
-  });
-  await expect.poll(() => page.evaluate(() => window.splitRuns.length)).toBe(1);
-  expect(await page.evaluate(() => window.splitRuns[0].tiles)).toEqual([]);
+  async function run(mode) {
+    if (mode) await ui.locator('#split-output-' + mode).click();
+    await splitButton.click();
+    await expect(splitButton).toBeEnabled();
+    return page.evaluate(() => ({
+      params: window.splitStarts.at(-1).tiles,
+      tiles: window.splitRuns.at(-1).tiles
+    }));
+  }
+  const aligned = await run();
+  expect(aligned.params).toEqual({ size: 128, mode: 'normalize' });
+  expect(aligned.tiles).toHaveLength(2);
+  expect(aligned.tiles[0].visibleArea).toBeGreaterThan(8000);
+  expect(aligned.tiles[0].visibleArea).toBeLessThan(8500);
+  const fitted = await run('fit');
+  expect(fitted.params).toEqual({ size: 128, mode: 'fit' });
+  expect(fitted.tiles[0].visibleArea).toBe(128 * 128);
+  expect(await run('raw')).toEqual({ params: null, tiles: [] });
+  await expect(ui.locator('#split-size-row')).toBeHidden();
   await expect(ui.locator('#split-count')).toHaveText('2 个图标');
-  await expect(splitButton).toBeEnabled();
-  // 展开高级选项，勾选统一尺寸，选圆角并改比例；形状按钮切换时圆角比例行才显示。
+  // 展开更多设置，切换到技能裁切，选圆角并修改比例。
   await ui.locator('#split-advanced-toggle').click();
   await expect(ui.locator('#split-advanced-toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(ui.locator('#split-advanced-body')).toBeVisible();
-  await ui.locator('#split-tile-enabled').check();
+  await ui.locator('#split-output-skill').click();
+  await expect(ui.locator('#split-output-raw')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.locator('#split-output-normalize')).toHaveAttribute('aria-pressed', 'false');
   await expect(ui.locator('#split-tile-options')).toBeVisible();
   await expect(ui.locator('#split-tile-size')).toHaveValue('128');
   await expect(ui.locator('#split-shape-square')).toHaveAttribute('aria-pressed', 'true');
@@ -1174,10 +1188,10 @@ test('图标拆分 高级选项默认收起，勾选后才传副本参数并输�
   await ui.locator('#split-radius').fill('0.2');
   await ui.locator('#split-advanced-toggle').click();
   await expect(ui.locator('#split-advanced-body')).toBeHidden();
-  await expect(ui.locator('#split-settings-summary')).toHaveText('副本：128px · 圆角');
+  await expect(ui.locator('#split-settings-summary')).toHaveText('技能裁切 · 圆角');
 
   await splitButton.click();
-  await expect.poll(() => page.evaluate(() => window.splitStarts.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.splitStarts.length)).toBe(4);
   await expect.poll(() => page.evaluate(() => window.splitStarts.at(-1))).toEqual({
     sourceId: 'montage', sourceIds: ['montage'], splitMode: 'auto',
     tiles: { size: 128, shape: 'rounded', radiusRatio: 0.2 }
@@ -4491,18 +4505,18 @@ test('助手只在相关页面显示，拆分更多设置改变真实高度且�
   await expect(ui.locator('#helper-panel')).toBeHidden();
   const compact = await height();
   await ui.locator('#split-advanced-toggle').click();
-  await ui.locator('#split-tile-enabled').check();
+  await ui.locator('#split-output-skill').click();
   await ui.locator('#split-shape-rounded').click();
   await ui.locator('#split-tile-size').fill('256');
   await expect.poll(height).toBeGreaterThan(compact);
   await ui.locator('#quick-crop').click();
   await expect(ui.locator('#crop-stage')).toHaveCSS('height', '192px');
   await ui.locator('#quick-split').click();
-  await expect(ui.locator('#split-tile-enabled')).toBeChecked();
+  await expect(ui.locator('#split-output-skill')).toHaveAttribute('aria-pressed', 'true');
   await expect(ui.locator('#split-tile-size')).toHaveValue('256');
   await expect(ui.locator('#split-shape-rounded')).toHaveAttribute('aria-pressed', 'true');
   await ui.locator('#split-advanced-toggle').click();
-  await expect(ui.locator('#split-settings-summary')).toHaveText('副本：256px · 圆角');
+  await expect(ui.locator('#split-settings-summary')).toHaveText('技能裁切 · 圆角');
   await expect.poll(height).toBe(compact);
   await ui.locator('#split-mode-model').click();
   await expect(ui.locator('#helper-panel')).toBeVisible();

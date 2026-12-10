@@ -165,7 +165,6 @@
   .disclosure:hover:not(:disabled) { background: var(--surface); }
   .disclosure-meta { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
   .disclosure-body { padding: 0 0 6px 14px; }
-  .tile-metrics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
   #helper-panel, #batch-panel { margin-top: 8px; }
   .pair-row { display: flex; flex-wrap: wrap; gap: 6px; }
   .pair-row .field { width: auto; flex: 1 1 132px; }
@@ -656,7 +655,7 @@
   .disclosure-body { padding: 4px 0 2px; gap: 6px; }
   .option-row { grid-template-columns: 54px minmax(0, 1fr); gap: 6px; }
   .check-row { min-height: 24px; font-size: 12px; gap: 6px; }
-  #split-tile-note { display: none; }
+  #split-output-note { margin: 0; }
   #split-advanced-body .section-head { display: block; }
   .crop-stage { height: 192px; }
   #crop-surface { gap: 8px; }
@@ -818,16 +817,26 @@
             <button id="split-mode-model" type="button" aria-pressed="false">智能模型</button>
           </div>
         </div>
+        <div class="option-row">
+          <span class="option-label">输出模式</span>
+          <div class="mode-buttons" role="group" aria-label="常用输出模式" aria-describedby="split-output-note">
+            <button id="split-output-raw" type="button" aria-pressed="false">原样拆分</button>
+            <button id="split-output-normalize" type="button" aria-pressed="true">视觉对齐</button>
+            <button id="split-output-fit" type="button" aria-pressed="false">等比满幅</button>
+          </div>
+        </div>
+        <p id="split-output-note" class="help">按可见面积缩放，让图标看起来大小接近。</p>
+        <div id="split-size-row" class="option-row">
+          <label class="option-label" for="split-tile-size">边长 (px)</label>
+          <input id="split-tile-size" class="field" type="number" min="16" max="2048" step="1" value="128">
+        </div>
         <div class="utility">
           <button id="split-advanced-toggle" class="disclosure" type="button" aria-expanded="false" aria-controls="split-advanced-body">
-            更多设置<span id="split-settings-summary" class="disclosure-meta">不输出副本</span>
+            更多设置<span id="split-settings-summary" class="disclosure-meta">技能裁切</span>
           </button>
           <div id="split-advanced-body" class="disclosure-body" hidden>
-            <div class="section-head">
-              <label class="check-row" for="split-tile-enabled">
-                <input id="split-tile-enabled" type="checkbox" aria-describedby="split-tile-note"> 输出统一尺寸副本
-              </label>
-              <span id="split-tile-note" class="help">独立副本，不替换散图</span>
+            <div class="mode-buttons">
+              <button id="split-output-skill" type="button" aria-pressed="false" aria-describedby="split-output-note">技能裁切</button>
             </div>
             <div id="split-tile-options" class="control-stack compact" hidden>
               <div class="option-row">
@@ -838,15 +847,9 @@
                   <button id="split-shape-rounded" type="button" aria-pressed="false">圆角</button>
                 </div>
               </div>
-              <div class="tile-metrics">
-                <div class="option-row">
-                  <label class="option-label" for="split-tile-size">尺寸 (px)</label>
-                  <input id="split-tile-size" class="field" type="number" min="16" max="2048" step="1" value="128">
-                </div>
-                <div class="option-row" id="split-radius-row" hidden>
-                  <label class="option-label" for="split-radius">圆角比例</label>
-                  <input id="split-radius" class="field" type="number" min="0.01" max="0.5" step="0.01" value="0.14">
-                </div>
+              <div class="option-row" id="split-radius-row" hidden>
+                <label class="option-label" for="split-radius">圆角比例</label>
+                <input id="split-radius" class="field" type="number" min="0.01" max="0.5" step="0.01" value="0.14">
               </div>
             </div>
           </div>
@@ -1455,7 +1458,8 @@
     }
     var SPLIT_CONTROL_IDS = [
       'split-mode-auto', 'split-mode-white', 'split-mode-model', 'split-advanced-toggle',
-      'split-tile-enabled', 'split-tile-size', 'split-shape-square', 'split-shape-circle',
+      'split-output-raw', 'split-output-normalize', 'split-output-fit', 'split-output-skill',
+      'split-tile-size', 'split-shape-square', 'split-shape-circle',
       'split-shape-rounded', 'split-radius'
     ];
     function setOptionsBusy(busy) {
@@ -3045,7 +3049,7 @@
 
     /**
      * 图标拆分（#55／#56）：按抠图方式拿到已抠底的整张合图，再按连通域与白缝拆图，
-     * 最后逐个编码 PNG；勾选高级选项时再按统一尺寸裁切并编码副本。
+     * 最后逐个编码 PNG，按所选输出模式额外生成副本。
      * 一项合图只回一条 result，用 icons 携带全部散图（每项可带 tile 副本）；
      * 任何失败都不输出图标。
      */
@@ -3101,8 +3105,8 @@
             || typeof ImageMatting.montageHasTransparency !== 'function') {
           throw new Error('图标拆分算法未加载，请重新打开插件。');
         }
-        if (tiles && typeof ImageMatting.cropIconToSize !== 'function') {
-          throw new Error('统一尺寸裁切算法未加载，请重新打开插件。');
+        if (tiles && typeof (tiles.mode ? ImageMatting.sizeIconToCanvas : ImageMatting.cropIconToSize) !== 'function') {
+          throw new Error('图标副本算法未加载，请重新打开插件。');
         }
         var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
         if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
@@ -3155,9 +3159,9 @@
           var png = await encodePng(cropped.width, cropped.height, cropped.data);
           var icon = { x: box.x, y: box.y, width: cropped.width, height: cropped.height, bytes: png };
           if (tiles) {
-            var tile = ImageMatting.cropIconToSize(
-              cropped, tiles.size, tiles.shape, tiles.radiusRatio
-            );
+            var tile = tiles.mode
+              ? ImageMatting.sizeIconToCanvas(cropped, tiles.size, tiles.mode)
+              : ImageMatting.cropIconToSize(cropped, tiles.size, tiles.shape, tiles.radiusRatio);
             icon.tile = await encodePng(tile.width, tile.height, tile.data);
           }
           icons.push(icon);
@@ -3345,11 +3349,27 @@
       });
       el('split-radius-row').hidden = shape !== 'rounded';
     }
-    /** 折叠只控制显示，副本输出由独立开关决定。 */
+    var SPLIT_OUTPUT_NOTES = {
+      raw: '只生成原始散图。',
+      normalize: '按可见面积缩放，让图标看起来大小接近。',
+      fit: '按最长边撑满方形画布，不拉伸、不裁切。',
+      skill: '按形状裁切已归一化的技能图标。'
+    };
+    var splitOutput = 'normalize';
+    function selectSplitOutput(mode) {
+      splitOutput = mode;
+      Object.keys(SPLIT_OUTPUT_NOTES).forEach(function (name) {
+        el('split-output-' + name).setAttribute('aria-pressed', name === mode ? 'true' : 'false');
+      });
+      el('split-size-row').hidden = mode === 'raw';
+      el('split-tile-options').hidden = mode !== 'skill';
+      el('split-output-note').textContent = SPLIT_OUTPUT_NOTES[mode];
+    }
     function splitTileOptions() {
-      if (!el('split-tile-enabled').checked) return null;
-      var size = parseInt(el('split-tile-size').value, 10);
-      if (!isFinite(size)) size = 128;
+      if (splitOutput === 'raw') return null;
+      var field = el('split-tile-size');
+      var size = field.value === '' ? 128 : Number(field.value);
+      if (splitOutput !== 'skill') return { size: size, mode: splitOutput };
       var ratio = parseFloat(el('split-radius').value);
       if (!isFinite(ratio)) ratio = 0.14;
       return { size: size, shape: selectedTileShape(), radiusRatio: ratio };
@@ -3376,7 +3396,7 @@
       };
       if (mode === 'split') {
         message.splitMode = selectedSplitMode();
-        var tiles = splitTileOptions();
+        var tiles = fromQuick ? null : splitTileOptions();
         if (tiles) message.tiles = tiles;
       }
       if (ids.length === 1) message.sourceId = ids[0];
@@ -3480,8 +3500,8 @@
       el('split-advanced-toggle').setAttribute('aria-expanded', expanded ? 'false' : 'true');
       el('split-advanced-body').hidden = expanded;
     });
-    el('split-tile-enabled').addEventListener('change', function () {
-      el('split-tile-options').hidden = !el('split-tile-enabled').checked;
+    Object.keys(SPLIT_OUTPUT_NOTES).forEach(function (mode) {
+      el('split-output-' + mode).addEventListener('click', function () { selectSplitOutput(mode); });
     });
     el('split-shape-square').addEventListener('click', function () { selectTileShape('square'); });
     el('split-shape-circle').addEventListener('click', function () { selectTileShape('circle'); });
