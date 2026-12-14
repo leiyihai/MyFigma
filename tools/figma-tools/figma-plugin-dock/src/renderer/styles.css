@@ -10,9 +10,10 @@
   --fpd-danger: #d93a1a;
   --fpd-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
   --fpd-radius: 12px;
-  --fpd-right-offset: 248px;
-  /* Matches the gap updateOffset() leaves between the dock and the properties panel. */
+  --fpd-center: 50vw;
+  --fpd-available-width: calc(100vw - 16px);
   --fpd-top-offset: 8px;
+  --fpd-dock-height: 50px;
   position: fixed;
   inset: 0;
   z-index: 2147483000;
@@ -68,14 +69,15 @@
 .fpd-dock {
   position: fixed;
   top: var(--fpd-top-offset);
-  right: var(--fpd-right-offset);
+  left: var(--fpd-center);
+  transform: translateX(-50%);
   display: flex;
-  flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 48px;
-  max-height: calc(100vh - var(--fpd-top-offset) - 24px);
-  padding: 6px 4px;
+  width: max-content;
+  max-width: var(--fpd-available-width);
+  height: var(--fpd-dock-height);
+  padding: 4px;
   pointer-events: auto;
   background: var(--fpd-surface);
   border: 1px solid var(--fpd-border);
@@ -86,14 +88,13 @@
 
 .fpd-list {
   display: flex;
-  flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 100%;
   flex: 1 1 auto;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -112,6 +113,10 @@
   height: 40px;
   border-radius: 8px;
   transition: background 100ms ease, transform 100ms ease;
+}
+
+.fpd-ui .fpd-item:focus-visible {
+  outline-offset: -2px;
 }
 
 .fpd-item:hover {
@@ -170,13 +175,11 @@
 
 .fpd-footer {
   display: flex;
-  flex-direction: column;
   align-items: center;
   gap: 2px;
-  width: 100%;
   flex: 0 0 auto;
-  padding-top: 4px;
-  border-top: 1px solid var(--fpd-border);
+  padding-left: 4px;
+  border-left: 1px solid var(--fpd-border);
 }
 
 .fpd-add {
@@ -204,8 +207,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 18px;
+  width: 24px;
+  height: 40px;
   border-radius: 5px;
   color: var(--fpd-muted);
   opacity: 0.5;
@@ -222,28 +225,28 @@
   height: 12px;
 }
 
-.fpd-handle {
+.fpd-ui .fpd-handle {
   position: fixed;
-  top: calc(var(--fpd-top-offset) + 12px);
-  right: 0;
+  top: var(--fpd-top-offset);
+  left: var(--fpd-center);
+  transform: translateX(-50%);
   display: none;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 52px;
-  border-radius: 7px 0 0 7px;
+  width: 52px;
+  height: 18px;
+  border-radius: 7px;
   background: var(--fpd-surface);
   border: 1px solid var(--fpd-border);
-  border-right: 0;
-  box-shadow: -2px 2px 8px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   color: var(--fpd-muted);
   pointer-events: auto;
 }
 
 .fpd-handle::before {
   content: "";
-  width: 3px;
-  height: 22px;
+  width: 22px;
+  height: 3px;
   border-radius: 2px;
   background: currentColor;
   opacity: 0.55;
@@ -262,12 +265,13 @@
 
 .fpd-panel {
   position: fixed;
-  top: var(--fpd-top-offset);
-  right: calc(var(--fpd-right-offset) + 56px);
+  top: calc(var(--fpd-top-offset) + var(--fpd-dock-height) + 8px);
+  left: var(--fpd-center);
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
-  width: 300px;
-  max-height: min(540px, calc(100vh - var(--fpd-top-offset) - 24px));
+  width: min(300px, var(--fpd-available-width));
+  max-height: min(540px, calc(100vh - var(--fpd-top-offset) - var(--fpd-dock-height) - 24px));
   pointer-events: auto;
   background: var(--fpd-surface);
   border: 1px solid var(--fpd-border);
@@ -502,8 +506,7 @@
 
 .fpd-tooltip {
   position: fixed;
-  transform: translate(-100%, -50%);
-  max-width: 240px;
+  max-width: min(240px, calc(100vw - 16px));
   padding: 6px 10px;
   border-radius: 7px;
   background: #1e1e1e;
@@ -528,9 +531,11 @@
 
 .fpd-toast {
   position: fixed;
-  right: calc(var(--fpd-right-offset) + 62px);
+  left: var(--fpd-center);
   bottom: 24px;
-  max-width: 320px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(320px, var(--fpd-available-width));
   padding: 8px 12px;
   border-radius: 8px;
   background: #1e1e1e;
@@ -557,21 +562,6 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-@media (max-width: 760px) {
-  .fpd-dock {
-    right: 8px;
-  }
-
-  .fpd-panel {
-    right: 62px;
-    width: calc(100vw - 86px);
-  }
-
-  .fpd-toast {
-    right: 62px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -10,7 +10,7 @@
     PLUGIN_MENU_NOT_FOUND: "未找到 Figma 的插件菜单",
     SAVED_MENU_NOT_FOUND: "未找到 Figma 的已保存插件列表",
     MENU_TIMEOUT: "等待 Figma 菜单响应超时",
-    PLUGIN_NOT_FOUND: "插件不在 Figma 已保存列表中，可能已下架或未安装",
+    PLUGIN_NOT_FOUND: "插件不在 Dock 可用的 Figma 菜单中，请尝试从 Figma 原生入口运行",
     INSTALL_FAILED: "重新安装请求失败",
     CATALOG_FAILED: "读取 Figma 插件列表失败",
   };

@@ -161,7 +161,13 @@
       if (!state.catalog.plugins.length) return null;
       const byId = state.catalog.plugins.find((plugin) => plugin.id === entry.id);
       if (byId) return byId;
-      return state.catalog.plugins.find((plugin) => sameName(plugin.name, entry.name)) || null;
+      const sameNamed = state.catalog.plugins.filter((plugin) =>
+        sameName(plugin.name, entry.name) &&
+        (entry.development === undefined || plugin.development === undefined || entry.development === plugin.development)
+      );
+      if (sameNamed.length !== 1) return null;
+      const [match] = sameNamed;
+      return entry.id.startsWith("name:") || match.id.startsWith("name:") ? match : null;
     }
 
     function availability(entry) {
@@ -170,7 +176,7 @@
       if (match) return { available: true, reason: "" };
       return {
         available: false,
-        reason: "最近一次刷新未在 Figma 已保存插件中找到，可能已下架或未安装",
+        reason: "最近一次刷新未在 Dock 目录中找到",
       };
     }
 

@@ -349,22 +349,39 @@
         30
       );
     }
-    const items = developmentMenu
-      ? collectPluginItems(developmentMenu, { development: true })
-      : collectPluginItems(menuElements().slice(-1)[0]);
-    if (!items.length) {
-      for (const menu of menuElements().slice().reverse()) items.push(...collectPluginItems(menu));
-    }
-    const seen = new Set();
-    return items.filter((item) => {
-      const key = item.name.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    return developmentMenu ? collectPluginItems(developmentMenu, { development: true }) : [];
   }
 
-  async function openPluginsListInner() {
+  async function collectSavedItems(savedItem) {
+    if (!savedItem?.isConnected) return [];
+    const before = new Set(menuElements());
+    const findOpenedMenu = () => menuElements().find((menu) => !before.has(menu));
+    FPD.util.hoverAndOpen(savedItem);
+    let savedMenu = await waitFor(findOpenedMenu, 1000, 30);
+    if (!savedMenu) {
+      click(savedItem);
+      savedMenu = await waitFor(findOpenedMenu, 1000, 30);
+    }
+    if (!savedMenu) return [];
+    return (await waitFor(() => {
+      if (!savedMenu.isConnected) return [];
+      const items = collectPluginItems(savedMenu);
+      return items.length ? items : null;
+    }, 500, 30)) || [];
+  }
+
+  function matchLaunchEntry(items, entry) {
+    const compatible = items.filter((item) => entry.development === undefined || item.development === entry.development);
+    const exact = compatible.find((item) => item.id === entry.id && !item.id.startsWith("name:"));
+    if (exact) return exact;
+    const names = compatible.filter((item) => normalizeLabel(item.name) === normalizeLabel(entry.name));
+    if (names.length !== 1) return null;
+    const [item] = names;
+    if (entry.id && !entry.id.startsWith("name:") && !item.id.startsWith("name:")) return null;
+    return item;
+  }
+
+  async function openPluginsListInner(entry) {
     await closeMenus();
     const button = findMainMenuButton();
     if (!button) throw FPD.error("MAIN_MENU_NOT_FOUND");
@@ -380,76 +397,42 @@
     }
 
     FPD.util.hoverAndOpen(pluginsItem);
-    let savedItem = await waitForItemEverywhere(SAVED_LABELS, 1200);
-    if (!savedItem) {
-      // Touch builds that only expand submenus on a complete click.
-      click(pluginsItem);
-      savedItem = await waitForItemEverywhere(SAVED_LABELS, 1200);
-    }
-    if (!savedItem) {
-      await closeMenus();
-      throw FPD.error("SAVED_MENU_NOT_FOUND");
-    }
-
-    FPD.util.hoverAndOpen(savedItem);
-    const pluginsMenu = menuElements().find((menu) => menu.contains(savedItem)) || null;
-    let items = await waitFor(
-      () => {
-        const menu = menuElements().slice(-1)[0];
-        if (!menu) return null;
-        const found = collectPluginItems(menu);
-        return found.length ? found : null;
-      },
-      1500,
-      40
-    );
-    if (!items) {
-      click(savedItem);
-      items = await waitFor(
-        () => {
-          for (const menu of menuElements().slice().reverse()) {
-            const found = collectPluginItems(menu);
-            if (found.length) return found;
-          }
-          return null;
-        },
-        1200,
-        40
+    const isPluginsMenu = (menu) =>
+      !menu.contains(pluginsItem) && Boolean(
+        findMenuItem(menu, [...SAVED_LABELS, ...DEVELOPMENT_LABELS]) ||
+        collectPluginItems(menu, { requireEvidence: true }).length
       );
+    let pluginsMenu = await waitFor(() => menuElements().find(isPluginsMenu), 1200, 30);
+    if (!pluginsMenu) {
+      click(pluginsItem);
+      pluginsMenu = await waitFor(() => menuElements().find(isPluginsMenu), 1200, 30);
     }
-    if (!items || !items.length) {
-      await closeMenus();
-      throw FPD.error("SAVED_MENU_NOT_FOUND", "已保存插件列表为空，或 Figma 插件菜单结构已变化");
-    }
+    if (!pluginsMenu) throw FPD.error("PLUGIN_MENU_NOT_FOUND");
 
-    // The Plugins menu may also list recently used plugins next to the Saved
-    // plugins submenu. Keep only rows with an icon / plugin id so management
-    // actions do not become pinnable entries.
-    const recentItems = pluginsMenu
-      ? collectPluginItems(pluginsMenu, { requireEvidence: true }).filter(
-          (item) => !items.some((saved) => saved.name.toLowerCase() === item.name.toLowerCase())
-        )
-      : [];
-
-    // Locally imported development plugins live under the separate
-    // "Development" submenu, not under "Saved plugins".
+    const savedItem = findMenuItem(pluginsMenu, SAVED_LABELS);
+    const recentItems = collectPluginItems(pluginsMenu, { requireEvidence: true });
+    const savedItems = await collectSavedItems(savedItem);
     const developmentItems = await collectDevelopmentItems(pluginsMenu);
 
-    const mergedItems = mergeCandidates([recentItems, items, developmentItems]);
+    if (entry) {
+      const chosen = matchLaunchEntry([...savedItems, ...recentItems, ...developmentItems], entry);
+      let item = chosen;
+      if (chosen && !chosen.el.isConnected && savedItems.includes(chosen)) {
+        // Opening Development can unmount Saved. Reopen the source and resolve
+        // the live row instead of clicking the catalog snapshot's DOM node.
+        const liveSavedItem = findMenuItem(pluginsMenu, SAVED_LABELS);
+        item = matchLaunchEntry(await collectSavedItems(liveSavedItem), entry);
+      }
+      return { item, close: closeMenus };
+    }
 
-    return {
-      items: mergedItems,
-      close: closeMenus,
-      find(entry) {
-        if (!entry) return null;
-        const byId = mergedItems.find((item) => item.id && item.id === entry.id);
-        if (byId) return byId;
-        return mergedItems.find((item) => item.name.toLowerCase() === String(entry.name || "").toLowerCase()) || null;
-      },
-    };
+    const recentOnly = recentItems.filter(
+      (item) => !savedItems.some((saved) => saved.name.toLowerCase() === item.name.toLowerCase())
+    );
+    return { items: mergeCandidates([recentOnly, savedItems, developmentItems]), close: closeMenus };
   }
 
-  async function openPluginsList() {
+  async function openPluginsList(entry) {
     menuGhost.begin();
     let revealed = false;
     const reveal = () => {
@@ -462,7 +445,7 @@
     };
 
     try {
-      const handle = await openPluginsListInner();
+      const handle = await openPluginsListInner(entry);
       let closed = false;
       return {
         ...handle,
@@ -487,6 +470,37 @@
     }
   }
 
+  async function runRecentAction(id) {
+    const panelSelector = '[data-testid="quick-actions-v2"]';
+    const openPanel = () => Array.from(document.querySelectorAll(panelSelector)).find(isVisible);
+    if (!/^[0-9]{6,25}$/.test(id) || openPanel()) return false;
+    const triggers = Array.from(document.querySelectorAll('[data-testid="Actions-tool"]')).filter(isVisible);
+    const trigger = triggers.find((button) => {
+      const rect = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    }) || (triggers.length === 1 ? triggers[0] : null);
+    if (!trigger) return false;
+
+    // Read only the native Actions default view (the recent list), not generic
+    // text search results. A displayed name is not proof of plugin identity.
+    trigger.click();
+    const panel = await waitFor(openPanel, 1000, 25);
+    if (!panel) return false;
+    const row = await waitFor(() => {
+      const view = panel.querySelector('[data-testid="quick-actions-default-view"]');
+      return Array.from(view?.querySelectorAll('button[data-testid="plugins-menu-item"]') || [])
+        .filter(isVisible)
+        .find((button) => button.getAttribute("aria-disabled") !== "true" && !button.disabled &&
+          (idFromDom(button) === id || shallowRecords(button).some((props) => String(props.item?.pluginId || "") === id)));
+    }, 750, 25);
+    if (!row?.isConnected) {
+      keyEscape();
+      return false;
+    }
+    row.click();
+    return Boolean(await waitFor(() => !isVisible(panel), 1600, 30));
+  }
+
   function clickPluginItem(item) {
     if (!item || !item.el) return false;
     click(item.el);
@@ -508,6 +522,7 @@
     collectPluginItems,
     openPluginsList,
     closeMenus,
+    runRecentAction,
     clickPluginItem,
     listCommands,
     ghost: menuGhost,

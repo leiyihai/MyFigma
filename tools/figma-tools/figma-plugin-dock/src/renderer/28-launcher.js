@@ -35,11 +35,16 @@
     async function run(entry, runOptions) {
       if (!entry || !entry.name) throw FPD.error("PLUGIN_NOT_FOUND", "插件信息不完整");
       const manual = Boolean(runOptions && runOptions.manual);
-      const opened = await menu.openPluginsList();
-      const item = opened.find(entry);
+      const opened = await menu.openPluginsList(entry);
+      const { item } = opened;
       if (!item || !item.el || !item.el.isConnected) {
         await opened.close();
-        throw FPD.error("PLUGIN_NOT_FOUND");
+        // The Actions toolbar keeps its own recently used list; it can contain
+        // community plugins absent from every main-menu submenu.
+        if (!manual && !entry.command && entry.development !== true && await menu.runRecentAction(entry.id)) {
+          return { ok: true, commands: false, command: "" };
+        }
+        throw FPD.error("PLUGIN_NOT_FOUND", item ? "Figma 插件菜单已变化，请重试" : undefined);
       }
       const beforePluginId = currentPluginId();
       const clicked = menu.clickPluginItem(item);

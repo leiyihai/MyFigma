@@ -33,6 +33,13 @@ def test_dock(browser, errors):
 
     assert page.locator(".fpd-item").count() == 3
     assert labels(page) == ["画板助手", "命名工具", "已下架插件"]
+    dock = page.locator(".fpd-dock").bounding_box()
+    canvas = page.locator(".canvas").bounding_box()
+    first = page.locator(".fpd-item").first.bounding_box()
+    last = page.locator(".fpd-item").last.bounding_box()
+    assert first["y"] == last["y"] and first["x"] < last["x"]
+    assert abs(dock["x"] + dock["width"] / 2 - (canvas["x"] + canvas["width"] / 2)) < 1
+    assert dock["y"] == canvas["y"] + 8
     assert "is-invalid" in page.locator('.fpd-item[aria-label="已下架插件"]').get_attribute("class")
     assert "is-invalid" not in page.locator('.fpd-item[aria-label="画板助手"]').get_attribute("class")
 
@@ -41,11 +48,13 @@ def test_dock(browser, errors):
     page.locator(".fpd-tooltip").wait_for(state="visible")
     assert "画板助手" in page.locator(".fpd-tooltip").inner_text()
     assert "点击运行" in page.locator(".fpd-tooltip").inner_text()
+    assert page.locator(".fpd-tooltip").bounding_box()["y"] > first["y"] + first["height"]
 
     # 打开固定面板并读取目录
     page.locator(".fpd-add").click()
     page.locator(".fpd-panel").wait_for(state="visible")
     page.wait_for_timeout(200)
+    assert page.locator(".fpd-panel").bounding_box()["y"] > dock["y"] + dock["height"]
     candidates = page.locator(".fpd-candidate")
     assert candidates.count() == 4
     candidate_names = candidates.evaluate_all("els => els.map(el => el.querySelector('.fpd-candidate-name').textContent)")
@@ -81,15 +90,15 @@ def test_dock(browser, errors):
     # 右键排序
     page.locator(".fpd-item").first.click(button="right")
     page.locator(".fpd-menu").wait_for(state="visible")
-    page.locator('.fpd-menu button', has_text="下移").click()
+    page.locator('.fpd-menu button', has_text="右移").click()
     page.wait_for_timeout(100)
     assert labels(page)[:2] == ["命名工具", "画板助手"]
 
-    # 失效条目：置灰提示与重新安装
+    # 目录缺项：置灰提示与重新安装
     page.locator('.fpd-item[aria-label="已下架插件"]').hover()
     page.wait_for_timeout(100)
     tooltip = page.locator(".fpd-tooltip").inner_text()
-    assert "不可用" in tooltip
+    assert "仍可点击尝试运行" in tooltip
     page.locator('.fpd-item[aria-label="已下架插件"]').click(button="right")
     page.locator('.fpd-menu button', has_text="重新安装").click()
     page.wait_for_timeout(100)
@@ -133,6 +142,24 @@ def test_dock(browser, errors):
     )
     page.wait_for_timeout(150)
     assert labels(page) == ["外部同步"]
+
+    page.set_viewport_size({"width": 900, "height": 700})
+    page.evaluate("""() => window.__FPD_APPLY_STORE__({
+        pinned: Array.from({ length: 20 }, (_, i) => ({ id: 'test-' + i, name: '回归插件 ' + i }))
+    })""")
+    dock = page.locator(".fpd-dock").bounding_box()
+    canvas = page.locator(".canvas").bounding_box()
+    add = page.locator(".fpd-add").bounding_box()
+    collapse = page.locator(".fpd-collapse").bounding_box()
+    assert dock["width"] <= canvas["width"] - 15
+    assert add["x"] < collapse["x"] and collapse["x"] + collapse["width"] <= dock["x"] + dock["width"]
+    scroll_list = page.locator(".fpd-list")
+    assert scroll_list.evaluate("el => el.scrollWidth > el.clientWidth && el.scrollHeight == el.clientHeight")
+    scroll_list.hover()
+    page.mouse.wheel(0, 240)
+    page.wait_for_function("document.querySelector('#figma-plugin-dock-root').shadowRoot.querySelector('.fpd-list').scrollLeft > 0")
+    assert page.locator(".fpd-add").bounding_box() == add
+    assert page.locator(".fpd-collapse").bounding_box() == collapse
     page.close()
 
 
@@ -356,7 +383,8 @@ def test_menu(browser, errors):
             }
         }"""
     )
-    assert "插件不在" in not_found
+    assert "插件不在 Dock 可用的 Figma 菜单中" in not_found
+    assert "下架" not in not_found
 
     catalog = page.evaluate(
         """async () => {
@@ -373,6 +401,86 @@ def test_menu(browser, errors):
         }"""
     )
     assert overlap["development"] is False, "A saved row is not made local by a same-name Development row"
+    page.close()
+
+
+def test_sibling_submenus(browser, errors):
+    page = browser.new_page()
+    page.on("pageerror", lambda exc: errors.append(f"submenu: {exc}"))
+    page.goto((UI_DIR / "menu-harness.html").as_uri())
+    page.wait_for_selector("#figma-plugin-dock-root", state="attached")
+    result = page.evaluate(
+        """async () => {
+            window.__TEST__.exclusiveSubmenus = true;
+            const entries = [
+                { id: "900001", name: "菜单插件甲", development: false },
+                { id: "900002", name: "菜单插件乙", development: false },
+                { id: "900003", name: "Power-Slice" },
+                { id: "900099", name: "菜单插件甲", development: false },
+                { id: "900003", name: "Power-Slice", development: true, skipSaved: true },
+            ];
+            const results = [];
+            for (const entry of entries) {
+                window.__TEST__.launched = "";
+                window.__TEST__.skipSaved = entry.skipSaved;
+                let error = null;
+                try {
+                    await window.FPD.createLauncher().run(entry);
+                } catch (failure) {
+                    error = failure.code;
+                }
+                results.push({ launched: window.__TEST__.launched, error });
+            }
+            return results;
+        }"""
+    )
+    assert result == [
+        {"launched": "菜单插件甲", "error": None},
+        {"launched": "菜单插件乙", "error": None},
+        {"launched": "Power-Slice", "error": None},
+        {"launched": "", "error": "PLUGIN_NOT_FOUND"},
+        {"launched": "Power-Slice", "error": None},
+    ], result
+    page.close()
+
+
+def test_quick_actions_recent(browser, errors):
+    page = browser.new_page()
+    page.on("pageerror", lambda exc: errors.append(f"quick actions: {exc}"))
+    page.goto((UI_DIR / "menu-harness.html").as_uri())
+    page.wait_for_selector("#figma-plugin-dock-root", state="attached")
+    panel = page.locator('[data-testid="quick-actions-v2"]')
+    page.get_by_test_id("Actions-tool").click()
+    panel.get_by_test_id("plugins-menu-item").first.click()
+    assert page.evaluate("window.__TEST__.launched") == "目标"
+    result = page.evaluate("""async () => {
+        const launch = async (id) => {
+            window.__TEST__.launched = "";
+            let error = null;
+            try {
+                await window.FPD.createLauncher().run({ id, name: "仅原生最近可用", development: false });
+            } catch (failure) { error = failure.code; }
+            return { launched: window.__TEST__.launched, error };
+        };
+        return [await launch("901111"), await launch("903333")];
+    }""")
+    assert result == [
+        {"launched": "目标", "error": None},
+        {"launched": "", "error": "PLUGIN_NOT_FOUND"},
+    ], result
+    assert panel.count() == 0
+
+    # A successful refresh of the main-menu catalog must not prevent the
+    # fixed shortcut from trying another native launch surface.
+    page.evaluate("""() => {
+        window.__TEST__.launched = "";
+        window.__FPD_APPLY_STORE__({
+            pinned: [{ id: "901111", name: "仅原生最近可用", development: false }],
+            catalog: { updatedAt: Date.now(), plugins: [{ id: "900001", name: "菜单插件甲" }] }
+        });
+    }""")
+    page.get_by_role("button", name="仅原生最近可用").click()
+    page.wait_for_function("window.__TEST__.launched === '目标'", timeout=3500)
     page.close()
 
 
@@ -430,6 +538,8 @@ def main():
         test_dock(browser, errors)
         test_local_icons(browser, errors)
         test_menu(browser, errors)
+        test_sibling_submenus(browser, errors)
+        test_quick_actions_recent(browser, errors)
         test_registry(browser, errors)
         browser.close()
     assert not errors, "\n".join(errors)

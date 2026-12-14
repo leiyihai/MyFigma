@@ -7,7 +7,7 @@
     plus: ["M8 3.2v9.6", "M3.2 8h9.6"],
     refresh: ["M13.2 8a5.2 5.2 0 1 1-1.6-3.8", "M13.2 2.8v3.6H9.6"],
     close: ["M4.2 4.2l7.6 7.6", "M11.8 4.2l-7.6 7.6"],
-    collapse: ["M10 3.5L5.8 8l4.2 4.5"],
+    collapse: ["M3.5 10L8 5.8l4.5 4.2"],
     warning: ["M8 4.4v4", "M8 11.1v.1"],
   };
 
@@ -88,7 +88,6 @@
     let routeTimer = 0;
     let theme = "light";
     let exclusiveStyle = null;
-    let offset = 248;
 
     function showToast(message, type, duration) {
       if (!refs.toast) return;
@@ -103,7 +102,7 @@
 
     function hintFor(entry) {
       const availability = state.availability(entry);
-      if (!availability.available) return `不可用：${availability.reason}。右键可移除或重新安装`;
+      if (!availability.available) return `${availability.reason} · 仍可点击尝试运行`;
       return entry.command
         ? `点击运行「${entry.command}」 · 右键可换命令`
         : "点击运行 · 右键管理";
@@ -118,8 +117,9 @@
       refs.tooltip.hidden = false;
       const rect = target.getBoundingClientRect();
       const tooltipRect = refs.tooltip.getBoundingClientRect();
-      const top = clamp(rect.top + rect.height / 2, tooltipRect.height / 2 + 8, window.innerHeight - tooltipRect.height / 2 - 8);
-      refs.tooltip.style.left = `${Math.max(8, rect.left - 12)}px`;
+      const left = clamp(rect.left + (rect.width - tooltipRect.width) / 2, 8, window.innerWidth - tooltipRect.width - 8);
+      const top = clamp(rect.bottom + 8, 8, window.innerHeight - tooltipRect.height - 8);
+      refs.tooltip.style.left = `${left}px`;
       refs.tooltip.style.top = `${top}px`;
     }
 
@@ -137,6 +137,7 @@
     function renderDock() {
       if (!refs.list) return;
       const snapshot = state.get();
+      const scrollLeft = refs.list.scrollLeft;
       refs.list.textContent = "";
       for (const entry of snapshot.pinned) {
         const availability = state.availability(entry);
@@ -160,6 +161,7 @@
         button.addEventListener("blur", hideTooltip);
         refs.list.appendChild(button);
       }
+      refs.list.scrollLeft = scrollLeft;
     }
 
     function isPinned(plugin) {
@@ -323,8 +325,8 @@
         addItem("选择命令…", () => runEntry(entry, null, { manual: true }));
       }
       menu.appendChild(el("div", { class: "fpd-menu-sep" }));
-      addItem("上移", () => state.move(entry.id, -1), index === 0);
-      addItem("下移", () => state.move(entry.id, 1), index === snapshot.pinned.length - 1);
+      addItem("左移", () => state.move(entry.id, -1), index === 0);
+      addItem("右移", () => state.move(entry.id, 1), index === snapshot.pinned.length - 1);
       if (!availability.available) {
         menu.appendChild(el("div", { class: "fpd-menu-sep" }));
         addItem(
@@ -351,11 +353,6 @@
 
     async function runEntry(entry, button, options) {
       if (runningId) return;
-      const availability = state.availability(entry);
-      if (!availability.available) {
-        showToast(availability.reason, "error", 3800);
-        return;
-      }
       runningId = entry.id;
       if (button) button.classList.add("is-running");
       hideTooltip();
@@ -412,27 +409,45 @@
       }
     }
 
-    function updateOffset() {
+    function updatePlacement() {
       if (!refs.ui) return;
-      let next = 248;
-      const candidates = document.querySelectorAll('[class*="properties_panel--propertiesPanel"]');
-      for (const candidate of candidates) {
-        const rect = candidate.getBoundingClientRect();
-        if (rect.width > 120 && rect.left > window.innerWidth / 2) {
-          next = clamp(window.innerWidth - rect.left + 8, 8, 600);
-          break;
+      const width = window.innerWidth;
+      // Use the large editor canvas, not canvases inside thumbnails or plugin previews.
+      let canvas = null;
+      for (const node of document.querySelectorAll("canvas")) {
+        if (!FPD.util.isVisible(node)) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.width < width / 3 || rect.height < window.innerHeight / 2) continue;
+        if (!canvas || rect.width * rect.height > canvas.width * canvas.height) canvas = rect;
+      }
+      let left = Math.max(0, canvas?.left ?? 0);
+      let right = Math.min(width, canvas?.right ?? width);
+      for (const [selector, side] of [
+        ['[class*="left_panel--leftPanel"], [class*="layers_panel--layersPanel"]', "left"],
+        ['[class*="properties_panel--propertiesPanel"]', "right"],
+      ]) {
+        for (const node of document.querySelectorAll(selector)) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width < 120 || rect.height < 100 || !FPD.util.isVisible(node)) continue;
+          if (side === "left" && rect.left < width / 2) left = Math.max(left, rect.right);
+          if (side === "right" && rect.right > width / 2) right = Math.min(right, rect.left);
         }
       }
-      if (next !== offset) {
-        offset = next;
-        refs.ui.style.setProperty("--fpd-right-offset", `${next}px`);
-      } else if (!refs.ui.style.getPropertyValue("--fpd-right-offset")) {
-        refs.ui.style.setProperty("--fpd-right-offset", `${next}px`);
+      if (right <= left) [left, right] = [0, width];
+      const positions = {
+        "--fpd-center": (left + right) / 2,
+        "--fpd-available-width": Math.max(0, right - left - 16),
+        "--fpd-top-offset": Math.max(0, canvas?.top ?? 0) + 8,
+      };
+      for (const [name, value] of Object.entries(positions)) {
+        const pixels = `${value}px`;
+        if (refs.ui.style.getPropertyValue(name) !== pixels) refs.ui.style.setProperty(name, pixels);
       }
     }
 
     function onResize() {
-      updateOffset();
+      updatePlacement();
+      hideTooltip();
     }
 
     function onKeyDown(event) {
@@ -467,6 +482,13 @@
 
       const ui = el("div", { class: "fpd-ui" });
       const list = el("div", { class: "fpd-list", attrs: { role: "list", "aria-label": "已固定的插件" } });
+      list.addEventListener("scroll", hideTooltip, { passive: true });
+      list.addEventListener("wheel", (event) => {
+        if (event.ctrlKey || event.deltaX || !event.deltaY || list.scrollWidth <= list.clientWidth) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? list.clientWidth : 1;
+        list.scrollLeft += event.deltaY * unit;
+      }, { passive: false });
       const add = el("button", {
         class: "fpd-add",
         attrs: { type: "button", title: "固定插件", "aria-label": "固定插件" },
@@ -587,7 +609,7 @@
       refs.ui.classList.remove("fpd-dark");
       refs.ui.classList.add("fpd-light");
       updateTheme();
-      updateOffset();
+      updatePlacement();
       renderDock();
       applyVisibility();
       unsubscribe = state.subscribe(() => {
@@ -598,7 +620,7 @@
       window.addEventListener("resize", onResize);
       document.addEventListener("keydown", onKeyDown);
       document.addEventListener("pointerdown", onDocumentPointerDown, true);
-      window.setTimeout(updateOffset, 400);
+      window.setTimeout(updatePlacement, 400);
       return true;
     }
 
@@ -632,7 +654,7 @@
       }
       if (mounted) {
         updateTheme();
-        updateOffset();
+        updatePlacement();
       }
     }
 

@@ -89,7 +89,9 @@
         if (document.querySelector('[data-fake-level="plugins"]')) return;
         var menu = createMenu(280);
         menu.dataset.fakeLevel = "plugins";
-        addItem(menu, "已保存的插件").addEventListener("pointerdown", openSavedSubmenu);
+        if (!window.__TEST__.skipSaved) {
+          addItem(menu, "已保存的插件").addEventListener("pointerdown", openSavedSubmenu);
+        }
         var recent = addItem(menu, "最近插件");
         var recentIcon = document.createElement("img");
         recentIcon.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
@@ -103,6 +105,7 @@
 
       function openDevelopmentSubmenu() {
         if (document.querySelector('[data-fake-level="development"]')) return;
+        if (window.__TEST__.exclusiveSubmenus) document.querySelector('[data-fake-level="saved"]')?.remove();
         var menu = createMenu(280);
         menu.dataset.fakeLevel = "development";
         addItem(menu, "本地开发");
@@ -121,6 +124,7 @@
 
       function openSavedSubmenu() {
         if (document.querySelector('[data-fake-level="saved"]')) return;
+        if (window.__TEST__.exclusiveSubmenus) document.querySelector('[data-fake-level="development"]')?.remove();
         var menu = createMenu(500);
         menu.dataset.fakeLevel = "saved";
         var alpha = addItem(menu, "菜单插件甲");
@@ -185,8 +189,35 @@
         addItem(menu, "编辑");
       });
 
+      const actions = document.createElement("button");
+      actions.dataset.testid = "Actions-tool";
+      actions.textContent = "Actions";
+      document.body.appendChild(actions);
+      actions.addEventListener("click", () => {
+        const panel = document.createElement("div");
+        panel.dataset.testid = "quick-actions-v2";
+        const view = document.createElement("div");
+        view.dataset.testid = "quick-actions-default-view";
+        panel.appendChild(view);
+        document.body.appendChild(panel);
+        for (const [id, launched] of [["901111", "目标"], ["902222", "同名"]]) {
+          const row = document.createElement("button");
+          row.dataset.testid = "plugins-menu-item";
+          row.textContent = "仅原生最近可用";
+          row.__reactFiber$harness = { memoizedProps: { item: { pluginId: id } } };
+          row.addEventListener("click", () => {
+            window.__TEST__.launched = launched;
+            panel.remove();
+          });
+          view.appendChild(row);
+        }
+      });
+
       document.addEventListener("keydown", function (event) {
-        if (event.key === "Escape") removeMenus();
+        if (event.key === "Escape") {
+          removeMenus();
+          document.querySelector('[data-testid="quick-actions-v2"]')?.remove();
+        }
       });
     </script>
     <script>
@@ -205,7 +236,6 @@
               return [{ id: "900001", name: "菜单插件甲", iconUrl: "" }];
             },
           },
-          launcher: { run: async function () { return { ok: true }; }, reinstall: async function () { return true; } },
         },
       };
     </script>
