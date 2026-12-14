@@ -204,7 +204,7 @@
       <span id="splice-label">删段拼接</span>
       <span id="splice-tip" class="tooltip" role="tooltip"></span>
     </label>
-    <label class="help-wrap" id="original-option" hidden>
+    <label class="help-wrap">
       <input type="radio" name="processing" value="original" aria-labelledby="original-label" aria-describedby="original-tip">
       <span id="original-label">原图直出</span>
       <span id="original-tip" class="tooltip" role="tooltip"></span>
@@ -396,13 +396,16 @@
       if (tip) tip.textContent = text;
     }
 
+    function currentProcessingMode() {
+      return el('batchMode').checked ? batchProcessing : processingModes.get(plainImageState?.id) || 'compress';
+    }
+
     function renderProcessingMode() {
       var group = el('processing-mode'), batch = el('batchMode').checked;
       group.hidden = !batch && (!plainImageState || !sourceBytes || !!editState || !!unsupportedState);
-      el('original-option').hidden = !batch;
       if (group.hidden) return;
       el('processing-label').textContent = editText('processingLabel');
-      var mode = batch ? batchProcessing : processingModes.get(plainImageState.id) || 'compress';
+      var mode = currentProcessingMode();
       group.querySelectorAll('input').forEach(input => {
         input.checked = input.value === mode;
         input.disabled = compactBusy || !!batchJob;
@@ -449,8 +452,8 @@
       compact.style.display = 'none';
       compact.disabled = true;
       var batch = el('batchMode').checked;
-      var original = batch && batchProcessing === 'original';
       var plain = !batch && !editState && !unsupportedState && plainImageState && sourceBytes;
+      var original = (batch || plain) && currentProcessingMode() === 'original';
       button.hidden = batch ? !batchJob && !batchPreview?.count
         : !!unsupportedState || editState?.editable === false || (!editState && !plain);
       compact.hidden = button.hidden;
@@ -460,8 +463,8 @@
       el('delete-original-options').hidden = !canDelete;
       el('delete-original-label').textContent = editText('deleteOriginal');
       el('batch-warning').textContent = editText('batchDelete');
-      el('overlap').checked = original ? batchOverlap : !batch && !!editState?.overlap;
-      el('overlap').disabled = batch ? !original || !!batchJob : !!plain;
+      el('overlap').checked = original ? originalOverlap : !batch && !!editState?.overlap;
+      el('overlap').disabled = !!batchJob || ((batch || !!plain) && !original);
       el('overlap-row').hidden = batch && !original;
       for (var key of marginFields) el(key).disabled = !!batchJob;
       el('batch-result').hidden = !batch || !batchResult;
@@ -493,13 +496,13 @@
           status.textContent = '';
           button.disabled = compactBusy;
           button.innerText = editText('generateBtn');
-          compact.style.display = 'block';
-          compact.disabled = compactBusy;
+          compact.style.display = original ? 'none' : 'block';
+          compact.disabled = original || compactBusy;
           compact.innerText = editText('compactImageBtn');
           compact.title = editText('compactImageHint');
           el('batchMode').disabled = compactBusy;
-          setOverlapHint(editText('overlapCompactTip'));
-          button.title = editText('generateCompactHint');
+          if (!original) setOverlapHint(editText('overlapCompactTip'));
+          button.title = original ? editText('originalTip') : editText('generateCompactHint');
           return;
         }
         status.textContent = '';
@@ -570,7 +573,7 @@
     const sideFields = ['top', 'bottom', 'left', 'right'];
     const marginFields = [...sideFields, 'all'];
     var batchMargins = {}, singleInputs = {};
-    var batchOverlap = false;
+    var originalOverlap = false;
     var deleteBatchOriginals = false;
     var el = function(id) { return document.getElementById(id); };
     const footerStatus = el('footer-status');
@@ -585,8 +588,8 @@
       if (el('batchMode').checked) {
         deleteBatchOriginals = false;
         batchProcessing = e.target.value;
-        if (currentPreview) el('preview-img').style.objectFit = previewFit();
       } else if (plainImageState) processingModes.set(plainImageState.id, e.target.value);
+      if (currentPreview) el('preview-img').style.objectFit = previewFit();
       renderEditState();
     });
     function placeHelpTooltip(wrap) {
@@ -613,7 +616,7 @@
       if (msg.type === 'init-settings') {
         var s = msg.settings;
         // 首次或重载时，边距数值初始化（如果之前保存过则读，否则默认0）
-        batchOverlap = !!s.overlap;
+        originalOverlap = !!s.overlap;
         deleteBatchOriginals = false;
         if (!editState) marginFields.forEach(k => { el(k).value = s[k] ?? 0; });
         // The saved aggregate may be stale; always derive it from the four sides.
@@ -692,7 +695,7 @@
     // the preview stretches it the way the component will. Compressing samples
     // the layer's visible FILL pixels, so a FILL layer previews as a cover crop.
     function previewFit() {
-      var original = el('batchMode').checked && batchProcessing === 'original';
+      var original = currentProcessingMode() === 'original';
       return !original && plainImageState && (plainImageState.scaleMode || 'FILL') === 'FILL' ? 'cover' : 'fill';
     }
 
@@ -741,8 +744,8 @@
     }
     el('batchMode').onchange = () => { switchBatchMode(); saveSettings(); };
     el('overlap').onchange = () => {
-      if (el('batchMode').checked) batchOverlap = el('overlap').checked;
-      else if (editState) editState.overlap = el('overlap').checked;
+      if (editState) editState.overlap = el('overlap').checked;
+      else if (currentProcessingMode() === 'original') originalOverlap = el('overlap').checked;
       saveSettings();
     };
     el('deleteOriginal').onchange = () => {
@@ -779,8 +782,8 @@
       } else if (plainImageState) {
         plainMargins[plainImageState.id] = Object.fromEntries(marginFields.map(k => [k, settings[k]]));
       }
-      // Keep the gap preference for original batches, not the current layer's value.
-      parent.postMessage({ pluginMessage: { type: 'save-only', ...settings, overlap: batchOverlap }}, '*');
+      // Persist the original-output gap preference, not the edited component's value.
+      parent.postMessage({ pluginMessage: { type: 'save-only', ...settings, overlap: originalOverlap }}, '*');
     }
 
     function syncAllFromSides() {
@@ -816,8 +819,14 @@
     function submit() {
       if (el('batchMode').checked) {
         startBatch('component');
-      } else if (plainImageState) {
-        void submitCompact('generate-compact-component');
+      } else if (plainImageState && sourceBytes) {
+        if (currentProcessingMode() === 'original') {
+          var settings = currentSettings();
+          for (var side of sideFields) if (el(side).validity.badInput) settings[side] = -1;
+          parent.postMessage({ pluginMessage: { type: 'generate', targetId: plainImageState.id, ...settings } }, '*');
+        } else {
+          void submitCompact('generate-compact-component');
+        }
       } else if (editState?.editable && editState.targetId) {
         var type = editState.target === 'upgrade' ? 'upgrade-component' : 'update-component';
         parent.postMessage({ pluginMessage: { type, targetId: editState.targetId, ...currentSettings() }}, '*');
@@ -835,7 +844,7 @@
       var deleteOriginal = canDeleteBatchOriginals() && deleteBatchOriginals;
       deleteBatchOriginals = false;
       parent.postMessage({ pluginMessage: { type: 'batch-start', ...batchJob, output,
-        deleteOriginal, overlap: original && batchOverlap } }, '*');
+        deleteOriginal, overlap: original && originalOverlap } }, '*');
       renderEditState();
     }
 

@@ -313,6 +313,35 @@ for (const useSplice of [false, true]) {
   });
 }
 
+test('single image offers original output with batch mode off', async ({ page }) => {
+  await openPanel(page);
+  await selectImage(page);
+  await expect(page.getByRole('checkbox', { name: '批量模式' })).not.toBeChecked();
+  const original = page.getByRole('radio', { name: '原图直出' });
+  await expect(original).toBeVisible({ timeout: 1200 });
+  await expect(compressRadio(page)).toBeChecked();
+  await page.locator('#left').fill('2');
+  await expect(page.locator('#preview-img')).toHaveCSS('object-fit', 'cover');
+  await original.check();
+  await expect(page.locator('#left')).toHaveValue('2');
+  await expect(page.locator('#preview-img')).toHaveCSS('object-fit', 'fill');
+  await expect(page.getByRole('button', { name: '生成九宫格图片' })).toBeHidden();
+  await expect(page.getByRole('checkbox', { name: '删除原图' })).toBeHidden();
+  await page.locator('.row:has(#overlap) label.switch').click();
+  await expect(page.getByRole('checkbox', { name: '消除缝隙' })).toBeChecked();
+  await page.getByRole('button', { name: '生成九宫格组件' }).click();
+  await expect.poll(() => page.evaluate(() => window.requests)).toEqual([
+    expect.objectContaining({ type: 'generate', targetId: 'fixture', batchMode: false, left: 2, overlap: true })
+  ]);
+
+  await selectImage(page, 'another');
+  await expect(compressRadio(page)).toBeChecked();
+  await expect(page.getByRole('button', { name: '生成九宫格图片' })).toBeVisible();
+  await selectImage(page);
+  await expect(original).toBeChecked();
+  await expect(page.locator('#left')).toHaveValue('2');
+});
+
 test('original batch keeps sources by default and requires fresh deletion consent for each batch', async ({ page }) => {
   await openPanel(page);
   await page.evaluate(() => {

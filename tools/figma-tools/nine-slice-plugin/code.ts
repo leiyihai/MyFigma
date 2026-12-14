@@ -807,34 +807,6 @@ async function removeBatchOriginals(outputs: readonly BatchOutput[], page: PageN
   return issues;
 }
 
-function validateMargins(msg: Settings, targets: readonly ImageNode[]) {
-  try {
-    for (const node of targets) createNineSlicePlan(node, msg);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function generate(source: ImageNode, msg: Settings): ComponentNode {
-  const fill = imageFill(source);
-  if (!fill) throw new Error('图片填充不存在');
-  const component = createNineSliceComponent(figma, { width: source.width, height: source.height, fill }, msg, { overlap: msg.overlap });
-  try {
-    const parent = source.parent;
-    if (parent && 'appendChild' in parent) parent.appendChild(component);
-    component.name = source.name;
-    component.x = source.x + source.width + COMPACT_GAP;
-    component.y = source.y;
-    if (!rememberSlice(component, { left: msg.left, top: msg.top, right: msg.right, bottom: msg.bottom }, msg.overlap))
-      throw new Error('九宫格记录写入失败');
-    return component;
-  } catch (error) {
-    component.remove();
-    throw error;
-  }
-}
-
 const COMPACT_GAP = 50;
 function validRequestSize(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 1_000_000;
@@ -1147,22 +1119,28 @@ figma.ui.onmessage = async (msg: PluginMessage) => {
   }
   if (selection.type === 'COMPONENT') { notifyUnsupported(upgradeRejection(selection)); return; }
   if (!isConvertibleImageNode(selection)) { notify('no_img'); return; }
-  const finalTargets = [selection];
-  if (!validateMargins(msg, finalTargets)) {
+  const image = imageFill(selection);
+  if (!image) { notify('no_img'); return; }
+  const size = layerPixelSize(selection);
+  const margins: Margins = { left: Math.round(msg.left), top: Math.round(msg.top),
+    right: Math.round(msg.right), bottom: Math.round(msg.bottom) };
+  const overlap = msg.overlap === true;
+  if (!validMargins(msg) || !planFits(size, margins, overlap)) {
     figma.notify(currentLang === 'zh'
       ? '边距必须为非负数，且左右之和小于宽度、上下之和小于高度。'
       : 'Margins must be non-negative; their sums must be smaller than the image width and height.', { error: true });
     return;
   }
   generating = true;
-  const generated: ComponentNode[] = [];
+  let component: SceneNode | undefined;
   try {
-    for (const source of finalTargets) generated.push(generate(source, msg));
-    figma.currentPage.selection = generated;
-    figma.viewport.scrollAndZoomIntoView(generated);
+    component = createOutput({ output: 'component', name: selection.name, size, fill: image, margins, overlap,
+      parent: selection.parent, position: { x: selection.x + selection.width + COMPACT_GAP, y: selection.y }, recordSize: false });
+    figma.currentPage.selection = [component];
+    figma.viewport.scrollAndZoomIntoView([component]);
     notify('success');
   } catch (error) {
-    generated.forEach(node => { if (!node.removed) node.remove(); });
+    if (component && !component.removed) component.remove();
     console.error('生成失败', error);
     figma.notify(currentLang === 'zh' ? '生成失败，请查看插件控制台。' : 'Generation failed. Check the plugin console.', { error: true });
   } finally {

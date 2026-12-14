@@ -79,7 +79,7 @@ test('generates nine constrained slices in the original parent', async () => {
   assert.equal(env.sources[0].removed, undefined);
 });
 test('rejects invalid and non-finite margins without removing originals', async () => {
-  for (const left of [-1, NaN, Infinity, 90]) {
+  for (const left of [-1, -0.4, NaN, Infinity, 89.6, 90]) {
     const env = setup();
     await env.figma.ui.onmessage({ ...env.settings, left, keepOriginal: false });
     assert.equal(env.created.length, 0);
@@ -511,6 +511,21 @@ test('legacy single generation converts only the first image without deleting it
     assert.equal(env.created.length, index + 1);
     assert.ok(env.sources.every(source => !source.removed));
   }
+});
+
+test('single original output slices the source hash on the rounded layer canvas', async () => {
+  const env = setup([[71.4, 59.54]], { imageSize: { width: 108, height: 90 } });
+  await env.figma.ui.onmessage({ ...env.settings, left: 10.6, overlap: true, deleteOriginal: true });
+  const [component] = env.created;
+  assert.deepEqual([component.width, component.height], [71, 60]);
+  assert.equal(component.children.length, 9);
+  assert.ok(component.children.every(slice => slice.fills[0].imageHash === 'image'));
+  assert.equal(env.images.length, 0);
+  const record = JSON.parse(component.data['myfigma.nineSlice.v1']);
+  assert.deepEqual(record.margins, { left: 11, top: 10, right: 10, bottom: 10 });
+  assert.equal(record.overlap, true);
+  assert.ok(!env.sources[0].removed);
+  assert.deepEqual([env.sources[0].width, env.sources[0].height], [71.4, 59.54]);
 });
 
 test('settings preserve batch and gap preferences without loading or saving deletion consent', async () => {
