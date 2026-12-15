@@ -1,9 +1,9 @@
-// Six toolbar buttons become tabs only while the settings panel is expanded.
+// Toolbar buttons become tabs only while the settings panel is expanded.
 // Shared controls are moved, not cloned, so quick actions and panels use one value.
 (function () {
   var el = function (id) { return document.getElementById(id); };
   var buttons = Array.from(el('tool-tabs').querySelectorAll('button'));
-  var panels = ['panel-matting', 'panel-split', 'panel-crop'].map(el);
+  var panels = ['panel-matting', 'panel-split', 'panel-crop', 'panel-invert'].map(el);
   var tools = window.ImageMattingQuickTools;
   var selected = 'quick-white-bg';
   var recent = null;

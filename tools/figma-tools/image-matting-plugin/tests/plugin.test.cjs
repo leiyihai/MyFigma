@@ -442,6 +442,37 @@ async function finishProcess(env, width, height) {
   return process;
 }
 
+test('反相批量跳过文字，在右侧创建完整源图尺寸的独立结果', async () => {
+  const first = imageNode('source-a', '原图 A', 120, 80, 'image-a');
+  const second = imageNode('source-b', '原图 B', 700, 300, 'image-b');
+  const text = makeNode({ id: 'text', name: '说明', type: 'TEXT' });
+  const env = setup({ nodes: [first, text, second], imageTable: batchImages() });
+  const { batch } = await startBatch(env, 'invert');
+  assert.equal(batch.total, 3);
+  assert.equal(batch.skipped.length, 1);
+  assert.equal(latest(env, 'process').trim, false);
+  assert.equal(latest(env, 'process').mode, 'invert');
+
+  await finishProcess(env, 1280, 720);
+  await finishProcess(env, 640, 480);
+  assert.deepEqual(env.created.map(({ name, width, height, x, y }) => ({ name, width, height, x, y })), [
+    { name: '原图 A 反相', width: 1280, height: 720, x: 1212, y: 80 },
+    { name: '原图 B 反相', width: 640, height: 480, x: 1212, y: 840 }
+  ]);
+  assert.ok(env.created.every(node => node.parent === env.page));
+  assert.deepEqual(env.page.selection, [first, text, second]);
+  assert.equal(first.fills[0].imageHash, 'image-a');
+  assert.equal(second.fills[0].imageHash, 'image-b');
+});
+
+test('反相拒绝被裁边的结果', async () => {
+  const env = setup();
+  await start(env, 'invert');
+  await finishProcess(env, 1279, 720);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'done').message, /反相结果必须保留源图尺寸/);
+});
+
 test('a batch creates one full-size result per image in a right-hand column without overlap', async () => {
   const first = imageNode('source-a', '光效底图', 120, 80, 'image-a');
   const second = imageNode('source-b', '按钮底图', 700, 300, 'image-b');
@@ -1593,7 +1624,7 @@ test('重跑图标拆分只追加新图层，不覆盖已有散图与副本', as
 
 // ---- 点选去镂空（#70）：临时放大同一窗口、固定打开时的抠图原图、生成后回写 ----
 
-/** 大图编辑窗口的临时尺寸；常态面板是 360 × 624（见 PANEL_SIZE）。 */
+/** 大图编辑窗口的临时尺寸；常态面板是 400 × 624（见 PANEL_SIZE）。 */
 const EDITOR_SIZE = { width: 720, height: 720 };
 
 async function openEditor(env) {
@@ -2002,7 +2033,7 @@ test('主线程不再处理方式偏好与方式菜单协议，窗口几何仍�
   assert.equal(env.storage.size, 0, '不再写入“当前方式”偏好');
   assert.equal(env.uiPositions.length, 0);
 
-  // 开合仍只 resize：高度在 360 × 72（工具条 48 + 状态条 24）与 360 × 624 之间切换，从不调用 reposition。
+  // 开合仍只 resize：高度在 400 × 72（工具条 48 + 状态条 24）与 400 × 624 之间切换，从不调用 reposition。
   await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
@@ -2257,7 +2288,7 @@ test('紧凑面板高度只在展开时接收，校验类型并夹取范围，�
   assert.equal(env.uiSizes.length, 1);
   for (const [height, expected] of [[210.6, 211], [1, 200], [99999, 624], [300, 300]]) {
     await env.figma.ui.onmessage({ type: 'panel-resize', height });
-    assert.deepEqual(env.uiSizes.at(-1), { width: 360, height: expected });
+    assert.deepEqual(env.uiSizes.at(-1), { width: 400, height: expected });
   }
   const count = env.uiSizes.length;
   await env.figma.ui.onmessage({ type: 'panel-resize', height: 300 });
@@ -2266,7 +2297,7 @@ test('紧凑面板高度只在展开时接收，校验类型并夹取范围，�
   await env.figma.ui.onmessage({ type: 'panel-resize', height: 500 });
   assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
   await env.figma.ui.onmessage({ type: 'panel-expand' });
-  assert.deepEqual(env.uiSizes.at(-1), { width: 360, height: 300 });
+  assert.deepEqual(env.uiSizes.at(-1), { width: 400, height: 300 });
   assert.equal(env.uiPositions.length, 0);
 });
 
@@ -2286,7 +2317,7 @@ test('两种大图忽略迟到的面板高度请求，退出恢复进入前的�
     assert.equal(env.uiSizes.length, count);
     await env.figma.ui.onmessage({ type: type + '-close', token: opened.token });
     await flush();
-    assert.deepEqual(env.uiSizes.at(-1), { width: 360, height: 312 });
+    assert.deepEqual(env.uiSizes.at(-1), { width: 400, height: 312 });
     assert.equal(env.uiPositions.length, 0);
   }
 });

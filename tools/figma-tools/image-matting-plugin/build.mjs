@@ -58,7 +58,7 @@ html = html.replace(helperPlaceholder, () => `<script>${helper.outputFiles[0].te
 html = html.replace(viewportPlaceholder, () => `<script>${viewport.outputFiles[0].text}</script>`);
 html = html.replace(cropPlaceholder, () => `<script>${crop.outputFiles[0].text}</script>`);
 // Figma receives a single HTML string: toolbar PNGs must not use relative URLs.
-for (const name of ['white-bg', 'effect', 'smart', 'hole', 'split', 'crop']) {
+for (const name of ['white-bg', 'effect', 'smart', 'hole', 'split', 'crop', 'invert']) {
   const placeholder = `__TOOL_ICON_${name.replaceAll('-', '_').toUpperCase()}__`;
   if (html.split(placeholder).length !== 2) {
     throw new Error(`ui.html must contain exactly one ${placeholder}`);

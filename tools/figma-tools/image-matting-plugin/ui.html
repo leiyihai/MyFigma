@@ -73,7 +73,7 @@
     padding: 8px var(--gutter);
     scrollbar-width: thin;
   }
-  #panel-matting, #panel-split, #panel-crop, .control-stack { display: grid; gap: 10px; min-width: 0; }
+  #panel-matting, #panel-split, #panel-crop, #panel-invert, .control-stack { display: grid; gap: 10px; min-width: 0; }
   .selection-stage, .disclosure-body, .control-stack.compact { display: grid; gap: 6px; min-width: 0; }
   #split-options, #split-advanced-body { gap: 6px; }
   .selection-notice, .help, .source-size, #batch-counts, #batch-progress, #batch-summary {
@@ -647,7 +647,7 @@
   .source-size { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .source-name { font-size: 12px; font-weight: 550; }
   .actions { grid-template-columns: 1fr; order: 10; }
-  .actions button, #run-split, .crop-actions button { min-height: 32px; font-weight: 550; }
+  .actions button, #run-split, #run-invert, .crop-actions button { min-height: 32px; font-weight: 550; }
   #options { gap: 8px; }
   #trim-main:empty, #effect-mode-main:empty { display: none; }
   .utility { border-top: 0; }
@@ -687,10 +687,10 @@
 </style>
 </head>
 <body>
-  <!-- 抠图工具条（#82／#83）：默认收起时一行平铺六个工具，各自直接执行；最右箭头只开合面板。 -->
+  <!-- 抠图工具条（#82／#83）：默认收起时一行平铺全部工具，各自直接执行；最右箭头只开合面板。 -->
   <header id="quick-bar" class="quick-bar" role="toolbar" aria-label="抠图工具条" aria-orientation="horizontal">
     <div id="tool-tabs" class="quick-actions">
-      <!-- 六张彩色 PNG 在构建时内嵌，离线加载，不分组、不隐藏为「当前方式」。 -->
+      <!-- 彩色 PNG 在构建时内嵌，离线加载，不分组、不隐藏为「当前方式」。 -->
       <button id="quick-white-bg" class="quick-button" type="button" data-tool="white-bg"
         data-hint="白底抠图" aria-label="白底抠图" aria-pressed="false" aria-disabled="true">
         <img src="__TOOL_ICON_WHITE_BG__" alt="" width="28" height="28" draggable="false" />
@@ -714,6 +714,10 @@
       <button id="quick-crop" class="quick-button" type="button" data-tool="crop"
         data-hint="裁切" aria-label="裁切" aria-pressed="false">
         <img src="__TOOL_ICON_CROP__" alt="" width="28" height="28" draggable="false" />
+      </button>
+      <button id="quick-invert" class="quick-button" type="button" data-tool="invert"
+        data-hint="反相" aria-label="反相" aria-pressed="false" aria-disabled="true">
+        <img src="__TOOL_ICON_INVERT__" alt="" width="28" height="28" draggable="false" />
       </button>
     </div>
     <button id="quick-toggle" class="quick-toggle" type="button" aria-expanded="false"
@@ -864,6 +868,11 @@
         </div>
         <p id="split-summary-text" class="help"></p>
       </section>
+    </section>
+
+    <section id="panel-invert" role="tabpanel" aria-labelledby="quick-invert" hidden>
+      <p class="help">反转整张图片的颜色，保留透明度和尺寸，不修改原图。</p>
+      <button id="run-invert" class="primary" type="button" disabled>反相</button>
     </section>
 
     <section id="panel-crop" role="tabpanel" aria-labelledby="quick-crop" hidden>
@@ -1032,7 +1041,7 @@
       if (cropViewActive()) setCropViewStatus(text, kind);
     }
 
-    // ---- 抠图工具条（#82／#83）：六个工具平铺，各自直接执行 ----
+    // ---- 抠图工具条：工具平铺，各自直接执行 ----
     // 工具只按固定顺序平铺，不做视觉分组；高亮只表示本会话最近点过，不表示成功。
     var QUICK_TOOLS = [
       { id: 'quick-white-bg', tool: 'white-bg', tab: 'panel-matting' },
@@ -1041,10 +1050,11 @@
       { id: 'quick-smart', tool: 'smart', tab: 'panel-matting' },
       { id: 'quick-hole', tool: 'hole', tab: 'panel-matting', modes: ['white-bg-holes'] },
       { id: 'quick-split', tool: 'split', tab: 'panel-split' },
-      { id: 'quick-crop', tool: 'crop', tab: 'panel-crop' }
+      { id: 'quick-crop', tool: 'crop', tab: 'panel-crop' },
+      { id: 'quick-invert', tool: 'invert', tab: 'panel-invert' }
     ];
     // 直接跑批次的工具用 aria-disabled 表示不可用；镂空与裁切是大图入口，点击后由守卫说明。
-    var QUICK_RUN_TOOLS = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-split'];
+    var QUICK_RUN_TOOLS = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-split', 'quick-invert'];
     var quickPanelExpanded = false;
     var quick = {
       tool: null, running: false, active: false, token: null,
@@ -1259,14 +1269,14 @@
       return entry ? entry.tab : null;
     }
 
-    // 顶部工具切换模块只读这一份映射，不再各自维护六工具到分组／模式的副本。
+    // 顶部工具切换模块只读这一份映射，不再各自维护工具到分组／模式的副本。
     window.ImageMattingQuickTools = {
       idOfTool: quickToolIdOf,
       tabOf: quickTabOf
     };
 
     /**
-     * 六个工具的唯一入口（#83）：一次点击最多提交一个任务，直接使用面板当前设置。
+     * 工具条的唯一入口：一次点击最多提交一个任务，直接使用面板当前设置。
      * 运行中、无效选区与重复点击由现有守卫拦下，只在反馈位置说明，不排队。
      */
     function runQuickTool(id) {
@@ -1292,6 +1302,7 @@
       showQuickNote('');
       if (tool === 'effect') start(selectedEffectMode(), true, 'effect');
       else if (tool === 'split') start('split', true, 'split');
+      else if (tool === 'invert') start('invert', true);
       else start('white-bg', true, 'white-bg');
     }
 
@@ -1448,6 +1459,7 @@
       el('run-white-bg').disabled = !enabled;
       // 图标拆分从 #56 起支持多选批量：有任意可处理合图即可开始。
       el('run-split').disabled = !enabled;
+      el('run-invert').disabled = !enabled;
       // 工具条的执行入口与展开面板同步可用性；镂空与裁切是大图入口，不随执行锁住。
       setQuickRunEnabled(enabled);
       renderQuick();
@@ -2981,8 +2993,8 @@
         var sourceBytes = msg.bytes || state.bytes;
         if (!sourceBytes || !sourceBytes.length) throw new Error('没有可处理的图片字节。');
         if (msg.mode !== 'auto' && msg.mode !== 'black' && msg.mode !== 'white'
-            && msg.mode !== 'white-bg' && msg.mode !== 'white-bg-holes') {
-          throw new Error('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图、点选去镂空或智能抠图。');
+            && msg.mode !== 'white-bg' && msg.mode !== 'white-bg-holes' && msg.mode !== 'invert') {
+          throw new Error('未知的图片处理方式，请重新选择工具。');
         }
         var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
         if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
@@ -2990,7 +3002,9 @@
         }
         var output;
         var background;
-        if (msg.mode === 'white-bg') {
+        if (msg.mode === 'invert') {
+          output = ImageMatting.invertRGBA(decoded.data, decoded.width, decoded.height);
+        } else if (msg.mode === 'white-bg') {
           // 白底抠图只有自动模式：从边框泛洪判背景、保洞、软边并反解颜色。
           // 与特效抠图共用同一段解码、编码与回贴，只是没有底色、去边和重建 Alpha 选项。
           if (typeof ImageMatting.cutoutWhiteBackground !== 'function') {
@@ -3028,7 +3042,8 @@
             rebuildAlpha: msg.rebuildAlpha === true
           });
         }
-        var trimmed = trimResultPixels(decoded.width, decoded.height, output, msg.trim !== false);
+        var trimmed = trimResultPixels(decoded.width, decoded.height, output,
+          msg.mode !== 'invert' && msg.trim !== false);
         var png = await encodeResult(trimmed);
         parent.postMessage({ pluginMessage: { type: 'result', token: msg.token, itemToken: msg.itemToken,
           width: trimmed.width, height: trimmed.height,
@@ -3036,7 +3051,7 @@
           bytes: png, background: background, trimEmpty: trimmed.empty } }, '*');
         setStatus(trimmed.empty
           ? '整张几乎全透明，已保留抠图原图尺寸，正在回贴到画布…'
-          : '已生成透明图片，正在回贴到画布…');
+          : '已生成结果图片，正在回贴到画布…');
       } catch (error) {
         console.error('抠图像素处理失败', error);
         var text = (error && error.message ? error.message : '像素处理失败') + '；原图未修改。';
@@ -3392,7 +3407,7 @@
       var message = {
         type: 'start', sourceIds: ids, mode: mode,
         defringeStrength: strength, rebuildAlpha: el('rebuild-alpha').checked,
-        trim: el('trim-transparent').checked
+        trim: mode !== 'invert' && el('trim-transparent').checked
       };
       if (mode === 'split') {
         message.splitMode = selectedSplitMode();
@@ -3426,8 +3441,9 @@
     el('run-effect').addEventListener('click', function () { start(selectedEffectMode()); });
     el('run-white-bg').addEventListener('click', function () { start('white-bg'); });
     el('run-split').addEventListener('click', function () { start('split'); });
+    el('run-invert').addEventListener('click', function () { start('invert'); });
 
-    // ---- 抠图工具条（#83）：六个工具各自直接执行，最右箭头只开合面板 ----
+    // ---- 抠图工具条：各工具直接执行，最右箭头只开合面板 ----
     QUICK_TOOLS.forEach(function (entry) {
       var button = el(entry.id);
       button.addEventListener('click', function () { runQuickTool(entry.id); });

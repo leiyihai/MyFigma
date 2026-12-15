@@ -25,9 +25,9 @@ import {
  * 所以换图、切页（即使切回）或源图被替换都不会把旧框套到新图。
  * 点选去镂空的 `editor-*` 协议与窗口能力保持不变，两套会话互斥。
  *
- * 抠图工具条（#78／#83）与状态提示条（#84）：默认收起为 360 × 72——上层 48 px
+ * 抠图工具条（#78／#83）与状态提示条（#84）：默认收起为 400 × 72——上层 48 px
  * 平铺六个工具与最右开合箭头，下层固定 24 px 常驻状态提示条。点箭头展开到既有
- * 360 × 624 完整面板，再点收回。开合只改窗口几何：只调用 `figma.ui.resize`，保留
+ * 400px 宽的完整面板，再点收回。开合只改窗口几何：只调用 `figma.ui.resize`，保留
  * 窗口当前左上角，不调用 `figma.ui.reposition`。实测该客户端里 reposition 会把窗口
  * 送回默认位置；resize 本身会保持位置。也不重置 UI 里的 Tab、参数或运行状态。
  * 快捷执行与展开面板共用同一 `start` 路径、参数与批次；提示条按失败 > 处理中 >
@@ -75,6 +75,7 @@ const RESULT_SUFFIX = '特效抠图';
 const SMART_SUFFIX = '智能抠图';
 const WHITE_BG_SUFFIX = '白底抠图';
 const CROP_SUFFIX = '裁切';
+const INVERT_SUFFIX = '反相';
 /** 结果自身的私有标记键值；重试时只扫描带该标记的图层，不依赖图层名称。 */
 const RESULT_MARKER_KEY = 'myfigma.matting';
 const RESULT_MARKER_VALUE = 'result';
@@ -84,11 +85,10 @@ const ICON_MARKER_VALUE = 'icon';
 const ICON_TILE_MARKER_VALUE = 'icon-tile';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
 
-/** 常态面板尺寸：既有约束，浏览器回归与 README 都断言 360 × 624。 */
-const PANEL_WIDTH = 360;
+/** 收起和展开共用宽度，保留七个工具的点击热区。 */
+const COMPACT_WIDTH = 400;
 const PANEL_HEIGHT = 624;
 /** 抠图工具条（#78／#84）：默认收起尺寸 = 48px 工具条 + 24px 常驻状态提示条。 */
-const QUICK_WIDTH = 360;
 const QUICK_HEIGHT = 72;
 /** 大图编辑时临时放大的同一窗口尺寸；退出、取消、切页都恢复常态面板。 */
 const EDITOR_WIDTH = 720;
@@ -106,7 +106,7 @@ const EDITOR_PAGE_CHANGED_MESSAGE = '已切换页面，本次编辑未生成图�
 const EDITOR_CANCELLED_MESSAGE = '已取消大图编辑，未生成图层；原图未修改。';
 
 /** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底／点选去镂空或图标拆分。 */
-type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split' | 'crop';
+type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split' | 'crop' | 'invert';
 
 /** 图标拆分的抠图方式：自动按白底判定选本地白底抠图或模型；白底抠图只走本地；智能模型只走助手。 */
 type SplitMode = 'auto' | 'white' | 'model';
@@ -336,8 +336,8 @@ let panelHeight = PANEL_HEIGHT;
 
 function viewSize(view: 'quick' | 'panel' | 'editor' | 'crop'): { width: number; height: number } {
   if (view === 'editor' || view === 'crop') return { width: EDITOR_WIDTH, height: EDITOR_HEIGHT };
-  if (view === 'panel') return { width: PANEL_WIDTH, height: panelHeight };
-  return { width: QUICK_WIDTH, height: QUICK_HEIGHT };
+  if (view === 'panel') return { width: COMPACT_WIDTH, height: panelHeight };
+  return { width: COMPACT_WIDTH, height: QUICK_HEIGHT };
 }
 
 /**
@@ -360,7 +360,7 @@ function applyUiView(next: 'quick' | 'panel'): void {
 }
 
 // 以收起后的快捷条为初始尺寸；展开面板与大图编辑由开合和编辑会话切换。
-figma.showUI(__html__, { width: QUICK_WIDTH, height: QUICK_HEIGHT, themeColors: true });
+figma.showUI(__html__, { width: COMPACT_WIDTH, height: QUICK_HEIGHT, themeColors: true });
 
 function validPairing(value: unknown): value is Pairing {
   if (!value || typeof value !== 'object') return false;
@@ -719,8 +719,8 @@ async function startRun(message: {
 }): Promise<void> {
   const mode = message.mode;
   if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart'
-    && mode !== 'white-bg' && mode !== 'split' && mode !== 'crop') {
-    postRunFailure('未知的抠图方式，请重新选择自动判断、黑底、白底、白底抠图、智能抠图、图标拆分或裁切。');
+    && mode !== 'white-bg' && mode !== 'split' && mode !== 'crop' && mode !== 'invert') {
+    postRunFailure('未知的图片处理方式，请重新选择工具。');
     return;
   }
   // 新一次抠图不再保留大图编辑会话：先关掉它，窗口回到常态面板。
@@ -859,7 +859,7 @@ async function startRun(message: {
     token, page, pageEpoch: pageVersion, mode,
     defringeStrength: mode === 'crop' ? 0 : defringeStrength,
     rebuildAlpha,
-    trim: mode === 'crop' ? false : trim,
+    trim: mode !== 'crop' && mode !== 'invert' && trim,
     splitMode: mode === 'split' ? splitMode : 'auto',
     tiles,
     crop,
@@ -1122,6 +1122,11 @@ async function applyResult(message: {
     await failItem('结果尺寸或偏移超出抠图原图范围，未生成图层；原图未修改。');
     return;
   }
+  if (batch.mode === 'invert' && (message.width !== item.source.imageWidth
+    || message.height !== item.source.imageHeight || offsetX !== 0 || offsetY !== 0)) {
+    await failItem('反相结果必须保留源图尺寸，未生成图层；原图未修改。');
+    return;
+  }
   const bytes = message.bytes;
   if (!bytes || bytes.length === 0) {
     await failItem('没有收到透明图片数据，未生成图层；原图未修改。');
@@ -1142,6 +1147,8 @@ async function applyResult(message: {
     created.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
     if (batch.mode === 'crop') {
       created.name = `${item.source.name} ${CROP_SUFFIX}`;
+    } else if (batch.mode === 'invert') {
+      created.name = `${item.source.name} ${INVERT_SUFFIX}`;
     } else if (batch.mode === 'smart') {
       created.name = `${item.source.name} ${SMART_SUFFIX}`;
     } else if (batch.mode === 'white-bg' || batch.mode === 'white-bg-holes') {
@@ -1815,7 +1822,7 @@ figma.ui.onmessage = async (message: PluginMessage) => {
     const height = Math.max(200, Math.min(PANEL_HEIGHT, Math.round(message.height)));
     if (height === panelHeight) return;
     try {
-      figma.ui.resize(PANEL_WIDTH, height);
+      figma.ui.resize(COMPACT_WIDTH, height);
       panelHeight = height;
     } catch (error) {
       console.error('调整功能面板高度失败', error);

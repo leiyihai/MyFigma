@@ -1,4 +1,4 @@
-"""Regenerate the six offline toolbar PNGs: python assets/generate_icons.py.
+"""Regenerate the offline toolbar PNGs: python assets/generate_icons.py.
 
 Requires Pillow only at asset-authoring time, never during the plugin build.
 """
@@ -10,7 +10,7 @@ SCALE = 4
 INK = '#F1FCFB'
 COLORS = {
     'white-bg': '#3279DB', 'effect': '#E48A2A', 'smart': '#149A96',
-    'hole': '#D34A83', 'split': '#8A58CE', 'crop': '#565AC6',
+    'hole': '#D34A83', 'split': '#8A58CE', 'crop': '#565AC6', 'invert': '#27715F',
 }
 
 
@@ -67,6 +67,13 @@ def render(name, color):
     elif name == 'crop':
         line([(45, 27), (45, 83), (101, 83)], width=10)
         line([(27, 45), (83, 45), (83, 101)], width=10)
+    elif name == 'invert':
+        # Split light/dark disk: a color negative, not an alpha operation.
+        ellipse((29, 29, 99, 99))
+        draw.pieslice((29 * SCALE, 29 * SCALE, 99 * SCALE, 99 * SCALE),
+                      -90, 90, fill='#142A25')
+        draw.ellipse((29 * SCALE, 29 * SCALE, 99 * SCALE, 99 * SCALE),
+                     outline=INK, width=5 * SCALE)
     return image.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
