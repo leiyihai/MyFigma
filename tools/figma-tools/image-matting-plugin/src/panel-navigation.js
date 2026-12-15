@@ -3,7 +3,7 @@
 (function () {
   var el = function (id) { return document.getElementById(id); };
   var buttons = Array.from(el('tool-tabs').querySelectorAll('button'));
-  var panels = ['panel-matting', 'panel-split', 'panel-crop', 'panel-invert'].map(el);
+  var panels = ['panel-matting', 'panel-split', 'panel-crop', 'panel-invert', 'panel-outline'].map(el);
   var tools = window.ImageMattingQuickTools;
   var selected = 'quick-white-bg';
   var recent = null;

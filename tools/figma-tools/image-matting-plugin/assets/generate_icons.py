@@ -10,7 +10,7 @@ SCALE = 4
 INK = '#F1FCFB'
 COLORS = {
     'white-bg': '#3279DB', 'effect': '#E48A2A', 'smart': '#149A96',
-    'hole': '#D34A83', 'split': '#8A58CE', 'crop': '#565AC6', 'invert': '#27715F',
+    'hole': '#D34A83', 'split': '#8A58CE', 'crop': '#565AC6', 'invert': '#27715F', 'outline': '#B65A43',
 }
 
 
@@ -74,6 +74,9 @@ def render(name, color):
                       -90, 90, fill='#142A25')
         draw.ellipse((29 * SCALE, 29 * SCALE, 99 * SCALE, 99 * SCALE),
                      outline=INK, width=5 * SCALE)
+    elif name == 'outline':
+        box((26, 26, 102, 102), radius=24, fill=None, outline=INK, width=7)
+        box((42, 42, 86, 86), radius=11)
     return image.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 

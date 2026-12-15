@@ -67,6 +67,7 @@ export {
   type TilePixels
 } from './icon-tile.js';
 export { invertRGBA } from './invert.js';
+export { OUTLINE_CLEAR_MARGIN, outlineRGBA, parseOutlineOptions, type OutlineOptions } from './outline.js';
 export {
   AUTO_BLACK_THRESHOLD,
   AUTO_WHITE_THRESHOLD,

@@ -73,7 +73,7 @@
     padding: 8px var(--gutter);
     scrollbar-width: thin;
   }
-  #panel-matting, #panel-split, #panel-crop, #panel-invert, .control-stack { display: grid; gap: 10px; min-width: 0; }
+  #panel-matting, #panel-split, #panel-crop, #panel-invert, #panel-outline, .control-stack { display: grid; gap: 10px; min-width: 0; }
   .selection-stage, .disclosure-body, .control-stack.compact { display: grid; gap: 6px; min-width: 0; }
   #split-options, #split-advanced-body { gap: 6px; }
   .selection-notice, .help, .source-size, #batch-counts, #batch-progress, #batch-summary {
@@ -647,7 +647,7 @@
   .source-size { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .source-name { font-size: 12px; font-weight: 550; }
   .actions { grid-template-columns: 1fr; order: 10; }
-  .actions button, #run-split, #run-invert, .crop-actions button { min-height: 32px; font-weight: 550; }
+  .actions button, #run-split, #run-invert, #run-outline, .crop-actions button { min-height: 32px; font-weight: 550; }
   #options { gap: 8px; }
   #trim-main:empty, #effect-mode-main:empty { display: none; }
   .utility { border-top: 0; }
@@ -657,6 +657,28 @@
   .check-row { min-height: 24px; font-size: 12px; gap: 6px; }
   #split-output-note { margin: 0; }
   #split-advanced-body .section-head { display: block; }
+  .outline-preview {
+    display: grid;
+    place-items: center;
+    height: 184px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: repeating-conic-gradient(var(--checker) 0% 25%, var(--surface) 0% 50%) 0 0 / 16px 16px;
+  }
+  .outline-preview canvas { display: block; max-width: 100%; max-height: 172px; object-fit: contain; }
+  .outline-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .outline-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
+  .outline-color { display: flex; gap: 4px; min-width: 0; }
+  .outline-field .field { width: 100%; min-width: 0; }
+  .outline-color input[type="color"] {
+    flex: none; width: 30px; height: 28px; padding: 2px;
+    border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+  }
+  #outline-note { margin: 0; min-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .crop-stage { height: 192px; }
   #crop-surface { gap: 8px; }
   .crop-expand { position: absolute; z-index: 3; right: 6px; top: 6px; min-height: 26px; width: 26px; padding: 0; font-size: 20px; }
@@ -718,6 +740,10 @@
       <button id="quick-invert" class="quick-button" type="button" data-tool="invert"
         data-hint="反相" aria-label="反相" aria-pressed="false" aria-disabled="true">
         <img src="__TOOL_ICON_INVERT__" alt="" width="28" height="28" draggable="false" />
+      </button>
+      <button id="quick-outline" class="quick-button" type="button" data-tool="outline"
+        data-hint="描边" aria-label="描边" aria-pressed="false">
+        <img src="__TOOL_ICON_OUTLINE__" alt="" width="28" height="28" draggable="false" />
       </button>
     </div>
     <button id="quick-toggle" class="quick-toggle" type="button" aria-expanded="false"
@@ -868,6 +894,29 @@
         </div>
         <p id="split-summary-text" class="help"></p>
       </section>
+    </section>
+
+    <section id="panel-outline" role="tabpanel" aria-labelledby="quick-outline" hidden>
+      <div class="outline-preview">
+        <canvas id="outline-canvas" role="img" aria-label="外描边预览" width="1" height="1"></canvas>
+      </div>
+      <p id="outline-note" class="help" role="status"></p>
+      <div class="outline-fields">
+        <label class="outline-field">粗细（px）
+          <input id="outline-thickness" class="field" type="number" min="1" max="64" step="1" value="2">
+        </label>
+        <div class="outline-field">
+          <label for="outline-hex">颜色</label>
+          <div class="outline-color">
+            <input id="outline-color" aria-label="描边颜色色板" type="color" value="#000000">
+            <input id="outline-hex" class="field" type="text" maxlength="7" value="#000000" spellcheck="false">
+          </div>
+        </div>
+        <label class="outline-field">不透明度（%）
+          <input id="outline-opacity" class="field" type="number" min="0" max="100" step="1" value="100">
+        </label>
+      </div>
+      <button id="run-outline" class="primary" type="button" disabled>生成描边</button>
     </section>
 
     <section id="panel-invert" role="tabpanel" aria-labelledby="quick-invert" hidden>
@@ -1051,7 +1100,8 @@
       { id: 'quick-hole', tool: 'hole', tab: 'panel-matting', modes: ['white-bg-holes'] },
       { id: 'quick-split', tool: 'split', tab: 'panel-split' },
       { id: 'quick-crop', tool: 'crop', tab: 'panel-crop' },
-      { id: 'quick-invert', tool: 'invert', tab: 'panel-invert' }
+      { id: 'quick-invert', tool: 'invert', tab: 'panel-invert' },
+      { id: 'quick-outline', tool: 'outline', tab: 'panel-outline' }
     ];
     // 直接跑批次的工具用 aria-disabled 表示不可用；镂空与裁切是大图入口，点击后由守卫说明。
     var QUICK_RUN_TOOLS = ['quick-white-bg', 'quick-effect', 'quick-smart', 'quick-split', 'quick-invert'];
@@ -1068,7 +1118,7 @@
     }
 
     // 本会话最近点过的工具（#83／#85）：只记在内存里，重开不恢复；改选图片也不清除。
-    // 六工具到面板分组的映射由顶部工具切换模块持有，这里只按六工具 id 记录。
+    // 工具到面板分组的映射由顶部工具切换模块持有，这里只记录工具 id。
     function noteRecentTool(toolId) {
       var tools = window.ImageMattingTools;
       if (tools && typeof tools.note === 'function') tools.note(toolId);
@@ -1287,6 +1337,12 @@
       var tool = quickToolOf(id);
       if (tool === 'crop') { runQuickCrop(); return; }
       if (tool === 'hole') { runQuickHole(); return; }
+      if (tool === 'outline' && !state.busy) {
+        leaveCropForQuick();
+        setPanelExpanded(true);
+        window.ImageMattingTools.select(id, false);
+        return;
+      }
       if (state.busy) {
         showQuickNote('正在处理上一批图片，请等本批完成后再试。');
         return;
@@ -1368,6 +1424,7 @@
       toggle.setAttribute('aria-label', label);
       toggle.setAttribute('data-hint', label);
       if (window.ImageMattingTools) window.ImageMattingTools.expanded(expanded);
+      if (!expanded) resetOutlinePreview();
       setQuickRunEnabled(!state.busy && state.ready);
       renderQuick();
       // 箭头正被悬停或聚焦时，名称区跟着开合文案更新。
@@ -1460,6 +1517,7 @@
       // 图标拆分从 #56 起支持多选批量：有任意可处理合图即可开始。
       el('run-split').disabled = !enabled;
       el('run-invert').disabled = !enabled;
+      syncOutlineAction();
       // 工具条的执行入口与展开面板同步可用性；镂空与裁切是大图入口，不随执行锁住。
       setQuickRunEnabled(enabled);
       renderQuick();
@@ -1477,6 +1535,7 @@
     function setOptionsBusy(busy) {
       el('defringe').disabled = busy;
       el('rebuild-alpha').disabled = busy;
+      OUTLINE_FIELDS.forEach(function (id) { el(id).disabled = busy; });
       SPLIT_CONTROL_IDS.forEach(function (id) { el(id).disabled = busy; });
     }
     function defringeText(value) {
@@ -1677,6 +1736,7 @@
     function applySelection(msg) {
       // 大图编辑或大图裁切期间不改编辑对象：新的选区先存下，等关掉大图后再上屏。
       if (editor || editingPending || cropViewActive()) { pendingSelection = msg; return; }
+      resetOutlinePreview();
       if (msg.state !== 'ready') {
         state.selectionState = msg.state;
         state.selectionMessage = msg.message || '';
@@ -1685,6 +1745,7 @@
           clearBatch();
           resetRunStatus();
         }
+        refreshOutlinePreview();
         setHint((msg.state !== 'empty' && msg.message) || '请在画布中直接选中只有图片填充的图层。');
         if (msg.state !== 'empty' && msg.message) el('split-hint').textContent = msg.message;
         if (!state.busy) setStatus('');
@@ -1734,6 +1795,7 @@
       // 选区变化时清除最近结果，回到「已选中 N 张图片」；运行中不打断本批。
       if (!state.busy) resetRunStatus();
       setActions(!state.busy && state.ready);
+      refreshOutlinePreview();
       if (window.ImageMattingCropPanel && typeof window.ImageMattingCropPanel.onSelection === 'function') {
         window.ImageMattingCropPanel.onSelection(msg);
       }
@@ -1807,6 +1869,140 @@
       } finally {
         if (typeof bitmap.close === 'function') bitmap.close();
       }
+    }
+
+    // 描边预览只读取首图，版本号同时隔离选区切换与晚到的解码／绘制。
+    var OUTLINE_FIELDS = ['outline-thickness', 'outline-color', 'outline-hex', 'outline-opacity'];
+    var FIGMA_IMAGE_MAX_EDGE = 4096;
+    var outlinePreview = { request: 0, version: 0, timer: 0, pending: false, decoded: null, ready: false };
+
+    function outlineOptions() {
+      var hex = el('outline-hex').value.trim();
+      return ImageMatting.parseOutlineOptions({
+        thickness: el('outline-thickness').valueAsNumber,
+        color: hex.startsWith('#') ? hex : '#' + hex,
+        opacity: el('outline-opacity').valueAsNumber
+      });
+    }
+
+    function syncOutlineAction() {
+      var options = outlineOptions();
+      el('run-outline').disabled = state.busy || !state.ready || !outlinePreview.ready
+        || !options || options.opacity === 0;
+    }
+
+    function outlinePanelVisible() {
+      return quickPanelExpanded && !el('panel-outline').hidden && !cropViewActive() && !editor;
+    }
+
+    function clearOutlineCanvas() {
+      el('outline-canvas').width = 1;
+      el('outline-canvas').height = 1;
+    }
+
+    function resetOutlinePreview() {
+      if (!outlinePreview) return;
+      ++outlinePreview.request;
+      ++outlinePreview.version;
+      clearTimeout(outlinePreview.timer);
+      outlinePreview.pending = false;
+      outlinePreview.decoded = null;
+      outlinePreview.ready = false;
+      clearOutlineCanvas();
+      syncOutlineAction();
+    }
+
+    function setOutlineNote(text) {
+      var note = el('outline-note');
+      note.textContent = text;
+      note.title = text;
+    }
+
+    function readOutlinePreview(bytes) {
+      var bitmap = decode(new Blob([bytes], { type: 'image/png' }));
+      // 接到换页等导致预览放弃时也处理解码失败。
+      outlinePreview.decoded = bitmap.catch(function () { return null; });
+    }
+
+    function refreshOutlinePreview() {
+      if (!outlinePanelVisible()) return;
+      var version = ++outlinePreview.version;
+      clearTimeout(outlinePreview.timer);
+      outlinePreview.ready = false;
+      syncOutlineAction();
+      var source = state.sources[0];
+      if (!source) {
+        clearOutlineCanvas();
+        setOutlineNote('请在画布中选中图片图层。');
+        return;
+      }
+      var options = outlineOptions();
+      if (!options) {
+        setOutlineNote('粗细为 1–64 px，颜色用六位 HEX，不透明度为 0–100%。');
+        return;
+      }
+      if (!outlinePreview.decoded) {
+        if (state.bytes) readOutlinePreview(state.bytes);
+        else {
+          if (!outlinePreview.pending) {
+            outlinePreview.pending = true;
+            postToHost({ type: 'outline-preview', requestId: ++outlinePreview.request, sourceId: source.id });
+          }
+          setOutlineNote('正在读取「' + source.name + '」…');
+          return;
+        }
+      }
+      var decoded = outlinePreview.decoded;
+      outlinePreview.timer = setTimeout(async function () {
+        var image = await decoded;
+        if (version !== outlinePreview.version || !outlinePanelVisible()) return;
+        try {
+          if (!image || image.width !== source.imageWidth || image.height !== source.imageHeight) {
+            throw new Error('预览图不可读');
+          }
+          var result = ImageMatting.outlineRGBA(image.data, image.width, image.height, options);
+          if (result.kind === 'invisible') result = image;
+          var tooLarge = result.width > FIGMA_IMAGE_MAX_EDGE || result.height > FIGMA_IMAGE_MAX_EDGE;
+          if (result.kind === 'empty') {
+            clearOutlineCanvas();
+            setOutlineNote('「' + source.name + '」完全透明，没有可描轮廓。');
+          } else {
+            var bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(result.data.buffer),
+              result.width, result.height));
+            try {
+              if (version !== outlinePreview.version || !outlinePanelVisible()) return;
+              var canvas = el('outline-canvas');
+              var scale = Math.min(8, 408 / result.width, 172 / result.height);
+              canvas.width = Math.max(1, Math.round(result.width * scale));
+              canvas.height = Math.max(1, Math.round(result.height * scale));
+              var context = canvas.getContext('2d');
+              context.imageSmoothingEnabled = scale <= 1;
+              context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            } finally { bitmap.close(); }
+            setOutlineNote(options.opacity === 0 ? '不透明度为 0%，不会生成副本。'
+              : tooLarge ? '「' + source.name + '」描边后超过 4096 px，请减小粗细或缩小源图。'
+              : (state.sources.length > 1 ? '首图预览 · ' + source.name : '预览 · ' + source.name)
+                + ' · ' + result.width + ' × ' + result.height);
+          }
+          outlinePreview.ready = !tooLarge || state.sources.length > 1;
+        } catch (error) {
+          if (version !== outlinePreview.version || !outlinePanelVisible()) return;
+          clearOutlineCanvas();
+          setOutlineNote('无法预览「' + source.name + '」。');
+          // 首图失败不应阻止处理同批其余图片。
+          outlinePreview.ready = state.sources.length > 1;
+        }
+        syncOutlineAction();
+      }, 90);
+    }
+
+    function applyOutlinePreview(msg) {
+      if (msg.requestId !== outlinePreview.request || !state.sources[0]
+        || msg.sourceId !== state.sources[0].id || !outlinePanelVisible()) return;
+      outlinePreview.pending = false;
+      if (msg.bytes && msg.bytes.length) readOutlinePreview(msg.bytes);
+      else outlinePreview.decoded = Promise.resolve(null);
+      refreshOutlinePreview();
     }
 
     async function encodePng(width, height, data) {
@@ -2993,12 +3189,30 @@
         var sourceBytes = msg.bytes || state.bytes;
         if (!sourceBytes || !sourceBytes.length) throw new Error('没有可处理的图片字节。');
         if (msg.mode !== 'auto' && msg.mode !== 'black' && msg.mode !== 'white'
-            && msg.mode !== 'white-bg' && msg.mode !== 'white-bg-holes' && msg.mode !== 'invert') {
+            && msg.mode !== 'white-bg' && msg.mode !== 'white-bg-holes' && msg.mode !== 'invert' && msg.mode !== 'outline') {
           throw new Error('未知的图片处理方式，请重新选择工具。');
         }
         var decoded = await decode(new Blob([sourceBytes], { type: 'image/png' }));
         if (decoded.width !== msg.source.imageWidth || decoded.height !== msg.source.imageHeight) {
           throw new Error('解码后的图片尺寸与源图不一致，已停止处理。');
+        }
+        if (msg.mode === 'outline') {
+          var outline = ImageMatting.outlineRGBA(decoded.data, decoded.width, decoded.height, msg.outline);
+          var reply = { type: 'result', token: msg.token, itemToken: msg.itemToken };
+          if (outline.kind === 'image') {
+            if (outline.width > FIGMA_IMAGE_MAX_EDGE || outline.height > FIGMA_IMAGE_MAX_EDGE) {
+              throw new Error('描边后超过 Figma 的 4096 px 图片上限，请减小粗细或缩小源图。');
+            }
+            reply.width = outline.width;
+            reply.height = outline.height;
+            reply.bytes = await encodeResult(outline);
+          } else {
+            reply.skipped = true;
+            reply.reason = outline.kind;
+            reply.message = outline.kind === 'empty' ? '图片完全透明，没有可描轮廓。' : '不透明度为 0%。';
+          }
+          postToHost(reply);
+          return;
         }
         var output;
         var background;
@@ -3392,6 +3606,8 @@
 
     function start(mode, fromQuick, tool) {
       if (state.busy || !state.ready || !state.sources.length) return false;
+      var outline = mode === 'outline' ? outlineOptions() : null;
+      if (mode === 'outline' && (!outline || outline.opacity === 0 || !outlinePreview.ready)) return false;
       // 白底、特效与手动裁切都不依赖助手：用户改用本地路径后不再显示恢复入口（#77）。
       if (mode !== 'split' && mode !== 'smart') hideHelperRecovery();
       var strength = parseFloat(el('defringe').value);
@@ -3407,8 +3623,9 @@
       var message = {
         type: 'start', sourceIds: ids, mode: mode,
         defringeStrength: strength, rebuildAlpha: el('rebuild-alpha').checked,
-        trim: mode !== 'invert' && el('trim-transparent').checked
+        trim: mode !== 'invert' && mode !== 'outline' && el('trim-transparent').checked
       };
+      if (outline) message.outline = outline;
       if (mode === 'split') {
         message.splitMode = selectedSplitMode();
         var tiles = fromQuick ? null : splitTileOptions();
@@ -3442,6 +3659,15 @@
     el('run-white-bg').addEventListener('click', function () { start('white-bg'); });
     el('run-split').addEventListener('click', function () { start('split'); });
     el('run-invert').addEventListener('click', function () { start('invert'); });
+    el('run-outline').addEventListener('click', function () { start('outline'); });
+    OUTLINE_FIELDS.forEach(function (id) {
+      el(id).addEventListener('input', function () {
+        if (id === 'outline-color') el('outline-hex').value = el(id).value;
+        var options = outlineOptions();
+        if (id === 'outline-hex' && options) el('outline-color').value = options.color;
+        refreshOutlinePreview();
+      });
+    });
 
     // ---- 抠图工具条：各工具直接执行，最右箭头只开合面板 ----
     QUICK_TOOLS.forEach(function (entry) {
@@ -3557,6 +3783,7 @@
       var msg = event.data && event.data.pluginMessage;
       if (!msg) return;
       if (msg.type === 'selection') applySelection(msg);
+      else if (msg.type === 'outline-preview') applyOutlinePreview(msg);
       else if (msg.type === 'batch') applyBatch(msg);
       else if (msg.type === 'process') void processSource(msg);
       else if (msg.type === 'done') applyDone(msg);
@@ -3574,7 +3801,12 @@
     window.ImageMattingPanel = {
       start: start,
       isExpanded: function () { return quickPanelExpanded && !cropViewActive(); },
-      navigationChanged: function () { setQuickRunEnabled(!state.busy && state.ready); renderQuick(); },
+      navigationChanged: function () {
+        setQuickRunEnabled(!state.busy && state.ready);
+        renderQuick();
+        if (outlinePanelVisible()) refreshOutlinePreview();
+        else resetOutlinePreview();
+      },
       statusNote: syncStatusNote,
       isBusy: function () { return state.busy; },
       isBatchRunning: function () { return !!(state.batch && state.batch.running); },

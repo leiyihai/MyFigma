@@ -1,4 +1,4 @@
-import type { IconBox, IconTileShape, UnmultMode } from '../packages/image-matting/src/index';
+import { OUTLINE_CLEAR_MARGIN, parseOutlineOptions, type OutlineOptions, type IconBox, type IconTileShape, type UnmultMode } from '../packages/image-matting/src/index';
 import {
   ICON_TILE_DEFAULT_CORNER_RATIO,
   ICON_TILE_MAX_SIZE,
@@ -25,9 +25,9 @@ import {
  * 所以换图、切页（即使切回）或源图被替换都不会把旧框套到新图。
  * 点选去镂空的 `editor-*` 协议与窗口能力保持不变，两套会话互斥。
  *
- * 抠图工具条（#78／#83）与状态提示条（#84）：默认收起为 400 × 72——上层 48 px
+ * 抠图工具条（#78／#83）与状态提示条（#84）：默认收起为 440 × 72——上层 48 px
  * 平铺六个工具与最右开合箭头，下层固定 24 px 常驻状态提示条。点箭头展开到既有
- * 400px 宽的完整面板，再点收回。开合只改窗口几何：只调用 `figma.ui.resize`，保留
+ * 440px 宽的完整面板，再点收回。开合只改窗口几何：只调用 `figma.ui.resize`，保留
  * 窗口当前左上角，不调用 `figma.ui.reposition`。实测该客户端里 reposition 会把窗口
  * 送回默认位置；resize 本身会保持位置。也不重置 UI 里的 Tab、参数或运行状态。
  * 快捷执行与展开面板共用同一 `start` 路径、参数与批次；提示条按失败 > 处理中 >
@@ -76,6 +76,7 @@ const SMART_SUFFIX = '智能抠图';
 const WHITE_BG_SUFFIX = '白底抠图';
 const CROP_SUFFIX = '裁切';
 const INVERT_SUFFIX = '反相';
+const OUTLINE_SUFFIX = '描边';
 /** 结果自身的私有标记键值；重试时只扫描带该标记的图层，不依赖图层名称。 */
 const RESULT_MARKER_KEY = 'myfigma.matting';
 const RESULT_MARKER_VALUE = 'result';
@@ -85,8 +86,8 @@ const ICON_MARKER_VALUE = 'icon';
 const ICON_TILE_MARKER_VALUE = 'icon-tile';
 const PAIRING_KEY = 'imageMatting.pairing.v1';
 
-/** 收起和展开共用宽度，保留七个工具的点击热区。 */
-const COMPACT_WIDTH = 400;
+/** 收起和展开共用宽度，保留八个工具的点击热区。 */
+const COMPACT_WIDTH = 440;
 const PANEL_HEIGHT = 624;
 /** 抠图工具条（#78／#84）：默认收起尺寸 = 48px 工具条 + 24px 常驻状态提示条。 */
 const QUICK_HEIGHT = 72;
@@ -106,7 +107,7 @@ const EDITOR_PAGE_CHANGED_MESSAGE = '已切换页面，本次编辑未生成图�
 const EDITOR_CANCELLED_MESSAGE = '已取消大图编辑，未生成图层；原图未修改。';
 
 /** 一次运行的处理方式：特效抠图的底色（含自动判底）、智能／白底／点选去镂空或图标拆分。 */
-type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split' | 'crop' | 'invert';
+type RunMode = UnmultMode | 'smart' | 'white-bg' | 'white-bg-holes' | 'split' | 'crop' | 'invert' | 'outline';
 
 /** 图标拆分的抠图方式：自动按白底判定选本地白底抠图或模型；白底抠图只走本地；智能模型只走助手。 */
 type SplitMode = 'auto' | 'white' | 'model';
@@ -182,7 +183,8 @@ type PluginMessage =
   | { type: 'ui-ready' }
   | { type: 'start'; sourceId?: string; sourceIds?: string[]; mode?: RunMode;
       defringeStrength?: number; rebuildAlpha?: boolean;
-      splitMode?: string; tiles?: SplitTilesPayload; crop?: CropPayload }
+      splitMode?: string; tiles?: SplitTilesPayload; crop?: CropPayload; outline?: OutlineOptions }
+  | { type: 'outline-preview'; requestId: number; sourceId: string }
   | { type: 'result'; token?: number; itemToken?: number; width?: number; height?: number; bytes?: Uint8Array;
       background?: 'black' | 'white'; failed?: boolean; skipped?: boolean; reason?: string; message?: string;
       icons?: SplitIconPayload[] }
@@ -259,6 +261,7 @@ type Batch = {
   tiles?: SplitTiles;
   /** 手动裁切的边距与输出方式；其它模式为 undefined。 */
   crop?: CropRequest;
+  outline?: OutlineOptions;
   total: number;
   items: BatchItem[];
   skipped: SkippedEntry[];
@@ -511,6 +514,19 @@ async function sendSelectionToUI(): Promise<void> {
   figma.ui.postMessage({ type: 'selection', ...state });
 }
 
+/** 仅在打开描边的批量预览时读取首图，不给选区广播增加图片字节。 */
+async function sendOutlinePreview({ requestId, sourceId }: { requestId: number; sourceId: string }): Promise<void> {
+  const page = figma.currentPage;
+  const version = previewVersion;
+  const node = page.selection.find(entry => entry.id === sourceId);
+  const inspection = node && await inspectNode(node, true);
+  if (version !== previewVersion || page !== figma.currentPage) return;
+  figma.ui.postMessage({
+    type: 'outline-preview', requestId, sourceId,
+    ...(inspection?.ok ? { bytes: inspection.bytes } : {})
+  });
+}
+
 /** 批次开始前的整体失败（选区、页面、参数）：只提示原因，不算任何一项的结果。 */
 function postRunFailure(message: string): void {
   figma.ui.postMessage({ type: 'done', ok: false, message });
@@ -715,12 +731,17 @@ function parseCrop(
 async function startRun(message: {
   sourceId?: string; sourceIds?: string[]; mode?: RunMode; defringeStrength?: number;
   rebuildAlpha?: boolean; trim?: boolean; splitMode?: string; tiles?: SplitTilesPayload;
-  crop?: CropPayload;
+  crop?: CropPayload; outline?: OutlineOptions;
 }): Promise<void> {
   const mode = message.mode;
   if (mode !== 'auto' && mode !== 'black' && mode !== 'white' && mode !== 'smart'
-    && mode !== 'white-bg' && mode !== 'split' && mode !== 'crop' && mode !== 'invert') {
+    && mode !== 'white-bg' && mode !== 'split' && mode !== 'crop' && mode !== 'invert' && mode !== 'outline') {
     postRunFailure('未知的图片处理方式，请重新选择工具。');
+    return;
+  }
+  const outline = mode === 'outline' ? parseOutlineOptions(message.outline) : null;
+  if (mode === 'outline' && (!outline || outline.opacity === 0)) {
+    postRunFailure('请选择有效的描边粗细、颜色和大于 0% 的不透明度。');
     return;
   }
   // 新一次抠图不再保留大图编辑会话：先关掉它，窗口回到常态面板。
@@ -859,10 +880,11 @@ async function startRun(message: {
     token, page, pageEpoch: pageVersion, mode,
     defringeStrength: mode === 'crop' ? 0 : defringeStrength,
     rebuildAlpha,
-    trim: mode !== 'crop' && mode !== 'invert' && trim,
+    trim: mode !== 'crop' && mode !== 'invert' && mode !== 'outline' && trim,
     splitMode: mode === 'split' ? splitMode : 'auto',
     tiles,
     crop,
+    ...(outline ? { outline } : {}),
     total: items.length + skipped.length, items, skipped,
     columnX, slotY,
     blocks: mode === 'split' ? existingIconBlocks(page) : [],
@@ -952,6 +974,7 @@ async function advanceBatch(batch: Batch): Promise<void> {
         ? { splitMode: batch.splitMode, ...(batch.tiles ? { tiles: batch.tiles } : {}) }
         : {}),
       ...(batch.mode === 'crop' && batch.crop ? { crop: batch.crop } : {}),
+      ...(batch.outline ? { outline: batch.outline } : {}),
       source: item.source,
       bytes
     });
@@ -1116,7 +1139,15 @@ async function applyResult(message: {
   // 裁边后的结果只占抠图原图的一部分：尺寸加偏移必须仍在原图范围内。
   const offsetX = message.offsetX == null ? 0 : message.offsetX;
   const offsetY = message.offsetY == null ? 0 : message.offsetY;
-  if (!Number.isInteger(offsetX) || !Number.isInteger(offsetY) || offsetX < 0 || offsetY < 0
+  if (batch.outline) {
+    const padding = (batch.outline.thickness + OUTLINE_CLEAR_MARGIN) * 2;
+    if (offsetX !== 0 || offsetY !== 0
+      || message.width < item.source.imageWidth || message.width > item.source.imageWidth + padding
+      || message.height < item.source.imageHeight || message.height > item.source.imageHeight + padding) {
+      await failItem('描边结果尺寸无效，未生成图层；原图未修改。');
+      return;
+    }
+  } else if (!Number.isInteger(offsetX) || !Number.isInteger(offsetY) || offsetX < 0 || offsetY < 0
     || message.width + offsetX > item.source.imageWidth
     || message.height + offsetY > item.source.imageHeight) {
     await failItem('结果尺寸或偏移超出抠图原图范围，未生成图层；原图未修改。');
@@ -1149,6 +1180,8 @@ async function applyResult(message: {
       created.name = `${item.source.name} ${CROP_SUFFIX}`;
     } else if (batch.mode === 'invert') {
       created.name = `${item.source.name} ${INVERT_SUFFIX}`;
+    } else if (batch.mode === 'outline') {
+      created.name = `${item.source.name} ${OUTLINE_SUFFIX}`;
     } else if (batch.mode === 'smart') {
       created.name = `${item.source.name} ${SMART_SUFFIX}`;
     } else if (batch.mode === 'white-bg' || batch.mode === 'white-bg-holes') {
@@ -1801,6 +1834,7 @@ figma.ui.onmessage = async (message: PluginMessage) => {
   if (!message) return;
   if (message.type === 'ui-ready') { await sendSelectionToUI(); return; }
   if (message.type === 'start') { await startRun(message); return; }
+  if (message.type === 'outline-preview') { await sendOutlinePreview(message); return; }
   if (message.type === 'result') { await applyResult(message); return; }
   if (message.type === 'editor-open') { await openEditor(message.sourceId); return; }
   if (message.type === 'editor-generate') { await generateFromEditor(message); return; }

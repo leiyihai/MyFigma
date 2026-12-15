@@ -442,6 +442,47 @@ async function finishProcess(env, width, height) {
   return process;
 }
 
+test('外描边批量读取首图预览，锁定参数，允许扩边并保留原图', async () => {
+  const first = imageNode('source-a', '甲', 120, 80, 'image-a');
+  const second = imageNode('source-b', '乙', 700, 300, 'image-b');
+  const text = makeNode({ id: 'text', name: '说明', type: 'TEXT' });
+  const env = setup({ nodes: [text, first, second], imageTable: batchImages() });
+  const selection = await ready(env);
+  assert.equal(selection.bytes, undefined);
+  await env.figma.ui.onmessage({ type: 'outline-preview', requestId: 8, sourceId: first.id });
+  const preview = latest(env, 'outline-preview');
+  assert.equal(preview.requestId, 8);
+  assert.equal(preview.sourceId, first.id);
+  assert.deepEqual(Array.from(preview.bytes), Array.from(SOURCE_BYTES));
+  assert.equal(env.created.length, 0);
+
+  const outline = { thickness: 4, color: '#aa1144', opacity: 70 };
+  await env.figma.ui.onmessage({ type: 'start', mode: 'outline', sourceIds: [first.id, second.id], outline });
+  assert.equal(latest(env, 'batch').skipped.length, 1);
+  assert.deepEqual({ ...latest(env, 'process').outline }, outline);
+  assert.equal(latest(env, 'process').trim, false);
+  await finishProcess(env, 1290, 730);
+  assert.deepEqual({ ...latest(env, 'process').outline }, outline);
+  await finishProcess(env, 640, 480);
+  assert.deepEqual(env.created.map(node => [node.name, node.x, node.y, node.width, node.height]),
+    [['甲 描边', 1212, 80, 1290, 730], ['乙 描边', 1212, 850, 640, 480]]);
+  assert.deepEqual(env.page.selection, [text, first, second]);
+  assert.equal(first.fills[0].imageHash, 'image-a');
+  assert.equal(second.fills[0].imageHash, 'image-b');
+});
+
+test('描边不接受 0% 不透明度或超过最大扩边的输出', async () => {
+  const env = setup();
+  const outline = { thickness: 2, color: '#000000', opacity: 0 };
+  await env.figma.ui.onmessage({ type: 'start', mode: 'outline', outline });
+  assert.equal(latest(env, 'process'), undefined);
+  await ready(env);
+  await env.figma.ui.onmessage({ type: 'start', mode: 'outline', outline: { ...outline, opacity: 100 } });
+  await finishProcess(env, 1287, 720);
+  assert.equal(env.created.length, 0);
+  assert.match(latest(env, 'done').message, /描边结果尺寸无效/);
+});
+
 test('反相批量跳过文字，在右侧创建完整源图尺寸的独立结果', async () => {
   const first = imageNode('source-a', '原图 A', 120, 80, 'image-a');
   const second = imageNode('source-b', '原图 B', 700, 300, 'image-b');
@@ -1624,7 +1665,7 @@ test('重跑图标拆分只追加新图层，不覆盖已有散图与副本', as
 
 // ---- 点选去镂空（#70）：临时放大同一窗口、固定打开时的抠图原图、生成后回写 ----
 
-/** 大图编辑窗口的临时尺寸；常态面板是 400 × 624（见 PANEL_SIZE）。 */
+/** 大图编辑窗口的临时尺寸；常态面板是 440 × 624（见 PANEL_SIZE）。 */
 const EDITOR_SIZE = { width: 720, height: 720 };
 
 async function openEditor(env) {
@@ -2033,7 +2074,7 @@ test('主线程不再处理方式偏好与方式菜单协议，窗口几何仍�
   assert.equal(env.storage.size, 0, '不再写入“当前方式”偏好');
   assert.equal(env.uiPositions.length, 0);
 
-  // 开合仍只 resize：高度在 400 × 72（工具条 48 + 状态条 24）与 400 × 624 之间切换，从不调用 reposition。
+  // 开合仍只 resize：高度在 440 × 72（工具条 48 + 状态条 24）与 440 × 624 之间切换，从不调用 reposition。
   await env.figma.ui.onmessage({ type: 'panel-expand' });
   await flush();
   assert.deepEqual(env.uiSizes.at(-1), PANEL_SIZE);
@@ -2288,7 +2329,7 @@ test('紧凑面板高度只在展开时接收，校验类型并夹取范围，�
   assert.equal(env.uiSizes.length, 1);
   for (const [height, expected] of [[210.6, 211], [1, 200], [99999, 624], [300, 300]]) {
     await env.figma.ui.onmessage({ type: 'panel-resize', height });
-    assert.deepEqual(env.uiSizes.at(-1), { width: 400, height: expected });
+    assert.deepEqual(env.uiSizes.at(-1), { width: 440, height: expected });
   }
   const count = env.uiSizes.length;
   await env.figma.ui.onmessage({ type: 'panel-resize', height: 300 });
@@ -2297,7 +2338,7 @@ test('紧凑面板高度只在展开时接收，校验类型并夹取范围，�
   await env.figma.ui.onmessage({ type: 'panel-resize', height: 500 });
   assert.deepEqual(env.uiSizes.at(-1), QUICK_SIZE);
   await env.figma.ui.onmessage({ type: 'panel-expand' });
-  assert.deepEqual(env.uiSizes.at(-1), { width: 400, height: 300 });
+  assert.deepEqual(env.uiSizes.at(-1), { width: 440, height: 300 });
   assert.equal(env.uiPositions.length, 0);
 });
 
@@ -2317,7 +2358,7 @@ test('两种大图忽略迟到的面板高度请求，退出恢复进入前的�
     assert.equal(env.uiSizes.length, count);
     await env.figma.ui.onmessage({ type: type + '-close', token: opened.token });
     await flush();
-    assert.deepEqual(env.uiSizes.at(-1), { width: 400, height: 312 });
+    assert.deepEqual(env.uiSizes.at(-1), { width: 440, height: 312 });
     assert.equal(env.uiPositions.length, 0);
   }
 });

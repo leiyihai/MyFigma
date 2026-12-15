@@ -88,7 +88,7 @@ function hostBody(origin, options = {}) {
     // 裁切生成回执可以按住（#77）：验证生成期间快捷执行一直不可用。
     'window.holdCropDone = false;' +
     'window.pendingCropDone = null;' +
-    // 大图切到 720 × 720，退出时恢复最近请求的面板高度或 400 × 72。
+    // 大图切到 720 × 720，退出时恢复最近请求的面板高度或 440 × 72。
     'window.resizeView = function (width, height) {' +
     '  try {' +
     '    var bridge = frames[0].frameElement;' +
@@ -214,7 +214,10 @@ function hostBody(origin, options = {}) {
     '    if (msg.type === "panel-resize") window.panelHeight = Math.max(200, Math.min(624, Math.round(msg.height)));' +
     '    var height = window.panelExpanded ? window.panelHeight : 72;' +
     '    window.panelSizes.push({ type: msg.type, height: height, requested: msg.height, keys: Object.keys(msg) });' +
-    '    window.resizeView(400, height); return;' +
+    '    window.resizeView(440, height); return;' +
+    '  }' +
+    '  if (msg.type === "outline-preview") {' +
+    '    window.outlinePreviewRequest = msg; return;' +
     '  }' +
     '  if (msg.type === "editor-open") {' +
     '    window.editorOpens.push({ sourceId: msg.sourceId || null });' +
@@ -233,7 +236,7 @@ function hostBody(origin, options = {}) {
     '  }' +
     '  if (msg.type === "editor-close") {' +
     '    window.editorCloses.push({ token: msg.token });' +
-    '    window.resizeView(400, window.panelExpanded ? window.panelHeight : 72);' +
+    '    window.resizeView(440, window.panelExpanded ? window.panelHeight : 72);' +
     '    window.postToUI({ type: "editor-closed", token: msg.token, ok: false, cancelled: true,' +
     '      message: "已取消大图编辑，未生成图层。" });' +
     '    return;' +
@@ -255,7 +258,7 @@ function hostBody(origin, options = {}) {
     '    window.cropCloses.push({ token: msg.token, toQuick: msg.toQuick === true });' +
     '    var closeView = msg.toQuick === true ? "quick"' +
     '      : ((window.cropFixture && window.cropFixture.previousView) || "quick");' +
-    '    window.resizeView(400, closeView === "panel" ? window.panelHeight : 72);' +
+    '    window.resizeView(440, closeView === "panel" ? window.panelHeight : 72);' +
     '    window.postToUI({ type: "crop-closed", token: msg.token, view: closeView,' +
     '      cancelled: true, message: "已收起裁切大图，未生成图层。" });' +
     '    return;' +
@@ -319,7 +322,7 @@ function hostBody(origin, options = {}) {
     '      return;' +
     '    }' +
     '    window.postToUI({ type: "process", token: window.startMessages.length, mode: msg.mode,' +
-    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha, trim: msg.trim,' +
+    '      defringeStrength: msg.defringeStrength, rebuildAlpha: msg.rebuildAlpha, trim: msg.trim, outline: msg.outline,' +
     '      source: Object.assign({ id: "panel-art", name: "光效底图", layerWidth: 472, layerHeight: 606, imageWidth: 2, imageHeight: 2 }, window.sourceMeta || {}),' +
     '      bytes: window.sourceBytes });' +
     '  }' +
@@ -366,7 +369,7 @@ function hostBody(origin, options = {}) {
     '    window.postToUI({ type: "batch-done", token: msg.token, total: 1, succeeded: msg.failed ? 0 : 1,' +
     '      skippedCount: 0, failedCount: msg.failed ? 1 : 0, processed: 1,' +
     '      message: "本批 1 个对象，已处理 1 个：成功 " + (msg.failed ? 0 : 1) + " 张。原图与已有结果未修改。" });' +
-    '    window.resizeView(400, window.panelExpanded ? window.panelHeight : 72);' +
+    '    window.resizeView(440, window.panelExpanded ? window.panelHeight : 72);' +
     '    window.postToUI({ type: "editor-closed", token: msg.token, ok: !msg.failed,' +
     '      message: msg.failed ? msg.message : "✅ 已生成「甜甜圈底图 白底抠图」，位于原图右侧；已恢复小窗，原图未修改。" });' +
     '    return;' +
@@ -793,7 +796,7 @@ test('an offline helper still leaves the effect batch fully usable', async ({ pa
 test('展开窗口真实响应 panel-resize，页签和更多设置改变高度而悬停不改变', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const size = () => ui.locator('body').evaluate(() => ({ width: innerWidth, height: innerHeight }));
-  await expect.poll(size).toEqual({ width: 400, height: 200 });
+  await expect.poll(size).toEqual({ width: 440, height: 200 });
   await postSelection(page);
   await ui.locator('#quick-effect').click();
   const compact = (await size()).height;
@@ -807,7 +810,7 @@ test('展开窗口真实响应 panel-resize，页签和更多设置改变高度�
   await ui.locator('#effect-settings > summary').click();
   await expect.poll(async () => (await size()).height).toBe(compact);
   await ui.locator('#quick-toggle').click();
-  await expect.poll(size).toEqual({ width: 400, height: 72 });
+  await expect.poll(size).toEqual({ width: 440, height: 72 });
 });
 
 test('live Figma theme tokens override the system theme without resetting controls', async ({ page }) => {
@@ -2203,11 +2206,11 @@ test('裁切：没有选区时说明原因，舞台与生成按钮都不可用',
   await expect(ui.locator('#crop-generate')).toBeDisabled();
 });
 
-// ---- 抠图工具条（#83）：七个工具平铺直接执行、最近高亮与无方式菜单 ----
+// ---- 抠图工具条（#83）：八个工具平铺直接执行、最近高亮与无方式菜单 ----
 
 const QUICK_PANEL_MESSAGES = ['panel-expand', 'panel-collapse'];
 const QUICK_TOOL_IDS = [
-  'quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop', 'quick-invert'
+  'quick-white-bg', 'quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop', 'quick-invert', 'quick-outline'
 ];
 const QUICK_TOOL_NAMES = {
   'quick-white-bg': '白底抠图',
@@ -2216,7 +2219,8 @@ const QUICK_TOOL_NAMES = {
   'quick-hole': '镂空',
   'quick-split': '图标拆分',
   'quick-crop': '裁切',
-  'quick-invert': '反相'
+  'quick-invert': '反相',
+  'quick-outline': '描边'
 };
 // 底部状态条只显示简短功能名。
 const QUICK_TOOL_HINTS = QUICK_TOOL_NAMES;
@@ -2273,10 +2277,10 @@ async function quickHintText(button) {
   return [...Object.values(QUICK_TOOL_NAMES), '展开设置', '收起设置'].includes(text) ? text : '';
 }
 
-test('启动默认收起为抠图工具条：七个工具一行平铺、最右箭头只开合（#83）', async ({ page }) => {
+test('启动默认收起为抠图工具条：八个工具一行平铺、最右箭头只开合（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
 
-  // 收起：只有工具条，七个工具按固定顺序平铺，最右是独立开合箭头。
+  // 收起：只有工具条，八个工具按固定顺序平铺，最右是独立开合箭头。
   await expect(ui.getByRole('toolbar', { name: '抠图工具条' })).toBeVisible();
   await expect(ui.getByRole('toolbar', { name: '抠图工具条' }))
     .toHaveAttribute('aria-orientation', 'horizontal');
@@ -2319,7 +2323,7 @@ test('启动默认收起为抠图工具条：七个工具一行平铺、最右�
   await expectQuickAvailable(ui.locator('#quick-crop'));
 
   // 点图标只提示、不展开面板、不提交任务，也不发方式菜单／偏好协议。
-  for (const id of QUICK_TOOL_IDS) {
+  for (const id of QUICK_TOOL_IDS.filter(id => id !== 'quick-outline')) {
     await ui.locator('#' + id).click({ force: true });
     await expect(ui.locator('#panel-body')).toBeHidden();
   }
@@ -2332,7 +2336,7 @@ test('启动默认收起为抠图工具条：七个工具一行平铺、最右�
   await toggle.click();
   await expect(ui.locator('#panel-body')).toBeVisible();
   await expect(ui.getByRole('button', { name: '收起设置' })).toHaveAttribute('aria-expanded', 'true');
-  // 刚才七个工具都被无选区守卫拦下，没有记成最近工具：展开落在默认的抠图设置（#85）。
+  // 刚才直接执行的工具都被无选区守卫拦下，没有记成最近工具：展开落在默认的抠图设置（#85）。
   await expect(ui.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-matting')).toBeVisible();
   await expect(ui.locator('#quick-bar button[aria-pressed="true"]')).toHaveCount(0);
@@ -2578,7 +2582,7 @@ test('最近点过的工具只留淡高亮：不表示成功、不阻止再次�
   expect(await page.evaluate(() => window.startMessages)).toEqual([]);
 });
 
-test('七个彩色 PNG 离线内嵌、统一 28px 且彼此可区分', async ({ page }) => {
+test('八个彩色 PNG 离线内嵌、统一 28px 且彼此可区分', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   const sources = [];
   for (const id of QUICK_TOOL_IDS) {
@@ -2600,7 +2604,7 @@ test('七个彩色 PNG 离线内嵌、统一 28px 且彼此可区分', async ({ 
   expect((await ui.locator('#quick-bar .quick-actions').innerText()).trim()).toBe('');
 });
 
-test('键盘顺序与展开箭头语义不变：七个工具依次可达，回车主提示不执行（#83）', async ({ page }) => {
+test('键盘顺序与展开箭头语义不变：八个工具依次可达，回车主提示不执行（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   const toggle = ui.getByRole('button', { name: '展开设置' });
   await expect(ui.getByRole('toolbar', { name: '抠图工具条' }))
@@ -2626,7 +2630,7 @@ test('键盘顺序与展开箭头语义不变：七个工具依次可达，回�
   await expect(ui.locator('#quick-details')).toBeHidden();
   await expectNoQuickRunMessages(page);
 
-  // 开合箭头本身仍是纯开合：从白底继续 Tab 七个工具到开合箭头，回车展开面板。
+  // 开合箭头本身仍是纯开合：从白底继续 Tab 八个工具到开合箭头，回车展开面板。
   for (let step = 0; step < QUICK_TOOL_IDS.length; step += 1) await page.keyboard.press('Tab');
   await expect(toggle).toBeFocused();
   await page.keyboard.press('Enter');
@@ -2635,7 +2639,7 @@ test('键盘顺序与展开箭头语义不变：七个工具依次可达，回�
   await expectNoQuickRunMessages(page);
 });
 
-test('七个工具始终挤在一行里：有长说明也不横向滚动（#83）', async ({ page }) => {
+test('八个工具始终挤在一行里：有长说明也不横向滚动（#83）', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   await postBatchSelection(page, [
     { id: 'a', name: '图 A', layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 },
@@ -2647,7 +2651,7 @@ test('七个工具始终挤在一行里：有长说明也不横向滚动（#83�
   const metrics = await ui.locator('body').evaluate(() => {
     const bar = document.getElementById('quick-bar');
     const toggle = document.getElementById('quick-toggle').getBoundingClientRect();
-    const invert = document.getElementById('quick-invert').getBoundingClientRect();
+    const lastTool = document.getElementById('quick-outline').getBoundingClientRect();
     return {
       innerWidth,
       barScrollWidth: bar.scrollWidth,
@@ -2656,7 +2660,7 @@ test('七个工具始终挤在一行里：有长说明也不横向滚动（#83�
       rootClientWidth: document.documentElement.clientWidth,
       bodyScrollWidth: document.body.scrollWidth,
       bodyClientWidth: document.body.clientWidth,
-      invertRight: invert.right,
+      lastToolRight: lastTool.right,
       toggleLeft: toggle.left,
       barHeight: bar.getBoundingClientRect().height
     };
@@ -2665,8 +2669,8 @@ test('七个工具始终挤在一行里：有长说明也不横向滚动（#83�
   expect(metrics.barScrollWidth).toBeLessThanOrEqual(metrics.barClientWidth);
   expect(metrics.rootScrollWidth).toBeLessThanOrEqual(metrics.rootClientWidth);
   expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
-  // 七个工具都完整落在开合箭头左侧，工具条高度不变；状态条另占一行。
-  expect(metrics.invertRight).toBeLessThanOrEqual(metrics.toggleLeft);
+  // 八个工具都完整落在开合箭头左侧，工具条高度不变；状态条另占一行。
+  expect(metrics.lastToolRight).toBeLessThanOrEqual(metrics.toggleLeft);
   expect(metrics.barHeight).toBe(QUICK_BAR_HEIGHT);
 });
 
@@ -2973,14 +2977,76 @@ for (const expanded of [false, true]) {
   });
 }
 
-test('展开七个 PNG 页签只切换逻辑面板，键盘和无选区仍可导航', async ({ page }) => {
+test('收起时描边先打开预览，记住当前设置，生成才回传带透明度的 PNG', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED, { collapsed: true });
+  await postSelection(page, [[255, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]);
+  await ui.locator('#quick-outline').click();
+  await expect(ui.locator('#outline-note')).toContainText('8 × 8');
+  await expect(ui.locator('#outline-thickness')).toHaveValue('2');
+  await expect(ui.locator('#outline-hex')).toHaveValue('#000000');
+  await expect(ui.locator('#outline-opacity')).toHaveValue('100');
+  await expectNoQuickRunMessages(page);
+
+  await ui.locator('#outline-thickness').fill('1');
+  await ui.locator('#outline-hex').fill('#00ff00');
+  await ui.locator('#outline-opacity').fill('0');
+  await expect(ui.locator('#run-outline')).toBeDisabled();
+  await expect(ui.locator('#outline-note')).toContainText('不会生成副本');
+  await ui.locator('#outline-opacity').fill('50');
+  await expect(ui.locator('#outline-note')).toContainText('6 × 6');
+  await ui.locator('#quick-toggle').click();
+  await ui.locator('#quick-outline').click();
+  await expect(ui.locator('#outline-thickness')).toHaveValue('1');
+  await expect(ui.locator('#outline-color')).toHaveValue('#00ff00');
+  await expect(ui.locator('#outline-opacity')).toHaveValue('50');
+  await expect(ui.locator('#outline-note')).toContainText('6 × 6');
+  await expectNoQuickRunMessages(page);
+
+  await ui.locator('#run-outline').click();
+  await expect.poll(() => page.evaluate(() => window.startMessages))
+    .toEqual([{ sourceId: 'panel-art', mode: 'outline' }]);
+  await expect.poll(() => page.evaluate(() => {
+    const result = window.resultInfo;
+    return result && [result.width, result.height, result.pixels[14], result.pixels[8], result.pixels[2][3]];
+  })).toEqual([6, 6, [255, 0, 0, 255], [0, 255, 0, 128], 0]);
+});
+
+test('描边扩边超过 Figma 图片上限时提示原因，不发送生成任务', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  await postSizedSelection(page, 4096, 1, Array.from({ length: 4096 }, () => [255, 0, 0, 255]));
+  await ui.locator('#quick-outline').click();
+  await expect(ui.locator('#outline-note')).toContainText('超过 4096 px');
+  await expect(ui.locator('#run-outline')).toBeDisabled();
+  await expectNoQuickRunMessages(page);
+});
+
+test('描边批量仅请求首图，换选后不显示晚到的预览', async ({ page }) => {
+  const ui = await openPanel(page, TRUSTED);
+  const source = id => ({ id, name: id, layerWidth: 2, layerHeight: 2, imageWidth: 2, imageHeight: 2 });
+  await postBatchSelection(page, [source('旧首图'), source('第二张')], []);
+  await ui.locator('#quick-outline').click();
+  await expect.poll(() => page.evaluate(() => window.outlinePreviewRequest?.sourceId)).toBe('旧首图');
+  const old = await page.evaluate(() => window.outlinePreviewRequest);
+  await postBatchSelection(page, [source('新首图'), source('第二张')], []);
+  await expect.poll(() => page.evaluate(() => window.outlinePreviewRequest?.sourceId)).toBe('新首图');
+  await page.evaluate(async old => {
+    const bytes = await window.makePng([[255, 255, 255, 255], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]);
+    window.postToUI({ ...old, bytes });
+    window.postToUI({ ...window.outlinePreviewRequest, bytes });
+  }, old);
+  await expect(ui.locator('#outline-note')).toHaveText('首图预览 · 新首图 · 8 × 8');
+  await expect(ui.locator('#run-outline')).toBeEnabled();
+  await expectNoQuickRunMessages(page);
+});
+
+test('展开八个 PNG 页签只切换逻辑面板，键盘和无选区仍可导航', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const tabs = ui.getByRole('tab');
   await expect(tabs).toHaveCount(QUICK_TOOL_IDS.length);
   await expect(ui.locator('#tab-matting, #tab-split, #tab-crop')).toHaveCount(0);
   const ids = QUICK_TOOL_IDS;
-  const panels = ['panel-matting', 'panel-matting', 'panel-matting', 'panel-matting', 'panel-split', 'panel-crop', 'panel-invert'];
-  const actions = ['run-white-bg', 'run-effect', 'run-smart', 'open-editor', 'run-split', 'crop-generate', 'run-invert'];
+  const panels = ['panel-matting', 'panel-matting', 'panel-matting', 'panel-matting', 'panel-split', 'panel-crop', 'panel-invert', 'panel-outline'];
+  const actions = ['run-white-bg', 'run-effect', 'run-smart', 'open-editor', 'run-split', 'crop-generate', 'run-invert', 'run-outline'];
   for (let i = 0; i < ids.length; i++) {
     const tab = ui.locator('#' + ids[i]);
     await tab.click();
@@ -3004,11 +3070,11 @@ test('展开七个 PNG 页签只切换逻辑面板，键盘和无选区仍可导
   await ui.locator('#quick-white-bg').press('ArrowRight');
   await expect(ui.locator('#quick-effect')).toBeFocused();
   await ui.locator('#quick-effect').press('End');
-  await expect(ui.locator('#quick-invert')).toBeFocused();
-  await ui.locator('#quick-invert').press('ArrowRight');
+  await expect(ui.locator('#quick-outline')).toBeFocused();
+  await ui.locator('#quick-outline').press('ArrowRight');
   await expect(ui.locator('#quick-white-bg')).toBeFocused();
   await ui.locator('#quick-white-bg').press('ArrowLeft');
-  await expect(ui.locator('#quick-invert')).toBeFocused();
+  await expect(ui.locator('#quick-outline')).toBeFocused();
   await expectNoQuickRunMessages(page);
 });
 
@@ -3664,8 +3730,9 @@ test('无选区时快捷工具仍能悬停／聚焦读名称，点击不执行�
     await button.click({ force: true });
     await expect.poll(() => page.evaluate(() => window.startMessages)).toEqual([]);
   }
-  // 点击后仍停在快捷条，不提交、不展开面板。
-  await expect(ui.locator('#panel-body')).toBeHidden();
+  // 描边是预览入口：最后点击它会展开，但不能提交任务。
+  await expect(ui.locator('#panel-outline')).toBeVisible();
+  await expect(ui.locator('#run-outline')).toBeDisabled();
 });
 
 test('从快捷条进入大图裁切记为最近工具，收起后展开默认停在裁切（#77）', async ({ page }) => {
@@ -4142,7 +4209,7 @@ test('展开面板跟随最近点过的工具：拆分与裁切记住，面板�
   const ui = await openPanel(page, TRUSTED, { collapsed: true });
   const toggle = ui.getByRole('button', { name: '展开设置' });
 
-  // 本会话还没有记录：展开落在抠图设置，七个工具都不高亮。
+  // 本会话还没有记录：展开落在抠图设置，八个工具都不高亮。
   await toggle.click();
   await expect(ui.getByRole('tab', { name: '白底抠图', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(ui.locator('#panel-matting')).toBeVisible();
@@ -4345,7 +4412,7 @@ test('88px顶部占用下动态面板无横向溢出，达到624上限后内容�
       panelTop: panel.top
     };
   });
-  expect(top.inner.width).toBe(400);
+  expect(top.inner.width).toBe(440);
   expect(top.inner.height).toBeGreaterThanOrEqual(200);
   expect(top.inner.height).toBeLessThan(624);
   expect(top.barHeight).toBe(QUICK_BAR_HEIGHT);
@@ -4456,13 +4523,13 @@ test('最近工具只改展开默认分组：显式执行、设置、批次明�
   await expect(ui.locator('#batch-list')).toContainText('标题文字');
 });
 
-test('展开运行中仍能切七页签且不提交第二个任务，收起后恢复快捷守卫', async ({ page }) => {
+test('展开运行中仍能切八页签且不提交第二个任务，收起后恢复快捷守卫', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   await postSelection(page, PURE_WHITE_PIXELS);
   await ui.locator('#run-white-bg').click();
   await expect.poll(() => page.evaluate(() => window.resultMessages.length)).toBe(1);
   await expect(ui.locator('#quick-status')).toHaveText('处理中 0/1');
-  const ids = ['quick-effect', 'quick-smart', 'quick-hole', 'quick-split', 'quick-crop', 'quick-white-bg'];
+  const ids = [...QUICK_TOOL_IDS.slice(1), QUICK_TOOL_IDS[0]];
   for (const id of ids) {
     const tab = ui.locator('#' + id);
     await expect(tab).not.toHaveAttribute('aria-disabled', 'true');
@@ -4597,7 +4664,7 @@ test('已展开批次详情中的长短状态替换不改变窗口高度', async
   }
 });
 
-test('七页共用顶部两行选图提示，名称尺寸不重复，小预览保留在提示条内', async ({ page }) => {
+test('八页共用顶部两行选图提示，名称尺寸不重复，小预览保留在提示条内', async ({ page }) => {
   const ui = await openPanel(page, TRUSTED);
   const ids = QUICK_TOOL_IDS;
   for (const id of ids) {
@@ -4623,7 +4690,7 @@ test('七页共用顶部两行选图提示，名称尺寸不重复，小预览�
     for (const selector of ['#source-meta', '#split-source', '#crop-source']) {
       await expect(ui.locator(selector)).toBeHidden();
     }
-    if (id !== 'quick-crop' && id !== 'quick-invert') {
+    if (!['quick-crop', 'quick-invert', 'quick-outline'].includes(id)) {
       const preview = ui.locator(id === 'quick-split' ? '#split-preview-wrap' : '#preview-wrap');
       await expect(preview).toBeVisible();
       const box = await preview.boundingBox();
@@ -4638,7 +4705,7 @@ test('七页共用顶部两行选图提示，名称尺寸不重复，小预览�
   await expectNoQuickRunMessages(page);
 });
 
-test('七个逻辑页在浅深主题下保持紧凑几何并保存真实窗口截图', async ({ page }, testInfo) => {
+test('八个逻辑页在浅深主题下保持紧凑几何并保存真实窗口截图', async ({ page }, testInfo) => {
   const ui = await openPanel(page, TRUSTED);
   await postSelection(page);
   const frame = page.locator('iframe[title="bridge"]');
@@ -4664,7 +4731,7 @@ test('七个逻辑页在浅深主题下保持紧凑几何并保存真实窗口�
         width: innerWidth, height: innerHeight,
         client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth
       }));
-      expect(metrics.width).toBe(400);
+      expect(metrics.width).toBe(440);
       expect(metrics.height).toBeGreaterThanOrEqual(200);
       expect(metrics.height).toBeLessThanOrEqual(624);
       expect(metrics.scroll).toBeLessThanOrEqual(metrics.client);

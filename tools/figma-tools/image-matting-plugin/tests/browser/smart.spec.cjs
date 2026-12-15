@@ -74,7 +74,7 @@ function hostBody(origin, options = {}) {
     '    if (msg.type === "panel-expand") window.panelExpanded = true;' +
     '    if (msg.type === "panel-collapse") window.panelExpanded = false;' +
     '    if (msg.type === "panel-resize") window.panelHeight = Math.max(200, Math.min(624, Math.round(msg.height)));' +
-    '    window.resizeView(400, window.panelExpanded ? window.panelHeight : 72); return;' +
+    '    window.resizeView(440, window.panelExpanded ? window.panelHeight : 72); return;' +
     '  }' +
     '  if (msg.type === "start") {' +
     '    window.startMessages.push({ sourceId: msg.sourceId, mode: msg.mode });' +
@@ -139,7 +139,7 @@ async function openPanel(page, origin, options = {}) {
     contentType: 'text/html; charset=utf-8', body: hostBody(origin, options)
   }));
   await page.goto(hostUrl);
-  await page.evaluate(() => window.resizeView(400, 72));
+  await page.evaluate(() => window.resizeView(440, 72));
   const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
   // 从 #78 起默认收起为快捷条；这里的用例都针对完整面板，先展开。
   await ui.getByRole('button', { name: '展开设置' }).click();
