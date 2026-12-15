@@ -470,7 +470,7 @@
     }
   }
 
-  async function runRecentAction(id) {
+  async function runPluginAction({ id, name, command }) {
     const panelSelector = '[data-testid="quick-actions-v2"]';
     const openPanel = () => Array.from(document.querySelectorAll(panelSelector)).find(isVisible);
     if (!/^[0-9]{6,25}$/.test(id) || openPanel()) return false;
@@ -481,20 +481,38 @@
     }) || (triggers.length === 1 ? triggers[0] : null);
     if (!trigger) return false;
 
-    // Read only the native Actions default view (the recent list), not generic
-    // text search results. A displayed name is not proof of plugin identity.
     trigger.click();
     const panel = await waitFor(openPanel, 1000, 25);
     if (!panel) return false;
-    const row = await waitFor(() => {
-      const view = panel.querySelector('[data-testid="quick-actions-default-view"]');
-      return Array.from(view?.querySelectorAll('button[data-testid="plugins-menu-item"]') || [])
-        .filter(isVisible)
-        .find((button) => button.getAttribute("aria-disabled") !== "true" && !button.disabled &&
-          (idFromDom(button) === id || shallowRecords(button).some((props) => String(props.item?.pluginId || "") === id)));
-    }, 750, 25);
+    const wantedCommand = normalizeLabel(command || "");
+    const findRunAction = () => Array.from(panel.querySelectorAll('button[data-testid="plugins-menu-item"]'))
+      .filter(isVisible)
+      .find((button) => !button.disabled && button.getAttribute("aria-disabled") !== "true" &&
+        shallowRecords(button).some(({ item }) => {
+          if (item?.menuActionType !== "run-installed-plugin" || String(item.pluginId) !== id) return false;
+          if (!wantedCommand) return !item.submenu;
+          const path = item.itemPath;
+          return !item.submenu && Array.isArray(path) && path.length > 1 &&
+            normalizeLabel(path[path.length - 1]) === wantedCommand;
+        }));
+
+    const search = await waitFor(() => {
+      const input = panel.querySelector('input[data-testid="quick-actions-search-input"]');
+      return isVisible(input) ? input : null;
+    }, 600, 25);
+    let row = findRunAction();
+    // The default view is a limited recent list. Submit the name to Figma's
+    // own search, but only click a native Run action for the exact pinned ID.
+    if (!row && search && name) {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      if (setValue) {
+        setValue.call(search, name);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+        row = await waitFor(findRunAction, 2000, 30);
+      }
+    }
     if (!row?.isConnected) {
-      keyEscape();
+      if (isVisible(panel)) keyEscape();
       return false;
     }
     row.click();
@@ -522,7 +540,7 @@
     collectPluginItems,
     openPluginsList,
     closeMenus,
-    runRecentAction,
+    runPluginAction,
     clickPluginItem,
     listCommands,
     ghost: menuGhost,

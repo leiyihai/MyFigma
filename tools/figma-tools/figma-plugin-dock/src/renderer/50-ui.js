@@ -102,7 +102,12 @@
 
     function hintFor(entry) {
       const availability = state.availability(entry);
-      if (!availability.available) return `${availability.reason} · 仍可点击尝试运行`;
+      if (!availability.available) {
+        const canSearch = entry.development !== true && /^[0-9]{6,25}$/.test(entry.id);
+        return canSearch
+          ? `${availability.reason} · 点击后在 Figma 中搜索运行入口`
+          : `${availability.reason} · 点击检查 Figma 菜单`;
+      }
       return entry.command
         ? `点击运行「${entry.command}」 · 右键可换命令`
         : "点击运行 · 右键管理";

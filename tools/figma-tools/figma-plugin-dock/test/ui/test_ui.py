@@ -98,7 +98,7 @@ def test_dock(browser, errors):
     page.locator('.fpd-item[aria-label="已下架插件"]').hover()
     page.wait_for_timeout(100)
     tooltip = page.locator(".fpd-tooltip").inner_text()
-    assert "仍可点击尝试运行" in tooltip
+    assert "点击后在 Figma 中搜索运行入口" in tooltip
     page.locator('.fpd-item[aria-label="已下架插件"]').click(button="right")
     page.locator('.fpd-menu button', has_text="重新安装").click()
     page.wait_for_timeout(100)
@@ -475,12 +475,28 @@ def test_quick_actions_recent(browser, errors):
     page.evaluate("""() => {
         window.__TEST__.launched = "";
         window.__FPD_APPLY_STORE__({
-            pinned: [{ id: "901111", name: "仅原生最近可用", development: false }],
+            pinned: [{ id: "903333", name: "仅原生搜索可用", development: false, command: "执行" }],
             catalog: { updatedAt: Date.now(), plugins: [{ id: "900001", name: "菜单插件甲" }] }
         });
     }""")
-    page.get_by_role("button", name="仅原生最近可用").click()
-    page.wait_for_function("window.__TEST__.launched === '目标'", timeout=3500)
+    pin = page.get_by_role("button", name="仅原生搜索可用")
+    pin.hover()
+    assert "点击后在 Figma 中搜索运行入口" in page.locator(".fpd-tooltip").inner_text()
+    pin.click()
+    page.wait_for_function("window.__TEST__.launched === '搜索目标'", timeout=4500)
+
+    missing_command = page.evaluate("""async () => {
+        window.__TEST__.launched = "";
+        try {
+            await window.FPD.createLauncher().run({
+                id: "903333", name: "仅原生搜索可用", development: false, command: "不存在的命令"
+            });
+            return false;
+        } catch (error) {
+            return error.code === "PLUGIN_NOT_FOUND" && !window.__TEST__.launched;
+        }
+    }""")
+    assert missing_command, "不应在记住的命令缺失时从搜索结果随意启动另一条命令"
     page.close()
 
 

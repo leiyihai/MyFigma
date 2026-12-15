@@ -198,19 +198,32 @@
         panel.dataset.testid = "quick-actions-v2";
         const view = document.createElement("div");
         view.dataset.testid = "quick-actions-default-view";
-        panel.appendChild(view);
+        const search = document.createElement("input");
+        search.dataset.testid = "quick-actions-search-input";
+        panel.append(search, view);
         document.body.appendChild(panel);
-        for (const [id, launched] of [["901111", "目标"], ["902222", "同名"]]) {
+        function addPlugin(id, launched, name, menuActionType = "run-installed-plugin", command) {
           const row = document.createElement("button");
           row.dataset.testid = "plugins-menu-item";
-          row.textContent = "仅原生最近可用";
-          row.__reactFiber$harness = { memoizedProps: { item: { pluginId: id } } };
+          row.textContent = name;
+          row.__reactFiber$harness = { memoizedProps: { item: { pluginId: id, menuActionType, itemPath: command ? [name, command] : [name] } } };
           row.addEventListener("click", () => {
             window.__TEST__.launched = launched;
             panel.remove();
           });
           view.appendChild(row);
         }
+        addPlugin("901111", "目标", "仅原生最近可用");
+        addPlugin("902222", "同名", "仅原生最近可用");
+        search.addEventListener("input", () => {
+          view.replaceChildren();
+          if (search.value === "仅原生搜索可用") {
+            addPlugin("903333", "错误操作", search.value, "show-plugin-details");
+            addPlugin("902222", "错误同名", search.value);
+            addPlugin("903333", "错误命令", search.value, "run-installed-plugin", "设置");
+            addPlugin("903333", "搜索目标", search.value, "run-installed-plugin", "执行");
+          }
+        });
       });
 
       document.addEventListener("keydown", function (event) {
