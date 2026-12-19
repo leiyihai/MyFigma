@@ -4,11 +4,11 @@
 
 ## 构建
 
-需要 Windows x64、WebView2 Runtime、MSVC 与 Windows SDK、Rust MSVC 工具链、Node.js 和 npm。以下命令在 **Git Bash** 中运行；只对基于该标签的干净、可编辑 scratch worktree 应用补丁，不对参考克隆、官方安装目录或已有自用构建执行。已经应用补丁时，跳过 `git apply` 与干净检查。
+需要 Windows x64、WebView2 Runtime、MSVC 与 Windows SDK、Rust MSVC 工具链、Node.js 和 npm。以下命令从 **MyFigma 根目录**用 Git Bash 运行；只对基于该标签的干净、可编辑 scratch worktree 应用补丁，不对参考克隆、官方安装目录或已有自用构建执行。已经应用补丁时，跳过 `git apply` 与干净检查。
 
 ```bash
 scratch=E:/GitRay/ligma-pi-panel-94
-workflow=E:/GitRay/MyFigma-pi-panel-94/tools/ligma-pi-panel
+workflow="$(pwd)/tools/ligma-pi-panel"
 base=06b9bd77d460120a3330ac84c06fb37b270b9925
 (
   cd "$scratch" &&
@@ -44,4 +44,5 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 - **自动化通过**：Edge 无头测试验证合成 PNG 粘贴、解码预览、移除且不改文字草稿。Windows 测试在单独的测试身份中运行实际 Ligma/WebView2 客户端：用 CDP 替换 Figma 文档响应，点击 Pi、Agents、画布和属性区的合成控件，验证 Pi 的可见状态和宽度、往返两个 Design 页签时保留草稿与附件、附件移除。未替换生产的面板及原生桥接。红灯分别观察到 `ENOENT ... dist\pi-draft.html` 和 `未找到 button[aria-label="Pi"]`，随后转绿。
 - **自用构建通过**：未修改上游先通过 `npm ci --ignore-scripts`、`npm run tauri -- build --no-bundle`，只构建未运行。补丁正式版和测试版均通过带 `--locked` 的 release 构建，无 installer；上游被停用的功能保留部分未使用代码，Rust 有 `dead_code` 警告。环境为 Windows 11 23H2 x64、Node 24.15.0、npm 11.12.1、Cargo 1.100.1、WebView2 Runtime 159 已安装，已有 VS/MSVC 与 Windows SDK 10.0.26100.0。
 - **真实 Windows 剪贴板通过（合成文档）**：由 PowerShell STA 把合成位图写入系统剪贴板，再用 CDP 向真实 WebView2 输入 `Ctrl+V`。面板解码显示 8×6 的 PNG 预览；切页签、切文件后仍可移除。没有读取旧剪贴板、用户文件或使用 Figma 的「复制为 PNG」。脚本只接受一次性测试产物名称，在该进程内临时启用 loopback CDP，结束后关闭测试页签并清理测试进程。不要用测试身份登录实际账户。
-- **真实 Figma 验收未做**：没有可用于本次验收的已登录隔离会话及获准使用的测试设计文件；合成端点不能证明真实布局、Figma 原生复制链路或与官方版同启。#94 保持开启。下一步：在正式自用版中使用一次性测试账户/设计文件，在两个合成设计文件间检查 Pi/Agents、侧栏位置、缩放、画布和属性；从 Figma「复制为 PNG」，粘贴到 Pi 草稿，切页及跨文件切换后核验草稿与附件，再移除并确认没有发送或写画布；同时确认官方安装仍可正常开启。
+- **与官方版同启通过**：正式自用版和已运行的官方版同时存在，各有独立进程和主窗口；这不代表已登录编辑器的验收通过。
+- **真实 Figma 验收未做**：缺少已登录的隔离会话和获准使用的测试设计文件。#94 保持开启。下一步用正式自用版登录，在两个可丢弃的真实测试文件中检查 Pi／Agents、侧栏位置、缩放、画布和属性；用 Figma「复制为 PNG」粘贴到 Pi 草稿，切页及跨文件后核验草稿与附件，再移除并确认没有发送或写画布。
