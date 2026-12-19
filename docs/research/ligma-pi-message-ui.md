@@ -1,0 +1,11 @@
+# Ligma Pi 面板：开源消息区选型
+
+目标是复用可读、可改的开源消息组件，获得 ChatGPT／DSH 一类对话的阅读体验。范围是 Pi 面板中间的已发送消息与回复，不包括侧栏入口、输入区、Pi 运行时或图片回贴。已确认首选 assistant-ui，只摘取消息区组件。以下是源码与许可证核查，不是 Ligma 实机验证。
+
+| 项目 | 可复用部分 | 取舍 |
+| --- | --- | --- |
+| **assistant-ui（首选，MIT）** | [官方 Pi 示例](https://github.com/assistant-ui/assistant-ui/tree/4d93430197e23774607467338fd778818fc8e085/examples/with-pi) 有现成的 [Thread](https://github.com/assistant-ui/assistant-ui/blob/4d93430197e23774607467338fd778818fc8e085/examples/with-pi/components/assistant-ui/elements/thread.tsx)，可从消息列表、用户／助手消息、复制与折叠分组摘取；[Thread primitive 文档](https://github.com/assistant-ui/assistant-ui/blob/4d93430197e23774607467338fd778818fc8e085/apps/docs/content/docs/primitives/thread.mdx)明确支持流式跟随、手动上滚时停止跟随及回到底部。[Markdown 组件](https://github.com/assistant-ui/assistant-ui/blob/4d93430197e23774607467338fd778818fc8e085/packages/ui/src/components/react/assistant-ui/elements/markdown-text.tsx)可单独评估。 | 需要在隔离的本地面板中使用 React，并适配窄栏和 Ligma 主题。官方示例本身通过 Next.js 和进程内 Pi SDK 运行，**不迁移**示例的服务端、Pi SDK、会话管理或工作区浏览器；只把展示层接到本项目的 Pi RPC 状态。复制时保留 [MIT 许可及版权声明](https://github.com/assistant-ui/assistant-ui/blob/4d93430197e23774607467338fd778818fc8e085/LICENSE)。 |
+| **Pi 旧版 Web UI（备选，MIT）** | Pi 上游 [`v0.75.3` 的 Web UI](https://github.com/earendil-works/pi/tree/v0.75.3/packages/web-ui) 提供 `MessageList.ts`、`Messages.ts`、`StreamingMessageContainer.ts` 和 `ThinkingBlock.ts`，使用 Lit 组件。可参考 Pi 消息如何拆成文本和折叠区块。 | 不需要 React，但摘取仍涉及 Lit、样式和 Pi 消息类型转换；[社区接续版](https://github.com/gallen/pi-web-ui)说明该包已离开主仓、按尽力维护。若选这条路，优先从明确有 [MIT 许可](https://github.com/earendil-works/pi/blob/v0.75.3/LICENSE)的上游标签摘取，不引入它的浏览器凭据或本地运行时。 |
+| **Vercel AI Elements（不优先）** | [`Conversation`](https://github.com/vercel/ai-elements/blob/main/packages/elements/src/conversation.tsx) 提供滚动与返回底部；[`MessageResponse`](https://github.com/vercel/ai-elements/blob/main/packages/elements/src/message.tsx) 以 Streamdown 渲染回复。[许可证文件](https://github.com/vercel/ai-elements/blob/main/LICENSE)标为 Apache 2.0。 | 原组件还依赖 shadcn/ui 和多种 Streamdown 插件；[上游 README](https://github.com/vercel/ai-elements/blob/main/README.md)已宣布迁移至 shadcn/ui。已有更贴近现有 Pi 消息的候选，不必为它改用整套框架。 |
+
+首选验证：在 Agents 的实际侧栏宽度，用长中文回复、跨块到达的 Markdown、宽代码块／表格、参考图和测试结果图检查可读性；上滚读历史时不得被新输出拉回底部。Pi 的生成结果继续使用项目自己的图片卡片和回贴确认，第三方消息组件不得直接调用画布写入。只接受可安全渲染的文本与显式传入的图片，不执行消息中的 HTML 或脚本。
