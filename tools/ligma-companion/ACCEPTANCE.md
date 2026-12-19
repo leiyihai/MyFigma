@@ -34,6 +34,7 @@ dotnet run --project tools/ligma-companion/tests/MyFigma.Companion.Tests/MyFigma
 
 前置条件：`MYFIGMA_RUN_REAL_LIGMA=1` / `MYFIGMA_RUN_REAL_WINDOWS=1`。为不触碰原有设计稿，在 Ligma Drafts 中新建了两个 `Untitled` 测试文件，保留在账号中供复验（带 `验收 Page B`、`原有图层` 和 `Pi 生成图` 验证图层）。
 
+- **Ligma「复制为 PNG」→ 聊天窗粘贴预览（真实剪贴板）**：在官方 Ligma 的测试文件里右键 `Pi 生成图` 图层 → `Copy/Paste as` → `Copy as PNG`，Windows 剪贴板出现 `PNG`、`Bitmap` 格式（16×16 绿色图像）。启动真实伴随窗口后向输入区发送系统 `Ctrl+V`：只出现一个 16×16 的待发送附件缩略图和「移除」按钮，提示「已粘贴参考图，点击发送后才会提交给 Pi」，未发送、未改画布。随后关闭进程，未提交任何提示词。
 - **#88 测试 PNG 跨页闭环（同文件切页）**：真实 Windows 剪贴板粘贴测试 PNG 到伴随窗口并预览，画布不变；用可预测测试结果产生预览图后不自动写入。先在 `Page 1` 确认回贴目标，再在 Ligma 切到 `验收 Page B` 后确认：被拒绝（`回贴目标已变化`），两页均无新图层。重新在 `验收 Page B` 确认后真实写入成功：`Page 1` 子图层保持 0 个，`验收 Page B` 从 `原有图层` 变为 `原有图层, Pi 生成图` 两个图层，只新增一层且原图层保留。读取新增矩形节点（本次为 `1:6`，前次 `1:4`）确认其为 `RECTANGLE`，填充为 `IMAGE`，`save_image_fills` 取出的 PNG 字节与 8×8 绿色测试结果完全一致；Ligma 画布可见该图层。
 - **#88 同名跨文件不串写**：Ligma 同时打开两个都名为 `Untitled` 的测试文件（两个不同 Figwright 会话，均报告 `Page 1`）。在第一个标签确认目标后切换到第二个标签再确认：被拒绝，两个文件均无新增。重新确认当前第二个文件后只向第二个文件新增 `Pi 生成图`，第一个文件子图层仍为 0 个。
 - **#90 真实 Windows 显隐与快捷键**：启动构建后的真实 `MyFigma.Companion.exe --hidden`（自带真实 Pi、热键和 Win32 前台监控）：
