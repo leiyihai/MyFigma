@@ -37,6 +37,7 @@ Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能
 
 - **HTML 沟通**：在浏览器直接打开原型，体验布局与交互；打开组件画布，平移、缩放或适应全览，查看组件小样、变体、来源和复用关系。反馈给 AI 修改 HTML，无需专用工作台或文件协议。
 - **Figma 工具箱**：集中存放 Figwright、独立九宫格、图片抠图、选区导出 HTML 插件及配套工具；没有统一启动器，在 Figma 内使用。见[Figma 工具箱说明](tools/figma-tools/README.md)。
+- **Pi 伴随窗口**：独立的 Windows 窄幅窗口，在官方 Ligma 旁粘贴参考图、与 Pi 对话并把生成结果确认后回贴到当前页面。见[Pi 伴随窗口说明](tools/ligma-companion/README.md)。
 - **占位资源工具**：现有脚本生成、合成和内联 PNG；使用方法见[占位资源脚本](.agents/skills/ui-design/references/layout-preview.md#占位资源脚本)。
 
 全流程是：[功能对齐 → 主题包装确认](.agents/skills/ui-design/references/ui-alignment.md) → HTML 原型边看边改（组件画布按需）→ 用户请求进入 Figma，核对认可版本、已定复用关系、目标和本批范围 → 分批搭建并等待换皮。需求只有功能或包装偏弱时，先比较包装方向，未选定就不制作新原型。已有稿局改沿用已定方案，不重跑无关讨论；后续换皮以实际 Figma 为准，跨产物同步按本次范围处理。只读检查不写入任何产物。
