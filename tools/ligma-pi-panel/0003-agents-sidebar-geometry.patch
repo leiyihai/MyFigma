@@ -1,0 +1,123 @@
+diff --git a/src-tauri/src/pi_panel.js b/src-tauri/src/pi_panel.js
+index cceb54b..9c28e6e 100644
+--- a/src-tauri/src/pi_panel.js
++++ b/src-tauri/src/pi_panel.js
+@@ -2,6 +2,8 @@
+   if (self !== top || location.protocol !== 'https:' ||
+       !/(^|\.)figma\.com$/.test(location.hostname) || !/^\/(design|file)\//.test(location.pathname)) return;
+   const railSelector = '[data-testid="navigation-bar"]';
++  const maxPanelTop = 160;
++  const railGap = 8;
+   const signal = (action, bounds = []) => {
+     window.open(`https://pi-panel.ligma.invalid/${action}${bounds.length ? '?' + bounds.join(',') : ''}`, '_blank', 'noopener');
+   };
+@@ -31,7 +33,7 @@
+   const fileRegion = (body, nav) => {
+     let node = body;
+     let rect = node.getBoundingClientRect();
+-    if (Math.abs(rect.left - nav.right) > 8 || rect.width < 180 || rect.width > 580 || rect.height < 140) return;
++    if (Math.abs(rect.left - nav.right) > railGap || rect.width < 180 || rect.width > 580 || rect.height < 140) return;
+     // Include the File sidebar header if it stays within the same edges
+     for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+       const next = parent.getBoundingClientRect();
+@@ -42,26 +44,58 @@
+     }
+     return node;
+   };
++  const boundedRect = (rect, nav) => {
++    // Round inwards; never cover the rail or cross the measured right edge
++    const x = Math.ceil(Math.max(rect.left, nav.right));
++    const y = Math.ceil(Math.max(0, rect.top));
++    const width = Math.floor(rect.right) - x;
++    const height = Math.floor(Math.min(rect.bottom, nav.bottom, innerHeight)) - y;
++    if (x < 20 || x > 128 || y > maxPanelTop || width < 180 || width > 580 || height < 140 || x + width > innerWidth / 2) return;
++    return [x, y, width, height];
++  };
+   const adjacentRegion = (rail, nav) => {
+-    // Agents has no File anchor. Only inspect siblings of the rail or its same-width wrappers
+-    for (let branch = rail; branch.parentElement && branch.parentElement !== document.body; branch = branch.parentElement) {
+-      const shell = branch.parentElement;
+-      const outer = shell.getBoundingClientRect();
+-      if (Math.abs(outer.left - nav.left) > 1) return;
+-      if (Math.abs(outer.right - nav.right) <= 1) continue;
+-      const candidates = [...shell.children].filter(node => {
+-        if (node === branch || !visible(node)) return false;
+-        const rect = node.getBoundingClientRect();
+-        return rect.right > nav.right + 1 && rect.width > 0 && rect.top < nav.bottom && rect.bottom > nav.top;
+-      });
+-      if (candidates.length !== 1) return;
+-      const [region] = candidates;
+-      const rect = region.getBoundingClientRect();
+-      // The sibling must fill the rest of a bounded left-side shell, not an editor-wide row
+-      if (rect.left < nav.right - 1 || rect.left > nav.right + 8 || Math.abs(rect.right - outer.right) > 1 ||
+-          rect.top < nav.top - 1 || Math.abs(rect.bottom - nav.bottom) > 1 || outer.right > innerWidth / 2) return;
+-      return region;
++    const bottom = Math.min(nav.bottom, innerHeight);
++    // Start just below the lowest allowed header and just beyond the allowed rail gap
++    const top = maxPanelTop + 1;
++    const nearX = nav.right + railGap + 2;
++    if (nearX < 0 || nearX >= innerWidth / 2 || bottom <= top + 2) return;
++    const rows = [top, (top + bottom) / 2, bottom - 2];
++    const hitsAt = (x, y) => document.elementsFromPoint(x, y).filter(visible);
++    const nearRail = rows.map(y => hitsAt(nearX, y));
++    if (nearRail.some(stack => !stack.length)) return;
++    const frames = new Map();
++    const columnBounds = node => {
++      if (frames.has(node)) return frames.get(node);
++      const r = node.getBoundingClientRect();
++      const bounds = !node.contains(rail) && r.left >= nav.right - 1 && r.left <= nav.right + railGap &&
++        r.top >= nav.top - 1 && Math.abs(r.bottom - bottom) <= 1 && visible(node) && boundedRect(r, nav);
++      frames.set(node, bounds);
++      return bounds;
++    };
++    let region;
++    let bounds;
++    for (let node = nearRail[0][0]; node && node !== document.body; node = node.parentElement) {
++      const next = columnBounds(node);
++      if (!next || nearRail.some(([hit]) => !node.contains(hit))) continue;
++      // Prefer the tightest frame; wider ancestors or conflicting edges are ambiguous
++      if (bounds && (next[0] !== bounds[0] || next[2] !== bounds[2])) return;
++      region ??= node;
++      bounds ??= next;
++    }
++    if (!region) return;
++    const [x, , width] = bounds;
++    const stacks = [...nearRail, ...rows.flatMap(y => [hitsAt(x + width / 2, y), hitsAt(x + width - 1, y)])];
++    for (const [hit, ...behind] of stacks) {
++      if (!hit || !region.contains(hit)) return;
++      // Reject another bounded region even when it is behind the visible one
++      for (let node of behind) {
++        while (node && !region.contains(node) && !node.contains(region)) {
++          if (columnBounds(node)) return;
++          node = node.parentElement;
++        }
++      }
+     }
++    return region;
+   };
+   const measure = rail => {
+     if (!rail || !visible(rail)) return;
+@@ -70,20 +104,15 @@
+     const body = document.querySelector('[data-testid="left-panel-body"]');
+     const node = body && visible(body) ? fileRegion(body, nav) : adjacentRegion(rail, nav);
+     if (!node) return;
+-    const rect = node.getBoundingClientRect();
+-    // Round inwards; never cover the rail or cross the measured right edge
+-    const x = Math.ceil(Math.max(rect.left, nav.right));
+-    const y = Math.ceil(Math.max(0, rect.top));
+-    const width = Math.floor(rect.right) - x;
+-    const height = Math.floor(Math.min(rect.bottom, nav.bottom, innerHeight)) - y;
+-    if (x < 20 || x > 128 || y > 160 || width < 180 || width > 580 || height < 140 || x + width > innerWidth / 2) return;
++    const bounds = boundedRect(node.getBoundingClientRect(), nav);
++    if (!bounds) return;
+     if (watched[0] !== rail || watched[1] !== node) {
+       observeSize.disconnect();
+       watched = [rail, node];
+       observeSize.observe(rail);
+       observeSize.observe(node);
+     }
+-    return [x, y, width, height];
++    return bounds;
+   };
+   const update = () => {
+     frame = 0;

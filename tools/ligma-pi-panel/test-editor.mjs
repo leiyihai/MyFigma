@@ -19,9 +19,18 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
   #sidebar { display:flex; flex-direction:column }
   #sidebar header { height:56px }
   #sidebar-row { display:flex; flex:1; position:relative }
-  #sidebar-row.collapsed #left { display:none }
-  #sidebar-row #competing-panel { display:none; position:absolute; inset:0 0 0 48px }
-  #sidebar-row.ambiguous #competing-panel { display:block }
+  #editor { display:flex; width:100% }
+  #editor.collapsed #left { display:none }
+  #competing-panel { display:none; position:absolute; left:48px; top:96px; bottom:0; width:310px }
+  #editor.ambiguous #competing-panel { display:block }
+  #editor.agents #sidebar { width:48px }
+  #editor.agents #sidebar-row { flex-direction:column }
+  #editor.agents #sidebar-row nav { flex:1 }
+  #agents-heading { display:none; position:absolute; left:48px; top:56px; height:40px; width:310px }
+  #editor.agents #agents-heading { display:block }
+  #agents-slot { display:flex; margin-top:96px; position:relative; z-index:1 }
+  #agents-inner { display:flex }
+  #left.agents { border-right:1px solid #ccd; box-sizing:border-box; background:#eef }
   [data-testid="navigation-bar"] { width:48px; display:flex; flex-direction:column; justify-content:space-between; background:#eee }
   #left { width:260px }
   #left.agents { width:310px }
@@ -29,13 +38,21 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
   #canvas button { position:absolute; left:0; top:50%; width:48px }
   #properties { width:240px; background:#dde }
 </style>
-<aside id="sidebar"><header>Editor sidebar</header><div id="sidebar-row">
+<div id="editor"><aside id="sidebar"><header>Editor sidebar</header><div id="sidebar-row">
   <nav data-testid="navigation-bar">
     <div data-testid="navigation-bar-top-section"><button type="button" onclick="switchPanel(false)">File</button></div>
     <div data-testid="navigation-bar-bottom-section"><button id="agents" type="button" onclick="switchPanel(true)">Agents</button></div>
   </nav>
-  <div id="competing-panel">A competing left region</div>
 </div></aside>
+<button id="agents-heading" onclick="this.textContent='Heading clicked'">File / plan heading</button>
+<div id="agents-slot"><div id="agents-inner"></div></div>
+<main id="canvas"><button onclick="this.textContent='Canvas ' + (++this.value)">Canvas</button></main>
+<aside id="properties">
+  <button id="props" onclick="this.textContent='Properties ' + (++this.value)">Properties</button>
+  <button id="collapse" onclick="document.getElementById('editor').classList.toggle('collapsed')">Toggle sidebar</button>
+  <button id="ambiguity" onclick="document.getElementById('editor').classList.toggle('ambiguous')">Toggle competing region</button>
+</aside>
+<div id="competing-panel">A competing left region</div></div>
 <script>
   function switchPanel(agents) {
     const region = document.createElement('section');
@@ -44,18 +61,12 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
     region.innerHTML = agents ? '<button>New chat</button>' :
       '<div data-testid="left-panel-body" style="height:100%">Layers content</div>';
     region.querySelector('button')?.addEventListener('click', event => { event.target.textContent = 'New chat clicked'; });
-    const previous = document.getElementById('left');
-    if (previous) previous.replaceWith(region);
-    else document.getElementById('sidebar-row').append(region);
+    document.getElementById('editor').classList.toggle('agents', agents);
+    document.getElementById('left')?.remove();
+    document.getElementById(agents ? 'agents-inner' : 'sidebar-row').append(region);
   }
   switchPanel(false);
-</script>
-<main id="canvas"><button onclick="this.textContent='Canvas ' + (++this.value)">Canvas</button></main>
-<aside id="properties">
-  <button id="props" onclick="this.textContent='Properties ' + (++this.value)">Properties</button>
-  <button id="collapse" onclick="document.getElementById('sidebar-row').classList.toggle('collapsed')">Toggle sidebar</button>
-  <button id="ambiguity" onclick="document.getElementById('sidebar-row').classList.toggle('ambiguous')">Toggle competing region</button>
-</aside>`;
+</script>`;
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X2sAAAAASUVORK5CYII=';
 const key = file => `MyFigmaPi94${file}${started}`;
 const design = file => `design/${key(file)}/Disposable-${file}`;
@@ -177,7 +188,11 @@ try {
   assert.equal(await editor.ui('document.querySelector("#left button").textContent'), 'New chat clicked');
   await editor.click('button[aria-label="Pi"]');
   const agentsOpen = () => panel.ui('Math.abs(innerWidth - 310) <= 2 && !document.hidden');
-  await wait(agentsOpen, 'Pi 在 310px Agents 内容区可见');
+  await wait(agentsOpen, 'Pi 在 310px Agents 内容区可见（与竖栏隔多个容器）');
+  assert.equal(await panel.ui('document.querySelector("textarea").value'), 'Disposable draft #94');
+  assert.equal(await panel.ui('!!document.querySelector("img")'), true);
+  await editor.click('#agents-heading');
+  assert.equal(await editor.ui('document.querySelector("#agents-heading").textContent'), 'Heading clicked');
   await editor.click('#canvas button');
   assert.equal(await editor.ui('document.querySelector("#canvas button").textContent'), 'Canvas 2');
   await editor.click('#props');
