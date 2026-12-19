@@ -120,6 +120,15 @@ _Avoid_: 空图层（容易与不可见图层混淆）
 
 原型、组件画布和拆分术语见[界面设计术语表](.agents/skills/ui-design/references/GLOSSARY.md)。
 
+## 设计客户端
+
+**Pi 伴随窗口**：与 Ligma 画布同屏的精简 Pi 对话界面，用于在设计过程中提交提示词、粘贴参考图和查看生成结果，无需切到终端；不是 Ligma 内嵌面板。
+_Avoid_: Pi 终端、Ligma 内嵌面板
+
+**回贴目标**：用户点击「插入当前页面」时正在看的 Figma 文件和页面；不是发起生图时所在的页面。生成结果不会自动写入设计稿。
+
+固定插件相关术语见[插件启动栏术语表](tools/figma-tools/figma-plugin-dock/GLOSSARY.md)。
+
 ## 换机
 
 **项目工作流恢复**：换到另一台 Windows 电脑后，仍能用 Pi 调用项目 UI 技能、在浏览器预览 HTML、通过 Figwright 操作 Figma，并使用完整的 Figma 工具箱。不包含个人环境同步，也不包含本地需求与交付文件的迁移。
