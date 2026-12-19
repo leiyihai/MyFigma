@@ -16,19 +16,46 @@ const started = Date.now();
 const fixture = `<!doctype html><title>Disposable editor #94</title>
 <style>
   body { margin:0; display:flex; height:100vh; font:14px system-ui }
+  #sidebar { display:flex; flex-direction:column }
+  #sidebar header { height:56px }
+  #sidebar-row { display:flex; flex:1; position:relative }
+  #sidebar-row.collapsed #left { display:none }
+  #sidebar-row #competing-panel { display:none; position:absolute; inset:0 0 0 48px }
+  #sidebar-row.ambiguous #competing-panel { display:block }
   [data-testid="navigation-bar"] { width:48px; display:flex; flex-direction:column; justify-content:space-between; background:#eee }
-  #left { width:260px; display:flex; flex-direction:column }
-  [data-testid="left-panel-body"] { flex:1 }
-  #canvas { flex:1; background:#cce; align-content:center; text-align:center }
+  #left { width:260px }
+  #left.agents { width:310px }
+  #canvas { flex:1; background:#cce; position:relative }
+  #canvas button { position:absolute; left:0; top:50%; width:48px }
   #properties { width:240px; background:#dde }
 </style>
-<nav data-testid="navigation-bar">
-  <div data-testid="navigation-bar-top-section"><button type="button" onclick="document.getElementById('panel-body').textContent='Layers content'">Layers</button></div>
-  <div data-testid="navigation-bar-bottom-section"><button type="button" onclick="document.getElementById('panel-body').textContent='Agents content'">Agents</button></div>
-</nav>
-<aside id="left"><header>Editor sidebar</header><div id="panel-body" data-testid="left-panel-body">Layers content</div></aside>
-<main id="canvas"><button onclick="this.textContent='Canvas clicked'">Canvas</button></main>
-<aside id="properties"><button onclick="this.textContent='Properties clicked'">Properties</button></aside>`;
+<aside id="sidebar"><header>Editor sidebar</header><div id="sidebar-row">
+  <nav data-testid="navigation-bar">
+    <div data-testid="navigation-bar-top-section"><button type="button" onclick="switchPanel(false)">File</button></div>
+    <div data-testid="navigation-bar-bottom-section"><button id="agents" type="button" onclick="switchPanel(true)">Agents</button></div>
+  </nav>
+  <div id="competing-panel">A competing left region</div>
+</div></aside>
+<script>
+  function switchPanel(agents) {
+    const region = document.createElement('section');
+    region.id = 'left';
+    region.className = agents ? 'agents' : '';
+    region.innerHTML = agents ? '<button>New chat</button>' :
+      '<div data-testid="left-panel-body" style="height:100%">Layers content</div>';
+    region.querySelector('button')?.addEventListener('click', event => { event.target.textContent = 'New chat clicked'; });
+    const previous = document.getElementById('left');
+    if (previous) previous.replaceWith(region);
+    else document.getElementById('sidebar-row').append(region);
+  }
+  switchPanel(false);
+</script>
+<main id="canvas"><button onclick="this.textContent='Canvas ' + (++this.value)">Canvas</button></main>
+<aside id="properties">
+  <button id="props" onclick="this.textContent='Properties ' + (++this.value)">Properties</button>
+  <button id="collapse" onclick="document.getElementById('sidebar-row').classList.toggle('collapsed')">Toggle sidebar</button>
+  <button id="ambiguity" onclick="document.getElementById('sidebar-row').classList.toggle('ambiguous')">Toggle competing region</button>
+</aside>`;
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X2sAAAAASUVORK5CYII=';
 const key = file => `MyFigmaPi94${file}${started}`;
 const design = file => `design/${key(file)}/Disposable-${file}`;
@@ -141,14 +168,35 @@ try {
   await wait(() => panel.ui(`document.querySelector('img')?.naturalWidth === ${useWindowsClipboard ? 8 : 1}`), '已解码参考图');
   assert.equal(await editor.ui(`document.body.innerText.includes('Disposable draft #94') || !!document.querySelector('img[src^="blob:"]')`), false);
   await editor.click('#canvas button');
-  assert.equal(await editor.ui('document.querySelector("#canvas button").textContent'), 'Canvas clicked');
-  await editor.click('#properties button');
-  assert.equal(await editor.ui('document.querySelector("#properties button").textContent'), 'Properties clicked');
-  await editor.click('[data-testid="navigation-bar-bottom-section"] button:not([aria-label="Pi"])');
-  assert.equal(await editor.ui('document.getElementById("panel-body").textContent'), 'Agents content');
+  assert.equal(await editor.ui('document.querySelector("#canvas button").textContent'), 'Canvas 1');
+  await editor.click('#props');
+  assert.equal(await editor.ui('document.getElementById("props").textContent'), 'Properties 1');
+  await editor.click('#agents');
   await wait(() => panel.ui('document.hidden'), 'Agents 页签隐藏 Pi');
+  await editor.click('#left button');
+  assert.equal(await editor.ui('document.querySelector("#left button").textContent'), 'New chat clicked');
   await editor.click('button[aria-label="Pi"]');
-  await wait(() => panel.ui('!document.hidden'), '再次打开 Pi');
+  const agentsOpen = () => panel.ui('Math.abs(innerWidth - 310) <= 2 && !document.hidden');
+  await wait(agentsOpen, 'Pi 在 310px Agents 内容区可见');
+  await editor.click('#canvas button');
+  assert.equal(await editor.ui('document.querySelector("#canvas button").textContent'), 'Canvas 2');
+  await editor.click('#props');
+  assert.equal(await editor.ui('document.getElementById("props").textContent'), 'Properties 2');
+
+  for (const [toggle, description] of [['#collapse', '左栏折叠'], ['#ambiguity', '左栏有重叠候选区']]) {
+    await editor.click(toggle);
+    await wait(() => panel.ui('document.hidden'), `${description}时隐藏 Pi`);
+    await editor.click('button[aria-label="Pi"]');
+    assert.equal(await editor.ui(`document.querySelector('button[aria-label="Pi"]').getAttribute('aria-pressed')`), 'false');
+    assert.equal(await panel.ui('document.hidden'), true);
+    await editor.click(toggle);
+    await editor.click('button[aria-label="Pi"]');
+    await wait(agentsOpen, `${description}恢复后可重新打开 Pi`);
+  }
+  await editor.click('[data-testid="navigation-bar-top-section"] button');
+  await wait(() => panel.ui('document.hidden'), '返回 File 时隐藏 Pi');
+  await editor.click('button[aria-label="Pi"]');
+  await wait(() => panel.ui('Math.abs(innerWidth - 260) <= 2 && !document.hidden'), 'Pi 回到 260px File 内容区');
 
   execFileSync(exe, [`figma://${design('B')}`], { timeout: 10000 });
   const other = await openFixture('B');
