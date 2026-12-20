@@ -1,5 +1,5 @@
 diff --git a/dist/pi-panel/status-bar.js b/dist/pi-panel/status-bar.js
-index 3393184..a55987b 100644
+index 3393184453dd3181e98ef64baf0befc5a578c2a6..a55987b86c4e670a4416bdd21105098ca5fb8f15 100644
 --- a/dist/pi-panel/status-bar.js
 +++ b/dist/pi-panel/status-bar.js
 @@ -126,15 +126,36 @@ function usageWindows(usage) {
@@ -87,7 +87,7 @@ index 3393184..a55987b 100644
        const el = document.createElement('div');
        el.className = index === 0 ? 'pi-usage-title' : 'pi-usage-line';
 diff --git a/dist/pi-panel/usage-bridge.js b/dist/pi-panel/usage-bridge.js
-index a5e4de0..2d80965 100644
+index a5e4de0b7a581b8745da82dc4966546f2fb08bb1..2d809659f81c43a20b50a9ff61a36ea3431de203 100644
 --- a/dist/pi-panel/usage-bridge.js
 +++ b/dist/pi-panel/usage-bridge.js
 @@ -3,7 +3,18 @@
@@ -192,7 +192,7 @@ index a5e4de0..2d80965 100644
    });
  }
 diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
-index 5d791ab..8111093 100644
+index 5d791ab99f12a441d983cd25a64947f4dd37fbc6..4124d344cdfb6867053061bf4d45c8c1549e6eac 100644
 --- a/src-tauri/src/pi_chat.rs
 +++ b/src-tauri/src/pi_chat.rs
 @@ -252,6 +252,7 @@ struct ChatState {
@@ -257,7 +257,7 @@ index 5d791ab..8111093 100644
                  return None;
              }
          }
-@@ -1521,16 +1539,20 @@ fn switch_model_with_client_observing<F: FnOnce()>(
+@@ -1521,16 +1539,28 @@ fn switch_model_with_client_observing<F: FnOnce()>(
      model_id: &str,
      on_switching: F,
  ) -> Result<SessionStatusPayload, String> {
@@ -274,12 +274,20 @@ index 5d791ab..8111093 100644
          if guard.is_busy() {
              return Err("任务运行中，暂时不能切换模型。".to_string());
          }
++        if guard
++            .status
++            .model
++            .as_ref()
++            .is_some_and(|model| model.provider == provider && model.id == model_id)
++        {
++            return Ok(guard.status.clone());
++        }
          guard.switching = true;
 +        guard.pending_model_target = Some(target_identity);
          let previous_usage = guard.status.usage.clone();
          let previous_changed = guard.status.model_changed_at_ms;
          guard.status.set_usage(SubscriptionUsage::unavailable());
-@@ -1545,6 +1567,7 @@ fn switch_model_with_client_observing<F: FnOnce()>(
+@@ -1545,6 +1575,7 @@ fn switch_model_with_client_observing<F: FnOnce()>(
          Err(err) => {
              let mut guard = state.lock().unwrap();
              guard.switching = false;
@@ -287,7 +295,7 @@ index 5d791ab..8111093 100644
              guard.status.set_usage(previous_usage);
              guard.status.model_changed_at_ms = previous_model_changed_at_ms;
              return Err(format!("切换模型失败：{err}。当前模型保持不变。"));
-@@ -1556,6 +1579,7 @@ fn switch_model_with_client_observing<F: FnOnce()>(
+@@ -1556,6 +1587,7 @@ fn switch_model_with_client_observing<F: FnOnce()>(
      let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
  
      let mut guard = state.lock().unwrap();
@@ -295,7 +303,7 @@ index 5d791ab..8111093 100644
      apply_workspace_fields(&mut guard.status, workspace);
      // The cross-model switch succeeded: clear model-derived fields before applying fresh RPC results.
      // Failed set_model returns above, so the previous model's selection and stats stay intact.
-@@ -2167,12 +2191,20 @@ process.stdin.on('data', chunk => {
+@@ -2167,12 +2199,20 @@ process.stdin.on('data', chunk => {
  process.stdin.on('end', () => process.exit(0));
  "#;
  
@@ -317,7 +325,7 @@ index 5d791ab..8111093 100644
              "windows": [
                  {
                      "kind": "hourly",
-@@ -2215,53 +2247,156 @@ process.stdin.on('end', () => process.exit(0));
+@@ -2215,53 +2255,169 @@ process.stdin.on('end', () => process.exit(0));
          let initial = refresh_status_with_client(&state, &client, &dir, true);
          assert_eq!(initial.usage, SubscriptionUsage::unavailable());
  
@@ -338,6 +346,19 @@ index 5d791ab..8111093 100644
 -        // Switch to another model served by the same provider; old value clears immediately
 -        // and the started timestamp guards late events from the previous model.
 -        let switched = switch_model_with_client(
++        let unchanged = switch_model_with_client_observing(
++            &state,
++            &client,
++            &dir,
++            "opencode-go",
++            "deepseek-v4.1-flash",
++            || panic!("selecting the current model must not start a switch"),
++        )
++        .unwrap();
++        assert_eq!(unchanged.usage, shown.usage);
++        assert_eq!(unchanged.usage_revision, shown.usage_revision);
++        assert_eq!(unchanged.model_changed_at_ms, shown.model_changed_at_ms);
++
 +        // Switch to another model served by the same provider: old value clears immediately
 +        // while set_model is pending, and cached republished usage for the targeted model is
 +        // accepted with its real old capturedAt preserved.
@@ -384,13 +405,13 @@ index 5d791ab..8111093 100644
 -            "late event from previous same-provider model must be ignored"
 +            switched.usage.available,
 +            "genuinely republished cached observation for targeted current model must be accepted"
-         );
--        assert!(!state.lock().unwrap().status.usage.available);
++        );
 +        assert_eq!(switched.usage.captured_at_ms, 1000, "must retain real capturedAt for display");
 +        assert!(
 +            switched.usage.published_at_ms.is_some_and(|published| published >= switch_started),
 +            "cached republish must carry publication time at/after the switch barrier"
-+        );
+         );
+-        assert!(!state.lock().unwrap().status.usage.available);
 +        assert_eq!(switched.usage.model.as_deref(), Some("opencode-go/deepseek-v4.1-lite"));
 +        assert_eq!(switched.usage.windows[0].remaining_percent, 55.0);
 +        assert!(state.lock().unwrap().pending_model_target.is_none());
@@ -494,7 +515,7 @@ index 5d791ab..8111093 100644
              assert_eq!(guard.status.usage, fresh_usage);
              assert_eq!(guard.status.model_changed_at_ms, Some(switch_started));
          }
-@@ -2275,6 +2410,68 @@ process.stdin.on('end', () => process.exit(0));
+@@ -2275,6 +2431,68 @@ process.stdin.on('end', () => process.exit(0));
          let _ = std::fs::remove_dir_all(&dir);
      }
  
@@ -564,7 +585,7 @@ index 5d791ab..8111093 100644
      fn idle_only_switch_guards_and_failure_preservation() {
          let dir = std::env::temp_dir().join(format!("myfigma-pi-chat-switch-{}", std::process::id()));
 diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
-index f47dff0..9bc6bd2 100644
+index f47dff0c33d8e6b51ef4bbbbb73ab616a612dbfd..9bc6bd2c3d641e34e4241d1027c91ce967e2ff25 100644
 --- a/src-tauri/src/pi_rpc.rs
 +++ b/src-tauri/src/pi_rpc.rs
 @@ -130,6 +130,10 @@ pub struct SubscriptionUsage {
