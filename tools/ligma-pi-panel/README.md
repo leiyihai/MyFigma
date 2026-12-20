@@ -134,7 +134,8 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 
 - **自动化通过（Fake Pi + 单元测试）**：`cargo test --locked --offline` 63 通过 / 0 失败（含 `pi_rpc` 5 项 + `pi_chat` 1 项）；`test-thread.mjs` 通过（安全 Markdown、代码块复制、表格横滚容器、工具折叠、上滚不抢位置、零 `innerHTML`）；`0001`–`0006` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`；`myfigma-ligma-pi.exe`、`myfigma-ligma-pi-test.exe`、`myfigma-ligma-pi-insert-fixture.exe` 均通过 `--locked --offline` release 构建。
 - **真实 Pi 1.8.0 RPC 冒烟通过**：`real_pi_receives_image_png_and_streams_reply` 使用本机已配置模型在独立临时 `--session-dir` 发送 16×16 PNG，真实 Pi `get_messages` 含精确非空 `image/png` 块并返回流式回复（「已收到，图中是左蓝右橙的渐变图。」），退出后 `~/.pi/agent/settings.json` 与 `~/.pi/agent/sessions` 均未变化。
-- **普通权限 Windows 回归**：合入 `0011` 后，`test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-editor.mjs`（`--theme` 和 `--insert`）、`test-draft.mjs` 均通过。真实 Pi 从独立会话收到非空 `image/png` 并通过 WebView2 面板正确描述蓝橙参考图；CLI 默认会话和配置未改。测试使用合成设计文档，不代替登录后的面板验收。
+- **普通权限 Windows 自动化**：合入 `0011` 后，`test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-editor.mjs`（`--theme` 和 `--insert`）、`test-draft.mjs` 均通过。合成 Design 测试中，真实 Pi 从独立会话收到非空 `image/png` 并通过 WebView2 面板正确描述蓝橙参考图；CLI 默认会话和配置未改。
+- **登录实机验收通过**：用户在真实 Design 的 Pi 面板发送参考 PNG 和计数问题；面板显示已发图片与问题，Pi 正确回复图片有 16 个图标、排列为 4 行 4 列。此项只验证图文对话，不验证生图或回贴。
 
 ## #97：窄栏消息阅读
 
