@@ -17,6 +17,35 @@ log({
 
 const pendingUi = new Map();
 let buffer = '';
+let currentModel = {
+  provider: 'opencode-go',
+  id: 'deepseek-v4.1-flash',
+  name: 'DeepSeek V4.1 Flash',
+  contextWindow: 1000000,
+};
+let currentThinking = 'high';
+const fakeModels = [
+  {
+    provider: 'opencode-go',
+    id: 'deepseek-v4.1-flash',
+    name: 'DeepSeek V4.1 Flash',
+    contextWindow: 1000000,
+    levels: ['low', 'high', 'max'],
+  },
+  {
+    provider: 'openai-codex',
+    id: 'gpt-5.4',
+    name: 'GPT-5.4',
+    contextWindow: 200000,
+    levels: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+  },
+];
+let fakeStats = {
+  sessionId: 'fake-sess-0099abcd',
+  tokens: { input: 1000, output: 250, cacheRead: 750, cacheWrite: 0, total: 2000 },
+  cost: 0.0085,
+  contextUsage: { tokens: 120000, contextWindow: 1000000, percent: 12 },
+};
 
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
@@ -60,7 +89,110 @@ async function handleRecord(record) {
       type: 'response',
       command: 'get_state',
       success: true,
-      data: { isStreaming: false, messageCount: 0, pendingMessageCount: 0 },
+      data: {
+        model: currentModel,
+        thinkingLevel: currentThinking,
+        isStreaming: false,
+        sessionId: fakeStats.sessionId,
+        sessionName: '模拟会话',
+        messageCount: 0,
+        pendingMessageCount: 0,
+      },
+    });
+    return;
+  }
+  if (record.type === 'get_available_models') {
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'get_available_models',
+      success: true,
+      data: {
+        models: fakeModels.map(({ provider, id: modelId, name, contextWindow }) => ({
+          provider,
+          id: modelId,
+          name,
+          contextWindow,
+        })),
+      },
+    });
+    return;
+  }
+  if (record.type === 'get_available_thinking_levels') {
+    const found = fakeModels.find(m => m.provider === currentModel.provider && m.id === currentModel.id);
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'get_available_thinking_levels',
+      success: true,
+      data: { levels: found ? found.levels : ['off'] },
+    });
+    return;
+  }
+  if (record.type === 'get_session_stats') {
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'get_session_stats',
+      success: true,
+      data: fakeStats,
+    });
+    return;
+  }
+  if (record.type === 'set_model') {
+    const found = fakeModels.find(m => m.provider === record.provider && m.id === record.modelId);
+    if (!found) {
+      writeRecord({
+        id,
+        type: 'response',
+        command: 'set_model',
+        success: false,
+        error: `未知模型：${record.provider}/${record.modelId}`,
+      });
+      return;
+    }
+    currentModel = {
+      provider: found.provider,
+      id: found.id,
+      name: found.name,
+      contextWindow: found.contextWindow,
+    };
+    if (!found.levels.includes(currentThinking)) currentThinking = found.levels[0] || 'off';
+    fakeStats = {
+      ...fakeStats,
+      contextUsage: {
+        tokens: 24000,
+        contextWindow: found.contextWindow,
+        percent: Math.round((24000 / found.contextWindow) * 100),
+      },
+    };
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'set_model',
+      success: true,
+      data: currentModel,
+    });
+    return;
+  }
+  if (record.type === 'set_thinking_level') {
+    const found = fakeModels.find(m => m.provider === currentModel.provider && m.id === currentModel.id);
+    if (!found || !found.levels.includes(record.level)) {
+      writeRecord({
+        id,
+        type: 'response',
+        command: 'set_thinking_level',
+        success: false,
+        error: `不支持的推理档位：${record.level}`,
+      });
+      return;
+    }
+    currentThinking = record.level;
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'set_thinking_level',
+      success: true,
     });
     return;
   }

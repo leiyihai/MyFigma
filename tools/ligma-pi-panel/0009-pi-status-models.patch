@@ -1,0 +1,2250 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index f5b344d0aab8d0fee3651039313aaab2df3eca0a..987f13c29b5890f1021854b1829f3216d1700375 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -74,3 +74,70 @@ button { font: inherit; }
+ .pi-insert { flex-shrink: 0; overflow: auto; overflow-wrap: anywhere; border-top: 1px solid var(--pi-border); padding-top: 6px; }
+ .pi-insert button { margin: 2px; }
+ .pi-insert img { vertical-align: middle; }
++
++/* #99 compact status footer, searchable model/thinking picker, and session details */
++.pi-status-bar {
++  position: relative; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
++  border-top: 1px solid var(--pi-border); padding-top: 6px; font-size: 11px;
++}
++.pi-status-footer {
++  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0;
++}
++.pi-status-btn {
++  max-width: 100%; padding: 2px 6px; border-radius: 5px;
++  border: 1px solid var(--pi-border); background: var(--pi-muted); color: CanvasText;
++  cursor: pointer; font-size: 11px; line-height: 1.4;
++  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
++}
++.pi-status-btn:disabled { opacity: 0.5; cursor: not-allowed; }
++.pi-status-model { max-width: 150px; }
++.pi-status-meta { color: var(--pi-muted-text); white-space: nowrap; }
++.pi-status-meta:empty { display: none; }
++.pi-status-details { margin-left: auto; }
++
++.pi-status-popover {
++  border: 1px solid var(--pi-border); border-radius: 8px; padding: 8px;
++  background: Canvas; display: flex; flex-direction: column; gap: 6px;
++  max-height: 240px; overflow-y: auto;
++}
++.pi-status-popover[hidden] { display: none; }
++.pi-popover-header {
++  display: flex; justify-content: space-between; align-items: center; gap: 6px;
++}
++.pi-popover-close {
++  padding: 1px 6px; border-radius: 4px; border: 1px solid var(--pi-border);
++  background: transparent; color: var(--pi-muted-text); cursor: pointer; font-size: 11px;
++}
++.pi-model-search {
++  width: 100%; min-width: 0; padding: 4px 6px; font: inherit;
++  border: 1px solid var(--pi-border); border-radius: 5px;
++  background: Canvas; color: CanvasText;
++}
++.pi-model-list {
++  display: flex; flex-direction: column; gap: 3px; max-height: 120px; overflow-y: auto;
++}
++.pi-model-option {
++  width: 100%; text-align: left; padding: 4px 6px; border-radius: 5px;
++  border: 1px solid transparent; background: transparent; color: CanvasText;
++  cursor: pointer; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
++}
++.pi-model-option:hover:not(:disabled) { background: var(--pi-muted); }
++.pi-model-option[data-selected="true"] {
++  border-color: var(--pi-border); background: var(--pi-muted); font-weight: 600;
++}
++.pi-model-option:disabled { opacity: 0.5; cursor: not-allowed; }
++.pi-section-label { font-size: 11px; color: var(--pi-muted-text); margin-bottom: 3px; }
++.pi-thinking-chips { display: flex; flex-wrap: wrap; gap: 4px; }
++.pi-thinking-chip {
++  padding: 2px 7px; border-radius: 999px; border: 1px solid var(--pi-border);
++  background: transparent; color: CanvasText; cursor: pointer; font-size: 11px;
++}
++.pi-thinking-chip[data-selected="true"] { background: var(--pi-muted); font-weight: 600; }
++.pi-thinking-chip:disabled { opacity: 0.5; cursor: not-allowed; }
++.pi-picker-empty { color: var(--pi-muted-text); padding: 2px 0; }
++
++.pi-details-list { margin: 0; display: flex; flex-direction: column; gap: 4px; }
++.pi-detail-row { display: flex; flex-direction: column; gap: 1px; }
++.pi-detail-row dt { color: var(--pi-muted-text); font-size: 10px; }
++.pi-detail-row dd { margin: 0; overflow-wrap: anywhere; }
++.pi-usage-details:empty { display: none; }
+diff --git a/dist/pi-draft.html b/dist/pi-draft.html
+index 1bb9efd4435452bbf9627435bec56c081423c9a5..69630a6511d2e7dc1df1fb036ae39ee7970ee6a1 100644
+--- a/dist/pi-draft.html
++++ b/dist/pi-draft.html
+@@ -24,6 +24,7 @@
+         <button type="button" class="pi-send" aria-label="发送">发送</button>
+       </div>
+     </section>
++    <section class="pi-status-bar" aria-label="会话状态"></section>
+   </main>
+ </body>
+ </html>
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+index be561ee9572a188ce7b2da7d5fc52f4f9b28d4b2..4aac426fa759cea0263448e17f2adc1b0c4acdf0 100644
+--- a/dist/pi-panel/app.js
++++ b/dist/pi-panel/app.js
+@@ -1,6 +1,7 @@
+-// Connects the isolated Pi panel UI (assistant-ui ThreadViewport + #94 draft composer)
++// Connects the isolated Pi panel UI (assistant-ui ThreadViewport + #94 draft composer + #99 status bar)
+ // to the native WebView2 host bridge (`channel: "pi-chat"`).
+ 
++import { StatusBar } from './status-bar.js';
+ import { ThreadViewport } from './thread.js';
+ 
+ const CHANNEL = 'pi-chat';
+@@ -22,32 +23,103 @@ function fileToBase64(file) {
+   });
+ }
+ 
+-function init() {
+-  const threadRoot = document.querySelector('.aui-thread-root');
+-  const sendButton = document.querySelector('button[aria-label="发送"]');
+-  const draftInput = document.querySelector('textarea[aria-label="Pi 草稿"]');
+-  const draftApi = window.MyFigmaPiDraft;
+-  if (!threadRoot || !sendButton || !draftInput || !draftApi) return;
++export function mountPiPanel({
++  threadRoot,
++  sendButton,
++  draftInput,
++  statusRoot = null,
++  draftApi,
++  host = null,
++  doc = typeof document !== 'undefined' ? document : null,
++}) {
++  if (!threadRoot || !sendButton || !draftInput || !draftApi) return null;
+ 
+   const thread = new ThreadViewport(threadRoot);
+-  const host = window.chrome?.webview;
+ 
+   let busy = false;
+   let sending = false;
++  let switching = false;
+   let nextRequestId = 0;
+   let pendingSend = null;
+ 
++  const nextId = prefix => `${prefix}-${++nextRequestId}`;
++
++  let statusBar = null;
++
+   const updateSendState = () => {
+     const hasContent = draftApi.getDraftText().trim().length > 0 || draftApi.getAttachments().length > 0;
+-    sendButton.disabled = busy || sending || !hasContent;
++    sendButton.disabled = busy || sending || switching || !hasContent;
+     sendButton.textContent = sending ? '发送中…' : busy ? '回复中…' : '发送';
++    statusBar?.setInteractionState({ busy, sending, switching });
+   };
+ 
++  if (statusRoot) {
++    statusBar = new StatusBar(statusRoot, {
++      onOpenPicker: () => {
++        if (!host) return;
++        host.postMessage(JSON.stringify({
++          channel: CHANNEL,
++          cmd: 'refresh_status',
++          requestId: nextId('refresh'),
++          includeModels: true,
++        }));
++      },
++      onToggleDetails: open => {
++        if (open && host) {
++          host.postMessage(JSON.stringify({
++            channel: CHANNEL,
++            cmd: 'refresh_status',
++            includeModels: false,
++          }));
++        }
++      },
++      onSelectModel: (provider, modelId) => {
++        if (busy || sending || switching) {
++          draftApi.setStatus('任务运行中，暂时不能切换模型。', true);
++          return;
++        }
++        if (!host) {
++          draftApi.setStatus('Pi 会话仅在 Ligma 本地面板中可用。', true);
++          return;
++        }
++        switching = true;
++        updateSendState();
++        draftApi.setStatus(`正在切换模型：${modelId}…`, false);
++        host.postMessage(JSON.stringify({
++          channel: CHANNEL,
++          cmd: 'set_model',
++          requestId: nextId('model'),
++          provider,
++          modelId,
++        }));
++      },
++      onSelectThinkingLevel: level => {
++        if (busy || sending || switching) {
++          draftApi.setStatus('任务运行中，暂时不能切换推理档位。', true);
++          return;
++        }
++        if (!host) {
++          draftApi.setStatus('Pi 会话仅在 Ligma 本地面板中可用。', true);
++          return;
++        }
++        switching = true;
++        updateSendState();
++        draftApi.setStatus(`正在切换推理档位：${level}…`, false);
++        host.postMessage(JSON.stringify({
++          channel: CHANNEL,
++          cmd: 'set_thinking_level',
++          requestId: nextId('thinking'),
++          level,
++        }));
++      },
++    });
++  }
++
+   draftApi.onChange(updateSendState);
+   updateSendState();
+ 
+   const submit = async () => {
+-    if (busy || sending) return;
++    if (busy || sending || switching) return;
+     const text = draftApi.getDraftText();
+     const attachments = draftApi.getAttachments();
+     if (!text.trim() && attachments.length === 0) return;
+@@ -74,7 +146,7 @@ function init() {
+       return;
+     }
+ 
+-    const requestId = `req-${++nextRequestId}`;
++    const requestId = nextId('req');
+     pendingSend = { requestId, text, images: encodedImages };
+     host.postMessage(JSON.stringify({
+       channel: CHANNEL,
+@@ -92,6 +164,14 @@ function init() {
+       void submit();
+     }
+   });
++  if (doc && typeof doc.addEventListener === 'function') {
++    doc.addEventListener('keydown', event => {
++      if (event.key === 'Escape') {
++        statusBar?.closePicker();
++        statusBar?.closeDetails();
++      }
++    });
++  }
+ 
+   if (host) {
+     host.addEventListener('message', ({ data }) => {
+@@ -100,8 +180,34 @@ function init() {
+         case 'state':
+           busy = Boolean(data.busy);
+           sending = Boolean(data.sending);
++          if (typeof data.switching === 'boolean') {
++            switching = data.switching;
++          }
+           updateSendState();
+           break;
++        case 'session_status':
++          statusBar?.updateStatus(data.status);
++          break;
++        case 'switch_result':
++          switching = false;
++          if (data.ok) {
++            const st = statusBar?.getStatus();
++            if (data.kind === 'model') {
++              draftApi.setStatus(`已切换模型：${st?.model?.id || '—'}`, false);
++            } else {
++              draftApi.setStatus(`推理档位：${st?.thinkingLevel || '—'}`, false);
++            }
++          } else {
++            // Preserve previous model/thinking selection, conversation, draft text, and attachments.
++            draftApi.setStatus(data.error || '切换失败，当前选择保持不变。', true);
++          }
++          updateSendState();
++          break;
++        case 'refresh_result':
++          if (!data.ok && data.error) {
++            draftApi.setStatus(data.error, true);
++          }
++          break;
+         case 'send_result': {
+           sending = false;
+           const current = pendingSend && pendingSend.requestId === data.requestId ? pendingSend : null;
+@@ -196,6 +302,7 @@ function init() {
+         case 'process_exited':
+           busy = false;
+           sending = false;
++          switching = false;
+           pendingSend = null;
+           thread.settleAll();
+           draftApi.setStatus(data.error || 'Pi 进程已退出。', true);
+@@ -204,17 +311,36 @@ function init() {
+       }
+     });
+     const notifyReady = () => {
+-      if (!document.hidden) {
++      if (!doc || !doc.hidden) {
+         host.postMessage(JSON.stringify({ channel: CHANNEL, cmd: 'ready' }));
+       }
+     };
+     notifyReady();
+-    document.addEventListener('visibilitychange', notifyReady);
++    if (doc && typeof doc.addEventListener === 'function') {
++      doc.addEventListener('visibilitychange', notifyReady);
++    }
+   }
++
++  return { thread, statusBar };
+ }
+ 
+-if (document.readyState === 'loading') {
+-  document.addEventListener('DOMContentLoaded', init, { once: true });
+-} else {
+-  init();
++function init() {
++  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
++  mountPiPanel({
++    threadRoot: document.querySelector('.aui-thread-root'),
++    sendButton: document.querySelector('button[aria-label="发送"]'),
++    draftInput: document.querySelector('textarea[aria-label="Pi 草稿"]'),
++    statusRoot: document.querySelector('.pi-status-bar'),
++    draftApi: typeof window !== 'undefined' ? window.MyFigmaPiDraft : null,
++    host: typeof window !== 'undefined' ? window.chrome?.webview : null,
++    doc: document,
++  });
++}
++
++if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
++  if (document.readyState === 'loading') {
++    document.addEventListener('DOMContentLoaded', init, { once: true });
++  } else {
++    init();
++  }
+ }
+diff --git a/dist/pi-panel/status-bar.js b/dist/pi-panel/status-bar.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..2324bfc276853a59dbb649004de056bb10f0afcb
+--- /dev/null
++++ b/dist/pi-panel/status-bar.js
+@@ -0,0 +1,467 @@
++// Modular status bar, searchable model/thinking picker, and session details popover for #99.
++// Uses pure DOM APIs only (never innerHTML) and strictly renders unknown values as "—".
++
++const UNKNOWN = '—';
++
++function isFiniteNumber(value) {
++  return typeof value === 'number' && Number.isFinite(value);
++}
++
++export function formatPercent(value) {
++  if (!isFiniteNumber(value)) return UNKNOWN;
++  const rounded = Math.round(value * 10) / 10;
++  return Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1);
++}
++
++export function formatContextWindow(tokens) {
++  if (!isFiniteNumber(tokens) || tokens <= 0) return UNKNOWN;
++  if (tokens >= 1_000_000) {
++    const m = Math.round((tokens / 1_000_000) * 10) / 10;
++    return `${Number.isInteger(m) ? m.toFixed(0) : m.toFixed(1)}M`;
++  }
++  if (tokens >= 1000) {
++    const k = Math.round((tokens / 1000) * 10) / 10;
++    return `${Number.isInteger(k) ? k.toFixed(0) : k.toFixed(1)}k`;
++  }
++  return String(Math.round(tokens));
++}
++
++export function formatContextSummary(contextUsage) {
++  if (!contextUsage || !isFiniteNumber(contextUsage.percent) || !isFiniteNumber(contextUsage.contextWindow) || contextUsage.contextWindow <= 0) {
++    return `上下文 ${UNKNOWN}`;
++  }
++  return `上下文 ${formatPercent(contextUsage.percent)}% / ${formatContextWindow(contextUsage.contextWindow)}`;
++}
++
++export function formatTokenCount(value) {
++  if (!isFiniteNumber(value)) return UNKNOWN;
++  return String(Math.round(value));
++}
++
++export function formatCost(cost) {
++  if (!isFiniteNumber(cost)) return UNKNOWN;
++  return `$${cost.toFixed(4)}`;
++}
++
++export function computeCacheHitRatio(tokens) {
++  if (!tokens) return UNKNOWN;
++  const { input, cacheRead, cacheWrite } = tokens;
++  if (!isFiniteNumber(input) || !isFiniteNumber(cacheRead) || !isFiniteNumber(cacheWrite)) {
++    return UNKNOWN;
++  }
++  const denom = input + cacheRead + cacheWrite;
++  if (denom <= 0) return UNKNOWN;
++  return `${formatPercent((cacheRead / denom) * 100)}%`;
++}
++
++export function filterModels(models, query) {
++  const list = Array.isArray(models) ? models : [];
++  const q = String(query ?? '').trim().toLowerCase();
++  if (!q) return list;
++  return list.filter(m => {
++    const id = String(m?.id ?? '').toLowerCase();
++    const name = String(m?.name ?? '').toLowerCase();
++    const provider = String(m?.provider ?? '').toLowerCase();
++    return id.includes(q) || name.includes(q) || provider.includes(q);
++  });
++}
++
++function formatSessionLabel(sessionName, sessionId) {
++  const name = typeof sessionName === 'string' && sessionName.trim() ? sessionName.trim() : '';
++  const id = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : '';
++  const shortId = id.length > 8 ? id.slice(0, 8) : id;
++  if (name && shortId) return `${name}（${shortId}）`;
++  if (name) return name;
++  if (shortId) return shortId;
++  return UNKNOWN;
++}
++
++function formatTokensSummary(tokens) {
++  if (!tokens) return UNKNOWN;
++  const fields = [tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite, tokens.total];
++  if (!fields.some(isFiniteNumber)) return UNKNOWN;
++  return `输入 ${formatTokenCount(tokens.input)} · 输出 ${formatTokenCount(tokens.output)} · 缓存读 ${formatTokenCount(tokens.cacheRead)} · 缓存写 ${formatTokenCount(tokens.cacheWrite)} · 总计 ${formatTokenCount(tokens.total)}`;
++}
++
++function formatContextDetail(contextUsage, modelContextWindow) {
++  const win = contextUsage?.contextWindow ?? modelContextWindow ?? null;
++  if (isFiniteNumber(contextUsage?.percent) && isFiniteNumber(win) && win > 0) {
++    return `${formatPercent(contextUsage.percent)}% / ${formatContextWindow(win)}`;
++  }
++  if (isFiniteNumber(win) && win > 0) {
++    return formatContextWindow(win);
++  }
++  return UNKNOWN;
++}
++
++function makeButton(className, role, ariaLabel, text) {
++  const btn = document.createElement('button');
++  btn.type = 'button';
++  btn.className = className;
++  if (role) btn.setAttribute('data-role', role);
++  if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
++  btn.textContent = text;
++  return btn;
++}
++
++export class StatusBar {
++  constructor(root, callbacks = {}) {
++    this.root = root;
++    this.callbacks = callbacks;
++    this.status = {
++      workspace: null,
++      gitBranch: null,
++      model: null,
++      thinkingLevel: null,
++      sessionId: null,
++      sessionFile: null,
++      sessionName: null,
++      availableModels: [],
++      availableThinkingLevels: [],
++      stats: null,
++      modelChangedAtMs: null,
++    };
++    this.interaction = { busy: false, sending: false, switching: false };
++    this.searchQuery = '';
++    this.pickerOpen = false;
++    this.detailsOpen = false;
++    this.detailFields = new Map();
++
++    this._buildDom();
++    this._renderAll();
++  }
++
++  _buildDom() {
++    // 1. Model & thinking level picker popover
++    this.pickerPopover = document.createElement('div');
++    this.pickerPopover.className = 'pi-status-popover pi-model-picker';
++    this.pickerPopover.setAttribute('data-role', 'model-picker');
++    this.pickerPopover.hidden = true;
++
++    const pickerHeader = document.createElement('div');
++    pickerHeader.className = 'pi-popover-header';
++    const pickerTitle = document.createElement('strong');
++    pickerTitle.textContent = '模型与推理档位';
++    const pickerClose = makeButton('pi-popover-close', 'picker-close', '关闭模型选择', '关闭');
++    pickerClose.addEventListener('click', () => this.closePicker());
++    pickerHeader.append(pickerTitle, pickerClose);
++
++    this.searchInput = document.createElement('input');
++    this.searchInput.type = 'search';
++    this.searchInput.className = 'pi-model-search';
++    this.searchInput.setAttribute('data-role', 'model-search');
++    this.searchInput.setAttribute('aria-label', '搜索模型');
++    this.searchInput.placeholder = '搜索模型 ID / 名称 / 提供商';
++    this.searchInput.addEventListener('input', () => {
++      this.searchQuery = this.searchInput.value;
++      this._renderModelList();
++    });
++
++    this.modelListEl = document.createElement('div');
++    this.modelListEl.className = 'pi-model-list';
++    this.modelListEl.setAttribute('data-role', 'model-list');
++
++    const thinkingSection = document.createElement('div');
++    thinkingSection.className = 'pi-thinking-section';
++    const thinkingHeading = document.createElement('div');
++    thinkingHeading.className = 'pi-section-label';
++    thinkingHeading.textContent = '推理档位';
++    this.thinkingChipsEl = document.createElement('div');
++    this.thinkingChipsEl.className = 'pi-thinking-chips';
++    this.thinkingChipsEl.setAttribute('data-role', 'thinking-levels');
++    thinkingSection.append(thinkingHeading, this.thinkingChipsEl);
++
++    this.pickerPopover.append(pickerHeader, this.searchInput, this.modelListEl, thinkingSection);
++
++    // 2. Session details popover
++    this.detailsPopover = document.createElement('div');
++    this.detailsPopover.className = 'pi-status-popover pi-details-popover';
++    this.detailsPopover.setAttribute('data-role', 'details-popover');
++    this.detailsPopover.hidden = true;
++
++    const detailsHeader = document.createElement('div');
++    detailsHeader.className = 'pi-popover-header';
++    const detailsTitle = document.createElement('strong');
++    detailsTitle.textContent = '会话详情';
++    const detailsClose = makeButton('pi-popover-close', 'details-close', '关闭会话详情', '关闭');
++    detailsClose.addEventListener('click', () => this.closeDetails());
++    detailsHeader.append(detailsTitle, detailsClose);
++
++    const detailsList = document.createElement('dl');
++    detailsList.className = 'pi-details-list';
++    const rows = [
++      ['workspace', '工作区'],
++      ['gitBranch', 'Git 分支'],
++      ['session', '会话'],
++      ['model', '模型与推理'],
++      ['tokens', 'Token'],
++      ['cacheHit', '缓存命中率'],
++      ['cost', '估算费用'],
++      ['contextWindow', '上下文窗口'],
++    ];
++    for (const [key, label] of rows) {
++      const row = document.createElement('div');
++      row.className = 'pi-detail-row';
++      const dt = document.createElement('dt');
++      dt.textContent = label;
++      const dd = document.createElement('dd');
++      dd.setAttribute('data-field', key);
++      dd.textContent = UNKNOWN;
++      row.append(dt, dd);
++      detailsList.append(row);
++      this.detailFields.set(key, dd);
++    }
++
++    // Reserved slot for #100 subscription usage details
++    this.usageDetailsSlot = document.createElement('div');
++    this.usageDetailsSlot.className = 'pi-usage-details';
++    this.usageDetailsSlot.setAttribute('data-role', 'usage-details');
++
++    this.detailsPopover.append(detailsHeader, detailsList, this.usageDetailsSlot);
++
++    // 3. Compact footer
++    this.footer = document.createElement('div');
++    this.footer.className = 'pi-status-footer';
++    this.footer.setAttribute('data-role', 'status-footer');
++
++    this.modelTrigger = makeButton('pi-status-btn pi-status-model', 'model-trigger', '切换模型', UNKNOWN);
++    this.modelTrigger.addEventListener('click', () => this.togglePicker());
++
++    this.thinkingTrigger = makeButton('pi-status-btn pi-status-thinking', 'thinking-trigger', '切换推理档位', `推理 ${UNKNOWN}`);
++    this.thinkingTrigger.addEventListener('click', () => this.togglePicker());
++
++    this.contextSummaryEl = document.createElement('span');
++    this.contextSummaryEl.className = 'pi-status-meta';
++    this.contextSummaryEl.setAttribute('data-role', 'context-summary');
++    this.contextSummaryEl.textContent = `上下文 ${UNKNOWN}`;
++
++    // Reserved slot for #100 subscription usage compact summary
++    this.usageSummarySlot = document.createElement('span');
++    this.usageSummarySlot.className = 'pi-status-meta';
++    this.usageSummarySlot.setAttribute('data-role', 'usage-summary');
++
++    this.detailsToggle = makeButton('pi-status-btn pi-status-details', 'details-toggle', '会话详情', '详情');
++    this.detailsToggle.addEventListener('click', () => this.toggleDetails());
++
++    this.footer.append(
++      this.modelTrigger,
++      this.thinkingTrigger,
++      this.contextSummaryEl,
++      this.usageSummarySlot,
++      this.detailsToggle,
++    );
++
++    this.root.replaceChildren(this.pickerPopover, this.detailsPopover, this.footer);
++  }
++
++  isLocked() {
++    return Boolean(this.interaction.busy || this.interaction.sending || this.interaction.switching);
++  }
++
++  getStatus() {
++    return this.status;
++  }
++
++  updateStatus(nextStatus) {
++    if (!nextStatus || typeof nextStatus !== 'object') return;
++    this.status = {
++      ...this.status,
++      ...nextStatus,
++      availableModels: Array.isArray(nextStatus.availableModels)
++        ? nextStatus.availableModels
++        : this.status.availableModels,
++      availableThinkingLevels: Array.isArray(nextStatus.availableThinkingLevels)
++        ? nextStatus.availableThinkingLevels
++        : this.status.availableThinkingLevels,
++    };
++    this._renderAll();
++  }
++
++  setInteractionState(next) {
++    this.interaction = {
++      busy: Boolean(next?.busy),
++      sending: Boolean(next?.sending),
++      switching: Boolean(next?.switching),
++    };
++    if (this.isLocked() && this.pickerOpen) {
++      this.pickerOpen = false;
++      this.pickerPopover.hidden = true;
++    }
++    this._renderLockState();
++  }
++
++  openPicker() {
++    if (this.isLocked()) return;
++    this.detailsOpen = false;
++    this.detailsPopover.hidden = true;
++    this.pickerOpen = true;
++    this.pickerPopover.hidden = false;
++    this._renderFooter();
++    this._renderPicker();
++    this.callbacks.onOpenPicker?.();
++    this.searchInput.focus();
++  }
++
++  closePicker() {
++    this.pickerOpen = false;
++    this.pickerPopover.hidden = true;
++  }
++
++  togglePicker() {
++    if (this.isLocked()) return;
++    if (this.pickerOpen) {
++      this.closePicker();
++    } else {
++      this.openPicker();
++    }
++  }
++
++  openDetails() {
++    this.pickerOpen = false;
++    this.pickerPopover.hidden = true;
++    this.detailsOpen = true;
++    this.detailsPopover.hidden = false;
++    this._renderFooter();
++    this._renderDetails();
++    this.callbacks.onToggleDetails?.(true);
++  }
++
++  closeDetails() {
++    this.detailsOpen = false;
++    this.detailsPopover.hidden = true;
++    this._renderFooter();
++    this.callbacks.onToggleDetails?.(false);
++  }
++
++  toggleDetails() {
++    if (this.detailsOpen) {
++      this.closeDetails();
++    } else {
++      this.openDetails();
++    }
++  }
++
++  setSearchQuery(query) {
++    this.searchQuery = String(query ?? '');
++    this.searchInput.value = this.searchQuery;
++    this._renderModelList();
++  }
++
++  _renderAll() {
++    this._renderFooter();
++    this._renderDetails();
++    this._renderPicker();
++    this._renderLockState();
++  }
++
++  _renderFooter() {
++    const modelLabel = this.status.model?.id || this.status.model?.name || UNKNOWN;
++    const thinkingLabel = this.status.thinkingLevel || UNKNOWN;
++    this.modelTrigger.textContent = modelLabel;
++    this.thinkingTrigger.textContent = `推理 ${thinkingLabel}`;
++    this.contextSummaryEl.textContent = formatContextSummary(this.status.stats?.contextUsage);
++    this.detailsToggle.textContent = this.detailsOpen ? '收起详情' : '详情';
++  }
++
++  _renderDetails() {
++    const s = this.status;
++    const modelLabel = s.model?.id || s.model?.name || UNKNOWN;
++    const thinkingLabel = s.thinkingLevel || UNKNOWN;
++    const modelDetail = s.model || s.thinkingLevel ? `${modelLabel} · 推理 ${thinkingLabel}` : UNKNOWN;
++
++    this.detailFields.get('workspace').textContent = s.workspace || UNKNOWN;
++    this.detailFields.get('gitBranch').textContent = s.gitBranch || UNKNOWN;
++    this.detailFields.get('session').textContent = formatSessionLabel(s.sessionName, s.sessionId);
++    this.detailFields.get('model').textContent = modelDetail;
++    this.detailFields.get('tokens').textContent = formatTokensSummary(s.stats?.tokens);
++    this.detailFields.get('cacheHit').textContent = computeCacheHitRatio(s.stats?.tokens);
++    this.detailFields.get('cost').textContent = formatCost(s.stats?.cost);
++    this.detailFields.get('contextWindow').textContent = formatContextDetail(
++      s.stats?.contextUsage,
++      s.model?.contextWindow,
++    );
++  }
++
++  _renderPicker() {
++    this._renderModelList();
++    this._renderThinkingChips();
++  }
++
++  _renderModelList() {
++    const models = this.status.availableModels;
++    const filtered = filterModels(models, this.searchQuery);
++    const locked = this.isLocked();
++    if (filtered.length === 0) {
++      const empty = document.createElement('div');
++      empty.className = 'pi-picker-empty';
++      empty.textContent = models.length === 0 ? '暂无可用模型' : '没有匹配的模型';
++      this.modelListEl.replaceChildren(empty);
++      return;
++    }
++    const nodes = filtered.map(option => {
++      const selected = Boolean(
++        this.status.model &&
++        this.status.model.provider === option.provider &&
++        this.status.model.id === option.id,
++      );
++      const btn = makeButton(
++        'pi-model-option',
++        'model-option',
++        `${option.id} (${option.provider})`,
++        `${selected ? '● ' : ''}${option.id} · ${option.provider}`,
++      );
++      btn.setAttribute('data-provider', option.provider);
++      btn.setAttribute('data-model-id', option.id);
++      btn.setAttribute('data-selected', selected ? 'true' : 'false');
++      btn.disabled = locked;
++      btn.addEventListener('click', () => {
++        if (this.isLocked()) return;
++        this.callbacks.onSelectModel?.(option.provider, option.id);
++      });
++      return btn;
++    });
++    this.modelListEl.replaceChildren(...nodes);
++  }
++
++  _renderThinkingChips() {
++    const levels = this.status.availableThinkingLevels;
++    const locked = this.isLocked();
++    if (!levels || levels.length === 0) {
++      const empty = document.createElement('span');
++      empty.className = 'pi-picker-empty';
++      empty.textContent = UNKNOWN;
++      this.thinkingChipsEl.replaceChildren(empty);
++      return;
++    }
++    const nodes = levels.map(level => {
++      const selected = this.status.thinkingLevel === level;
++      const btn = makeButton(
++        'pi-thinking-chip',
++        'thinking-option',
++        `推理档位 ${level}`,
++        `${selected ? '● ' : ''}${level}`,
++      );
++      btn.setAttribute('data-level', level);
++      btn.setAttribute('data-selected', selected ? 'true' : 'false');
++      btn.disabled = locked;
++      btn.addEventListener('click', () => {
++        if (this.isLocked()) return;
++        this.callbacks.onSelectThinkingLevel?.(level);
++      });
++      return btn;
++    });
++    this.thinkingChipsEl.replaceChildren(...nodes);
++  }
++
++  _renderLockState() {
++    const locked = this.isLocked();
++    this.modelTrigger.disabled = locked;
++    this.thinkingTrigger.disabled = locked;
++    for (const btn of this.modelListEl.querySelectorAll('button[data-role="model-option"]')) {
++      btn.disabled = locked;
++    }
++    for (const btn of this.thinkingChipsEl.querySelectorAll('button[data-role="thinking-option"]')) {
++      btn.disabled = locked;
++    }
++  }
++}
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index b626aadfb356820ebd238193b444bf7e4e028b3b..024e5751bf744f49df1638bc2cb445b0e41fefdc 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -2,18 +2,21 @@
+ //! Bound exclusively to the main window's bundled `myfigma-pi-draft` WebView and exact
+ //! `ASSET_URL`. No Tauri IPC commands are registered; remote editor tabs have zero access.
+ 
+-use std::path::PathBuf;
++use std::path::{Path, PathBuf};
+ use std::sync::{Arc, Mutex};
+-use std::time::Duration;
++use std::time::{Duration, SystemTime, UNIX_EPOCH};
+ 
+ use base64::Engine;
+-use serde::Deserialize;
++use serde::{Deserialize, Serialize};
+ use serde_json::{json, Value};
+ use tauri::{AppHandle, Manager, Webview};
+ use webview2_com::{take_pwstr, CoTaskMemPWSTR, WebMessageReceivedEventHandler};
+ use windows_core::PWSTR;
+ 
+-use crate::pi_rpc::{PiEventHandler, PiLaunch, PiRpcClient, PromptDisposition, PromptImage};
++use crate::pi_rpc::{
++    read_git_branch, resolve_workspace_root, ModelOption, PiEventHandler, PiLaunch, PiRpcClient,
++    PromptDisposition, PromptImage, SessionStatsSnapshot,
++};
+ 
+ use super::{ASSET_URL, LABEL};
+ 
+@@ -23,6 +26,9 @@ const MAX_IMAGES: usize = 4;
+ const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+ const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+ const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
++const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
++const MODEL_SWITCH_TIMEOUT: Duration = Duration::from_secs(30);
++const THINKING_SWITCH_TIMEOUT: Duration = Duration::from_secs(15);
+ 
+ #[derive(Deserialize)]
+ struct Envelope {
+@@ -32,13 +38,47 @@ struct Envelope {
+     request_id: Option<String>,
+     text: Option<String>,
+     images: Option<Vec<PromptImage>>,
++    provider: Option<String>,
++    #[serde(rename = "modelId")]
++    model_id: Option<String>,
++    level: Option<String>,
++    #[serde(rename = "includeModels")]
++    include_models: Option<bool>,
++}
++
++#[derive(Debug, Clone, Default, Serialize)]
++struct SessionStatusPayload {
++    workspace: Option<String>,
++    #[serde(rename = "gitBranch")]
++    git_branch: Option<String>,
++    model: Option<ModelOption>,
++    #[serde(rename = "thinkingLevel")]
++    thinking_level: Option<String>,
++    #[serde(rename = "sessionId")]
++    session_id: Option<String>,
++    #[serde(rename = "sessionFile")]
++    session_file: Option<String>,
++    #[serde(rename = "sessionName")]
++    session_name: Option<String>,
++    #[serde(rename = "availableModels")]
++    available_models: Vec<ModelOption>,
++    #[serde(rename = "availableThinkingLevels")]
++    available_thinking_levels: Vec<String>,
++    stats: Option<SessionStatsSnapshot>,
++    #[serde(rename = "modelChangedAtMs")]
++    model_changed_at_ms: Option<u64>,
+ }
+ 
+ #[derive(Default)]
+ struct ChatState {
+     client: Option<Arc<PiRpcClient>>,
++    workspace: Option<PathBuf>,
+     sending: bool,
+     busy: bool,
++    switching: bool,
++    status_initializing: bool,
++    status_loaded: bool,
++    status: SessionStatusPayload,
+     buffering_turn: bool,
+     buffered_events: Vec<Value>,
+     next_assistant_id: u64,
+@@ -76,6 +116,9 @@ impl PiEventHandler for PanelEventSink {
+             state.client = None;
+             state.busy = false;
+             state.sending = false;
++            state.switching = false;
++            state.status_initializing = false;
++            state.status_loaded = false;
+             state.buffering_turn = false;
+             state.buffered_events.clear();
+             state.current_assistant_id = None;
+@@ -147,6 +190,9 @@ pub(super) fn shut_down(app: &AppHandle) {
+         let mut state = rt.state.lock().unwrap();
+         state.busy = false;
+         state.sending = false;
++        state.switching = false;
++        state.status_initializing = false;
++        state.status_loaded = false;
+         state.buffering_turn = false;
+         state.buffered_events.clear();
+         state.client.take()
+@@ -174,25 +220,249 @@ fn post_to_panel(app: &AppHandle, payload: Value) {
+     });
+ }
+ 
++fn post_state(app: &AppHandle) {
++    let (busy, sending, switching) = app
++        .try_state::<PiChatRuntime>()
++        .map(|rt| {
++            let s = rt.state.lock().unwrap();
++            (s.busy, s.sending, s.switching)
++        })
++        .unwrap_or((false, false, false));
++    post_to_panel(
++        app,
++        json!({
++            "channel": CHANNEL,
++            "event": "state",
++            "busy": busy,
++            "sending": sending,
++            "switching": switching,
++        }),
++    );
++}
++
++fn post_session_status(app: &AppHandle, status: &SessionStatusPayload) {
++    post_to_panel(
++        app,
++        json!({
++            "channel": CHANNEL,
++            "event": "session_status",
++            "status": status,
++        }),
++    );
++}
++
++fn now_unix_ms() -> u64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.as_millis() as u64)
++        .unwrap_or(0)
++}
++
++fn current_workspace(state: &mut ChatState) -> PathBuf {
++    if let Some(ws) = &state.workspace {
++        return ws.clone();
++    }
++    let resolved = resolve_workspace_root(None);
++    state.workspace = Some(resolved.clone());
++    resolved
++}
++
++fn apply_workspace_fields(status: &mut SessionStatusPayload, workspace: &Path) {
++    let ws_str = workspace.to_string_lossy().trim().to_string();
++    status.workspace = (!ws_str.is_empty()).then_some(ws_str);
++    status.git_branch = read_git_branch(workspace);
++}
++
++fn refresh_status_with_client(
++    state: &Mutex<ChatState>,
++    client: &PiRpcClient,
++    workspace: &Path,
++    include_models: bool,
++) -> SessionStatusPayload {
++    let state_res = client.get_state(STATUS_TIMEOUT).ok();
++    let models_res = if include_models {
++        client.get_available_models(STATUS_TIMEOUT).ok()
++    } else {
++        None
++    };
++    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
++    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
++
++    let mut guard = state.lock().unwrap();
++    apply_workspace_fields(&mut guard.status, workspace);
++    if let Some(s) = state_res {
++        guard.status.model = s.model;
++        guard.status.thinking_level = s.thinking_level;
++        guard.status.session_id = s.session_id;
++        guard.status.session_file = s.session_file;
++        guard.status.session_name = s.session_name;
++        if s.is_streaming == Some(true) {
++            guard.busy = true;
++        }
++    }
++    if let Some(models) = models_res {
++        guard.status.available_models = models;
++    }
++    if let Some(levels) = levels_res {
++        guard.status.available_thinking_levels = levels;
++    }
++    if let Some(stats) = stats_res {
++        guard.status.stats = Some(stats);
++    }
++    guard.status_loaded = true;
++    guard.status.clone()
++}
++
++fn switch_model_with_client(
++    state: &Mutex<ChatState>,
++    client: &PiRpcClient,
++    workspace: &Path,
++    provider: &str,
++    model_id: &str,
++) -> Result<SessionStatusPayload, String> {
++    if provider.trim().is_empty() || model_id.trim().is_empty() {
++        return Err("请选择有效的模型。".to_string());
++    }
++    {
++        let mut guard = state.lock().unwrap();
++        if guard.busy || guard.sending || guard.switching {
++            return Err("任务运行中，暂时不能切换模型。".to_string());
++        }
++        guard.switching = true;
++    }
++
++    let switch_started_at_ms = now_unix_ms();
++    let set_res = client.set_model(provider, model_id, MODEL_SWITCH_TIMEOUT);
++    let switched_model = match set_res {
++        Ok(model) => model,
++        Err(err) => {
++            state.lock().unwrap().switching = false;
++            return Err(format!("切换模型失败：{err}。当前模型保持不变。"));
++        }
++    };
++
++    let state_res = client.get_state(STATUS_TIMEOUT).ok();
++    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
++    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
++
++    let mut guard = state.lock().unwrap();
++    apply_workspace_fields(&mut guard.status, workspace);
++    if let Some(s) = state_res {
++        guard.status.model = s.model.or(Some(switched_model));
++        guard.status.thinking_level = s.thinking_level;
++        guard.status.session_id = s.session_id.or_else(|| guard.status.session_id.clone());
++        guard.status.session_file = s.session_file.or_else(|| guard.status.session_file.clone());
++        guard.status.session_name = s.session_name;
++    } else {
++        guard.status.model = Some(switched_model);
++    }
++    if let Some(levels) = levels_res {
++        guard.status.available_thinking_levels = levels;
++    }
++    if let Some(stats) = stats_res {
++        guard.status.stats = Some(stats);
++    }
++    guard.status.model_changed_at_ms = Some(switch_started_at_ms);
++    guard.switching = false;
++    Ok(guard.status.clone())
++}
++
++fn switch_thinking_level_with_client(
++    state: &Mutex<ChatState>,
++    client: &PiRpcClient,
++    workspace: &Path,
++    level: &str,
++) -> Result<SessionStatusPayload, String> {
++    let trimmed = level.trim();
++    if trimmed.is_empty() {
++        return Err("请选择有效的推理档位。".to_string());
++    }
++    {
++        let mut guard = state.lock().unwrap();
++        if guard.busy || guard.sending || guard.switching {
++            return Err("任务运行中，暂时不能切换推理档位。".to_string());
++        }
++        if !guard.status.available_thinking_levels.is_empty()
++            && !guard
++                .status
++                .available_thinking_levels
++                .iter()
++                .any(|l| l == trimmed)
++        {
++            return Err(format!("当前模型不支持推理档位：{trimmed}。"));
++        }
++        guard.switching = true;
++    }
++
++    if let Err(err) = client.set_thinking_level(trimmed, THINKING_SWITCH_TIMEOUT) {
++        state.lock().unwrap().switching = false;
++        return Err(format!("切换推理档位失败：{err}。当前档位保持不变。"));
++    }
++
++    let state_res = client.get_state(STATUS_TIMEOUT).ok();
++    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
++    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
++
++    let mut guard = state.lock().unwrap();
++    apply_workspace_fields(&mut guard.status, workspace);
++    if let Some(s) = state_res {
++        if s.model.is_some() {
++            guard.status.model = s.model;
++        }
++        guard.status.thinking_level = s.thinking_level.or_else(|| Some(trimmed.to_string()));
++        guard.status.session_id = s.session_id.or_else(|| guard.status.session_id.clone());
++        guard.status.session_file = s.session_file.or_else(|| guard.status.session_file.clone());
++        guard.status.session_name = s.session_name;
++    } else {
++        guard.status.thinking_level = Some(trimmed.to_string());
++    }
++    if let Some(levels) = levels_res {
++        guard.status.available_thinking_levels = levels;
++    }
++    if let Some(stats) = stats_res {
++        guard.status.stats = Some(stats);
++    }
++    guard.switching = false;
++    Ok(guard.status.clone())
++}
++
+ fn dispatch_command(app: &AppHandle, env: Envelope) {
+     match env.cmd.as_deref() {
+         Some("ready") => {
+-            let (busy, sending) = app
++            let (initial_status, should_init) = app
+                 .try_state::<PiChatRuntime>()
+                 .map(|rt| {
+-                    let s = rt.state.lock().unwrap();
+-                    (s.busy, s.sending)
++                    let mut s = rt.state.lock().unwrap();
++                    let ws = current_workspace(&mut s);
++                    apply_workspace_fields(&mut s.status, &ws);
++                    let init = !s.status_loaded && !s.status_initializing;
++                    if init {
++                        s.status_initializing = true;
++                    }
++                    (s.status.clone(), init)
+                 })
+-                .unwrap_or((false, false));
+-            post_to_panel(
+-                app,
+-                json!({
+-                    "channel": CHANNEL,
+-                    "event": "state",
+-                    "busy": busy,
+-                    "sending": sending,
+-                }),
+-            );
++                .unwrap_or_default();
++            post_state(app);
++            post_session_status(app, &initial_status);
++            if should_init {
++                spawn_status_refresh(app, true, None, true);
++            }
++        }
++        Some("refresh_status") => {
++            let include_models = env.include_models.unwrap_or(false);
++            let request_id = env.request_id;
++            spawn_status_refresh(app, include_models, request_id, false);
++        }
++        Some("set_model") => {
++            let request_id = env.request_id.unwrap_or_default();
++            let provider = env.provider.unwrap_or_default();
++            let model_id = env.model_id.unwrap_or_default();
++            handle_set_model_command(app, request_id, provider, model_id);
++        }
++        Some("set_thinking_level") => {
++            let request_id = env.request_id.unwrap_or_default();
++            let level = env.level.unwrap_or_default();
++            handle_set_thinking_command(app, request_id, level);
+         }
+         Some("send") => {
+             let request_id = env.request_id.unwrap_or_default();
+@@ -204,6 +474,205 @@ fn dispatch_command(app: &AppHandle, env: Envelope) {
+     }
+ }
+ 
++fn spawn_status_refresh(
++    app: &AppHandle,
++    include_models: bool,
++    request_id: Option<String>,
++    silent: bool,
++) {
++    let app_handle = app.clone();
++    std::thread::spawn(move || {
++        let Some(runtime) = app_handle.try_state::<PiChatRuntime>() else {
++            return;
++        };
++        let workspace = {
++            let mut s = runtime.state.lock().unwrap();
++            current_workspace(&mut s)
++        };
++        let client = match ensure_client(&app_handle) {
++            Ok(client) => client,
++            Err(err) => {
++                let status = {
++                    let mut s = runtime.state.lock().unwrap();
++                    s.status_initializing = false;
++                    apply_workspace_fields(&mut s.status, &workspace);
++                    s.status.clone()
++                };
++                post_session_status(&app_handle, &status);
++                if let Some(req_id) = request_id {
++                    post_to_panel(
++                        &app_handle,
++                        json!({
++                            "channel": CHANNEL,
++                            "event": "refresh_result",
++                            "requestId": req_id,
++                            "ok": false,
++                            "error": format!("Pi 不可用：{err}"),
++                        }),
++                    );
++                } else if !silent {
++                    post_to_panel(
++                        &app_handle,
++                        json!({
++                            "channel": CHANNEL,
++                            "event": "status",
++                            "text": format!("Pi 不可用：{err}"),
++                            "isError": true,
++                        }),
++                    );
++                }
++                return;
++            }
++        };
++        let status = refresh_status_with_client(&runtime.state, &client, &workspace, include_models);
++        {
++            runtime.state.lock().unwrap().status_initializing = false;
++        }
++        post_state(&app_handle);
++        post_session_status(&app_handle, &status);
++        if let Some(req_id) = request_id {
++            post_to_panel(
++                &app_handle,
++                json!({
++                    "channel": CHANNEL,
++                    "event": "refresh_result",
++                    "requestId": req_id,
++                    "ok": true,
++                }),
++            );
++        }
++    });
++}
++
++fn handle_set_model_command(
++    app: &AppHandle,
++    request_id: String,
++    provider: String,
++    model_id: String,
++) {
++    let app_handle = app.clone();
++    std::thread::spawn(move || {
++        let Some(runtime) = app_handle.try_state::<PiChatRuntime>() else {
++            post_switch_result(&app_handle, &request_id, "model", false, Some("Pi 面板运行时未初始化。"));
++            return;
++        };
++        {
++            let guard = runtime.state.lock().unwrap();
++            if guard.busy || guard.sending || guard.switching {
++                post_switch_result(
++                    &app_handle,
++                    &request_id,
++                    "model",
++                    false,
++                    Some("任务运行中，暂时不能切换模型。"),
++                );
++                return;
++            }
++        }
++        let workspace = {
++            let mut s = runtime.state.lock().unwrap();
++            current_workspace(&mut s)
++        };
++        let client = match ensure_client(&app_handle) {
++            Ok(client) => client,
++            Err(err) => {
++                post_switch_result(
++                    &app_handle,
++                    &request_id,
++                    "model",
++                    false,
++                    Some(&format!("Pi 不可用：{err}")),
++                );
++                return;
++            }
++        };
++        post_state(&app_handle);
++        match switch_model_with_client(&runtime.state, &client, &workspace, &provider, &model_id) {
++            Ok(status) => {
++                post_state(&app_handle);
++                post_session_status(&app_handle, &status);
++                post_switch_result(&app_handle, &request_id, "model", true, None);
++            }
++            Err(err) => {
++                post_state(&app_handle);
++                post_switch_result(&app_handle, &request_id, "model", false, Some(&err));
++            }
++        }
++    });
++}
++
++fn handle_set_thinking_command(app: &AppHandle, request_id: String, level: String) {
++    let app_handle = app.clone();
++    std::thread::spawn(move || {
++        let Some(runtime) = app_handle.try_state::<PiChatRuntime>() else {
++            post_switch_result(&app_handle, &request_id, "thinking", false, Some("Pi 面板运行时未初始化。"));
++            return;
++        };
++        {
++            let guard = runtime.state.lock().unwrap();
++            if guard.busy || guard.sending || guard.switching {
++                post_switch_result(
++                    &app_handle,
++                    &request_id,
++                    "thinking",
++                    false,
++                    Some("任务运行中，暂时不能切换推理档位。"),
++                );
++                return;
++            }
++        }
++        let workspace = {
++            let mut s = runtime.state.lock().unwrap();
++            current_workspace(&mut s)
++        };
++        let client = match ensure_client(&app_handle) {
++            Ok(client) => client,
++            Err(err) => {
++                post_switch_result(
++                    &app_handle,
++                    &request_id,
++                    "thinking",
++                    false,
++                    Some(&format!("Pi 不可用：{err}")),
++                );
++                return;
++            }
++        };
++        post_state(&app_handle);
++        match switch_thinking_level_with_client(&runtime.state, &client, &workspace, &level) {
++            Ok(status) => {
++                post_state(&app_handle);
++                post_session_status(&app_handle, &status);
++                post_switch_result(&app_handle, &request_id, "thinking", true, None);
++            }
++            Err(err) => {
++                post_state(&app_handle);
++                post_switch_result(&app_handle, &request_id, "thinking", false, Some(&err));
++            }
++        }
++    });
++}
++
++fn post_switch_result(
++    app: &AppHandle,
++    request_id: &str,
++    kind: &str,
++    ok: bool,
++    error: Option<&str>,
++) {
++    post_to_panel(
++        app,
++        json!({
++            "channel": CHANNEL,
++            "event": "switch_result",
++            "requestId": request_id,
++            "kind": kind,
++            "ok": ok,
++            "error": error,
++        }),
++    );
++}
++
+ fn validate_images(images: &[PromptImage]) -> Result<(), String> {
+     if images.len() > MAX_IMAGES {
+         return Err("最多保留 4 张参考图，每张不超过 16 MiB。".to_string());
+@@ -261,8 +730,8 @@ fn handle_send_command(
+ 
+     {
+         let mut state = runtime.state.lock().unwrap();
+-        if state.sending || state.busy {
+-            post_send_error(app, &request_id, "Pi 正在回复，请等待当前回复完成。");
++        if state.sending || state.busy || state.switching {
++            post_send_error(app, &request_id, "Pi 正在忙碌，请等待当前操作完成。");
+             return;
+         }
+         state.sending = true;
+@@ -329,6 +798,7 @@ fn ensure_client(app: &AppHandle) -> Result<Arc<PiRpcClient>, String> {
+ 
+     let session_dir = resolve_session_dir(app)?;
+     let launch = PiLaunch::resolve(session_dir, None, None)?;
++    let working_dir = launch.working_dir.clone();
+     let sink = Arc::new(PanelEventSink { app: app.clone() });
+     let started = Arc::new(PiRpcClient::start(&launch, sink)?);
+ 
+@@ -339,6 +809,7 @@ fn ensure_client(app: &AppHandle) -> Result<Arc<PiRpcClient>, String> {
+             return Ok(Arc::clone(existing));
+         }
+     }
++    state.workspace = Some(working_dir);
+     state.client = Some(Arc::clone(&started));
+     Ok(started)
+ }
+@@ -602,6 +1073,32 @@ fn handle_rpc_record(app: &AppHandle, record: Value) {
+                     "aborted": aborted,
+                 }),
+             );
++            spawn_status_refresh(app, false, None, true);
++        }
++        "thinking_level_changed" => {
++            if let Some(level) = record
++                .get("level")
++                .and_then(Value::as_str)
++                .map(str::trim)
++                .filter(|s| !s.is_empty())
++            {
++                if let Some(runtime) = app.try_state::<PiChatRuntime>() {
++                    let status = {
++                        let mut state = runtime.state.lock().unwrap();
++                        state.status.thinking_level = Some(level.to_string());
++                        state.status.clone()
++                    };
++                    emit_or_buffer(
++                        app,
++                        json!({
++                            "channel": CHANNEL,
++                            "event": "session_status",
++                            "status": status,
++                        }),
++                    );
++                }
++            }
++            spawn_status_refresh(app, false, None, true);
+         }
+         "auto_retry_start" => {
+             let attempt = record.get("attempt").and_then(Value::as_u64).unwrap_or(1);
+@@ -786,4 +1283,136 @@ mod tests {
+         };
+         assert!(validate_images(&[bad_b64]).is_err());
+     }
++
++    struct NoopHandler;
++    impl PiEventHandler for NoopHandler {
++        fn on_event(&self, _record: Value) {}
++        fn on_exit(&self, _message: String) {}
++    }
++
++    const FAKE_PI_SWITCH: &str = r#"
++let buf = '';
++let currentModel = { provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000 };
++let currentThinking = 'medium';
++const models = [
++  { provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000, levels: ['off', 'low', 'medium', 'high'] },
++  { provider: 'openai-codex', id: 'gpt-5.4', name: 'GPT-5.4', contextWindow: 200000, levels: ['off', 'medium', 'high', 'xhigh'] },
++];
++const send = o => process.stdout.write(JSON.stringify(o) + '\n');
++process.stdin.setEncoding('utf8');
++process.stdin.on('data', chunk => {
++  buf += chunk;
++  while (true) {
++    const i = buf.indexOf('\n');
++    if (i === -1) break;
++    let line = buf.slice(0, i);
++    buf = buf.slice(i + 1);
++    if (line.endsWith('\r')) line = line.slice(0, -1);
++    if (!line) continue;
++    let rec;
++    try { rec = JSON.parse(line); } catch { continue; }
++    const id = String(rec.id ?? '');
++    if (rec.type === 'get_state') {
++      send({ id, type: 'response', command: 'get_state', success: true, data: { model: currentModel, thinkingLevel: currentThinking, isStreaming: false, sessionId: 'sess-chat-1', sessionName: 'Chat 1' } });
++    } else if (rec.type === 'get_available_models') {
++      send({ id, type: 'response', command: 'get_available_models', success: true, data: { models: models.map(({ provider, id: mid, name, contextWindow }) => ({ provider, id: mid, name, contextWindow })) } });
++    } else if (rec.type === 'get_available_thinking_levels') {
++      const m = models.find(x => x.provider === currentModel.provider && x.id === currentModel.id);
++      send({ id, type: 'response', command: 'get_available_thinking_levels', success: true, data: { levels: m ? m.levels : ['off'] } });
++    } else if (rec.type === 'get_session_stats') {
++      send({ id, type: 'response', command: 'get_session_stats', success: true, data: { tokens: { input: 500, output: 200, cacheRead: 300, cacheWrite: 50, total: 1050 }, cost: 0.005, contextUsage: { tokens: 50000, contextWindow: currentModel.contextWindow, percent: 5 } } });
++    } else if (rec.type === 'set_model') {
++      const m = models.find(x => x.provider === rec.provider && x.id === rec.modelId);
++      if (!m) {
++        send({ id, type: 'response', command: 'set_model', success: false, error: '目标模型不可用' });
++      } else {
++        currentModel = { provider: m.provider, id: m.id, name: m.name, contextWindow: m.contextWindow };
++        if (!m.levels.includes(currentThinking)) currentThinking = m.levels[0];
++        send({ id, type: 'response', command: 'set_model', success: true, data: currentModel });
++      }
++    } else if (rec.type === 'set_thinking_level') {
++      const m = models.find(x => x.provider === currentModel.provider && x.id === currentModel.id);
++      if (!m || !m.levels.includes(rec.level)) {
++        send({ id, type: 'response', command: 'set_thinking_level', success: false, error: '不支持该档位' });
++      } else {
++        currentThinking = rec.level;
++        send({ id, type: 'response', command: 'set_thinking_level', success: true });
++      }
++    }
++  }
++});
++process.stdin.on('end', () => process.exit(0));
++"#;
++
++    #[test]
++    fn idle_only_switch_guards_and_failure_preservation() {
++        let dir = std::env::temp_dir().join(format!("myfigma-pi-chat-switch-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        let script = dir.join("fake-pi-switch.mjs");
++        std::fs::write(&script, FAKE_PI_SWITCH).unwrap();
++
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++        let client = PiRpcClient::start(&launch, Arc::new(NoopHandler)).unwrap();
++        let state = Mutex::new(ChatState::default());
++
++        // Initial refresh populates models, levels, state, stats
++        let initial = refresh_status_with_client(&state, &client, &dir, true);
++        assert_eq!(initial.model.as_ref().unwrap().id, "deepseek-v4.1-flash");
++        assert_eq!(initial.thinking_level.as_deref(), Some("medium"));
++        assert_eq!(initial.available_models.len(), 2);
++        assert_eq!(initial.available_thinking_levels, vec!["off", "low", "medium", "high"]);
++        assert_eq!(initial.model_changed_at_ms, None);
++
++        // Busy rejects model & thinking switch cleanly
++        state.lock().unwrap().busy = true;
++        let busy_err = switch_model_with_client(&state, &client, &dir, "openai-codex", "gpt-5.4").unwrap_err();
++        assert!(busy_err.contains("运行中"), "busy_err={busy_err}");
++        let busy_think_err = switch_thinking_level_with_client(&state, &client, &dir, "high").unwrap_err();
++        assert!(busy_think_err.contains("运行中"), "busy_think_err={busy_think_err}");
++        state.lock().unwrap().busy = false;
++
++        // Sending rejects switch cleanly
++        state.lock().unwrap().sending = true;
++        assert!(switch_model_with_client(&state, &client, &dir, "openai-codex", "gpt-5.4").is_err());
++        state.lock().unwrap().sending = false;
++
++        // Unsupported thinking level rejected cleanly before RPC, previous preserved
++        let unsupported = switch_thinking_level_with_client(&state, &client, &dir, "xhigh").unwrap_err();
++        assert!(unsupported.contains("不支持"), "unsupported={unsupported}");
++        assert_eq!(state.lock().unwrap().status.thinking_level.as_deref(), Some("medium"));
++
++        // Failed set_model preserves previous selection and model_changed_at_ms
++        let fail_err = switch_model_with_client(&state, &client, &dir, "bad", "unknown").unwrap_err();
++        assert!(fail_err.contains("目标模型不可用"), "fail_err={fail_err}");
++        {
++            let guard = state.lock().unwrap();
++            assert!(!guard.switching);
++            assert_eq!(guard.status.model.as_ref().unwrap().id, "deepseek-v4.1-flash");
++            assert_eq!(guard.status.thinking_level.as_deref(), Some("medium"));
++            assert_eq!(guard.status.model_changed_at_ms, None);
++        }
++
++        // Successful set_model updates state, levels, stats, and stamps model_changed_at_ms
++        let switched = switch_model_with_client(&state, &client, &dir, "openai-codex", "gpt-5.4").unwrap();
++        assert_eq!(switched.model.as_ref().unwrap().id, "gpt-5.4");
++        assert!(switched.available_thinking_levels.contains(&"xhigh".to_string()));
++        assert!(switched.model_changed_at_ms.is_some(), "must emit model_changed_at_ms hook for #100");
++        assert_eq!(
++            switched.stats.as_ref().unwrap().context_usage.as_ref().unwrap().context_window,
++            Some(200000.0)
++        );
++
++        // Successful thinking level switch
++        let updated = switch_thinking_level_with_client(&state, &client, &dir, "xhigh").unwrap();
++        assert_eq!(updated.thinking_level.as_deref(), Some("xhigh"));
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
+ }
+diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
+index 8a2c65829568266a27e96303e95e036254221029..c332253b7fa0fde6609d1dfc067ae53e0b3016cb 100644
+--- a/src-tauri/src/pi_rpc.rs
++++ b/src-tauri/src/pi_rpc.rs
+@@ -47,6 +47,158 @@ pub struct PiCommandResult {
+     pub error: Option<String>,
+ }
+ 
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
++pub struct ModelOption {
++    pub provider: String,
++    pub id: String,
++    pub name: String,
++    #[serde(rename = "contextWindow")]
++    pub context_window: Option<f64>,
++}
++
++#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
++pub struct SessionStateSnapshot {
++    pub model: Option<ModelOption>,
++    #[serde(rename = "thinkingLevel")]
++    pub thinking_level: Option<String>,
++    #[serde(rename = "isStreaming")]
++    pub is_streaming: Option<bool>,
++    #[serde(rename = "sessionId")]
++    pub session_id: Option<String>,
++    #[serde(rename = "sessionFile")]
++    pub session_file: Option<String>,
++    #[serde(rename = "sessionName")]
++    pub session_name: Option<String>,
++}
++
++#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
++pub struct TokenStats {
++    pub input: Option<f64>,
++    pub output: Option<f64>,
++    #[serde(rename = "cacheRead")]
++    pub cache_read: Option<f64>,
++    #[serde(rename = "cacheWrite")]
++    pub cache_write: Option<f64>,
++    pub total: Option<f64>,
++}
++
++#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
++pub struct ContextUsageSnapshot {
++    pub tokens: Option<f64>,
++    #[serde(rename = "contextWindow")]
++    pub context_window: Option<f64>,
++    pub percent: Option<f64>,
++}
++
++#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
++pub struct SessionStatsSnapshot {
++    pub tokens: Option<TokenStats>,
++    pub cost: Option<f64>,
++    #[serde(rename = "contextUsage")]
++    pub context_usage: Option<ContextUsageSnapshot>,
++}
++
++fn read_nonempty_str(obj: &Map<String, Value>, key: &str) -> Option<String> {
++    obj.get(key)
++        .and_then(Value::as_str)
++        .map(str::trim)
++        .filter(|s| !s.is_empty())
++        .map(str::to_string)
++}
++
++fn read_finite_f64(obj: &Map<String, Value>, key: &str) -> Option<f64> {
++    obj.get(key)
++        .and_then(Value::as_f64)
++        .filter(|v| v.is_finite())
++}
++
++fn read_positive_f64(obj: &Map<String, Value>, key: &str) -> Option<f64> {
++    read_finite_f64(obj, key).filter(|v| *v > 0.0)
++}
++
++pub fn parse_model_option(value: &Value) -> Option<ModelOption> {
++    let obj = value.as_object()?;
++    let provider = read_nonempty_str(obj, "provider")?;
++    let id = read_nonempty_str(obj, "id")?;
++    let name = read_nonempty_str(obj, "name").unwrap_or_else(|| id.clone());
++    let context_window = read_positive_f64(obj, "contextWindow");
++    Some(ModelOption {
++        provider,
++        id,
++        name,
++        context_window,
++    })
++}
++
++pub fn parse_session_state(data: Option<&Value>) -> SessionStateSnapshot {
++    let Some(obj) = data.and_then(Value::as_object) else {
++        return SessionStateSnapshot::default();
++    };
++    SessionStateSnapshot {
++        model: obj.get("model").and_then(parse_model_option),
++        thinking_level: read_nonempty_str(obj, "thinkingLevel"),
++        is_streaming: obj.get("isStreaming").and_then(Value::as_bool),
++        session_id: read_nonempty_str(obj, "sessionId"),
++        session_file: read_nonempty_str(obj, "sessionFile"),
++        session_name: read_nonempty_str(obj, "sessionName"),
++    }
++}
++
++pub fn parse_available_models(data: Option<&Value>) -> Vec<ModelOption> {
++    let Some(arr) = data
++        .and_then(|d| d.get("models"))
++        .and_then(Value::as_array)
++    else {
++        return Vec::new();
++    };
++    arr.iter().filter_map(parse_model_option).collect()
++}
++
++pub fn parse_available_thinking_levels(data: Option<&Value>) -> Vec<String> {
++    let Some(arr) = data
++        .and_then(|d| d.get("levels"))
++        .and_then(Value::as_array)
++    else {
++        return Vec::new();
++    };
++    arr.iter()
++        .filter_map(Value::as_str)
++        .map(str::trim)
++        .filter(|s| !s.is_empty())
++        .map(str::to_string)
++        .collect()
++}
++
++pub fn parse_session_stats(data: Option<&Value>) -> SessionStatsSnapshot {
++    let Some(obj) = data.and_then(Value::as_object) else {
++        return SessionStatsSnapshot::default();
++    };
++    let tokens = obj
++        .get("tokens")
++        .and_then(Value::as_object)
++        .map(|t| TokenStats {
++            input: read_finite_f64(t, "input"),
++            output: read_finite_f64(t, "output"),
++            cache_read: read_finite_f64(t, "cacheRead"),
++            cache_write: read_finite_f64(t, "cacheWrite"),
++            total: read_finite_f64(t, "total"),
++        });
++    let cost = read_finite_f64(obj, "cost");
++    let context_usage = obj
++        .get("contextUsage")
++        .and_then(Value::as_object)
++        .map(|c| ContextUsageSnapshot {
++            tokens: read_finite_f64(c, "tokens"),
++            context_window: read_positive_f64(c, "contextWindow"),
++            percent: read_finite_f64(c, "percent"),
++        });
++    SessionStatsSnapshot {
++        tokens,
++        cost,
++        context_usage,
++    }
++}
++
+ pub trait PiEventHandler: Send + Sync + 'static {
+     fn on_event(&self, record: Value);
+     fn on_exit(&self, message: String);
+@@ -253,6 +405,60 @@ pub fn resolve_workspace_root(workspace_override: Option<PathBuf>) -> PathBuf {
+     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+ }
+ 
++/// Reads the current Git branch directly from `.git/HEAD` (supporting normal repos,
++/// worktree/submodule `.git` gitdir pointer files, and detached HEAD) with zero subprocess spawns.
++/// Returns `None` if no Git metadata is available; never fabricates a branch name.
++pub fn read_git_branch(workspace: &Path) -> Option<String> {
++    let git_dir = locate_git_dir(workspace)?;
++    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
++    let trimmed = head.trim();
++    if trimmed.is_empty() {
++        return None;
++    }
++    if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
++        let branch = branch.trim();
++        return (!branch.is_empty()).then(|| branch.to_string());
++    }
++    if let Some(other_ref) = trimmed.strip_prefix("ref: ") {
++        let other_ref = other_ref.trim();
++        return (!other_ref.is_empty()).then(|| other_ref.to_string());
++    }
++    if trimmed.len() >= 7 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
++        return Some(format!("HEAD@{}", &trimmed[..7]));
++    }
++    None
++}
++
++fn locate_git_dir(start: &Path) -> Option<PathBuf> {
++    let mut current = Some(start);
++    while let Some(dir) = current {
++        let dot_git = dir.join(".git");
++        if dot_git.is_dir() {
++            return Some(dot_git);
++        }
++        if dot_git.is_file() {
++            let content = std::fs::read_to_string(&dot_git).ok()?;
++            for line in content.lines() {
++                if let Some(rest) = line.trim().strip_prefix("gitdir:") {
++                    let target = rest.trim();
++                    if target.is_empty() {
++                        return None;
++                    }
++                    let path = PathBuf::from(target);
++                    return Some(if path.is_absolute() {
++                        path
++                    } else {
++                        dir.join(path)
++                    });
++                }
++            }
++            return None;
++        }
++        current = dir.parent();
++    }
++    None
++}
++
+ /// Strict LF-only JSONL reader: splits only on 0x0A (`\n`), strips optional trailing `\r`,
+ /// and preserves U+2028 / U+2029 inside JSON strings.
+ pub fn read_jsonl_line<R: BufRead>(
+@@ -608,6 +814,84 @@ impl PiRpcClient {
+         })
+     }
+ 
++    pub fn get_state(&self, timeout: Duration) -> Result<SessionStateSnapshot, String> {
++        let result = self.request("get_state", Map::new(), timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "读取会话状态失败。".to_string()));
++        }
++        Ok(parse_session_state(result.data.as_ref()))
++    }
++
++    pub fn get_available_models(&self, timeout: Duration) -> Result<Vec<ModelOption>, String> {
++        let result = self.request("get_available_models", Map::new(), timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "获取可用模型列表失败。".to_string()));
++        }
++        Ok(parse_available_models(result.data.as_ref()))
++    }
++
++    pub fn get_available_thinking_levels(&self, timeout: Duration) -> Result<Vec<String>, String> {
++        let result = self.request("get_available_thinking_levels", Map::new(), timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "获取推理档位失败。".to_string()));
++        }
++        Ok(parse_available_thinking_levels(result.data.as_ref()))
++    }
++
++    pub fn get_session_stats(&self, timeout: Duration) -> Result<SessionStatsSnapshot, String> {
++        let result = self.request("get_session_stats", Map::new(), timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "读取会话统计失败。".to_string()));
++        }
++        Ok(parse_session_stats(result.data.as_ref()))
++    }
++
++    pub fn set_model(
++        &self,
++        provider: &str,
++        model_id: &str,
++        timeout: Duration,
++    ) -> Result<ModelOption, String> {
++        let mut payload = Map::new();
++        payload.insert("provider".to_string(), Value::String(provider.to_string()));
++        payload.insert("modelId".to_string(), Value::String(model_id.to_string()));
++        let result = self.request("set_model", payload, timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "切换模型失败。".to_string()));
++        }
++        if let Some(model) = result.data.as_ref().and_then(parse_model_option) {
++            return Ok(model);
++        }
++        Ok(ModelOption {
++            provider: provider.to_string(),
++            id: model_id.to_string(),
++            name: model_id.to_string(),
++            context_window: None,
++        })
++    }
++
++    pub fn set_thinking_level(&self, level: &str, timeout: Duration) -> Result<(), String> {
++        let mut payload = Map::new();
++        payload.insert("level".to_string(), Value::String(level.to_string()));
++        let result = self.request("set_thinking_level", payload, timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "切换推理档位失败。".to_string()));
++        }
++        Ok(())
++    }
++
+     pub fn shutdown(&self) {
+         self.inner.shutdown();
+     }
+@@ -659,6 +943,19 @@ mod tests {
+     const INLINE_FAKE_PI: &str = r#"
+ const pendingUi = new Map();
+ let buf = '';
++let currentModel = { provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000 };
++let currentThinking = 'medium';
++const models = [
++  { provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000, levels: ['off', 'low', 'medium', 'high'] },
++  { provider: 'openai-codex', id: 'gpt-5.4', name: 'GPT-5.4', contextWindow: 200000, levels: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] },
++  { provider: 'deepseek', id: 'deepseek-chat', name: 'DeepSeek Chat', contextWindow: 128000, levels: ['off'] },
++];
++let stats = {
++  sessionId: 'sess-12345678abcd',
++  tokens: { input: 1200, output: 300, cacheRead: 900, cacheWrite: 100, total: 2500 },
++  cost: 0.0125,
++  contextUsage: { tokens: 120000, contextWindow: 1000000, percent: 12 },
++};
+ const send = o => process.stdout.write(JSON.stringify(o) + '\n');
+ process.stdin.setEncoding('utf8');
+ process.stdin.on('data', chunk => {
+@@ -683,6 +980,75 @@ async function handle(rec) {
+     return;
+   }
+   const id = String(rec.id ?? '');
++  if (rec.type === 'get_state') {
++    send({
++      id,
++      type: 'response',
++      command: 'get_state',
++      success: true,
++      data: {
++        model: currentModel,
++        thinkingLevel: currentThinking,
++        isStreaming: false,
++        sessionId: stats.sessionId,
++        sessionFile: '/tmp/sess-12345678abcd.jsonl',
++        sessionName: '测试会话',
++      },
++    });
++    return;
++  }
++  if (rec.type === 'get_available_models') {
++    send({
++      id,
++      type: 'response',
++      command: 'get_available_models',
++      success: true,
++      data: {
++        models: models.map(({ provider, id: mid, name, contextWindow }) => ({ provider, id: mid, name, contextWindow })),
++      },
++    });
++    return;
++  }
++  if (rec.type === 'get_available_thinking_levels') {
++    const found = models.find(m => m.provider === currentModel.provider && m.id === currentModel.id);
++    send({
++      id,
++      type: 'response',
++      command: 'get_available_thinking_levels',
++      success: true,
++      data: { levels: found ? found.levels : ['off'] },
++    });
++    return;
++  }
++  if (rec.type === 'get_session_stats') {
++    send({ id, type: 'response', command: 'get_session_stats', success: true, data: stats });
++    return;
++  }
++  if (rec.type === 'set_model') {
++    const found = models.find(m => m.provider === rec.provider && m.id === rec.modelId);
++    if (!found) {
++      send({ id, type: 'response', command: 'set_model', success: false, error: `未知模型：${rec.provider}/${rec.modelId}` });
++      return;
++    }
++    currentModel = { provider: found.provider, id: found.id, name: found.name, contextWindow: found.contextWindow };
++    if (!found.levels.includes(currentThinking)) currentThinking = found.levels[0] || 'off';
++    stats = {
++      ...stats,
++      contextUsage: { tokens: 24000, contextWindow: found.contextWindow, percent: Math.round((24000 / found.contextWindow) * 100) },
++    };
++    send({ id, type: 'response', command: 'set_model', success: true, data: currentModel });
++    return;
++  }
++  if (rec.type === 'set_thinking_level') {
++    const found = models.find(m => m.provider === currentModel.provider && m.id === currentModel.id);
++    if (!found || !found.levels.includes(rec.level)) {
++      send({ id, type: 'response', command: 'set_thinking_level', success: false, error: `不支持的推理档位：${rec.level}` });
++      return;
++    }
++    currentThinking = rec.level;
++    send({ id, type: 'response', command: 'set_thinking_level', success: true });
++    return;
++  }
+   if (rec.type === 'prompt') {
+     const msg = String(rec.message ?? '');
+     const imgs = Array.isArray(rec.images) ? rec.images : [];
+@@ -710,7 +1076,7 @@ async function handle(rec) {
+     }
+     const imgInfo = imgs.length ? `图片 ${imgs.length} 张 (${imgs[0].mimeType}, ${imgs[0].data.length} b64)` : '无图片';
+     const d1 = `流式首段：${msg}\u2028`;
+-    const d2 = `次段：${imgInfo}${cancelled ? ' · 已自动取消弹窗' : ''}`;
++    const d2 = `次段：${imgInfo}${cancelled ? ' · 已自动取消弹窗' : ''} [model=${currentModel.provider}/${currentModel.id}, thinking=${currentThinking}]`;
+     send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: d1 } });
+     send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: d2 } });
+     send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: d1 + d2 }] } });
+@@ -931,6 +1297,201 @@ async function handle(rec) {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    #[test]
++    fn read_git_branch_handles_normal_repo_worktree_detached_and_missing() {
++        // 1. Normal .git directory with nested subdir
++        let normal = temp_dir("git-normal");
++        std::fs::create_dir_all(normal.join(".git")).unwrap();
++        std::fs::create_dir_all(normal.join("sub").join("nested")).unwrap();
++        std::fs::write(
++            normal.join(".git").join("HEAD"),
++            "ref: refs/heads/agent/pi-panel-99-status-models\n",
++        )
++        .unwrap();
++        assert_eq!(
++            read_git_branch(&normal).as_deref(),
++            Some("agent/pi-panel-99-status-models")
++        );
++        assert_eq!(
++            read_git_branch(&normal.join("sub").join("nested")).as_deref(),
++            Some("agent/pi-panel-99-status-models")
++        );
++
++        // 2. Worktree .git file pointing via relative gitdir
++        let wt_root = temp_dir("git-worktree");
++        let real_gitdir = wt_root.join("common-git").join("worktrees").join("wt1");
++        let wt_dir = wt_root.join("wt1");
++        std::fs::create_dir_all(&real_gitdir).unwrap();
++        std::fs::create_dir_all(&wt_dir).unwrap();
++        std::fs::write(
++            real_gitdir.join("HEAD"),
++            "ref: refs/heads/integration/ligma-pi-panel\r\n",
++        )
++        .unwrap();
++        std::fs::write(
++            wt_dir.join(".git"),
++            "gitdir: ../common-git/worktrees/wt1\n",
++        )
++        .unwrap();
++        assert_eq!(
++            read_git_branch(&wt_dir).as_deref(),
++            Some("integration/ligma-pi-panel")
++        );
++
++        // 3. Detached HEAD with commit hash
++        std::fs::write(
++            real_gitdir.join("HEAD"),
++            "06b9bd77d460120a3330ac84c06fb37b270b9925\n",
++        )
++        .unwrap();
++        assert_eq!(
++            read_git_branch(&wt_dir).as_deref(),
++            Some("HEAD@06b9bd7")
++        );
++
++        // 4. Missing .git returns None (never fabricates a branch)
++        let no_git = temp_dir("git-missing");
++        assert_eq!(read_git_branch(&no_git), None);
++
++        let _ = std::fs::remove_dir_all(&normal);
++        let _ = std::fs::remove_dir_all(&wt_root);
++        let _ = std::fs::remove_dir_all(&no_git);
++    }
++
++    #[test]
++    fn status_and_stats_parsers_keep_missing_or_null_fields_none_never_zero() {
++        let missing_stats = parse_session_stats(Some(&json!({
++            "tokens": { "input": 100, "output": null },
++            "cost": null,
++            "contextUsage": { "tokens": null, "contextWindow": 0, "percent": null }
++        })));
++        let tokens = missing_stats.tokens.expect("tokens object present");
++        assert_eq!(tokens.input, Some(100.0));
++        assert_eq!(tokens.output, None);
++        assert_eq!(tokens.cache_read, None);
++        assert_eq!(tokens.cache_write, None);
++        assert_eq!(tokens.total, None);
++        assert_eq!(missing_stats.cost, None);
++        let ctx = missing_stats.context_usage.expect("contextUsage object present");
++        assert_eq!(ctx.tokens, None);
++        assert_eq!(ctx.context_window, None, "0 contextWindow must stay None");
++        assert_eq!(ctx.percent, None);
++
++        let empty_stats = parse_session_stats(Some(&json!({})));
++        assert!(empty_stats.tokens.is_none());
++        assert!(empty_stats.cost.is_none());
++        assert!(empty_stats.context_usage.is_none());
++
++        // Explicit 0 values from RPC remain known Some(0.0)
++        let explicit_zero = parse_session_stats(Some(&json!({
++            "tokens": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
++            "cost": 0.0,
++            "contextUsage": { "tokens": 0, "contextWindow": 1000000, "percent": 0 }
++        })));
++        assert_eq!(explicit_zero.tokens.as_ref().unwrap().total, Some(0.0));
++        assert_eq!(explicit_zero.cost, Some(0.0));
++        assert_eq!(explicit_zero.context_usage.as_ref().unwrap().percent, Some(0.0));
++        assert_eq!(explicit_zero.context_usage.as_ref().unwrap().context_window, Some(1000000.0));
++
++        // Models filter out incomplete items and fall back name -> id
++        let models = parse_available_models(Some(&json!({
++            "models": [
++                { "provider": "openai-codex", "id": "gpt-5.4", "contextWindow": 200000 },
++                { "provider": "", "id": "bad" },
++                { "provider": "p", "id": "" },
++                { "provider": "opencode-go", "id": "deepseek-v4.1-flash", "name": "DeepSeek", "contextWindow": -5 }
++            ]
++        })));
++        assert_eq!(models.len(), 2);
++        assert_eq!(models[0].name, "gpt-5.4");
++        assert_eq!(models[0].context_window, Some(200000.0));
++        assert_eq!(models[1].name, "DeepSeek");
++        assert_eq!(models[1].context_window, None);
++
++        let levels = parse_available_thinking_levels(Some(&json!({
++            "levels": ["off", "", 123, "high", "xhigh"]
++        })));
++        assert_eq!(levels, vec!["off", "high", "xhigh"]);
++    }
++
++    #[test]
++    fn rpc_client_queries_status_and_switches_model_and_thinking_for_next_prompt() {
++        let dir = temp_dir("status-switch");
++        let script = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        let (handler, settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler.clone()).unwrap();
++
++        let state = client.get_state(Duration::from_secs(10)).unwrap();
++        assert_eq!(state.model.as_ref().unwrap().id, "deepseek-v4.1-flash");
++        assert_eq!(state.thinking_level.as_deref(), Some("medium"));
++        assert_eq!(state.session_id.as_deref(), Some("sess-12345678abcd"));
++        assert_eq!(state.session_name.as_deref(), Some("测试会话"));
++
++        let models = client.get_available_models(Duration::from_secs(10)).unwrap();
++        assert_eq!(models.len(), 3);
++        let levels = client
++            .get_available_thinking_levels(Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(levels, vec!["off", "low", "medium", "high"]);
++
++        let stats = client.get_session_stats(Duration::from_secs(10)).unwrap();
++        assert_eq!(stats.tokens.as_ref().unwrap().total, Some(2500.0));
++        assert_eq!(stats.cost, Some(0.0125));
++        assert_eq!(stats.context_usage.as_ref().unwrap().percent, Some(12.0));
++
++        // Failed model switch returns error and preserves previous model
++        let err = client
++            .set_model("missing", "nope", Duration::from_secs(10))
++            .unwrap_err();
++        assert!(err.contains("未知模型"), "err={err}");
++        let unchanged = client.get_state(Duration::from_secs(10)).unwrap();
++        assert_eq!(unchanged.model.as_ref().unwrap().id, "deepseek-v4.1-flash");
++
++        // Switch model -> gpt-5.4 and thinking -> xhigh
++        let switched = client
++            .set_model("openai-codex", "gpt-5.4", Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(switched.id, "gpt-5.4");
++        let new_levels = client
++            .get_available_thinking_levels(Duration::from_secs(10))
++            .unwrap();
++        assert!(new_levels.contains(&"xhigh".to_string()));
++        client
++            .set_thinking_level("xhigh", Duration::from_secs(10))
++            .unwrap();
++
++        // Next prompt takes effect with switched model & thinking level
++        client
++            .send_prompt("after switch", &[], Duration::from_secs(10))
++            .unwrap();
++        let aborted = settled_rx.recv_timeout(Duration::from_secs(10)).unwrap();
++        assert!(!aborted);
++        let deltas: String = handler
++            .events
++            .lock()
++            .unwrap()
++            .iter()
++            .filter(|e| e.get("type").and_then(Value::as_str) == Some("message_update"))
++            .filter_map(|e| e.get("assistantMessageEvent"))
++            .filter(|u| u.get("type").and_then(Value::as_str) == Some("text_delta"))
++            .filter_map(|u| u.get("delta").and_then(Value::as_str))
++            .collect();
++        assert!(
++            deltas.contains("[model=openai-codex/gpt-5.4, thinking=xhigh]"),
++            "deltas={deltas}"
++        );
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     #[test]
+     #[ignore = "invokes local real Pi 1.8.0 against configured model on a disposable session-dir"]
+     fn real_pi_receives_image_png_and_streams_reply() {
+@@ -988,4 +1549,63 @@ async function handle(rec) {
+         assert!(!client.is_running());
+         let _ = std::fs::remove_dir_all(&dir);
+     }
++
++    #[test]
++    #[ignore = "read-only live RPC cross-check against local Pi 1.8.0 without mutating settings.json"]
++    fn real_pi_status_and_models_rpc_cross_check() {
++        let settings_path = std::env::var("USERPROFILE")
++            .ok()
++            .map(|p| PathBuf::from(p).join(".pi").join("agent").join("settings.json"));
++        let settings_before = settings_path
++            .as_ref()
++            .and_then(|p| std::fs::read(p).ok());
++
++        let dir = temp_dir("real-pi-status");
++        let launch = PiLaunch::resolve(dir.clone(), None, None).unwrap();
++        let (handler, _settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler).unwrap();
++
++        let state = client.get_state(Duration::from_secs(20)).unwrap();
++        let models = client.get_available_models(Duration::from_secs(20)).unwrap();
++        let levels = client
++            .get_available_thinking_levels(Duration::from_secs(20))
++            .unwrap();
++        let stats = client.get_session_stats(Duration::from_secs(20)).unwrap();
++        let git_branch = read_git_branch(&launch.working_dir);
++
++        println!("REAL_PI_STATE={state:?}");
++        println!("REAL_PI_MODELS_COUNT={}", models.len());
++        println!("REAL_PI_LEVELS={levels:?}");
++        println!("REAL_PI_STATS={stats:?}");
++        println!("REAL_PI_GIT_BRANCH={git_branch:?}");
++
++        let active_model = state.model.as_ref().expect("real Pi get_state should report active model");
++        assert!(!active_model.provider.is_empty());
++        assert!(!active_model.id.is_empty());
++        assert!(
++            state.session_id.as_deref().is_some_and(|s| !s.is_empty()),
++            "real Pi get_state should report sessionId"
++        );
++        assert!(
++            !models.is_empty(),
++            "real Pi get_available_models should return configured models"
++        );
++        assert!(
++            !levels.is_empty(),
++            "real Pi get_available_thinking_levels should return supported levels"
++        );
++
++        client.shutdown();
++        assert!(!client.is_running());
++
++        let settings_after = settings_path
++            .as_ref()
++            .and_then(|p| std::fs::read(p).ok());
++        assert_eq!(
++            settings_before, settings_after,
++            "read-only Pi RPC probe must never modify ~/.pi/agent/settings.json"
++        );
++
++        let _ = std::fs::remove_dir_all(&dir);
++    }
+ }
