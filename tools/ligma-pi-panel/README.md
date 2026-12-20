@@ -156,7 +156,7 @@ node "$workflow/test-status-models.mjs" "$scratch/dist"
 
 - `cargo test --locked --offline`：75 通过、4 跳过；覆盖取消退出、确认关闭子进程，以及停止和新建会话的 RPC 状态。
 - `node "$workflow/test-lifecycle.mjs" "$scratch/dist"`：在 Pi 替身下验证切页不重发、停止与新建会话的可见状态；合入后普通权限的 Windows 图文及主题回归也通过。
-- 仍需在真实 Windows Design 面板上验证任务跨文件继续和退出提示。
+- **真实 Windows Design 复验通过**：用户确认切换文件时任务继续。最初在只含 `0001–0008` 的回贴验收版中看不到「停止」及忙碌退出提示；改用含 `0009–0011` 的 `myfigma-ligma-pi-review.exe` 后，用户确认停止与忙碌退出复验无问题。Esc 只关闭状态栏弹层，不是停止快捷键。
 
 ## #99：会话状态、可搜索模型与推理档位切换
 
