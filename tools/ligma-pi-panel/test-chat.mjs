@@ -213,15 +213,11 @@ try {
     await wait(() => panel.ui('document.querySelectorAll(".aui-user-message").length === 1'), '用户消息已入对话区', 100);
     await wait(() => panel.ui('document.querySelector("textarea[aria-label=\\"Pi 草稿\\"]").value === ""'), '发送成功后清空草稿', 100);
     await wait(() => panel.ui('document.querySelectorAll("ul[aria-label=\\"参考图附件\\"] li").length === 0'), '发送成功后清空待发附件', 100);
-    await wait(() => panel.ui(`(() => {
-      const msgs = document.querySelectorAll('.aui-assistant-message');
-      if (!msgs.length) return false;
-      const last = msgs[msgs.length - 1];
-      return last.dataset.streaming === 'false' && last.querySelector('.aui-assistant-content')?.textContent.trim().length > 0;
+    const reply = await wait(() => panel.ui(`(() => {
+      const last = [...document.querySelectorAll('.aui-assistant-message')].at(-1);
+      if (last?.dataset.streaming !== 'false') return '';
+      return last.querySelector('.aui-assistant-content')?.textContent.trim() ?? '';
     })()`), '真实 Pi 返回流式回复并结束', 350);
-
-    const reply = await panel.ui('document.querySelector(".aui-assistant-message .aui-assistant-content").textContent.trim()');
-    assert.ok(reply.length > 0, '真实 Pi 回复不能为空');
 
     // Verify isolated session file recorded non-empty image/png block
     const sessionFiles = readdirSync(sessionDir, { recursive: true })
