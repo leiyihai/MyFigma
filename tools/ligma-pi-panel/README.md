@@ -1,6 +1,6 @@
 # Windows 自用 Ligma Pi 面板：#94 / #95 / #96 / #99
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)及 [会话状态与模型／推理档位切换](0009-pi-status-models.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)及 [会话状态与模型／推理档位切换](0007-pi-status-models.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0009-pi-status-models.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -153,6 +153,6 @@ node "$workflow/test-status-models.mjs" "$scratch/dist"
 node "$workflow/test-thread.mjs" "$scratch/dist"
 ```
 
-- **自动化通过（Fake Pi 切换 + 单元测试）**：`cargo test --locked --offline` 67 通过 / 0 失败（新增 `.git/HEAD` 多形态读取、未知字段绝不伪造零、`set_model`/`set_thinking_level` 后下一次 `prompt` 生效、忙碌／不支持档位拒绝、失败保留原选择及 `modelChangedAtMs` 钩子）；`test-status-models.mjs` 与 `test-thread.mjs` 全部通过；`0001`–`0006` + `0009` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`，离线 release 构建通过。
+- **自动化通过（Fake Pi 切换 + 单元测试）**：`cargo test --locked --offline` 67 通过 / 0 失败（新增 `.git/HEAD` 多形态读取、未知字段绝不伪造零、`set_model`/`set_thinking_level` 后下一次 `prompt` 生效、忙碌／不支持档位拒绝、失败保留原选择及 `modelChangedAtMs` 钩子）；`test-status-models.mjs` 与 `test-thread.mjs` 全部通过；`0001`–`0007` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`，离线 release 构建通过。
 - **真实 Pi 1.8.0 只读 RPC 对照通过**：`real_pi_status_and_models_rpc_cross_check` 在独立临时 `--session-dir` 实测返回本机真实模型（`opencode-go/deepseek-v4.1-flash`，上下文 `1M`）、推理档位 `high`、45 个已配置模型、支持档位 `["low", "high", "max"]`、会话 ID、统计与工作区 Git 分支 `agent/pi-panel-99-status-models`，退出后 `~/.pi/agent/settings.json` 字节完全不变。
 - **待真实账号实机切换验收**：在普通用户权限 Ligma 自用构建中登录真实账号，打开 Pi 面板在空闲时搜索并切换已配置模型／推理档位，确认下一条真实消息生效、草稿／附件／对话不丢、忙碌时禁用切换，且不改动 `~/.pi/agent/settings.json`。
