@@ -351,6 +351,13 @@ scrollBtn.dispatch('click');
 assert.equal(thread.pinnedToBottom, true);
 assert.equal(viewport.scrollTop, 800, '点击回到最新应滚动到底部');
 
+// Clearing the thread must close an open lightbox before revoking blob URLs
+userImgBtn.dispatch('click');
+assert.equal(lightbox.hidden, false, 'clear 前预览弹层应已打开');
+thread.clear();
+assert.equal(lightbox.hidden, true, 'ThreadViewport.clear 必须关闭已打开的图片预览弹层');
+assert.equal(lightbox.querySelector('img')?.src, '', 'ThreadViewport.clear 后灯箱 img.src 必须清空');
+
 // 3. Ligma theme sync (dark/light luminance + CSS vars + local font without external stylesheet)
 const { applyTheme, parseCssColorLuminance } = await import(
   pathToFileURL(resolve(dist, 'pi-panel', 'theme.js')).href

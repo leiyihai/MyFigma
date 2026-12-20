@@ -131,7 +131,7 @@ index c81a2f0..88b7714 100644
 +  display: none;
 +}
 diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
-index 5c01bbc..9a1c4c3 100644
+index 5c01bbc..85fbd4f 100644
 --- a/dist/pi-panel/app.js
 +++ b/dist/pi-panel/app.js
 @@ -1,6 +1,7 @@
@@ -256,7 +256,15 @@ index 5c01bbc..9a1c4c3 100644
          case 'agent_settled':
            busy = false;
            sending = false;
-@@ -485,7 +549,7 @@ export function mountPiPanel({
+@@ -468,6 +532,7 @@ export function mountPiPanel({
+           stopping = false;
+           resetting = false;
+           pendingSend = null;
++          imageCards.resetInteractionState();
+           thread.settleAll();
+           draftApi.setStatus(data.error || 'Pi 进程已退出。', true);
+           updateControls();
+@@ -485,7 +550,7 @@ export function mountPiPanel({
      }
    }
  
@@ -267,10 +275,10 @@ index 5c01bbc..9a1c4c3 100644
  function init() {
 diff --git a/dist/pi-panel/image-card.js b/dist/pi-panel/image-card.js
 new file mode 100644
-index 0000000..77ffcea
+index 0000000..68d8db5
 --- /dev/null
 +++ b/dist/pi-panel/image-card.js
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,281 @@
 +// Project-owned generated-image preview and explicit Figma insert card.
 +// Kept strictly separate from third-party assistant-ui message components (`thread.js`)
 +// so only project-owned controls can request target confirmation, canvas insertion,
@@ -313,7 +321,6 @@ index 0000000..77ffcea
 +    this.cards = new Map();
 +    this.blobUrls = new Set();
 +    this.activeTicket = null;
-+    this.activeImageId = null;
 +    this.busy = false;
 +    this.nextRequestSeq = 0;
 +  }
@@ -349,7 +356,6 @@ index 0000000..77ffcea
 +      this.post({ cmd: 'cancel_generated_insert', ticket: this.activeTicket });
 +    }
 +    this.activeTicket = null;
-+    this.activeImageId = null;
 +    for (const entry of this.cards.values()) {
 +      this.dismissPrompt(entry);
 +    }
@@ -511,7 +517,6 @@ index 0000000..77ffcea
 +      const t = data.target;
 +      entry.ticket = data.ticket;
 +      this.activeTicket = data.ticket;
-+      this.activeImageId = data.imageId;
 +      entry.targetLabel.textContent =
 +        `文件「${t.fileName}」 / 页面「${t.pageName}」 · 页签 ${data.tab} · 文件键 ${t.fileKey} · 页面 ID ${t.pageId}`;
 +      entry.confirmBox.hidden = false;
@@ -537,6 +542,11 @@ index 0000000..77ffcea
 +    return false;
 +  }
 +
++  resetInteractionState() {
++    this.dismissAllPrompts({ cancelActive: false });
++    this.setAllInsertBusy(false);
++  }
++
 +  clear() {
 +    this.dismissAllPrompts({ cancelActive: false });
 +    this.busy = false;
@@ -551,7 +561,7 @@ index 0000000..77ffcea
 +  }
 +}
 diff --git a/dist/pi-panel/thread.js b/dist/pi-panel/thread.js
-index 69b104a..d17ecb7 100644
+index 69b104a..3989d40 100644
 --- a/dist/pi-panel/thread.js
 +++ b/dist/pi-panel/thread.js
 @@ -247,6 +247,10 @@ export class ThreadViewport {
@@ -582,7 +592,15 @@ index 69b104a..d17ecb7 100644
        streamingIndicator,
        abortedNote,
        errorBox,
-@@ -421,6 +426,23 @@ export class ThreadViewport {
+@@ -410,6 +415,7 @@ export class ThreadViewport {
+   }
+ 
+   clear() {
++    this.closeImagePreview();
+     for (const url of this.blobUrls) {
+       URL.revokeObjectURL?.(url);
+     }
+@@ -421,6 +427,23 @@ export class ThreadViewport {
      this.updateScrollButton();
    }
  
@@ -607,14 +625,14 @@ index 69b104a..d17ecb7 100644
      let last = null;
      for (const key of this.assistantEntries.keys()) last = key;
 diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
-index 4124d34..0d811f4 100644
+index 4124d34..8f01a05 100644
 --- a/src-tauri/src/pi_chat.rs
 +++ b/src-tauri/src/pi_chat.rs
 @@ -2,13 +2,17 @@
  //! Bound exclusively to the main window's bundled `myfigma-pi-draft` WebView and exact
  //! `ASSET_URL`. No Tauri IPC commands are registered; remote editor tabs have zero access.
  
-+use std::collections::{HashSet, VecDeque};
++use std::collections::{HashMap, HashSet, VecDeque};
 +use std::io::Cursor;
  use std::path::{Path, PathBuf};
  use std::sync::{Arc, Condvar, Mutex};
@@ -632,20 +650,22 @@ index 4124d34..0d811f4 100644
      SessionStatsSnapshot, SubscriptionUsage,
  };
  
-+use super::insert::{self, InsertOutcome, InsertProposal};
++use super::insert::{self, GeneratedImagePayload, InsertOutcome, InsertProposal};
  use super::{ASSET_URL, LABEL};
  
  const CHANNEL: &str = "pi-chat";
-@@ -29,6 +34,8 @@ const MAX_TOOL_ARGS_CHARS: usize = 1000;
+@@ -29,6 +34,10 @@ const MAX_TOOL_ARGS_CHARS: usize = 1000;
  const MAX_TOOL_TEXT_CHARS: usize = 3000;
  const MAX_IMAGES: usize = 4;
  const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 +const MAX_GENERATED_IMAGE_DIM: u32 = 8192;
 +const MAX_GENERATED_IMAGES: usize = 32;
++const MAX_TURN_WRITTEN_HINTS: usize = 64;
++const PREEXISTING_FILE_MTIME_TOLERANCE: Duration = Duration::from_secs(2);
  const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
  const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
  const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
-@@ -75,7 +82,7 @@ impl ExitGate {
+@@ -75,7 +84,7 @@ impl ExitGate {
      }
  }
  
@@ -654,7 +674,7 @@ index 4124d34..0d811f4 100644
  struct Envelope {
      channel: Option<String>,
      cmd: Option<String>,
-@@ -89,6 +96,9 @@ struct Envelope {
+@@ -89,6 +98,9 @@ struct Envelope {
      level: Option<String>,
      #[serde(rename = "includeModels")]
      include_models: Option<bool>,
@@ -664,7 +684,7 @@ index 4124d34..0d811f4 100644
  }
  
  #[derive(Debug, Clone, Default, Serialize)]
-@@ -133,6 +143,24 @@ trait PanelTransport: Send + Sync + 'static {
+@@ -133,6 +145,22 @@ trait PanelTransport: Send + Sync + 'static {
      fn copy_text(&self, _text: &str) -> bool {
          false
      }
@@ -678,9 +698,7 @@ index 4124d34..0d811f4 100644
 +        &self,
 +        _image_id: u64,
 +        _ticket: u32,
-+        _png_base64: &str,
-+        _width: u32,
-+        _height: u32,
++        _image: GeneratedImagePayload<'_>,
 +    ) -> InsertOutcome {
 +        InsertOutcome::Unavailable
 +    }
@@ -689,7 +707,7 @@ index 4124d34..0d811f4 100644
  }
  
  struct TauriPanelTransport {
-@@ -156,6 +184,33 @@ impl PanelTransport for TauriPanelTransport {
+@@ -156,6 +184,31 @@ impl PanelTransport for TauriPanelTransport {
      fn copy_text(&self, text: &str) -> bool {
          self.app.clipboard().write_text(text).is_ok()
      }
@@ -706,11 +724,9 @@ index 4124d34..0d811f4 100644
 +        &self,
 +        image_id: u64,
 +        ticket: u32,
-+        png_base64: &str,
-+        width: u32,
-+        height: u32,
++        image: GeneratedImagePayload<'_>,
 +    ) -> InsertOutcome {
-+        insert::commit_generated(&self.app, image_id, ticket, png_base64, width, height)
++        insert::commit_generated(&self.app, image_id, ticket, image)
 +    }
 +
 +    fn cancel_generated_insert(&self, ticket: u32) {
@@ -723,10 +739,42 @@ index 4124d34..0d811f4 100644
  }
  
  fn build_theme_event(theme: &Value) -> Value {
-@@ -231,6 +286,46 @@ fn build_tool_execution_event(rec_type: &str, message_id: Option<u64>, record: &
+@@ -231,6 +284,78 @@ fn build_tool_execution_event(rec_type: &str, message_id: Option<u64>, record: &
  }
  
  
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum ImageSource {
++    Assistant,
++    Tool,
++    CodeRender,
++}
++
++impl ImageSource {
++    fn as_str(self) -> &'static str {
++        match self {
++            ImageSource::Assistant => "assistant",
++            ImageSource::Tool => "tool",
++            ImageSource::CodeRender => "code-render",
++        }
++    }
++
++    fn checks_excluded_hashes(self) -> bool {
++        match self {
++            ImageSource::Assistant => false,
++            ImageSource::Tool | ImageSource::CodeRender => true,
++        }
++    }
++}
++
++struct NormalizedImage {
++    png_bytes: Vec<u8>,
++    png_base64: String,
++    png_hash: [u8; 32],
++    width: u32,
++    height: u32,
++}
++
 +struct StoredGeneratedImage {
 +    id: u64,
 +    png_bytes: Vec<u8>,
@@ -770,7 +818,7 @@ index 4124d34..0d811f4 100644
  #[derive(Default)]
  struct ChatState {
      client: Option<Arc<PiRpcClient>>,
-@@ -254,9 +349,21 @@ struct ChatState {
+@@ -254,9 +379,71 @@ struct ChatState {
      last_assistant_id: Option<u64>,
      pending_model_target: Option<String>,
      exit_gate: ExitGate,
@@ -778,6 +826,9 @@ index 4124d34..0d811f4 100644
 +    turn_excluded_image_hashes: HashSet<[u8; 32]>,
 +    turn_emitted_image_hashes: HashSet<[u8; 32]>,
 +    turn_had_production_tool: bool,
++    turn_started_at: Option<SystemTime>,
++    tool_call_paths: HashMap<String, String>,
++    turn_written_hints: Vec<String>,
 +    generated_images: GeneratedImageStore,
  }
  
@@ -787,12 +838,59 @@ index 4124d34..0d811f4 100644
 +        self.turn_excluded_image_hashes.clear();
 +        self.turn_emitted_image_hashes.clear();
 +        self.turn_had_production_tool = false;
++        self.turn_started_at = None;
++        self.tool_call_paths.clear();
++        self.turn_written_hints.clear();
++    }
++
++    fn is_image_hash_excluded(&self, hash: &[u8; 32], check_excluded: bool) -> bool {
++        self.turn_input_image_hashes.contains(hash)
++            || self.turn_emitted_image_hashes.contains(hash)
++            || (check_excluded && self.turn_excluded_image_hashes.contains(hash))
++    }
++
++    fn record_tool_call_metadata(
++        &mut self,
++        tool_call_id: &str,
++        tool_name: &str,
++        args: Option<&Value>,
++    ) {
++        self.turn_started_at.get_or_insert_with(SystemTime::now);
++        let Some(args) = args else {
++            return;
++        };
++        if is_read_tool(tool_name) {
++            if !tool_call_id.is_empty() {
++                if let Some(path) = extract_arg_path(args) {
++                    self.tool_call_paths.insert(tool_call_id.to_string(), path);
++                }
++            }
++        } else if is_production_tool(tool_name) {
++            for hint in extract_production_hints(args) {
++                if self.turn_written_hints.len() < MAX_TURN_WRITTEN_HINTS {
++                    self.turn_written_hints.push(hint);
++                }
++            }
++        }
++    }
++
++    fn has_written_hint_for(&self, path: &Path) -> bool {
++        if self.turn_written_hints.is_empty() {
++            return true;
++        }
++        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
++            return false;
++        };
++        let needle = file_name.to_ascii_lowercase();
++        self.turn_written_hints
++            .iter()
++            .any(|hint| hint.to_ascii_lowercase().contains(&needle))
 +    }
 +
      fn is_busy(&self) -> bool {
          self.busy || self.sending || self.stopping || self.resetting || self.switching
      }
-@@ -348,8 +455,11 @@ impl PiChatSession {
+@@ -348,8 +535,11 @@ impl PiChatSession {
              state.buffered_events.clear();
              state.current_assistant_id = None;
              state.status.set_usage(SubscriptionUsage::unavailable());
@@ -804,7 +902,7 @@ index 4124d34..0d811f4 100644
          self.settled_cv.notify_all();
          if let Some(client) = client {
              client.shutdown();
-@@ -425,6 +535,27 @@ impl PiChatSession {
+@@ -425,6 +615,27 @@ impl PiChatSession {
                      "ok": ok,
                  }));
              }
@@ -832,7 +930,7 @@ index 4124d34..0d811f4 100644
              _ => {}
          }
      }
-@@ -643,10 +774,13 @@ impl PiChatSession {
+@@ -643,10 +854,13 @@ impl PiChatSession {
              self.post_send_error(&request_id, "请输入内容或粘贴参考 PNG 后再发送。");
              return;
          }
@@ -850,16 +948,17 @@ index 4124d34..0d811f4 100644
  
          let current_turn_id = {
              let mut state = self.state.lock().unwrap();
-@@ -664,6 +798,8 @@ impl PiChatSession {
+@@ -664,6 +878,9 @@ impl PiChatSession {
              state.turn_id += 1;
              state.buffering_turn = true;
              state.buffered_events.clear();
 +            state.reset_turn_image_state();
++            state.turn_started_at = Some(SystemTime::now());
 +            state.turn_input_image_hashes.extend(input_hashes);
              state.turn_id
          };
  
-@@ -908,8 +1044,11 @@ impl PiChatSession {
+@@ -908,8 +1125,11 @@ impl PiChatSession {
                      state.last_assistant_id = None;
                      state.buffering_turn = false;
                      state.buffered_events.clear();
@@ -871,7 +970,7 @@ index 4124d34..0d811f4 100644
                  session.transport.post(json!({
                      "channel": CHANNEL,
                      "event": "new_session_result",
-@@ -932,8 +1071,11 @@ impl PiChatSession {
+@@ -932,8 +1152,11 @@ impl PiChatSession {
                          state.buffered_events.clear();
                          state.pending_model_target = None;
                          state.status.set_usage(SubscriptionUsage::unavailable());
@@ -883,22 +982,26 @@ index 4124d34..0d811f4 100644
                      session.transport.post(json!({
                          "channel": CHANNEL,
                          "event": "new_session_result",
-@@ -1061,7 +1203,10 @@ impl PiChatSession {
+@@ -1061,7 +1284,9 @@ impl PiChatSession {
              state.buffered_events.clear();
              state.current_assistant_id = None;
              state.status.set_usage(SubscriptionUsage::unavailable());
 +            state.reset_turn_image_state();
-+            state.generated_images.clear();
          }
 +        self.transport.invalidate_insert();
          self.settled_cv.notify_all();
          let status = self.state.lock().unwrap().status.clone();
          self.post_session_status(&status);
-@@ -1083,10 +1228,11 @@ impl PiChatSession {
+@@ -1083,10 +1308,16 @@ impl PiChatSession {
                      .and_then(|m| m.get("role"))
                      .and_then(Value::as_str);
                  if role == Some("assistant") {
 -                    let message_id = self.start_assistant_message();
++                    self.state
++                        .lock()
++                        .unwrap()
++                        .turn_started_at
++                        .get_or_insert_with(SystemTime::now);
 +                    let (message_id, turn_id) = self.start_assistant_message();
                      self.emit_or_buffer(json!({
                          "channel": CHANNEL,
@@ -907,7 +1010,7 @@ index 4124d34..0d811f4 100644
                          "messageId": message_id,
                      }));
                  }
-@@ -1098,11 +1244,12 @@ impl PiChatSession {
+@@ -1098,11 +1329,12 @@ impl PiChatSession {
                  let Some(update_type) = update.get("type").and_then(Value::as_str) else {
                      return;
                  };
@@ -921,11 +1024,37 @@ index 4124d34..0d811f4 100644
                          "messageId": message_id,
                      }));
                  }
-@@ -1146,6 +1293,19 @@ impl PiChatSession {
+@@ -1131,6 +1363,11 @@ impl PiChatSession {
+                         if let Some(call) = update.get("toolCall") {
+                             let id = call.get("id").and_then(Value::as_str).unwrap_or("");
+                             let name = call.get("name").and_then(Value::as_str).unwrap_or("工具");
++                            self.state.lock().unwrap().record_tool_call_metadata(
++                                id,
++                                name,
++                                call.get("arguments"),
++                            );
+                             let arguments = format_tool_args(call.get("arguments"));
+                             self.emit_or_buffer(json!({
+                                 "channel": CHANNEL,
+@@ -1146,6 +1383,33 @@ impl PiChatSession {
                  }
              }
              "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
-+                if rec_type == "tool_execution_end" {
++                if rec_type == "tool_execution_start" {
++                    let id = record
++                        .get("toolCallId")
++                        .and_then(Value::as_str)
++                        .unwrap_or("");
++                    let tool_name = record
++                        .get("toolName")
++                        .and_then(Value::as_str)
++                        .unwrap_or("");
++                    self.state.lock().unwrap().record_tool_call_metadata(
++                        id,
++                        tool_name,
++                        record.get("args"),
++                    );
++                } else if rec_type == "tool_execution_end" {
 +                    let is_error = record
 +                        .get("isError")
 +                        .and_then(Value::as_bool)
@@ -941,7 +1070,7 @@ index 4124d34..0d811f4 100644
                  let message_id = self.current_or_last_assistant_id();
                  self.emit_or_buffer(build_tool_execution_event(rec_type, message_id, &record));
              }
-@@ -1155,15 +1315,16 @@ impl PiChatSession {
+@@ -1155,15 +1419,16 @@ impl PiChatSession {
                  };
                  match message.get("role").and_then(Value::as_str) {
                      Some("assistant") => {
@@ -960,7 +1089,7 @@ index 4124d34..0d811f4 100644
                              extract_content_blocks(message.get("content"));
                          let stop_reason = message
                              .get("stopReason")
-@@ -1182,11 +1343,19 @@ impl PiChatSession {
+@@ -1182,11 +1447,18 @@ impl PiChatSession {
                              "thinking": thinking,
                              "stopReason": stop_reason,
                              "errorMessage": error_message,
@@ -971,9 +1100,8 @@ index 4124d34..0d811f4 100644
 +                            turn_id,
 +                            Some(message_id),
 +                            &raw_images,
-+                            "assistant",
++                            ImageSource::Assistant,
 +                            None,
-+                            false,
 +                        );
                      }
                      Some("toolResult") => {
@@ -982,19 +1110,32 @@ index 4124d34..0d811f4 100644
                              extract_content_blocks(message.get("content"));
                          let text = truncate_chars(&raw_text, MAX_TOOL_TEXT_CHARS);
                          let tool_call_id = message
-@@ -1201,16 +1370,51 @@ impl PiChatSession {
+@@ -1201,16 +1473,68 @@ impl PiChatSession {
                              .get("isError")
                              .and_then(Value::as_bool)
                              .unwrap_or(false);
-+                        let (message_id, turn_id, had_production_tool) = {
++                        let (message_id, turn_id, had_production_tool, read_path, turn_started_at, workspace) = {
 +                            let mut state = self.state.lock().unwrap();
 +                            if !is_error && is_production_tool(tool_name) {
 +                                state.turn_had_production_tool = true;
 +                            }
++                            let read_path = if is_read_tool(tool_name) {
++                                state.tool_call_paths.get(tool_call_id).cloned()
++                            } else {
++                                None
++                            };
++                            let workspace = if read_path.is_some() {
++                                Some(current_workspace(&mut state))
++                            } else {
++                                None
++                            };
 +                            (
 +                                state.current_assistant_id.or(state.last_assistant_id),
 +                                state.turn_id,
 +                                state.turn_had_production_tool,
++                                read_path,
++                                state.turn_started_at,
++                                workspace,
 +                            )
 +                        };
                          self.emit_or_buffer(json!({
@@ -1010,16 +1151,21 @@ index 4124d34..0d811f4 100644
                          }));
 +                        if !is_error && !raw_images.is_empty() {
 +                            if is_read_tool(tool_name) {
-+                                if !had_production_tool {
++                                if !had_production_tool
++                                    || self.is_preexisting_read_file(
++                                        read_path.as_deref(),
++                                        workspace.as_deref(),
++                                        turn_started_at,
++                                    )
++                                {
 +                                    self.record_excluded_read_images(&raw_images);
 +                                } else {
 +                                    self.promote_generated_images(
 +                                        turn_id,
 +                                        message_id,
 +                                        &raw_images,
-+                                        "code-render",
++                                        ImageSource::CodeRender,
 +                                        Some(tool_name),
-+                                        true,
 +                                    );
 +                                }
 +                            } else {
@@ -1027,20 +1173,50 @@ index 4124d34..0d811f4 100644
 +                                    turn_id,
 +                                    message_id,
 +                                    &raw_images,
-+                                    "tool",
++                                    ImageSource::Tool,
 +                                    Some(tool_name),
-+                                    false,
 +                                );
 +                            }
 +                        }
                      }
                      _ => {}
                  }
-@@ -1305,25 +1509,236 @@ impl PiChatSession {
+@@ -1305,25 +1629,258 @@ impl PiChatSession {
          }
      }
  
 -    fn start_assistant_message(&self) -> u64 {
++    fn is_preexisting_read_file(
++        &self,
++        read_path: Option<&str>,
++        workspace: Option<&Path>,
++        turn_started_at: Option<SystemTime>,
++    ) -> bool {
++        let Some(raw_path) = read_path.map(str::trim).filter(|s| !s.is_empty()) else {
++            return false;
++        };
++        let path = PathBuf::from(raw_path);
++        let resolved = if path.is_absolute() {
++            path
++        } else if let Some(ws) = workspace {
++            ws.join(path)
++        } else {
++            return false;
++        };
++        // Only inspect filesystem metadata (mtime), never read file bytes from disk.
++        if let Ok(modified) = std::fs::metadata(&resolved).and_then(|m| m.modified()) {
++            if let Some(started_at) = turn_started_at {
++                return modified
++                    .checked_add(PREEXISTING_FILE_MTIME_TOLERANCE)
++                    .is_some_and(|m| m < started_at);
++            }
++            return false;
++        }
++        // When the path does not exist on disk (e.g., synthetic RPC fixtures),
++        // require a matching written hint if production hints were recorded this turn.
++        !self.state.lock().unwrap().has_written_hint_for(&resolved)
++    }
++
 +    fn record_excluded_read_images(&self, raw_images: &[Value]) {
 +        let mut hashes = Vec::new();
 +        for img in raw_images {
@@ -1062,10 +1238,10 @@ index 4124d34..0d811f4 100644
 +        turn_id: u64,
 +        message_id: Option<u64>,
 +        raw_images: &[Value],
-+        source: &str,
++        source: ImageSource,
 +        tool_name: Option<&str>,
-+        check_excluded: bool,
 +    ) {
++        let check_excluded = source.checks_excluded_hashes();
 +        for img in raw_images {
 +            let Some(data) = img.get("data").and_then(Value::as_str) else {
 +                continue;
@@ -1078,37 +1254,32 @@ index 4124d34..0d811f4 100644
 +                continue;
 +            };
 +            let raw_hash = sha256_bytes(&decoded);
++            if self
++                .state
++                .lock()
++                .unwrap()
++                .is_image_hash_excluded(&raw_hash, check_excluded)
 +            {
-+                let state = self.state.lock().unwrap();
-+                if state.turn_input_image_hashes.contains(&raw_hash)
-+                    || state.turn_emitted_image_hashes.contains(&raw_hash)
-+                    || (check_excluded && state.turn_excluded_image_hashes.contains(&raw_hash))
-+                {
-+                    continue;
-+                }
++                continue;
 +            }
-+            let Some((png_bytes, png_base64, png_hash, width, height)) =
-+                validate_and_normalize_generated_image(decoded, mime)
-+            else {
++            let Some(normalized) = validate_and_normalize_generated_image(decoded, mime) else {
 +                continue;
 +            };
 +            let image_id = {
 +                let mut state = self.state.lock().unwrap();
-+                if state.turn_input_image_hashes.contains(&raw_hash)
-+                    || state.turn_input_image_hashes.contains(&png_hash)
-+                    || state.turn_emitted_image_hashes.contains(&raw_hash)
-+                    || state.turn_emitted_image_hashes.contains(&png_hash)
-+                    || (check_excluded
-+                        && (state.turn_excluded_image_hashes.contains(&raw_hash)
-+                            || state.turn_excluded_image_hashes.contains(&png_hash)))
++                if state.is_image_hash_excluded(&raw_hash, check_excluded)
++                    || state.is_image_hash_excluded(&normalized.png_hash, check_excluded)
 +                {
 +                    continue;
 +                }
 +                state.turn_emitted_image_hashes.insert(raw_hash);
-+                state.turn_emitted_image_hashes.insert(png_hash);
-+                state
-+                    .generated_images
-+                    .insert(png_bytes, png_base64.clone(), width, height)
++                state.turn_emitted_image_hashes.insert(normalized.png_hash);
++                state.generated_images.insert(
++                    normalized.png_bytes,
++                    normalized.png_base64.clone(),
++                    normalized.width,
++                    normalized.height,
++                )
 +            };
 +            self.emit_or_buffer(json!({
 +                "channel": CHANNEL,
@@ -1117,10 +1288,10 @@ index 4124d34..0d811f4 100644
 +                "messageId": message_id,
 +                "imageId": image_id,
 +                "mimeType": "image/png",
-+                "width": width,
-+                "height": height,
-+                "data": png_base64,
-+                "source": source,
++                "width": normalized.width,
++                "height": normalized.height,
++                "data": normalized.png_base64,
++                "source": source.as_str(),
 +                "toolName": tool_name,
 +            }));
 +        }
@@ -1199,17 +1370,13 @@ index 4124d34..0d811f4 100644
 +            let outcome = session.transport.commit_generated_insert(
 +                image_id,
 +                ticket,
-+                &stored.png_base64,
-+                stored.width,
-+                stored.height,
++                GeneratedImagePayload {
++                    png_base64: &stored.png_base64,
++                    width: stored.width,
++                    height: stored.height,
++                },
 +            );
-+            let (ok, outcome_str, text) = match outcome {
-+                InsertOutcome::Written => (true, "written", "已插入当前页面。"),
-+                InsertOutcome::Stale => (false, "stale", insert::STALE),
-+                InsertOutcome::Unavailable => (false, "unavailable", insert::UNAVAILABLE),
-+                InsertOutcome::Unknown => (false, "unknown", insert::UNKNOWN),
-+                InsertOutcome::Busy => (false, "busy", insert::BUSY),
-+            };
++            let (ok, outcome_str, text) = outcome.status("已插入当前页面。");
 +            session.transport.post(json!({
 +                "channel": CHANNEL,
 +                "event": "generated_insert_status",
@@ -1278,7 +1445,7 @@ index 4124d34..0d811f4 100644
          }
      }
  
-@@ -1685,10 +2100,88 @@ fn switch_thinking_level_with_client_observing<F: FnOnce()>(
+@@ -1685,10 +2242,128 @@ fn switch_thinking_level_with_client_observing<F: FnOnce()>(
      Ok(guard.status.clone())
  }
  
@@ -1306,6 +1473,40 @@ index 4124d34..0d811f4 100644
 +    matches!(tool_base_name(name).as_str(), "bash" | "write" | "edit")
 +}
 +
++fn extract_arg_path(args: &Value) -> Option<String> {
++    let obj = args.as_object()?;
++    for key in ["path", "file_path", "filePath"] {
++        if let Some(value) = obj
++            .get(key)
++            .and_then(Value::as_str)
++            .map(str::trim)
++            .filter(|s| !s.is_empty())
++        {
++            return Some(value.to_string());
++        }
++    }
++    None
++}
++
++fn extract_production_hints(args: &Value) -> Vec<String> {
++    let mut hints = Vec::new();
++    if let Some(obj) = args.as_object() {
++        for key in ["path", "file_path", "filePath", "command", "cmd"] {
++            if let Some(value) = obj
++                .get(key)
++                .and_then(Value::as_str)
++                .map(str::trim)
++                .filter(|s| !s.is_empty())
++            {
++                hints.push(value.to_string());
++            }
++        }
++    } else if let Some(s) = args.as_str().map(str::trim).filter(|s| !s.is_empty()) {
++        hints.push(s.to_string());
++    }
++    hints
++}
++
 +fn decode_image_base64(data: &str) -> Option<Vec<u8>> {
 +    let trimmed = data.trim();
 +    if trimmed.is_empty() {
@@ -1323,7 +1524,7 @@ index 4124d34..0d811f4 100644
 +fn validate_and_normalize_generated_image(
 +    decoded: Vec<u8>,
 +    mime_type: &str,
-+) -> Option<(Vec<u8>, String, [u8; 32], u32, u32)> {
++) -> Option<NormalizedImage> {
 +    if mime_type.to_ascii_lowercase().contains("svg") {
 +        return None;
 +    }
@@ -1357,7 +1558,13 @@ index 4124d34..0d811f4 100644
 +    };
 +    let png_hash = sha256_bytes(&png_bytes);
 +    let png_base64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-+    Some((png_bytes, png_base64, png_hash, width, height))
++    Some(NormalizedImage {
++        png_bytes,
++        png_base64,
++        png_hash,
++        width,
++        height,
++    })
 +}
 +
 +fn validate_images(images: &[PromptImage]) -> Result<Vec<[u8; 32]>, String> {
@@ -1368,7 +1575,7 @@ index 4124d34..0d811f4 100644
      for img in images {
          if img.mime_type != "image/png" {
              return Err("仅支持 PNG 参考图。".to_string());
-@@ -1702,8 +2195,9 @@ fn validate_images(images: &[PromptImage]) -> Result<(), String> {
+@@ -1702,8 +2377,9 @@ fn validate_images(images: &[PromptImage]) -> Result<(), String> {
          if !decoded.starts_with(&PNG_SIGNATURE) {
              return Err("参考图不是有效的 PNG 文件。".to_string());
          }
@@ -1379,7 +1586,7 @@ index 4124d34..0d811f4 100644
  }
  
  fn resolve_session_dir(app: &AppHandle) -> Result<PathBuf, String> {
-@@ -1990,6 +2484,7 @@ async function handle(rec) {
+@@ -1990,6 +2666,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1387,7 +1594,7 @@ index 4124d34..0d811f4 100644
          });
          wait_event(&|e| e["event"] == "text_delta");
          assert!(session.is_busy(), "slow run must be busy");
-@@ -2009,6 +2504,7 @@ async function handle(rec) {
+@@ -2009,6 +2686,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1395,7 +1602,7 @@ index 4124d34..0d811f4 100644
          });
          let state_ev = wait_event(&|e| e["event"] == "state");
          assert_eq!(state_ev["busy"], true);
-@@ -2024,6 +2520,7 @@ async function handle(rec) {
+@@ -2024,6 +2702,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1403,7 +1610,7 @@ index 4124d34..0d811f4 100644
          });
          let ns_busy = wait_event(&|e| e["event"] == "new_session_result" && e["requestId"] == "ns-busy");
          assert_eq!(ns_busy["ok"], false);
-@@ -2039,6 +2536,7 @@ async function handle(rec) {
+@@ -2039,6 +2718,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1411,7 +1618,7 @@ index 4124d34..0d811f4 100644
          });
          let settled = wait_event(&|e| e["event"] == "agent_settled" && e["aborted"] == true);
          assert_eq!(settled["aborted"], true);
-@@ -2058,6 +2556,7 @@ async function handle(rec) {
+@@ -2058,6 +2738,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1419,7 +1626,7 @@ index 4124d34..0d811f4 100644
          });
          let settled2 = wait_event(&|e| e["event"] == "agent_settled" && e["aborted"] == false);
          assert_eq!(settled2["aborted"], false);
-@@ -2074,6 +2573,7 @@ async function handle(rec) {
+@@ -2074,6 +2755,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1427,7 +1634,7 @@ index 4124d34..0d811f4 100644
          });
          let ns_cancel = wait_event(&|e| e["event"] == "new_session_result" && e["requestId"] == "ns-cancel");
          assert_eq!(ns_cancel["ok"], false);
-@@ -2090,6 +2590,7 @@ async function handle(rec) {
+@@ -2090,6 +2772,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1435,7 +1642,7 @@ index 4124d34..0d811f4 100644
          });
          let ns_ok = wait_event(&|e| e["event"] == "new_session_result" && e["requestId"] == "ns-ok");
          assert_eq!(ns_ok["ok"], true);
-@@ -2107,6 +2608,7 @@ async function handle(rec) {
+@@ -2107,6 +2790,7 @@ async function handle(rec) {
              model_id: None,
              level: None,
              include_models: None,
@@ -1443,7 +1650,7 @@ index 4124d34..0d811f4 100644
          });
          wait_event(&|e| e["event"] == "text_delta");
          let pid = session.child_pid().expect("running Pi child PID");
-@@ -2673,6 +3175,7 @@ process.stdin.on('end', () => process.exit(0));
+@@ -2673,6 +3357,7 @@ process.stdin.on('end', () => process.exit(0));
                  model_id: Some(model_id.to_string()),
                  level: None,
                  include_models: None,
@@ -1451,7 +1658,7 @@ index 4124d34..0d811f4 100644
              });
          };
  
-@@ -2765,4 +3268,541 @@ process.stdin.on('end', () => process.exit(0));
+@@ -2765,4 +3450,844 @@ process.stdin.on('end', () => process.exit(0));
          assert_eq!(ev["event"], "theme");
          assert_eq!(ev["theme"]["bg"], "#2c2c2c");
      }
@@ -1745,16 +1952,14 @@ index 4124d34..0d811f4 100644
 +                &self,
 +                image_id: u64,
 +                ticket: u32,
-+                png_base64: &str,
-+                width: u32,
-+                height: u32,
++                image: GeneratedImagePayload<'_>,
 +            ) -> InsertOutcome {
 +                self.commit_calls.lock().unwrap().push((
 +                    image_id,
 +                    ticket,
-+                    png_base64.to_string(),
-+                    width,
-+                    height,
++                    image.png_base64.to_string(),
++                    image.width,
++                    image.height,
 +                ));
 +                *self.commit_outcome.lock().unwrap()
 +            }
@@ -1992,9 +2197,314 @@ index 4124d34..0d811f4 100644
 +        session.shut_down();
 +        let _ = std::fs::remove_dir_all(&dir);
 +    }
++
++    #[test]
++    fn generated_image_code_render_rejects_preexisting_disk_png_after_bash_and_accepts_newly_created_png()
++    {
++        struct CaptureTransport {
++            events: Mutex<Vec<Value>>,
++        }
++        impl PanelTransport for CaptureTransport {
++            fn post(&self, payload: Value) {
++                self.events.lock().unwrap().push(payload);
++            }
++            fn resolve_launch(&self) -> Result<PiLaunch, String> {
++                Err("unused".to_string())
++            }
++        }
++
++        let dir = std::env::temp_dir().join(format!(
++            "myfigma-pi-chat-mtime-{}",
++            std::process::id()
++        ));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++
++        let existing_png_b64 = make_solid_png_b64(20, 12, [40, 50, 60, 255]);
++        let existing_png_bytes = base64::engine::general_purpose::STANDARD
++            .decode(&existing_png_b64)
++            .unwrap();
++        let existing_path = dir.join("existing.png");
++        std::fs::write(&existing_path, &existing_png_bytes).unwrap();
++        let old_mtime = SystemTime::now() - Duration::from_secs(60);
++        std::fs::OpenOptions::new()
++            .write(true)
++            .open(&existing_path)
++            .unwrap()
++            .set_modified(old_mtime)
++            .unwrap();
++
++        let rendered_png_b64 = make_solid_png_b64(24, 18, [220, 90, 40, 255]);
++        let rendered_png_bytes = base64::engine::general_purpose::STANDARD
++            .decode(&rendered_png_b64)
++            .unwrap();
++
++        let transport = Arc::new(CaptureTransport {
++            events: Mutex::new(Vec::new()),
++        });
++        let session = PiChatSession::new(transport.clone());
++        session.state.lock().unwrap().workspace = Some(dir.clone());
++
++        let generated_events = || -> Vec<Value> {
++            transport
++                .events
++                .lock()
++                .unwrap()
++                .iter()
++                .filter(|e| e["event"] == "generated_image")
++                .cloned()
++                .collect()
++        };
++
++        // Case A: bash("git status") + read("existing.png") whose mtime is 60s old -> ZERO generated_image
++        session.handle_rpc_record(json!({
++            "type": "message_start",
++            "message": { "role": "assistant" }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "message_update",
++            "assistantMessageEvent": {
++                "type": "toolcall_end",
++                "toolCall": { "id": "tc-git", "name": "bash", "arguments": { "command": "git status" } }
++            }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "tool_execution_start",
++            "toolCallId": "tc-git",
++            "toolName": "bash",
++            "args": { "command": "git status" }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "tool_execution_end",
++            "toolCallId": "tc-git",
++            "toolName": "bash",
++            "isError": false,
++            "result": { "content": [{ "type": "text", "text": "On branch main" }] }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "message_update",
++            "assistantMessageEvent": {
++                "type": "toolcall_end",
++                "toolCall": { "id": "tc-read-old", "name": "read", "arguments": { "path": "existing.png" } }
++            }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "tool_execution_start",
++            "toolCallId": "tc-read-old",
++            "toolName": "read",
++            "args": { "path": "existing.png" }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "message_end",
++            "message": {
++                "role": "toolResult",
++                "toolCallId": "tc-read-old",
++                "toolName": "read",
++                "isError": false,
++                "content": [{ "type": "image", "mimeType": "image/png", "data": existing_png_b64 }]
++            }
++        }));
++        assert_eq!(
++            generated_events().len(),
++            0,
++            "bash('git status') + read of pre-existing 60s-old disk PNG must emit ZERO generated_image events"
++        );
++
++        // Excluded pre-existing image must also not be re-emitted by a non-read tool in the same turn
++        session.handle_rpc_record(json!({
++            "type": "message_end",
++            "message": {
++                "role": "toolResult",
++                "toolCallId": "tc-nonread-dup",
++                "toolName": "inspect_image",
++                "isError": false,
++                "content": [{ "type": "image", "mimeType": "image/png", "data": existing_png_b64 }]
++            }
++        }));
++        assert_eq!(
++            generated_events().len(),
++            0,
++            "non-read tool returning an already-excluded image must not promote it"
++        );
++
++        // Case B: write("a.svg") + bash("render a.svg out.png") + read of newly created disk PNG -> 1 code-render event
++        let out_path = dir.join("out.png");
++        std::fs::write(&out_path, &rendered_png_bytes).unwrap();
++        session.handle_rpc_record(json!({
++            "type": "message_update",
++            "assistantMessageEvent": {
++                "type": "toolcall_end",
++                "toolCall": { "id": "tc-w", "name": "write", "arguments": { "path": "a.svg" } }
++            }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "tool_execution_end",
++            "toolCallId": "tc-w",
++            "toolName": "write",
++            "isError": false,
++            "result": { "content": [{ "type": "text", "text": "wrote a.svg" }] }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "message_update",
++            "assistantMessageEvent": {
++                "type": "toolcall_end",
++                "toolCall": { "id": "tc-b", "name": "bash", "arguments": { "command": "render a.svg out.png" } }
++            }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "tool_execution_end",
++            "toolCallId": "tc-b",
++            "toolName": "bash",
++            "isError": false,
++            "result": { "content": [{ "type": "text", "text": "rendered out.png" }] }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "message_update",
++            "assistantMessageEvent": {
++                "type": "toolcall_end",
++                "toolCall": { "id": "tc-read-new", "name": "read", "arguments": { "path": "out.png" } }
++            }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "tool_execution_start",
++            "toolCallId": "tc-read-new",
++            "toolName": "read",
++            "args": { "path": "out.png" }
++        }));
++        session.handle_rpc_record(json!({
++            "type": "message_end",
++            "message": {
++                "role": "toolResult",
++                "toolCallId": "tc-read-new",
++                "toolName": "read",
++                "isError": false,
++                "content": [{ "type": "image", "mimeType": "image/png", "data": rendered_png_b64 }]
++            }
++        }));
++        let gen = generated_events();
++        assert_eq!(gen.len(), 1, "newly created disk PNG read after write+bash must emit 1 code-render event");
++        assert_eq!(gen[0]["source"], "code-render");
++        assert_eq!(gen[0]["width"], 24);
++        assert_eq!(gen[0]["height"], 18);
++
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn generated_image_preserved_across_process_exit_while_invalidating_insert_gate() {
++        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
++
++        struct ExitMockTransport {
++            events: Mutex<Vec<Value>>,
++            copied_bytes: Mutex<Vec<Vec<u8>>>,
++            invalidate_count: AtomicUsize,
++            proposal: InsertProposal,
++        }
++        impl PanelTransport for ExitMockTransport {
++            fn post(&self, payload: Value) {
++                self.events.lock().unwrap().push(payload);
++            }
++            fn resolve_launch(&self) -> Result<PiLaunch, String> {
++                Err("unused".to_string())
++            }
++            fn copy_png(&self, png_bytes: &[u8]) -> bool {
++                self.copied_bytes.lock().unwrap().push(png_bytes.to_vec());
++                true
++            }
++            fn propose_generated_insert(&self, _image_id: u64) -> Result<InsertProposal, &'static str> {
++                Ok(self.proposal.clone())
++            }
++            fn invalidate_insert(&self) {
++                self.invalidate_count.fetch_add(1, AtomicOrdering::SeqCst);
++            }
++        }
++
++        let png_b64 = make_solid_png_b64(24, 18, [80, 140, 220, 255]);
++        let png_bytes = base64::engine::general_purpose::STANDARD
++            .decode(&png_b64)
++            .unwrap();
++        let transport = Arc::new(ExitMockTransport {
++            events: Mutex::new(Vec::new()),
++            copied_bytes: Mutex::new(Vec::new()),
++            invalidate_count: AtomicUsize::new(0),
++            proposal: InsertProposal {
++                ticket: 11,
++                tab: 1,
++                target: insert::Target {
++                    file_key: "KeyExit1".to_string(),
++                    file_name: "Exit File".to_string(),
++                    page_id: "1:1".to_string(),
++                    page_name: "Page One".to_string(),
++                    document_epoch: 777.0,
++                },
++            },
++        });
++        let session = PiChatSession::new(transport.clone());
++
++        session.handle_rpc_record(json!({
++            "type": "message_end",
++            "message": {
++                "role": "toolResult",
++                "toolCallId": "tc-gen-exit",
++                "toolName": "generate_image",
++                "isError": false,
++                "content": [{ "type": "image", "mimeType": "image/png", "data": png_b64 }]
++            }
++        }));
++        let image_id = transport
++            .events
++            .lock()
++            .unwrap()
++            .iter()
++            .find(|e| e["event"] == "generated_image")
++            .expect("generated_image event")["imageId"]
++            .as_u64()
++            .unwrap();
++
++        let inv_before = transport.invalidate_count.load(AtomicOrdering::SeqCst);
++        session.handle_process_exit("Pi 进程意外退出".to_string());
++        assert!(
++            transport.invalidate_count.load(AtomicOrdering::SeqCst) > inv_before,
++            "handle_process_exit must invalidate pending insert gate"
++        );
++
++        let wait_event = |pred: &dyn Fn(&Value) -> bool| -> Value {
++            let deadline = Instant::now() + Duration::from_secs(5);
++            while Instant::now() < deadline {
++                if let Some(found) = transport.events.lock().unwrap().iter().find(|e| pred(e)) {
++                    return found.clone();
++                }
++                std::thread::sleep(Duration::from_millis(10));
++            }
++            panic!("timed out waiting for event");
++        };
++
++        // Existing generated image remains copyable after process_exited
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("copy_generated_image".to_string()),
++            request_id: Some("copy-after-exit".to_string()),
++            image_id: Some(image_id),
++            ..Envelope::default()
++        });
++        let copy_res = wait_event(&|e| e["event"] == "generated_copy_result" && e["requestId"] == "copy-after-exit");
++        assert_eq!(copy_res["ok"], true, "process_exited must preserve generated_images for copy");
++        assert_eq!(transport.copied_bytes.lock().unwrap().as_slice(), &[png_bytes]);
++
++        // Existing generated image remains re-confirmable after process_exited
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("propose_generated_insert".to_string()),
++            request_id: Some("prop-after-exit".to_string()),
++            image_id: Some(image_id),
++            ..Envelope::default()
++        });
++        let prop_res = wait_event(&|e| e["event"] == "generated_insert_confirm" && e["requestId"] == "prop-after-exit");
++        assert_eq!(prop_res["ticket"], 11, "process_exited must preserve generated_images for re-propose");
++    }
  }
 diff --git a/src-tauri/src/pi_insert.rs b/src-tauri/src/pi_insert.rs
-index a7ad64a..e56eb9e 100644
+index a7ad64a..04c04a0 100644
 --- a/src-tauri/src/pi_insert.rs
 +++ b/src-tauri/src/pi_insert.rs
 @@ -1,6 +1,8 @@
@@ -2055,7 +2565,7 @@ index a7ad64a..e56eb9e 100644
  #[derive(Deserialize)]
  #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
  enum Action {
-@@ -48,14 +60,30 @@ enum Action {
+@@ -48,14 +60,49 @@ enum Action {
      Copy,
  }
  
@@ -2090,10 +2600,29 @@ index a7ad64a..e56eb9e 100644
 +    Unavailable,
 +    Unknown,
 +    Busy,
++}
++
++impl InsertOutcome {
++    pub(super) fn status(self, written_message: &'static str) -> (bool, &'static str, &'static str) {
++        match self {
++            InsertOutcome::Written => (true, "written", written_message),
++            InsertOutcome::Stale => (false, "stale", STALE),
++            InsertOutcome::Unavailable => (false, "unavailable", UNAVAILABLE),
++            InsertOutcome::Unknown => (false, "unknown", UNKNOWN),
++            InsertOutcome::Busy => (false, "busy", BUSY),
++        }
++    }
++}
++
++#[derive(Clone, Copy)]
++pub(super) struct GeneratedImagePayload<'a> {
++    pub png_base64: &'a str,
++    pub width: u32,
++    pub height: u32,
  }
  
  #[derive(Deserialize)]
-@@ -75,6 +103,7 @@ enum EditorReply {
+@@ -75,6 +122,7 @@ enum EditorReply {
      Unknown,
  }
  
@@ -2101,7 +2630,15 @@ index a7ad64a..e56eb9e 100644
  #[derive(Serialize)]
  #[serde(tag = "kind", rename_all = "camelCase")]
  enum PanelReply<'a> {
-@@ -99,8 +128,16 @@ struct Source {
+@@ -92,18 +140,27 @@ enum PanelReply<'a> {
+     },
+ }
+ 
+-#[derive(Clone, PartialEq)]
++#[derive(Debug, Clone, PartialEq)]
+ struct Source {
+     tab: u32,
+     generation: u64,
      key: String,
  }
  
@@ -2118,7 +2655,41 @@ index a7ad64a..e56eb9e 100644
      source: Source,
      target: Target,
      gate_id: u64,
-@@ -134,6 +171,21 @@ impl Drop for GateClearGuard<'_> {
++    gate_epoch: u64,
+     expires: Instant,
+ }
+ 
+@@ -126,6 +183,29 @@ struct GateState {
+     tabs: HashMap<u32, TabGate>,
+ }
+ 
++impl GateState {
++    fn clear(&mut self) {
++        self.epoch = self.epoch.wrapping_add(1);
++        for tab in self.tabs.values() {
++            unsafe { write_slot(tab.ptr, 0) };
++        }
++    }
++
++    fn arm(&mut self, tab_id: u32, expected_gate_id: u64, expected_epoch: u64) -> Option<u64> {
++        if self.epoch != expected_epoch {
++            return None;
++        }
++        let ptr = self
++            .tabs
++            .get(&tab_id)
++            .filter(|tab| tab.gate_id == expected_gate_id)?
++            .ptr;
++        let token = next_token(&mut self.seq);
++        unsafe { write_slot(ptr, token) };
++        Some(token)
++    }
++}
++
+ struct GateClearGuard<'a>(&'a AppHandle);
+ 
+ impl Drop for GateClearGuard<'_> {
+@@ -134,6 +214,19 @@ impl Drop for GateClearGuard<'_> {
      }
  }
  
@@ -2131,32 +2702,36 @@ index a7ad64a..e56eb9e 100644
 +}
 +
 +struct WritePayload<'a> {
-+    png_base64: &'a str,
-+    width: u32,
-+    height: u32,
++    image: GeneratedImagePayload<'a>,
 +    layer_name: &'a str,
 +}
 +
  unsafe fn write_slot(ptr: usize, value: u64) {
      std::ptr::write_volatile(ptr as *mut u64, value);
      fence(Ordering::SeqCst);
-@@ -172,6 +224,15 @@ fn clear_gates(app: &AppHandle) {
-     }
- }
+@@ -164,11 +257,16 @@ fn close_buffer_later(app: &AppHandle, gate_id: u64) {
  
+ fn clear_gates(app: &AppHandle) {
+     if let Some(gate) = app.try_state::<Mutex<GateState>>() {
+-        let mut gate = gate.lock().unwrap();
+-        gate.epoch = gate.epoch.wrapping_add(1);
+-        for tab in gate.tabs.values() {
+-            unsafe { write_slot(tab.ptr, 0) };
+-        }
++        gate.lock().unwrap().clear();
++    }
++}
++
 +pub(super) fn init_core(app: &AppHandle) {
 +    if app.try_state::<Mutex<State>>().is_none() {
 +        app.manage(Mutex::new(State::default()));
 +    }
 +    if app.try_state::<Mutex<GateState>>().is_none() {
 +        app.manage(Mutex::new(GateState::default()));
-+    }
-+}
-+
- pub(super) fn invalidate(app: &AppHandle) {
-     clear_gates(app);
-     if let Some(state) = app.try_state::<Mutex<State>>() {
-@@ -192,6 +253,14 @@ pub(super) fn on_tab_closed(app: &AppHandle, id: u32) {
+     }
+ }
+ 
+@@ -192,6 +290,14 @@ pub(super) fn on_tab_closed(app: &AppHandle, id: u32) {
      }
  }
  
@@ -2171,7 +2746,7 @@ index a7ad64a..e56eb9e 100644
  pub(super) fn enabled(app: &AppHandle) -> bool {
      matches!(
          app.config().identifier.as_str(),
-@@ -200,13 +269,13 @@ pub(super) fn enabled(app: &AppHandle) -> bool {
+@@ -200,13 +306,13 @@ pub(super) fn enabled(app: &AppHandle) -> bool {
      )
  }
  
@@ -2188,7 +2763,7 @@ index a7ad64a..e56eb9e 100644
      let _ = panel.with_webview(move |platform| unsafe {
          let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
              return;
-@@ -237,6 +306,7 @@ pub(super) fn attach(panel: &Webview) {
+@@ -237,6 +343,7 @@ pub(super) fn attach(panel: &Webview) {
      });
  }
  
@@ -2196,7 +2771,7 @@ index a7ad64a..e56eb9e 100644
  fn reply(app: &AppHandle, reply: PanelReply<'_>) {
      let Some(panel) = app.get_webview(LABEL) else {
          return;
-@@ -255,13 +325,14 @@ fn reply(app: &AppHandle, reply: PanelReply<'_>) {
+@@ -255,13 +362,14 @@ fn reply(app: &AppHandle, reply: PanelReply<'_>) {
      });
  }
  
@@ -2212,7 +2787,7 @@ index a7ad64a..e56eb9e 100644
          let owner = state.0.lock().unwrap();
          (owner.tab?, owner.generation)
      };
-@@ -279,6 +350,7 @@ fn source(app: &AppHandle) -> Option<Source> {
+@@ -279,6 +387,7 @@ fn source(app: &AppHandle) -> Option<Source> {
      })
  }
  
@@ -2220,7 +2795,7 @@ index a7ad64a..e56eb9e 100644
  fn dispatch(app: &AppHandle, action: Action) {
      match action {
          Action::Ready => reply(app, PanelReply::Enabled),
-@@ -288,12 +360,7 @@ fn dispatch(app: &AppHandle, action: Action) {
+@@ -288,12 +397,7 @@ fn dispatch(app: &AppHandle, action: Action) {
              let copied = base64::engine::general_purpose::STANDARD
                  .decode(PNG)
                  .ok()
@@ -2234,7 +2809,7 @@ index a7ad64a..e56eb9e 100644
              status(
                  app,
                  if copied {
-@@ -304,10 +371,14 @@ fn dispatch(app: &AppHandle, action: Action) {
+@@ -304,10 +408,14 @@ fn dispatch(app: &AppHandle, action: Action) {
              );
          }
          Action::Cancel { ticket } => {
@@ -2251,7 +2826,7 @@ index a7ad64a..e56eb9e 100644
                  state.pending = None;
              }
          }
-@@ -320,9 +391,11 @@ fn dispatch(app: &AppHandle, action: Action) {
+@@ -320,9 +428,11 @@ fn dispatch(app: &AppHandle, action: Action) {
                  }
                  let pending = if let Action::Confirm { ticket } = action {
                      let pending = state.pending.take();
@@ -2266,7 +2841,7 @@ index a7ad64a..e56eb9e 100644
                          drop(state);
                          return status(app, STALE);
                      };
-@@ -339,9 +412,36 @@ fn dispatch(app: &AppHandle, action: Action) {
+@@ -339,9 +449,32 @@ fn dispatch(app: &AppHandle, action: Action) {
              let app = app.clone();
              std::thread::spawn(move || {
                  if let Some(pending) = pending {
@@ -2275,19 +2850,15 @@ index a7ad64a..e56eb9e 100644
 +                        &app,
 +                        pending,
 +                        WritePayload {
-+                            png_base64: PNG,
-+                            width: 16,
-+                            height: 16,
++                            image: GeneratedImagePayload {
++                                png_base64: PNG,
++                                width: 16,
++                                height: 16,
++                            },
 +                            layer_name: "Pi 测试图",
 +                        },
 +                    );
-+                    let message = match outcome {
-+                        InsertOutcome::Written => "已插入测试图片。",
-+                        InsertOutcome::Stale => STALE,
-+                        InsertOutcome::Unavailable => UNAVAILABLE,
-+                        InsertOutcome::Unknown => UNKNOWN,
-+                        InsertOutcome::Busy => BUSY,
-+                    };
++                    let (_, _, message) = outcome.status("已插入测试图片。");
 +                    status(&app, message);
                  } else {
 -                    propose(&app, origin);
@@ -2305,7 +2876,7 @@ index a7ad64a..e56eb9e 100644
                  }
              });
          }
-@@ -349,6 +449,81 @@ fn dispatch(app: &AppHandle, action: Action) {
+@@ -349,6 +482,77 @@ fn dispatch(app: &AppHandle, action: Action) {
      }
  }
  
@@ -2333,9 +2904,7 @@ index a7ad64a..e56eb9e 100644
 +    app: &AppHandle,
 +    image_id: u64,
 +    ticket: u32,
-+    png_base64: &str,
-+    width: u32,
-+    height: u32,
++    image: GeneratedImagePayload<'_>,
 +) -> InsertOutcome {
 +    let Some(state_lock) = app.try_state::<Mutex<State>>() else {
 +        return InsertOutcome::Unavailable;
@@ -2363,9 +2932,7 @@ index a7ad64a..e56eb9e 100644
 +        app,
 +        pending,
 +        WritePayload {
-+            png_base64,
-+            width,
-+            height,
++            image,
 +            layer_name: "Pi 生成图",
 +        },
 +    )
@@ -2387,7 +2954,30 @@ index a7ad64a..e56eb9e 100644
  fn ensure_gate(app: &AppHandle, webview: &Webview, tab_id: u32, force_post: bool) -> Option<u64> {
      let existing = {
          let gate = app.try_state::<Mutex<GateState>>()?;
-@@ -477,6 +652,7 @@ fn eval(
+@@ -456,20 +660,10 @@ fn ensure_gate(app: &AppHandle, webview: &Webview, tab_id: u32, force_post: bool
+     Some(gate_id)
+ }
+ 
+-fn arm_gate(app: &AppHandle, tab_id: u32, expected_gate_id: u64, epoch_before: u64) -> Option<u64> {
++fn arm_gate(app: &AppHandle, tab_id: u32, expected_gate_id: u64, expected_epoch: u64) -> Option<u64> {
+     let gate = app.try_state::<Mutex<GateState>>()?;
+     let mut gate = gate.lock().unwrap();
+-    if gate.epoch != epoch_before {
+-        return None;
+-    }
+-    let ptr = gate
+-        .tabs
+-        .get(&tab_id)
+-        .filter(|tab| tab.gate_id == expected_gate_id)?
+-        .ptr;
+-    let token = next_token(&mut gate.seq);
+-    unsafe { write_slot(ptr, token) };
+-    Some(token)
++    gate.arm(tab_id, expected_gate_id, expected_epoch)
+ }
+ 
+ fn eval(
+@@ -477,6 +671,7 @@ fn eval(
      origin: &Source,
      gate_id: u64,
      expected: Option<&Target>,
@@ -2395,19 +2985,19 @@ index a7ad64a..e56eb9e 100644
      token: Option<u64>,
  ) -> Option<EditorReply> {
      let webview = crate::tabs::scriptable(app, origin.tab)?;
-@@ -485,7 +661,10 @@ fn eval(
+@@ -485,7 +680,10 @@ fn eval(
          "fileKey": origin.key,
          "deadline": deadline as u64,
          "expected": expected,
 -        "png": expected.map(|_| PNG),
-+        "png": payload.map(|p| p.png_base64),
-+        "width": payload.map(|p| p.width),
-+        "height": payload.map(|p| p.height),
++        "png": payload.map(|p| p.image.png_base64),
++        "width": payload.map(|p| p.image.width),
++        "height": payload.map(|p| p.image.height),
 +        "layerName": payload.map(|p| p.layer_name),
          "gateId": gate_id.to_string(),
          "tokenLo": token.map(|t| t as u32),
          "tokenHi": token.map(|t| (t >> 32) as u32),
-@@ -506,15 +685,22 @@ fn eval(
+@@ -506,20 +704,32 @@ fn eval(
  }
  
  fn finish(app: &AppHandle) {
@@ -2429,16 +3019,29 @@ index a7ad64a..e56eb9e 100644
          let mut gate_id = ensure_gate(app, &webview, origin.tab, false)?;
          for attempt in 0..4 {
 -            match eval(app, &origin, gate_id, None, None)? {
++            let gate_epoch = app.try_state::<Mutex<GateState>>()?.lock().unwrap().epoch;
 +            match eval(app, &origin, gate_id, None, None, None)? {
                  EditorReply::Target { target }
                      if target.file_key == origin.key
                          && source(app).as_ref() == Some(&origin) =>
-@@ -533,71 +719,68 @@ fn propose(app: &AppHandle, origin: Option<Source>) {
+                 {
+-                    return Some((origin, target, gate_id));
++                    let current_epoch = app.try_state::<Mutex<GateState>>()?.lock().unwrap().epoch;
++                    if current_epoch != gate_epoch {
++                        return None;
++                    }
++                    return Some((origin, target, gate_id, gate_epoch));
+                 }
+                 EditorReply::NeedGate if attempt < 3 => {
+                     if attempt == 0 {
+@@ -532,72 +742,160 @@ fn propose(app: &AppHandle, origin: Option<Source>) {
+         }
          None
      });
-     let Some((source, target, gate_id)) = result else {
+-    let Some((source, target, gate_id)) = result else {
 -        finish(app);
 -        return status(app, UNAVAILABLE);
++    let Some((source, target, gate_id, gate_epoch)) = result else {
 +        return Err(UNAVAILABLE);
      };
      let state = app.state::<Mutex<State>>();
@@ -2468,6 +3071,7 @@ index a7ad64a..e56eb9e 100644
          source,
          target,
          gate_id,
++        gate_epoch,
          expires: Instant::now() + EXPIRES,
      });
 -    state.busy = false;
@@ -2491,43 +3095,21 @@ index a7ad64a..e56eb9e 100644
 -        let _guard = GateClearGuard(app);
 -        if source(app).as_ref() != Some(&pending.source) || Instant::now() >= pending.expires {
 -            break 'run STALE;
--        }
--        match eval(
--            app,
--            &pending.source,
--            pending.gate_id,
--            Some(&pending.target),
--            Some(token),
--        ) {
--            Some(EditorReply::Written { target, node_id })
--                if target == pending.target
--                    && !node_id.trim().is_empty()
--                    && node_id.len() <= 128 =>
--            {
--                "已插入测试图片。"
--            }
--            Some(EditorReply::Stale) => STALE,
--            Some(EditorReply::Unavailable) => UNAVAILABLE,
--            _ => UNKNOWN,
--        }
 +fn commit_with_payload(
 +    app: &AppHandle,
 +    pending: Confirmation,
 +    payload: WritePayload<'_>,
 +) -> InsertOutcome {
 +    let _busy = BusyGuard(app);
-+    let Some(gate_lock) = app.try_state::<Mutex<GateState>>() else {
++    if app.try_state::<Mutex<GateState>>().is_none() {
 +        return InsertOutcome::Unavailable;
-+    };
-+    let epoch_before = gate_lock.lock().unwrap().epoch;
++    }
 +    if source(app).as_ref() != Some(&pending.source) || Instant::now() >= pending.expires {
 +        return InsertOutcome::Stale;
 +    }
-+    let Some(token) = arm_gate(app, pending.source.tab, pending.gate_id, epoch_before) else {
++    let Some(token) = arm_gate(app, pending.source.tab, pending.gate_id, pending.gate_epoch) else {
 +        return InsertOutcome::Stale;
-     };
--    finish(app);
--    status(app, message);
++    };
 +    // Always zero the SharedBuffer before returning (including on timeout).
 +    let _guard = GateClearGuard(app);
 +    if source(app).as_ref() != Some(&pending.source) || Instant::now() >= pending.expires {
@@ -2547,14 +3129,125 @@ index a7ad64a..e56eb9e 100644
 +                && node_id.len() <= 128 =>
 +        {
 +            InsertOutcome::Written
-+        }
+         }
+-        match eval(
+-            app,
+-            &pending.source,
+-            pending.gate_id,
+-            Some(&pending.target),
+-            Some(token),
+-        ) {
+-            Some(EditorReply::Written { target, node_id })
+-                if target == pending.target
+-                    && !node_id.trim().is_empty()
+-                    && node_id.len() <= 128 =>
+-            {
+-                "已插入测试图片。"
+-            }
+-            Some(EditorReply::Stale) => STALE,
+-            Some(EditorReply::Unavailable) => UNAVAILABLE,
+-            _ => UNKNOWN,
 +        Some(EditorReply::Stale) => InsertOutcome::Stale,
 +        Some(EditorReply::Unavailable) => InsertOutcome::Unavailable,
 +        _ => InsertOutcome::Unknown,
 +    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn sample_confirmation(gate_id: u64, gate_epoch: u64) -> Confirmation {
++        Confirmation {
++            ticket: 1,
++            kind: ConfirmationKind::Generated { image_id: 10 },
++            source: Source {
++                tab: 3,
++                generation: 2,
++                key: "SameKey123".to_string(),
++            },
++            target: Target {
++                file_key: "SameKey123".to_string(),
++                file_name: "Same Name".to_string(),
++                page_id: "1:1".to_string(),
++                page_name: "Page One".to_string(),
++                document_epoch: 12345.0,
++            },
++            gate_id,
++            gate_epoch,
++            expires: Instant::now() + EXPIRES,
+         }
+-    };
+-    finish(app);
+-    status(app, message);
++    }
++
++    #[test]
++    fn pi_insert_invalidate_between_propose_and_commit_rejects_even_with_identical_source() {
++        let mut slot = Box::new(0u64);
++        let ptr = (&mut *slot as *mut u64) as usize;
++        let mut gate = GateState::default();
++        gate.tabs.insert(3, TabGate { gate_id: 42, ptr });
++
++        // Capture gate_epoch at propose time.
++        let pending = sample_confirmation(42, gate.epoch);
++        let unchanged_source = pending.source.clone();
++
++        // Simulate invalidate() between propose and commit while source(app) & documentEpoch stay identical.
++        gate.clear();
++        assert_eq!(pending.source, unchanged_source);
++        assert_eq!(*slot, 0);
++
++        let armed = gate.arm(pending.source.tab, pending.gate_id, pending.gate_epoch);
++        assert_eq!(
++            armed, None,
++            "invalidate() between propose and commit must make arm_gate return None / Stale"
++        );
++        assert_eq!(*slot, 0, "SharedBuffer slot must remain zeroed when stale");
++
++        // Fresh propose capturing the new gate_epoch succeeds and writes a non-zero token.
++        let fresh = sample_confirmation(42, gate.epoch);
++        let token = gate
++            .arm(fresh.source.tab, fresh.gate_id, fresh.gate_epoch)
++            .expect("fresh confirmation with matching gate_epoch must arm");
++        assert_ne!(token, 0);
++        assert_eq!(*slot, token);
++
++        // Subsequent clear() zeroes the SharedBuffer slot and increments epoch.
++        gate.clear();
++        assert_eq!(*slot, 0);
++        assert_eq!(
++            gate.arm(fresh.source.tab, fresh.gate_id, fresh.gate_epoch),
++            None
++        );
++    }
++
++    #[test]
++    fn pi_insert_outcome_status_maps_all_variants_consistently() {
++        assert_eq!(
++            InsertOutcome::Written.status("已插入当前页面。"),
++            (true, "written", "已插入当前页面。")
++        );
++        assert_eq!(
++            InsertOutcome::Stale.status("unused"),
++            (false, "stale", STALE)
++        );
++        assert_eq!(
++            InsertOutcome::Unavailable.status("unused"),
++            (false, "unavailable", UNAVAILABLE)
++        );
++        assert_eq!(
++            InsertOutcome::Unknown.status("unused"),
++            (false, "unknown", UNKNOWN)
++        );
++        assert_eq!(
++            InsertOutcome::Busy.status("unused"),
++            (false, "busy", BUSY)
++        );
++    }
  }
 diff --git a/src-tauri/src/pi_insert_editor.js b/src-tauri/src/pi_insert_editor.js
-index 725ced2..ef1d76b 100644
+index 725ced2..1ff3e4c 100644
 --- a/src-tauri/src/pi_insert_editor.js
 +++ b/src-tauri/src/pi_insert_editor.js
 @@ -1,9 +1,9 @@
@@ -2575,15 +3268,15 @@ index 725ced2..ef1d76b 100644
    if (!expected) return { kind: 'target', target };
    if (!sameTarget(expected, target)) return stale;
  
-+  const w = width ?? 16;
-+  const h = height ?? 16;
-+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || w > 8192 || h < 1 || h > 8192) {
++  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || width > 8192 || height < 1 || height > 8192) {
 +    return unavailable;
 +  }
-+  const resolvedName =
-+    typeof layerName === 'string' && layerName.trim().length > 0 && layerName.length <= 128
-+      ? layerName.trim()
-+      : 'Pi 测试图';
++  if (typeof layerName !== 'string' || !layerName.trim().length || layerName.length > 128) {
++    return unavailable;
++  }
++  const resolvedName = layerName.trim();
++  const w = width;
++  const h = height;
 +
    let bytes;
    try {

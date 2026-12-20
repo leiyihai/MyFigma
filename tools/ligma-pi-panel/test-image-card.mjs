@@ -455,8 +455,56 @@ try {
   });
   assert.match(card2.querySelector('.pi-image-card-status').textContent, /已复制图片/);
 
-  // 6. new_session clears all cards and revokes all their blob: URLs
+  // 5b. process_exited closes open confirmation prompts & resets busy without destroying cards or breaking Copy
+  const confirmBox2 = card2.querySelector('.pi-image-card-confirm');
+  insertBtn2.dispatch('click', { isTrusted: true });
+  assert.equal(insertBtn1.disabled, true);
+  assert.equal(insertBtn2.disabled, true);
+  fakeHost.emit({
+    channel: 'pi-chat',
+    event: 'generated_insert_confirm',
+    requestId: posted.at(-1).requestId,
+    imageId: 102,
+    ticket: 8,
+    tab: 2,
+    target: { fileKey: 'KeyB456', fileName: 'Design B', pageId: '2:1', pageName: 'Page 2', documentEpoch: 1000 },
+  });
+  assert.equal(confirmBox2.hidden, false, '退出前确认框应处于打开状态');
+  fakeHost.emit({ channel: 'pi-chat', event: 'process_exited', error: 'Pi 进程意外退出' });
+  assert.equal(confirmBox2.hidden, true, 'process_exited 必须关闭已打开的确认框');
+  assert.equal(viewport.querySelectorAll('.pi-image-card').length, 2, 'process_exited 不得销毁已有图片卡片');
+  assert.equal(revokedBlobs.size, 0, 'process_exited 不得回收已有卡片的 blob URL');
+
+  // Also test process_exited while insert request is in-flight (busy === true)
+  insertBtn1.dispatch('click', { isTrusted: true });
+  assert.equal(insertBtn1.disabled, true, '请求进行中插入按钮应禁用');
+  assert.equal(insertBtn2.disabled, true);
+  fakeHost.emit({ channel: 'pi-chat', event: 'process_exited', error: 'Pi 进程再次退出' });
+  assert.equal(insertBtn1.disabled, false, 'process_exited 必须重置 busy 状态');
+  assert.equal(insertBtn2.disabled, false, 'process_exited 必须重新启用所有卡片的插入按钮');
+  assert.equal(viewport.querySelectorAll('.pi-image-card').length, 2);
+
+  // Copy image still works after process_exited
+  const postedBeforeCopyAfterExit = posted.length;
+  copyBtn2.dispatch('click', { isTrusted: true });
+  assert.equal(posted.length, postedBeforeCopyAfterExit + 1);
+  assert.equal(posted.at(-1).cmd, 'copy_generated_image');
+  assert.equal(posted.at(-1).imageId, 102);
+  fakeHost.emit({
+    channel: 'pi-chat',
+    event: 'generated_copy_result',
+    requestId: posted.at(-1).requestId,
+    imageId: 102,
+    ok: true,
+    text: '已复制图片，可手动粘贴。',
+  });
+  assert.match(card2.querySelector('.pi-image-card-status').textContent, /已复制图片/);
+
+  // 6. new_session closes any open lightbox, clears all cards, and revokes all their blob: URLs
   const cardBlobUrls = [card1.querySelector('img').src, card2.querySelector('img').src];
+  card1.querySelector('.pi-image-card-preview-btn').dispatch('click', { isTrusted: true });
+  assert.equal(lightbox.hidden, false, '新建会话前预览灯箱应处于打开状态');
+  assert.equal(lightbox.querySelector('img').src, cardBlobUrls[0]);
   fakeHost.emit({
     channel: 'pi-chat',
     event: 'new_session_result',
@@ -464,6 +512,8 @@ try {
     ok: true,
     cancelled: false,
   });
+  assert.equal(lightbox.hidden, true, '新建会话后必须关闭已打开的图片预览灯箱');
+  assert.equal(lightbox.querySelector('img').src, '', '新建会话后灯箱不得残留已回收的 blob URL');
   assert.equal(viewport.querySelectorAll('.pi-image-card').length, 0, '新建会话后必须清除所有图片卡片');
   for (const url of cardBlobUrls) {
     assert.equal(revokedBlobs.has(url), true, `新建会话必须回收 blob URL: ${url}`);

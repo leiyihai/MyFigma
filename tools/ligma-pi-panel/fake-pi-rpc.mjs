@@ -64,6 +64,61 @@ const writeRecord = obj => {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 };
 
+function emitToolStep(steps) {
+  for (const step of steps) {
+    writeRecord({
+      type: 'message_update',
+      assistantMessageEvent: {
+        type: 'toolcall_end',
+        toolCall: { id: step.id, name: step.name, arguments: step.args },
+      },
+    });
+    writeRecord({
+      type: 'tool_execution_start',
+      toolCallId: step.id,
+      toolName: step.name,
+      args: step.args,
+    });
+    writeRecord({
+      type: 'tool_execution_end',
+      toolCallId: step.id,
+      toolName: step.name,
+      isError: false,
+      result: { content: [{ type: 'text', text: step.executionText }] },
+    });
+  }
+  writeRecord({
+    type: 'message_end',
+    message: { role: 'assistant', stopReason: 'toolUse', content: [] },
+  });
+  for (const step of steps) {
+    writeRecord({
+      type: 'message_end',
+      message: {
+        role: 'toolResult',
+        toolCallId: step.id,
+        toolName: step.name,
+        isError: false,
+        content: step.resultContent,
+      },
+    });
+  }
+}
+
+function emitFinalReply(reply) {
+  writeRecord({ type: 'message_start', message: { role: 'assistant' } });
+  writeRecord({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: reply },
+  });
+  writeRecord({
+    type: 'message_end',
+    message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: reply }] },
+  });
+  writeRecord({ type: 'agent_end', messages: [], willRetry: false });
+  writeRecord({ type: 'agent_settled', aborted: false });
+}
+
 log({
   event: 'startup',
   argv: process.argv.slice(2),
@@ -499,194 +554,70 @@ async function handleRecord(record) {
     }
 
     if (message.includes('[ordinary-read-image]')) {
-      writeRecord({
-        type: 'message_update',
-        assistantMessageEvent: {
-          type: 'toolcall_end',
-          toolCall: { id: 'tc-read-only', name: 'read', arguments: { path: 'existing.png' } },
-        },
-      });
-      writeRecord({ type: 'tool_execution_start', toolCallId: 'tc-read-only', toolName: 'read' });
-      writeRecord({
-        type: 'tool_execution_end',
-        toolCallId: 'tc-read-only',
-        toolName: 'read',
-        isError: false,
-        result: { content: [{ type: 'text', text: 'Read existing.png' }] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: { role: 'assistant', stopReason: 'toolUse', content: [] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: {
-          role: 'toolResult',
-          toolCallId: 'tc-read-only',
-          toolName: 'read',
-          isError: false,
-          content: [
+      emitToolStep([
+        {
+          id: 'tc-read-only',
+          name: 'read',
+          args: { path: 'existing.png' },
+          executionText: 'Read existing.png',
+          resultContent: [
             { type: 'text', text: 'Read image existing.png' },
             { type: 'image', mimeType: 'image/png', data: FAKE_ORDINARY_READ_PNG_B64 },
           ],
         },
-      });
-      writeRecord({ type: 'message_start', message: { role: 'assistant' } });
-      const reply = '已读取现有图片 existing.png（未生成新图）。';
-      writeRecord({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: reply } });
-      writeRecord({
-        type: 'message_end',
-        message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: reply }] },
-      });
-      writeRecord({ type: 'agent_end', messages: [], willRetry: false });
-      writeRecord({ type: 'agent_settled', aborted: false });
+      ]);
+      emitFinalReply('已读取现有图片 existing.png（未生成新图）。');
       return;
     }
 
     if (message.includes('[code-render-image]')) {
-      writeRecord({
-        type: 'message_update',
-        assistantMessageEvent: {
-          type: 'toolcall_end',
-          toolCall: { id: 'tc-write', name: 'write', arguments: { path: 'out.svg' } },
+      emitToolStep([
+        {
+          id: 'tc-write',
+          name: 'write',
+          args: { path: 'out.svg' },
+          executionText: 'Wrote out.svg',
+          resultContent: [{ type: 'text', text: 'Wrote out.svg' }],
         },
-      });
-      writeRecord({ type: 'tool_execution_start', toolCallId: 'tc-write', toolName: 'write' });
-      writeRecord({
-        type: 'tool_execution_end',
-        toolCallId: 'tc-write',
-        toolName: 'write',
-        isError: false,
-        result: { content: [{ type: 'text', text: 'Wrote out.svg' }] },
-      });
-      writeRecord({
-        type: 'message_update',
-        assistantMessageEvent: {
-          type: 'toolcall_end',
-          toolCall: { id: 'tc-bash', name: 'bash', arguments: { command: 'render out.svg out.png' } },
+        {
+          id: 'tc-bash',
+          name: 'bash',
+          args: { command: 'render out.svg out.png' },
+          executionText: 'Rendered out.png (24x18)',
+          resultContent: [{ type: 'text', text: 'Rendered out.png (24x18)' }],
         },
-      });
-      writeRecord({ type: 'tool_execution_start', toolCallId: 'tc-bash', toolName: 'bash' });
-      writeRecord({
-        type: 'tool_execution_end',
-        toolCallId: 'tc-bash',
-        toolName: 'bash',
-        isError: false,
-        result: { content: [{ type: 'text', text: 'Rendered out.png (24x18)' }] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: { role: 'assistant', stopReason: 'toolUse', content: [] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: {
-          role: 'toolResult',
-          toolCallId: 'tc-write',
-          toolName: 'write',
-          isError: false,
-          content: [{ type: 'text', text: 'Wrote out.svg' }],
-        },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: {
-          role: 'toolResult',
-          toolCallId: 'tc-bash',
-          toolName: 'bash',
-          isError: false,
-          content: [{ type: 'text', text: 'Rendered out.png (24x18)' }],
-        },
-      });
-
+      ]);
       writeRecord({ type: 'message_start', message: { role: 'assistant' } });
-      writeRecord({
-        type: 'message_update',
-        assistantMessageEvent: {
-          type: 'toolcall_end',
-          toolCall: { id: 'tc-read-out', name: 'read', arguments: { path: 'out.png' } },
-        },
-      });
-      writeRecord({ type: 'tool_execution_start', toolCallId: 'tc-read-out', toolName: 'read' });
-      writeRecord({
-        type: 'tool_execution_end',
-        toolCallId: 'tc-read-out',
-        toolName: 'read',
-        isError: false,
-        result: { content: [{ type: 'text', text: 'Read out.png' }] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: { role: 'assistant', stopReason: 'toolUse', content: [] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: {
-          role: 'toolResult',
-          toolCallId: 'tc-read-out',
-          toolName: 'read',
-          isError: false,
-          content: [
+      emitToolStep([
+        {
+          id: 'tc-read-out',
+          name: 'read',
+          args: { path: 'out.png' },
+          executionText: 'Read out.png',
+          resultContent: [
             { type: 'text', text: 'Read image out.png' },
             { type: 'image', mimeType: 'image/png', data: FAKE_CODE_RENDER_PNG_B64 },
           ],
         },
-      });
-
-      writeRecord({ type: 'message_start', message: { role: 'assistant' } });
-      const reply = '已完成代码绘制并转为 PNG：\n\n![preview](out.png)';
-      writeRecord({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: reply } });
-      writeRecord({
-        type: 'message_end',
-        message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: reply }] },
-      });
-      writeRecord({ type: 'agent_end', messages: [], willRetry: false });
-      writeRecord({ type: 'agent_settled', aborted: false });
+      ]);
+      emitFinalReply('已完成代码绘制并转为 PNG：\n\n![preview](out.png)');
       return;
     }
 
     if (message.includes('[gen-image]')) {
-      writeRecord({
-        type: 'message_update',
-        assistantMessageEvent: {
-          type: 'toolcall_end',
-          toolCall: { id: 'tc-gen', name: 'generate_image', arguments: { prompt: message } },
-        },
-      });
-      writeRecord({ type: 'tool_execution_start', toolCallId: 'tc-gen', toolName: 'generate_image' });
-      writeRecord({
-        type: 'tool_execution_end',
-        toolCallId: 'tc-gen',
-        toolName: 'generate_image',
-        isError: false,
-        result: { content: [{ type: 'text', text: 'Generated 24x18 PNG' }] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: { role: 'assistant', stopReason: 'toolUse', content: [] },
-      });
-      writeRecord({
-        type: 'message_end',
-        message: {
-          role: 'toolResult',
-          toolCallId: 'tc-gen',
-          toolName: 'generate_image',
-          isError: false,
-          content: [
+      emitToolStep([
+        {
+          id: 'tc-gen',
+          name: 'generate_image',
+          args: { prompt: message },
+          executionText: 'Generated 24x18 PNG',
+          resultContent: [
             { type: 'text', text: 'Generated image' },
             { type: 'image', mimeType: 'image/png', data: FAKE_GEN_TOOL_PNG_B64 },
           ],
         },
-      });
-      writeRecord({ type: 'message_start', message: { role: 'assistant' } });
-      const reply = '已通过生图工具生成结果。';
-      writeRecord({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: reply } });
-      writeRecord({
-        type: 'message_end',
-        message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: reply }] },
-      });
-      writeRecord({ type: 'agent_end', messages: [], willRetry: false });
-      writeRecord({ type: 'agent_settled', aborted: false });
+      ]);
+      emitFinalReply('已通过生图工具生成结果。');
       return;
     }
 
