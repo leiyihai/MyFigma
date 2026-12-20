@@ -1,6 +1,6 @@
-# Windows 自用 Ligma Pi 面板：#94 / #95 / #96 / #99
+# Windows 自用 Ligma Pi 面板
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)及 [会话状态与模型／推理档位切换](0007-pi-status-models.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)及 [窄栏消息阅读](0008-pi-reading-ux.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -84,11 +84,15 @@ node "$workflow/test-draft.mjs" "$scratch/dist"
   - 阻塞渲染器竞态（`#hold` 阻塞 Tab B → 点击确认 → 释放前切到 Tab A 再切回 Tab B）：共享内存令牌即时清零，释放后 `createImage` 与 `createRectangle` 调用数均为 0，状态提示「回贴目标已变化」。
   - 只读（`mode !== 'default'` 及 `default` 模式下 `createImage` 抛权限异常）、断连、缺少或不一致的 `fileKey` 均干净拒写（「无法确认可写」），保留预览和「复制图片」。
   - 超时（`#block` 超过 2 秒派发窗口）：返回「结果未知」前已清零共享内存，释放后无迟到 `createImage` / `createRectangle` 调用且无自动重试；`createRectangle` 后失败与回执不完整均报告「结果未知」且不自动重试。
-- **默认关闭与回归**：不带特性的 `--insert-disabled` 与默认 `#94` 构建看不到 `.pi-insert` UI 且二进制不含测试 PNG 与 `myfigma-pi-insert-gate`；`test-draft.mjs` 与 `#94` 编辑器回归均通过。
+- **默认关闭与回归**：不带特性的 `--insert-disabled` 与默认 `#94` 构建看不到 `.pi-insert` UI 且二进制不含测试 PNG 与 `myfigma-pi-insert-gate`；`test-draft.mjs` 与 `#94` 编辑器回归均通过。合入 #97 后，在普通用户权限下重跑 `--insert` 通过；夹具只断言对应卡片或输入区的预览，不会误选消息区的图片放大查看器。
 
 ### 真实 Windows 账号：待实机验收（不以替身代替）
 
-单独构建候选，不覆盖现有正式版 exe；使用独立验收身份（`io.github.leiyihai.myfigma.ligma-pi-insert-acceptance`）在可丢弃测试 Design 文件中完成同页、切页、同名跨文件及「复制图片」实机验收后，再关闭 #95。
+单独构建候选，不覆盖现有正式版 exe；仅使用独立验收身份（`io.github.leiyihai.myfigma.ligma-pi-insert-acceptance`）登录。不要在生产稿里测试。
+
+1. 在可丢弃 Design A 选中一层，在 Pi 打开测试结果；仅预览不应新增图层。点击「插入当前页面」，核对文件和页面，确认；仅新增一个 16×16「Pi 测试图」，原图层、选区不变。
+2. 再次打开确认，先切到 A 的另一页，再点「确认插入」；两页均不得新增。重新发起并确认后，只在新页新增一层。
+3. 在 A 打开确认后切到同名 Design B，再打开 Pi 并点「确认插入」；两份文件均不得新增。重新发起并确认后，只在 B 当前页新增一层。检查失败时仍有预览和「复制图片」。完成以上实机步骤后再关闭 #95。
 
 ```bash
 (
@@ -128,7 +132,17 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 
 - **自动化通过（Fake Pi + 单元测试）**：`cargo test --locked --offline` 63 通过 / 0 失败（含 `pi_rpc` 5 项 + `pi_chat` 1 项）；`test-thread.mjs` 通过（安全 Markdown、代码块复制、表格横滚容器、工具折叠、上滚不抢位置、零 `innerHTML`）；`0001`–`0006` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`；`myfigma-ligma-pi.exe`、`myfigma-ligma-pi-test.exe`、`myfigma-ligma-pi-insert-fixture.exe` 均通过 `--locked --offline` release 构建。
 - **真实 Pi 1.8.0 RPC 冒烟通过**：`real_pi_receives_image_png_and_streams_reply` 使用本机已配置模型在独立临时 `--session-dir` 发送 16×16 PNG，真实 Pi `get_messages` 含精确非空 `image/png` 块并返回流式回复（「已收到，图中是左蓝右橙的渐变图。」），退出后 `~/.pi/agent/settings.json` 与 `~/.pi/agent/sessions` 均未变化。
-- **待普通用户权限（Medium Integrity）终端与实机复验**：当前自动化环境为 High Integrity 提权终端，WebView2 忽略 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 且 Edge 无头自动降权分离 stdout，因此 `test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-draft.mjs`、`test-editor.mjs` 回归及真实登录 Ligma 面板实机验收需在普通用户权限终端执行。
+- **普通权限 Windows 回归**：合入 #97 后，`test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-editor.mjs`（普通构建与 `--insert`）、`test-draft.mjs` 均通过。真实 Pi 从独立会话收到非空 image/png，并通过 WebView2 面板回复「左半边蓝色，右半边橙色的图片。」测试仍使用合成设计文档，不代替登录后的面板验收。
+
+## #97：窄栏消息阅读
+
+在 308px 和 200px 的 Chromium/Edge 测试中验证主题跟随、长中文与宽表格／代码块不撑宽侧栏、代码复制、工具折叠与上滚不抢位置。合并后同时复跑了 #99 状态栏测试。真实 Windows Agents 侧栏里的登录验收仍待完成。
+
+```bash
+node "$workflow/test-thread.mjs" "$scratch/dist"
+node "$workflow/test-reading.mjs" "$scratch/dist"
+node "$workflow/test-status-models.mjs" "$scratch/dist"
+```
 
 ## #99：会话状态、可搜索模型与推理档位切换
 

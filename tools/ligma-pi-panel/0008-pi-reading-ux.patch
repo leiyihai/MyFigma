@@ -1,0 +1,2454 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index 987f13c29b5890f1021854b1829f3216d1700375..b1054313a3c3750209fe63e5b188e89a3a70d743 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -1,143 +1,731 @@
++/* Ligma Figma UI3 palette defaults, overridden live by dist/pi-panel/theme.js */
+ :root {
+-  color-scheme: light dark;
+-  font: 12px/1.5 system-ui, sans-serif;
+-  --pi-border: color-mix(in srgb, CanvasText 16%, transparent);
+-  --pi-muted: color-mix(in srgb, CanvasText 8%, Canvas);
+-  --pi-muted-text: color-mix(in srgb, CanvasText 65%, Canvas);
+-  --pi-accent: AccentColor;
+-  --pi-error: #c62828;
++  color-scheme: dark;
++  --bg: #2c2c2c;
++  --bg-secondary: #383838;
++  --bg-tertiary: #444444;
++  --border: #444444;
++  --text: #ffffff;
++  --text-secondary: rgba(255, 255, 255, 0.72);
++  --text-tertiary: rgba(255, 255, 255, 0.45);
++  --brand: #0d99ff;
++  --hover: rgba(255, 255, 255, 0.06);
++  --code-bg: #232323;
++  --error: #f26c63;
++  --error-bg: rgba(242, 108, 99, 0.12);
++  --shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
++  font-family: var(--ligma-font, "Inter"), "PingFang SC", "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
++  font-size: 12px;
++  line-height: 1.5;
+ }
++
++@media (prefers-color-scheme: light) {
++  :root {
++    color-scheme: light;
++    --bg: #ffffff;
++    --bg-secondary: #f5f5f5;
++    --bg-tertiary: #e6e6e6;
++    --border: #e6e6e6;
++    --text: rgba(0, 0, 0, 0.9);
++    --text-secondary: rgba(0, 0, 0, 0.58);
++    --text-tertiary: rgba(0, 0, 0, 0.38);
++    --brand: #0d99ff;
++    --hover: rgba(0, 0, 0, 0.04);
++    --code-bg: #f8f8f8;
++    --error: #c62828;
++    --error-bg: rgba(198, 40, 40, 0.08);
++    --shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
++  }
++}
++
++:root.dark {
++  color-scheme: dark;
++  --hover: rgba(255, 255, 255, 0.06);
++  --code-bg: color-mix(in srgb, var(--bg) 82%, #000000);
++  --error: #f26c63;
++  --error-bg: rgba(242, 108, 99, 0.12);
++  --shadow: 0 2px 10px rgba(0, 0, 0, 0.34);
++}
++
++:root.light {
++  color-scheme: light;
++  --hover: rgba(0, 0, 0, 0.04);
++  --code-bg: color-mix(in srgb, var(--bg-secondary) 75%, var(--bg));
++  --error: #c62828;
++  --error-bg: rgba(198, 40, 40, 0.08);
++  --shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
++}
++
+ * { box-sizing: border-box; }
+-body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: Canvas; color: CanvasText; }
+-header { padding: 10px 12px; font-weight: 650; border-bottom: 1px solid var(--pi-border); flex-shrink: 0; }
+-main { min-height: 0; flex: 1; display: flex; flex-direction: column; padding: 8px 10px 10px; gap: 8px; }
++[hidden] { display: none !important; }
++
++html, body {
++  margin: 0;
++  width: 100%;
++  height: 100vh;
++  overflow: hidden;
++  background: var(--bg);
++  color: var(--text);
++  font-weight: var(--ligma-regular, 450);
++  -webkit-font-smoothing: antialiased;
++}
++
++body {
++  display: flex;
++  flex-direction: column;
++}
++
++header {
++  padding: 9px 12px;
++  font-size: 12px;
++  font-weight: 600;
++  border-bottom: 1px solid var(--border);
++  flex-shrink: 0;
++}
++
++main {
++  min-width: 0;
++  min-height: 0;
++  width: 100%;
++  flex: 1;
++  display: flex;
++  flex-direction: column;
++  padding: 8px 10px 10px;
++  gap: 8px;
++}
++
++/* Adapted assistant-ui Thread layout for narrow Agents sidebar (180-580px) */
++.aui-thread-root {
++  position: relative;
++  flex: 1;
++  min-width: 0;
++  min-height: 0;
++  width: 100%;
++  display: flex;
++  flex-direction: column;
++}
++
++.aui-thread-viewport {
++  flex: 1;
++  min-width: 0;
++  min-height: 0;
++  width: 100%;
++  overflow-y: auto;
++  overflow-x: hidden;
++  overflow-anchor: none;
++  overscroll-behavior: contain;
++  scrollbar-width: thin;
++  scrollbar-color: var(--border) transparent;
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++  padding: 4px 2px 12px;
++}
+ 
+-/* Adapted assistant-ui Thread layout for narrow Agents sidebar */
+-.aui-thread-root { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+-.aui-thread-viewport { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 8px; }
+ .aui-thread-scroll-to-bottom {
+-  position: absolute; right: 8px; bottom: 8px;
+-  padding: 4px 8px; border-radius: 999px; border: 1px solid var(--pi-border);
+-  background: Canvas; color: CanvasText; cursor: pointer; font-size: 11px;
++  position: absolute;
++  right: 8px;
++  bottom: 8px;
++  z-index: 5;
++  padding: 4px 10px;
++  border-radius: 999px;
++  border: 1px solid var(--border);
++  background: var(--bg-secondary);
++  color: var(--text);
++  box-shadow: var(--shadow);
++  cursor: pointer;
++  font-size: 11px;
++  line-height: 1.4;
++}
++.aui-thread-scroll-to-bottom:hover {
++  background: var(--bg-tertiary, var(--hover));
++}
++
++/* User message: right-aligned low-contrast rounded bubble */
++.aui-user-message {
++  display: flex;
++  flex-direction: column;
++  align-items: flex-end;
++  gap: 6px;
++  min-width: 0;
++  max-width: 100%;
++}
++
++.aui-user-attachments {
++  display: flex;
++  flex-wrap: wrap;
++  justify-content: flex-end;
++  gap: 6px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+-.aui-user-message { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+-.aui-user-attachments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
+ .aui-user-message-content {
+-  max-width: 88%; padding: 6px 10px; border-radius: 10px;
+-  background: var(--pi-muted); color: CanvasText;
+-  white-space: pre-wrap; overflow-wrap: anywhere;
++  max-width: 88%;
++  min-width: 0;
++  padding: 7px 11px;
++  border-radius: 12px;
++  background: var(--bg-secondary);
++  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
++  color: var(--text);
++  font-size: 12.5px;
++  line-height: 1.55;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  word-break: break-word;
++}
++
++/* Pi assistant reply: left-aligned, full content width, NO outer bubble */
++.aui-assistant-message {
++  display: flex;
++  flex-direction: column;
++  align-items: stretch;
++  gap: 6px;
++  width: 100%;
++  min-width: 0;
++  max-width: 100%;
++  padding: 0 2px;
++  background: transparent;
++  border: none;
++  border-radius: 0;
++}
++
++.aui-assistant-content {
++  width: 100%;
++  min-width: 0;
++  max-width: 100%;
++  font-size: 12.5px;
++  line-height: 1.55;
++  color: var(--text);
++  overflow-wrap: anywhere;
++  word-break: break-word;
++}
++
++.aui-assistant-images {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++  min-width: 0;
++  max-width: 100%;
++}
++
++.aui-message-image-btn {
++  display: inline-flex;
++  padding: 0;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--bg-secondary);
++  overflow: hidden;
++  max-width: 100%;
++  cursor: zoom-in;
++}
++.aui-message-image-btn:hover {
++  border-color: var(--brand);
++}
++.aui-message-image-btn:focus-visible {
++  outline: 2px solid var(--brand);
++  outline-offset: 1px;
++}
++
++.aui-message-image {
++  display: block;
++  max-width: 100%;
++  max-height: 160px;
++  object-fit: contain;
++}
++
++.aui-streaming-indicator {
++  font-size: 10px;
++  color: var(--text-secondary);
++  line-height: 1;
+ }
+ 
+-.aui-assistant-message { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; padding: 0 2px; }
+-.aui-assistant-content { min-width: 0; overflow-wrap: anywhere; }
+-.aui-assistant-images { display: flex; flex-wrap: wrap; gap: 6px; }
+-.aui-message-image { max-width: 100%; max-height: 140px; border-radius: 6px; object-fit: contain; border: 1px solid var(--pi-border); }
+-.aui-streaming-indicator { font-size: 10px; color: var(--pi-muted-text); }
+ .aui-message-error {
+-  padding: 6px 8px; border-radius: 6px; border: 1px solid var(--pi-error);
+-  color: var(--pi-error); overflow-wrap: anywhere;
+-}
+-
+-.aui-reasoning-group, .aui-tool-group { font-size: 11px; color: var(--pi-muted-text); }
+-.aui-reasoning-group summary, .aui-tool-group summary { cursor: pointer; user-select: none; }
+-.aui-reasoning-body { margin-top: 4px; padding: 6px; border-left: 2px solid var(--pi-border); white-space: pre-wrap; overflow-wrap: anywhere; }
+-.aui-tool-list { padding-left: 12px; margin: 4px 0 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+-.aui-tool-detail { margin: 2px 0 0; padding: 4px 6px; background: var(--pi-muted); border-radius: 4px; overflow-x: auto; max-height: 120px; }
+-
+-.aui-md-p { margin: 0 0 6px; }
+-.aui-md-p:last-child { margin-bottom: 0; }
+-.aui-md-heading { margin: 8px 0 4px; font-size: 13px; font-weight: 650; }
+-.aui-md-list { margin: 4px 0; padding-left: 18px; }
+-.aui-md-inline-code { padding: 1px 4px; border-radius: 4px; background: var(--pi-muted); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+-.aui-md-code-block { margin: 6px 0; border: 1px solid var(--pi-border); border-radius: 6px; overflow: hidden; }
+-.aui-md-code-header { display: flex; justify-content: space-between; align-items: center; padding: 3px 8px; background: var(--pi-muted); font-size: 11px; }
+-.aui-md-pre { margin: 0; padding: 8px; overflow-x: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+-.aui-md-blockquote { margin: 6px 0; padding: 4px 8px; border-left: 2px solid var(--pi-border); color: var(--pi-muted-text); }
+-.aui-md-table-wrapper { margin: 6px 0; max-width: 100%; overflow-x: auto; }
+-.aui-md-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 11px; }
+-.aui-md-table th, .aui-md-table td { border: 1px solid var(--pi-border); padding: 4px 6px; text-align: left; }
+-.aui-md-table th { background: var(--pi-muted); font-weight: 600; }
++  padding: 6px 8px;
++  border-radius: 6px;
++  border: 1px solid var(--error);
++  background: var(--error-bg);
++  color: var(--error);
++  font-size: 12px;
++  line-height: 1.45;
++  overflow-wrap: anywhere;
++}
++
++/* Collapsible reasoning & tool process (default closed, single-line summary) */
++.aui-reasoning-group,
++.aui-tool-group {
++  min-width: 0;
++  max-width: 100%;
++  font-size: 11px;
++  color: var(--text-secondary);
++}
++
++.aui-reasoning-details,
++.aui-tool-details {
++  min-width: 0;
++  max-width: 100%;
++  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
++  border-radius: 6px;
++  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
++  overflow: hidden;
++}
++
++.aui-reasoning-summary,
++.aui-tool-summary {
++  display: block;
++  padding: 4px 8px;
++  cursor: pointer;
++  user-select: none;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  color: var(--text-secondary);
++  line-height: 1.4;
++}
++.aui-reasoning-summary:hover,
++.aui-tool-summary:hover {
++  background: var(--hover);
++  color: var(--text);
++}
++
++.aui-reasoning-body {
++  padding: 6px 8px;
++  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  max-height: 180px;
++  overflow-y: auto;
++  line-height: 1.45;
++}
++
++.aui-tool-list {
++  padding: 6px 8px;
++  margin: 0;
++  list-style: none;
++  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  min-width: 0;
++  max-width: 100%;
++}
++
++.aui-tool-item {
++  min-width: 0;
++  max-width: 100%;
++}
++.aui-tool-item[data-error="true"] .aui-tool-title {
++  color: var(--error);
++}
++
++.aui-tool-title {
++  font-weight: 550;
++  color: var(--text);
++  overflow-wrap: anywhere;
++}
++
++.aui-tool-args,
++.aui-tool-detail {
++  margin: 3px 0 0;
++  padding: 5px 7px;
++  background: var(--code-bg);
++  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
++  border-radius: 4px;
++  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
++  font-size: 11px;
++  line-height: 1.4;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  overflow-x: auto;
++  overflow-y: auto;
++  max-width: 100%;
++  max-height: 120px;
++}
++
++/* Safe Markdown elements */
++.aui-md-p {
++  margin: 0 0 8px;
++  line-height: 1.55;
++}
++.aui-md-p:last-child {
++  margin-bottom: 0;
++}
++
++.aui-md-heading {
++  margin: 10px 0 5px;
++  font-weight: 650;
++  line-height: 1.35;
++  color: var(--text);
++}
++.aui-md-heading:first-child {
++  margin-top: 0;
++}
++.aui-md-h1 { font-size: 15px; }
++.aui-md-h2 { font-size: 14px; }
++.aui-md-h3 { font-size: 13px; }
++.aui-md-h4 { font-size: 12.5px; }
++
++.aui-md-list {
++  margin: 6px 0;
++  padding-left: 18px;
++  line-height: 1.55;
++}
++.aui-md-list li + li {
++  margin-top: 3px;
++}
++
++.aui-md-hr {
++  margin: 10px 0;
++  border: none;
++  border-top: 1px solid var(--border);
++}
++
++.aui-md-del {
++  color: var(--text-secondary);
++  text-decoration: line-through;
++}
++
++.aui-md-link {
++  color: var(--brand);
++  text-decoration: underline dotted;
++  text-underline-offset: 2px;
++  cursor: help;
++  overflow-wrap: anywhere;
++}
++
++.aui-md-inline-code {
++  padding: 1px 4px;
++  border-radius: 4px;
++  background: var(--bg-secondary);
++  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
++  font-size: 11.5px;
++  overflow-wrap: anywhere;
++}
++
++.aui-md-code-block {
++  margin: 8px 0;
++  width: 100%;
++  min-width: 0;
++  max-width: 100%;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  overflow: hidden;
++  background: var(--code-bg);
++}
++
++.aui-code-header,
++.aui-md-code-header {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  gap: 8px;
++  padding: 4px 8px;
++  background: var(--bg-secondary);
++  border-bottom: 1px solid var(--border);
++  font-size: 11px;
++  color: var(--text-secondary);
++}
++
++.aui-code-lang,
++.aui-md-code-lang {
++  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.aui-code-copy,
++.aui-md-code-copy {
++  flex-shrink: 0;
++  padding: 2px 7px;
++  border: 1px solid var(--border);
++  border-radius: 4px;
++  background: transparent;
++  color: var(--text);
++  font-size: 11px;
++  line-height: 1.3;
++  cursor: pointer;
++}
++.aui-code-copy:hover,
++.aui-md-code-copy:hover {
++  background: var(--hover);
++}
++.aui-code-copy[data-copied="true"] {
++  border-color: var(--brand);
++  color: var(--brand);
++}
++
++.aui-md-pre {
++  margin: 0;
++  padding: 8px 10px;
++  width: 100%;
++  max-width: 100%;
++  overflow-x: auto;
++  scrollbar-width: thin;
++  scrollbar-color: var(--border) transparent;
++  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
++  font-size: 11.5px;
++  line-height: 1.45;
++  white-space: pre;
++  tab-size: 2;
++}
++
++.aui-md-blockquote {
++  margin: 8px 0;
++  padding: 4px 10px;
++  border-left: 2px solid var(--border);
++  color: var(--text-secondary);
++}
++
++.aui-md-table-wrapper {
++  margin: 8px 0;
++  width: 100%;
++  min-width: 0;
++  max-width: 100%;
++  overflow-x: auto;
++  scrollbar-width: thin;
++  scrollbar-color: var(--border) transparent;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++}
++
++.aui-md-table {
++  border-collapse: collapse;
++  width: max-content;
++  min-width: 100%;
++  font-size: 11.5px;
++  line-height: 1.45;
++}
++
++.aui-md-table th,
++.aui-md-table td {
++  border-bottom: 1px solid var(--border);
++  border-right: 1px solid var(--border);
++  padding: 5px 8px;
++  text-align: left;
++  vertical-align: top;
++}
++.aui-md-table th:last-child,
++.aui-md-table td:last-child {
++  border-right: none;
++}
++.aui-md-table tbody tr:last-child td {
++  border-bottom: none;
++}
++.aui-md-table th {
++  background: var(--bg-secondary);
++  font-weight: 600;
++}
++.aui-md-table th[data-align="center"],
++.aui-md-table td[data-align="center"] {
++  text-align: center;
++}
++.aui-md-table th[data-align="right"],
++.aui-md-table td[data-align="right"] {
++  text-align: right;
++}
++
++/* Click-to-zoom image preview lightbox */
++.aui-image-lightbox {
++  position: absolute;
++  inset: 0;
++  z-index: 20;
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: 8px;
++  padding: 12px;
++  background: color-mix(in srgb, var(--bg) 92%, transparent);
++}
++
++.aui-image-lightbox-close {
++  align-self: flex-end;
++  padding: 3px 9px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--bg-secondary);
++  color: var(--text);
++  font-size: 11px;
++  cursor: pointer;
++}
++.aui-image-lightbox-close:hover {
++  background: var(--hover);
++}
++
++.aui-image-lightbox-img {
++  max-width: 100%;
++  max-height: calc(100% - 36px);
++  object-fit: contain;
++  border-radius: 6px;
++  border: 1px solid var(--border);
++  background: var(--bg-secondary);
++}
+ 
+ /* Composer */
+-.pi-composer { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--pi-border); padding-top: 8px; }
+-.pi-composer ul { padding: 0; margin: 0; list-style: none; overflow: auto; max-height: 150px; }
+-.pi-composer li { display: flex; align-items: start; gap: 8px; margin-bottom: 6px; }
+-.pi-composer img { max-width: 70%; max-height: 96px; object-fit: contain; }
+-.pi-composer textarea { min-width: 0; width: 100%; min-height: 60px; resize: none; font: inherit; padding: 8px; border: 1px solid var(--pi-border); border-radius: 6px; }
+-.pi-composer-actions { display: flex; justify-content: flex-end; gap: 6px; }
+-p[role="status"] { margin: 0; font-size: 11px; color: var(--pi-muted-text); overflow-wrap: anywhere; }
+-p[role="status"][data-error="true"] { color: var(--pi-error); }
+-button { font: inherit; }
++.pi-composer {
++  flex-shrink: 0;
++  min-width: 0;
++  width: 100%;
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  border-top: 1px solid var(--border);
++  padding-top: 8px;
++}
++
++.pi-composer ul {
++  padding: 0;
++  margin: 0;
++  list-style: none;
++  overflow: auto;
++  max-height: 150px;
++}
++
++.pi-composer li {
++  display: flex;
++  align-items: start;
++  gap: 8px;
++  margin-bottom: 6px;
++}
++
++.pi-composer img {
++  max-width: 70%;
++  max-height: 96px;
++  object-fit: contain;
++  border-radius: 4px;
++  border: 1px solid var(--border);
++}
++
++.pi-composer textarea {
++  min-width: 0;
++  width: 100%;
++  min-height: 60px;
++  resize: none;
++  font: inherit;
++  padding: 8px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--bg-secondary);
++  color: var(--text);
++}
++.pi-composer textarea:focus-visible {
++  outline: 2px solid var(--brand);
++  outline-offset: -1px;
++}
++
++.pi-composer-actions {
++  display: flex;
++  justify-content: flex-end;
++  gap: 6px;
++}
++
++.pi-send {
++  padding: 4px 12px;
++  border: 1px solid transparent;
++  border-radius: 5px;
++  background: var(--brand);
++  color: #ffffff;
++  cursor: pointer;
++}
++.pi-send:disabled {
++  opacity: 0.45;
++  cursor: default;
++}
++
++p[role="status"] {
++  margin: 0;
++  font-size: 11px;
++  color: var(--text-secondary);
++  overflow-wrap: anywhere;
++}
++p[role="status"][data-error="true"] {
++  color: var(--error);
++}
++
++button {
++  font: inherit;
++}
+ 
+ /* #95 acceptance card */
+-.pi-insert { flex-shrink: 0; overflow: auto; overflow-wrap: anywhere; border-top: 1px solid var(--pi-border); padding-top: 6px; }
++.pi-insert {
++  flex-shrink: 0;
++  min-width: 0;
++  max-width: 100%;
++  overflow: auto;
++  overflow-wrap: anywhere;
++  border-top: 1px solid var(--border);
++  padding-top: 6px;
++}
+ .pi-insert button { margin: 2px; }
+ .pi-insert img { vertical-align: middle; }
+ 
+ /* #99 compact status footer, searchable model/thinking picker, and session details */
+ .pi-status-bar {
+-  position: relative; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+-  border-top: 1px solid var(--pi-border); padding-top: 6px; font-size: 11px;
++  position: relative; flex-shrink: 0; min-width: 0; max-width: 100%;
++  display: flex; flex-direction: column; gap: 6px;
++  border-top: 1px solid var(--border); padding-top: 6px; font-size: 11px;
+ }
+ .pi-status-footer {
+-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0;
++  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; max-width: 100%;
+ }
+ .pi-status-btn {
+   max-width: 100%; padding: 2px 6px; border-radius: 5px;
+-  border: 1px solid var(--pi-border); background: var(--pi-muted); color: CanvasText;
++  border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text);
+   cursor: pointer; font-size: 11px; line-height: 1.4;
+   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+ }
++.pi-status-btn:hover:not(:disabled) { background: var(--bg-tertiary, var(--hover)); }
+ .pi-status-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+ .pi-status-model { max-width: 150px; }
+-.pi-status-meta { color: var(--pi-muted-text); white-space: nowrap; }
++.pi-status-meta { color: var(--text-secondary); white-space: nowrap; }
+ .pi-status-meta:empty { display: none; }
+ .pi-status-details { margin-left: auto; }
+ 
+ .pi-status-popover {
+-  border: 1px solid var(--pi-border); border-radius: 8px; padding: 8px;
+-  background: Canvas; display: flex; flex-direction: column; gap: 6px;
+-  max-height: 240px; overflow-y: auto;
++  border: 1px solid var(--border); border-radius: 8px; padding: 8px;
++  background: var(--bg); color: var(--text); box-shadow: var(--shadow);
++  display: flex; flex-direction: column; gap: 6px;
++  max-height: 240px; overflow-y: auto; min-width: 0; max-width: 100%;
+ }
+ .pi-status-popover[hidden] { display: none; }
+ .pi-popover-header {
+   display: flex; justify-content: space-between; align-items: center; gap: 6px;
+ }
+ .pi-popover-close {
+-  padding: 1px 6px; border-radius: 4px; border: 1px solid var(--pi-border);
+-  background: transparent; color: var(--pi-muted-text); cursor: pointer; font-size: 11px;
++  padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border);
++  background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 11px;
+ }
+ .pi-model-search {
+   width: 100%; min-width: 0; padding: 4px 6px; font: inherit;
+-  border: 1px solid var(--pi-border); border-radius: 5px;
+-  background: Canvas; color: CanvasText;
++  border: 1px solid var(--border); border-radius: 5px;
++  background: var(--bg-secondary); color: var(--text);
+ }
+ .pi-model-list {
+   display: flex; flex-direction: column; gap: 3px; max-height: 120px; overflow-y: auto;
+ }
+ .pi-model-option {
+   width: 100%; text-align: left; padding: 4px 6px; border-radius: 5px;
+-  border: 1px solid transparent; background: transparent; color: CanvasText;
++  border: 1px solid transparent; background: transparent; color: var(--text);
+   cursor: pointer; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+ }
+-.pi-model-option:hover:not(:disabled) { background: var(--pi-muted); }
++.pi-model-option:hover:not(:disabled) { background: var(--hover); }
+ .pi-model-option[data-selected="true"] {
+-  border-color: var(--pi-border); background: var(--pi-muted); font-weight: 600;
++  border-color: var(--border); background: var(--bg-secondary); font-weight: 600;
+ }
+ .pi-model-option:disabled { opacity: 0.5; cursor: not-allowed; }
+-.pi-section-label { font-size: 11px; color: var(--pi-muted-text); margin-bottom: 3px; }
++.pi-section-label { font-size: 11px; color: var(--text-secondary); margin-bottom: 3px; }
+ .pi-thinking-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+ .pi-thinking-chip {
+-  padding: 2px 7px; border-radius: 999px; border: 1px solid var(--pi-border);
+-  background: transparent; color: CanvasText; cursor: pointer; font-size: 11px;
++  padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border);
++  background: transparent; color: var(--text); cursor: pointer; font-size: 11px;
+ }
+-.pi-thinking-chip[data-selected="true"] { background: var(--pi-muted); font-weight: 600; }
++.pi-thinking-chip[data-selected="true"] { background: var(--bg-secondary); font-weight: 600; }
+ .pi-thinking-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+-.pi-picker-empty { color: var(--pi-muted-text); padding: 2px 0; }
++.pi-picker-empty { color: var(--text-secondary); padding: 2px 0; }
+ 
+ .pi-details-list { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+ .pi-detail-row { display: flex; flex-direction: column; gap: 1px; }
+-.pi-detail-row dt { color: var(--pi-muted-text); font-size: 10px; }
++.pi-detail-row dt { color: var(--text-secondary); font-size: 10px; }
+ .pi-detail-row dd { margin: 0; overflow-wrap: anywhere; }
+ .pi-usage-details:empty { display: none; }
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+index 4aac426fa759cea0263448e17f2adc1b0c4acdf0..ec6da07db57c88460247682219d985fb3655126a 100644
+--- a/dist/pi-panel/app.js
++++ b/dist/pi-panel/app.js
+@@ -3,9 +3,14 @@
+ 
+ import { StatusBar } from './status-bar.js';
+ import { ThreadViewport } from './thread.js';
++import { applyTheme } from './theme.js';
+ 
+ const CHANNEL = 'pi-chat';
+ 
++if (typeof window !== 'undefined') {
++  window.applyTheme = applyTheme;
++}
++
+ function fileToBase64(file) {
+   return new Promise((resolve, reject) => {
+     const reader = new FileReader();
+@@ -34,13 +39,44 @@ export function mountPiPanel({
+ }) {
+   if (!threadRoot || !sendButton || !draftInput || !draftApi) return null;
+ 
+-  const thread = new ThreadViewport(threadRoot);
+-
+   let busy = false;
+   let sending = false;
+   let switching = false;
+   let nextRequestId = 0;
+   let pendingSend = null;
++  const pendingCopies = new Map();
++
++  const copyText = async text => {
++    try {
++      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
++        await navigator.clipboard.writeText(text);
++        return true;
++      }
++    } catch {
++      // Fall back to native host clipboard below when WebView clipboard API is blocked.
++    }
++    if (!host) return false;
++    const requestId = `copy-${++nextRequestId}`;
++    return await new Promise(resolve => {
++      const timer = setTimeout(() => {
++        pendingCopies.delete(requestId);
++        resolve(false);
++      }, 2000);
++      pendingCopies.set(requestId, ok => {
++        clearTimeout(timer);
++        pendingCopies.delete(requestId);
++        resolve(Boolean(ok));
++      });
++      host.postMessage(JSON.stringify({
++        channel: CHANNEL,
++        cmd: 'copy_text',
++        requestId,
++        text,
++      }));
++    });
++  };
++
++  const thread = new ThreadViewport(threadRoot, { onCopy: copyText });
+ 
+   const nextId = prefix => `${prefix}-${++nextRequestId}`;
+ 
+@@ -177,6 +213,12 @@ export function mountPiPanel({
+     host.addEventListener('message', ({ data }) => {
+       if (!data || data.channel !== CHANNEL) return;
+       switch (data.event) {
++        case 'theme':
++          applyTheme(data.theme);
++          break;
++        case 'copy_result':
++          pendingCopies.get(data.requestId)?.(Boolean(data.ok));
++          break;
+         case 'state':
+           busy = Boolean(data.busy);
+           sending = Boolean(data.sending);
+@@ -242,6 +284,7 @@ export function mountPiPanel({
+             id: data.id,
+             name: data.name,
+             status: '准备执行',
++            args: data.arguments,
+           });
+           break;
+         case 'tool_start':
+@@ -249,6 +292,7 @@ export function mountPiPanel({
+             id: data.id,
+             name: data.name,
+             status: '运行中',
++            args: data.args,
+           });
+           break;
+         case 'tool_update':
+@@ -256,6 +300,7 @@ export function mountPiPanel({
+             id: data.id,
+             name: data.name,
+             status: '运行中',
++            args: data.args,
+             detail: data.text,
+           });
+           break;
+@@ -264,7 +309,9 @@ export function mountPiPanel({
+             id: data.id,
+             name: data.name,
+             status: data.isError ? '失败' : '完成',
++            args: data.args,
+             detail: data.text,
++            durationMs: data.durationMs,
+             isError: Boolean(data.isError),
+           });
+           break;
+diff --git a/dist/pi-panel/markdown.js b/dist/pi-panel/markdown.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..67a5622498108ee1ec4674991322635a6e7d0f6b
+--- /dev/null
++++ b/dist/pi-panel/markdown.js
+@@ -0,0 +1,606 @@
++// Safe DOM-only streaming Markdown renderer adapted from assistant-ui (MIT License).
++// Upstream: https://github.com/assistant-ui/assistant-ui
++// Commit: 4d93430197e23774607467338fd778818fc8e085
++// Source: packages/ui/src/components/react/assistant-ui/elements/markdown-text.tsx
++// Copyright (c) 2026 AgentbaseAI Inc. See THIRD_PARTY_NOTICES.txt.
++//
++// Zero external dependencies; pure DOM APIs (never uses innerHTML or remote fetches).
++
++const MAX_QUOTE_DEPTH = 6;
++const WORD_CHAR_RE = /[A-Za-z0-9]/;
++const SAFE_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
++const TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$|^\s*\|\s*:?-{3,}:?\s*\|?\s*$|^\s*:?-{3,}:?\s*\|\s*$/;
++const HR_RE = /^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
++const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
++const HEADING_RE = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
++const UL_RE = /^ {0,3}[-*+]\s+(.*)$/;
++const OL_RE = /^ {0,3}(\d{1,9})[.)]\s+(.*)$/;
++const QUOTE_RE = /^ {0,3}>\s?/;
++
++function isSafeDisplayUrl(rawUrl) {
++  const trimmed = String(rawUrl ?? '').trim();
++  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
++  return SAFE_SCHEME_RE.test(trimmed);
++}
++
++function appendText(container, text) {
++  if (!text) return;
++  container.append(document.createTextNode(text));
++}
++
++function findClosingDelimiter(text, start, delim, requireWordBoundary) {
++  const len = delim.length;
++  let pos = start;
++  while (pos < text.length) {
++    const idx = text.indexOf(delim, pos);
++    if (idx < 0) return -1;
++    if (idx > start && text[idx - 1] === '\\') {
++      pos = idx + 1;
++      continue;
++    }
++    if (idx === start) {
++      pos = idx + len;
++      continue;
++    }
++    if (requireWordBoundary) {
++      const after = text[idx + len] ?? '';
++      if (WORD_CHAR_RE.test(after)) {
++        pos = idx + 1;
++        continue;
++      }
++    }
++    return idx;
++  }
++  return -1;
++}
++
++function parseLinkTarget(text, openParenIdx) {
++  let depth = 0;
++  for (let i = openParenIdx + 1; i < text.length; i++) {
++    const ch = text[i];
++    if (ch === '\\' && i + 1 < text.length) {
++      i++;
++      continue;
++    }
++    if (ch === '(') {
++      depth++;
++    } else if (ch === ')') {
++      if (depth === 0) {
++        let raw = text.slice(openParenIdx + 1, i).trim();
++        if (raw.startsWith('<') && raw.includes('>')) {
++          raw = raw.slice(1, raw.indexOf('>')).trim();
++        } else {
++          // Strip optional title like `https://example.com "title"`
++          const spaceIdx = raw.search(/\s+/);
++          if (spaceIdx > 0) raw = raw.slice(0, spaceIdx);
++        }
++        return { url: raw, endIdx: i };
++      }
++      depth--;
++    }
++  }
++  return null;
++}
++
++function createSafeLinkNode(label, url, renderLabelInline) {
++  const span = document.createElement('span');
++  span.className = 'aui-md-link';
++  span.setAttribute('role', 'note');
++  span.setAttribute('title', url);
++  span.setAttribute('data-href', url);
++  if (renderLabelInline) {
++    renderInlineSafe(span, label);
++  } else {
++    span.textContent = label;
++  }
++  return span;
++}
++
++export function renderInlineSafe(container, input, depth = 0) {
++  const text = String(input ?? '');
++  if (!text) return;
++  if (depth > 8) {
++    appendText(container, text);
++    return;
++  }
++
++  let buf = '';
++  let i = 0;
++  const flush = () => {
++    if (buf) {
++      appendText(container, buf);
++      buf = '';
++    }
++  };
++
++  while (i < text.length) {
++    const ch = text[i];
++
++    // Backslash escapes
++    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!~|<>]/.test(text[i + 1])) {
++      buf += text[i + 1];
++      i += 2;
++      continue;
++    }
++
++    // Inline code (`code` or ``code``)
++    if (ch === '`') {
++      let tickEnd = i;
++      while (tickEnd < text.length && text[tickEnd] === '`') tickEnd++;
++      const ticks = text.slice(i, tickEnd);
++      const closeIdx = text.indexOf(ticks, tickEnd);
++      if (closeIdx > tickEnd) {
++        flush();
++        let codeStr = text.slice(tickEnd, closeIdx);
++        if (codeStr.length >= 2 && codeStr.startsWith(' ') && codeStr.endsWith(' ') && /[^ ]/.test(codeStr)) {
++          codeStr = codeStr.slice(1, -1);
++        }
++        const code = document.createElement('code');
++        code.className = 'aui-md-inline-code';
++        code.textContent = codeStr;
++        container.append(code);
++        i = closeIdx + ticks.length;
++        continue;
++      }
++    }
++
++    // Markdown image `![alt](url)` -> never fetch remote images; render as inert plain text
++    if (ch === '!' && text[i + 1] === '[') {
++      const closeBracket = text.indexOf(']', i + 2);
++      if (closeBracket > i + 1 && text[closeBracket + 1] === '(') {
++        const target = parseLinkTarget(text, closeBracket + 1);
++        if (target) {
++          flush();
++          const alt = text.slice(i + 2, closeBracket).trim();
++          appendText(container, alt ? `[图片：${alt}]` : '[图片]');
++          i = target.endIdx + 1;
++          continue;
++        }
++      }
++    }
++
++    // Markdown link `[label](url)` -> non-navigating safe display for http(s)/mailto; inert text for others
++    if (ch === '[') {
++      const closeBracket = text.indexOf(']', i + 1);
++      if (closeBracket > i + 1 && text[closeBracket + 1] === '(') {
++        const target = parseLinkTarget(text, closeBracket + 1);
++        if (target) {
++          const label = text.slice(i + 1, closeBracket);
++          if (isSafeDisplayUrl(target.url)) {
++            flush();
++            container.append(createSafeLinkNode(label, target.url, true));
++            i = target.endIdx + 1;
++            continue;
++          }
++          // Dangerous schemes (javascript:, data:, vbscript:, etc.) stay inert plain text
++          buf += text.slice(i, target.endIdx + 1);
++          i = target.endIdx + 1;
++          continue;
++        }
++      }
++    }
++
++    // Bare http(s) URL -> non-navigating safe display
++    if ((ch === 'h' || ch === 'H') && /^https?:\/\//i.test(text.slice(i))) {
++      const match = /^https?:\/\/[^\s<>()[\]"'`]+/i.exec(text.slice(i));
++      if (match) {
++        let url = match[0];
++        while (/[.,;:!?。，；：！？]$/.test(url)) url = url.slice(0, -1);
++        if (isSafeDisplayUrl(url)) {
++          flush();
++          container.append(createSafeLinkNode(url, url, false));
++          i += url.length;
++          continue;
++        }
++      }
++    }
++
++    // Bold + italic `***text***`
++    if (text.startsWith('***', i)) {
++      const closeIdx = findClosingDelimiter(text, i + 3, '***', false);
++      if (closeIdx > i + 3) {
++        flush();
++        const strong = document.createElement('strong');
++        const em = document.createElement('em');
++        renderInlineSafe(em, text.slice(i + 3, closeIdx), depth + 1);
++        strong.append(em);
++        container.append(strong);
++        i = closeIdx + 3;
++        continue;
++      }
++    }
++
++    // Bold `**text**` or `__text__`
++    if (text.startsWith('**', i) || (text.startsWith('__', i) && !WORD_CHAR_RE.test(text[i - 1] ?? ''))) {
++      const delim = text.slice(i, i + 2);
++      const closeIdx = findClosingDelimiter(text, i + 2, delim, delim === '__');
++      if (closeIdx > i + 2) {
++        flush();
++        const strong = document.createElement('strong');
++        renderInlineSafe(strong, text.slice(i + 2, closeIdx), depth + 1);
++        container.append(strong);
++        i = closeIdx + 2;
++        continue;
++      }
++    }
++
++    // Strikethrough `~~text~~`
++    if (text.startsWith('~~', i)) {
++      const closeIdx = findClosingDelimiter(text, i + 2, '~~', false);
++      if (closeIdx > i + 2) {
++        flush();
++        const del = document.createElement('del');
++        del.className = 'aui-md-del';
++        renderInlineSafe(del, text.slice(i + 2, closeIdx), depth + 1);
++        container.append(del);
++        i = closeIdx + 2;
++        continue;
++      }
++    }
++
++    // Italic `*text*` or `_text_` (avoid breaking snake_case_identifiers)
++    if (ch === '*' || (ch === '_' && !WORD_CHAR_RE.test(text[i - 1] ?? ''))) {
++      if (text[i + 1] !== ch && text[i + 1] !== ' ') {
++        const closeIdx = findClosingDelimiter(text, i + 1, ch, ch === '_');
++        if (closeIdx > i + 1 && text[closeIdx - 1] !== ' ') {
++          flush();
++          const em = document.createElement('em');
++          renderInlineSafe(em, text.slice(i + 1, closeIdx), depth + 1);
++          container.append(em);
++          i = closeIdx + 1;
++          continue;
++        }
++      }
++    }
++
++    buf += ch;
++    i++;
++  }
++
++  flush();
++}
++
++async function defaultCopyText(text) {
++  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
++    await navigator.clipboard.writeText(text);
++    return true;
++  }
++  return false;
++}
++
++function createCodeBlock(language, codeText, options = {}) {
++  const wrapper = document.createElement('div');
++  wrapper.className = 'aui-md-code-block';
++
++  const header = document.createElement('div');
++  header.className = 'aui-code-header aui-md-code-header';
++
++  const lang = document.createElement('span');
++  lang.className = 'aui-code-lang aui-md-code-lang';
++  lang.textContent = language || 'code';
++
++  const copyBtn = document.createElement('button');
++  copyBtn.type = 'button';
++  copyBtn.className = 'aui-code-copy aui-md-code-copy';
++  copyBtn.textContent = '复制';
++  copyBtn.setAttribute('aria-label', '复制代码');
++  let resetTimer = null;
++  copyBtn.addEventListener('click', async () => {
++    try {
++      const ok = options.onCopy
++        ? await options.onCopy(codeText)
++        : await defaultCopyText(codeText);
++      copyBtn.textContent = ok === false ? '复制失败' : '已复制';
++      copyBtn.dataset.copied = ok === false ? 'false' : 'true';
++    } catch {
++      copyBtn.textContent = '复制失败';
++      copyBtn.dataset.copied = 'false';
++    }
++    if (resetTimer) clearTimeout(resetTimer);
++    resetTimer = setTimeout(() => {
++      copyBtn.textContent = '复制';
++      copyBtn.dataset.copied = 'false';
++      resetTimer = null;
++    }, 1500);
++  });
++  header.append(lang, copyBtn);
++
++  const pre = document.createElement('pre');
++  pre.className = 'aui-md-pre';
++  const code = document.createElement('code');
++  code.textContent = codeText;
++  pre.append(code);
++
++  wrapper.append(header, pre);
++  return wrapper;
++}
++
++function splitTableCells(row) {
++  const trimmed = row.trim();
++  const cells = [];
++  let current = '';
++  let inTicks = false;
++  for (let i = 0; i < trimmed.length; i++) {
++    const ch = trimmed[i];
++    if (ch === '\\' && trimmed[i + 1] === '|') {
++      current += '|';
++      i++;
++      continue;
++    }
++    if (ch === '`') {
++      inTicks = !inTicks;
++      current += ch;
++      continue;
++    }
++    if (ch === '|' && !inTicks) {
++      cells.push(current.trim());
++      current = '';
++      continue;
++    }
++    current += ch;
++  }
++  cells.push(current.trim());
++  if (trimmed.startsWith('|') && cells.length > 0 && cells[0] === '') cells.shift();
++  if (trimmed.endsWith('|') && cells.length > 0 && cells[cells.length - 1] === '') cells.pop();
++  return cells;
++}
++
++function parseTableAlignments(separatorLine, count) {
++  const raw = splitTableCells(separatorLine);
++  const aligns = [];
++  for (let i = 0; i < count; i++) {
++    const spec = (raw[i] ?? '').trim();
++    const left = spec.startsWith(':');
++    const right = spec.endsWith(':');
++    if (left && right) aligns.push('center');
++    else if (right) aligns.push('right');
++    else aligns.push('left');
++  }
++  return aligns;
++}
++
++function isTableStart(lines, idx) {
++  if (idx + 1 >= lines.length) return false;
++  const head = lines[idx];
++  const sep = lines[idx + 1];
++  if (!head.includes('|')) return false;
++  if (!TABLE_SEP_RE.test(sep)) return false;
++  return splitTableCells(head).length > 0;
++}
++
++function isBlockStart(lines, idx) {
++  const line = lines[idx];
++  return (
++    FENCE_OPEN_RE.test(line) ||
++    HEADING_RE.test(line) ||
++    QUOTE_RE.test(line) ||
++    isTableStart(lines, idx) ||
++    HR_RE.test(line) ||
++    UL_RE.test(line) ||
++    OL_RE.test(line)
++  );
++}
++
++/**
++ * Safe DOM-only Markdown renderer (no innerHTML, no script/HTML execution, no remote fetches).
++ * Handles streaming/partial blocks including unclosed fenced code blocks and partial GFM tables.
++ */
++export function renderSafeMarkdown(container, rawText, options = {}, depth = 0) {
++  container.replaceChildren();
++  const text = String(rawText ?? '').replace(/\r\n/g, '\n');
++  if (!text) return;
++
++  const lines = text.split('\n');
++  let i = 0;
++  let paragraphLines = [];
++
++  const flushParagraph = () => {
++    if (!paragraphLines.length) return;
++    const p = document.createElement('p');
++    p.className = 'aui-md-p';
++    for (let idx = 0; idx < paragraphLines.length; idx++) {
++      if (idx > 0) p.append(document.createElement('br'));
++      renderInlineSafe(p, paragraphLines[idx]);
++    }
++    container.append(p);
++    paragraphLines = [];
++  };
++
++  while (i < lines.length) {
++    const line = lines[i];
++
++    // Fenced code blocks (``` or ~~~), including unclosed streaming fences
++    const fence = line.match(FENCE_OPEN_RE);
++    if (fence) {
++      flushParagraph();
++      const fenceChars = fence[1];
++      const fenceChar = fenceChars[0];
++      const fenceLen = fenceChars.length;
++      const lang = (fence[2] || '').trim().split(/\s+/)[0]?.replace(/[^A-Za-z0-9_.+-]/g, '') || '';
++      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}\\s*$`);
++      const codeLines = [];
++      i++;
++      while (i < lines.length && !closeRe.test(lines[i])) {
++        codeLines.push(lines[i]);
++        i++;
++      }
++      if (i < lines.length) i++;
++      container.append(createCodeBlock(lang, codeLines.join('\n'), options));
++      continue;
++    }
++
++    // Headings h1-h4 (h5/h6 mapped cleanly to h4 for narrow sidebar readability)
++    const heading = line.match(HEADING_RE);
++    if (heading) {
++      flushParagraph();
++      const level = Math.min(heading[1].length, 4);
++      const h = document.createElement(`h${level}`);
++      h.className = `aui-md-heading aui-md-h${level}`;
++      renderInlineSafe(h, heading[2]);
++      container.append(h);
++      i++;
++      continue;
++    }
++
++    // GFM Tables (including streaming partial rows), wrapped in horizontal scroll container
++    if (isTableStart(lines, i)) {
++      flushParagraph();
++      const headers = splitTableCells(lines[i]);
++      const aligns = parseTableAlignments(lines[i + 1], headers.length);
++      i += 2;
++      const rows = [];
++      while (
++        i < lines.length &&
++        lines[i].trim() !== '' &&
++        lines[i].includes('|') &&
++        !FENCE_OPEN_RE.test(lines[i]) &&
++        !HEADING_RE.test(lines[i])
++      ) {
++        rows.push(splitTableCells(lines[i]));
++        i++;
++      }
++
++      const wrap = document.createElement('div');
++      wrap.className = 'aui-md-table-wrapper';
++      const table = document.createElement('table');
++      table.className = 'aui-md-table';
++
++      const thead = document.createElement('thead');
++      const headTr = document.createElement('tr');
++      for (let c = 0; c < headers.length; c++) {
++        const th = document.createElement('th');
++        if (aligns[c] && aligns[c] !== 'left') th.dataset.align = aligns[c];
++        renderInlineSafe(th, headers[c]);
++        headTr.append(th);
++      }
++      thead.append(headTr);
++      table.append(thead);
++
++      if (rows.length > 0) {
++        const tbody = document.createElement('tbody');
++        for (const r of rows) {
++          const tr = document.createElement('tr');
++          for (let c = 0; c < headers.length; c++) {
++            const td = document.createElement('td');
++            if (aligns[c] && aligns[c] !== 'left') td.dataset.align = aligns[c];
++            renderInlineSafe(td, r[c] ?? '');
++            tr.append(td);
++          }
++          tbody.append(tr);
++        }
++        table.append(tbody);
++      }
++
++      wrap.append(table);
++      container.append(wrap);
++      continue;
++    }
++
++    // Horizontal rule
++    if (HR_RE.test(line)) {
++      flushParagraph();
++      const hr = document.createElement('hr');
++      hr.className = 'aui-md-hr';
++      container.append(hr);
++      i++;
++      continue;
++    }
++
++    // Blockquotes
++    if (QUOTE_RE.test(line)) {
++      flushParagraph();
++      const quote = document.createElement('blockquote');
++      quote.className = 'aui-md-blockquote';
++      const quoteLines = [];
++      while (i < lines.length && QUOTE_RE.test(lines[i])) {
++        quoteLines.push(lines[i].replace(QUOTE_RE, ''));
++        i++;
++      }
++      if (depth < MAX_QUOTE_DEPTH) {
++        renderSafeMarkdown(quote, quoteLines.join('\n'), options, depth + 1);
++      } else {
++        const qp = document.createElement('p');
++        qp.className = 'aui-md-p';
++        renderInlineSafe(qp, quoteLines.join('\n'));
++        quote.append(qp);
++      }
++      container.append(quote);
++      continue;
++    }
++
++    // Unordered list
++    if (UL_RE.test(line)) {
++      flushParagraph();
++      const ul = document.createElement('ul');
++      ul.className = 'aui-md-list aui-md-ul';
++      while (i < lines.length && UL_RE.test(lines[i])) {
++        const match = lines[i].match(UL_RE);
++        const itemLines = [match[1]];
++        i++;
++        while (
++          i < lines.length &&
++          lines[i].trim() !== '' &&
++          /^ {2,}\S/.test(lines[i]) &&
++          !isBlockStart(lines, i)
++        ) {
++          itemLines.push(lines[i].trim());
++          i++;
++        }
++        const li = document.createElement('li');
++        for (let idx = 0; idx < itemLines.length; idx++) {
++          if (idx > 0) li.append(document.createElement('br'));
++          renderInlineSafe(li, itemLines[idx]);
++        }
++        ul.append(li);
++      }
++      container.append(ul);
++      continue;
++    }
++
++    // Ordered list
++    if (OL_RE.test(line)) {
++      flushParagraph();
++      const firstMatch = line.match(OL_RE);
++      const startNum = Number.parseInt(firstMatch[1], 10);
++      const ol = document.createElement('ol');
++      ol.className = 'aui-md-list aui-md-ol';
++      if (Number.isFinite(startNum) && startNum !== 1) {
++        ol.setAttribute('start', String(startNum));
++      }
++      while (i < lines.length && OL_RE.test(lines[i])) {
++        const match = lines[i].match(OL_RE);
++        const itemLines = [match[2]];
++        i++;
++        while (
++          i < lines.length &&
++          lines[i].trim() !== '' &&
++          /^ {2,}\S/.test(lines[i]) &&
++          !isBlockStart(lines, i)
++        ) {
++          itemLines.push(lines[i].trim());
++          i++;
++        }
++        const li = document.createElement('li');
++        for (let idx = 0; idx < itemLines.length; idx++) {
++          if (idx > 0) li.append(document.createElement('br'));
++          renderInlineSafe(li, itemLines[idx]);
++        }
++        ol.append(li);
++      }
++      container.append(ol);
++      continue;
++    }
++
++    // Blank line ends current paragraph
++    if (line.trim() === '') {
++      flushParagraph();
++      i++;
++      continue;
++    }
++
++    paragraphLines.push(line);
++    i++;
++  }
++
++  flushParagraph();
++}
+diff --git a/dist/pi-panel/theme.js b/dist/pi-panel/theme.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c807e2e9139df2e9f3cb828878dd8c0081fe0be7
+--- /dev/null
++++ b/dist/pi-panel/theme.js
+@@ -0,0 +1,92 @@
++// Mirrors Ligma's Figma theme sync (see THEME_JS in tabs.rs and dist/prompt.html)
++// without injecting inline <style> or remote font stylesheets, preserving strict CSP.
++
++export const THEME_VARS = {
++  '--bg': 'bg',
++  '--bg-secondary': 'bgSecondary',
++  '--bg-tertiary': 'bgTertiary',
++  '--border': 'border',
++  '--text': 'text',
++  '--text-secondary': 'textSecondary',
++  '--text-tertiary': 'textTertiary',
++  '--brand': 'brand',
++  '--menu': 'menu',
++  '--menu-selected': 'menuSelected',
++  '--menu-text': 'menuText',
++  '--menu-text-secondary': 'menuTextSecondary',
++  '--menu-border': 'menuBorder',
++};
++
++export function parseCssColorLuminance(color) {
++  const raw = String(color ?? '').trim();
++  if (!raw) return null;
++
++  let r;
++  let g;
++  let b;
++  const hex6 = /^#([0-9a-f]{6})$/i.exec(raw);
++  const hex3 = /^#([0-9a-f]{3})$/i.exec(raw);
++  const rgb = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i.exec(raw);
++
++  if (hex6) {
++    const h = hex6[1];
++    r = Number.parseInt(h.slice(0, 2), 16) / 255;
++    g = Number.parseInt(h.slice(2, 4), 16) / 255;
++    b = Number.parseInt(h.slice(4, 6), 16) / 255;
++  } else if (hex3) {
++    const h = hex3[1];
++    r = Number.parseInt(h[0] + h[0], 16) / 255;
++    g = Number.parseInt(h[1] + h[1], 16) / 255;
++    b = Number.parseInt(h[2] + h[2], 16) / 255;
++  } else if (rgb) {
++    r = Math.min(255, Math.max(0, Number(rgb[1]))) / 255;
++    g = Math.min(255, Math.max(0, Number(rgb[2]))) / 255;
++    b = Math.min(255, Math.max(0, Number(rgb[3]))) / 255;
++  } else if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
++    const canvas = document.createElement('canvas');
++    const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
++    if (!ctx) return null;
++    ctx.fillStyle = raw;
++    const normalized = /^#([0-9a-f]{6})$/i.exec(ctx.fillStyle)?.[1];
++    if (!normalized) return null;
++    r = Number.parseInt(normalized.slice(0, 2), 16) / 255;
++    g = Number.parseInt(normalized.slice(2, 4), 16) / 255;
++    b = Number.parseInt(normalized.slice(4, 6), 16) / 255;
++  } else {
++    return null;
++  }
++
++  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
++}
++
++export function applyTheme(theme) {
++  if (typeof document === 'undefined' || !document.documentElement) return;
++  const root = document.documentElement;
++
++  const family = typeof theme?.font?.family === 'string' ? theme.font.family.trim() : '';
++  root.toggleAttribute?.('data-ligma-font', Boolean(family));
++  if (family) {
++    const safeFamily = family.replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, ' ');
++    root.style.setProperty('--ligma-font', `"${safeFamily}"`);
++    root.style.setProperty('--ligma-regular', '400');
++  } else {
++    root.style.removeProperty('--ligma-font');
++    root.style.removeProperty('--ligma-regular');
++  }
++
++  if (!theme || typeof theme !== 'object') return;
++  for (const [cssVar, key] of Object.entries(THEME_VARS)) {
++    const value = theme[key];
++    if (typeof value === 'string' && value.trim()) {
++      root.style.setProperty(cssVar, value.trim());
++    }
++  }
++
++  if (typeof theme.bg === 'string' && theme.bg.trim()) {
++    const light = parseCssColorLuminance(theme.bg);
++    if (light != null) {
++      root.classList.toggle('light', light > 0.5);
++      root.classList.toggle('dark', light <= 0.5);
++    }
++  }
++}
+diff --git a/dist/pi-panel/thread.js b/dist/pi-panel/thread.js
+index 6d6aaede51fd8f8460acd449722da6096082099f..3f281a981c2a44f0a8f29a58f4092e98af395842 100644
+--- a/dist/pi-panel/thread.js
++++ b/dist/pi-panel/thread.js
+@@ -7,7 +7,13 @@
+ //
+ // Zero external dependencies; DOM-only rendering (never uses innerHTML on model output).
+ 
++import { renderSafeMarkdown } from './markdown.js';
++export { renderSafeMarkdown };
++
+ const BOTTOM_THRESHOLD_PX = 24;
++const MAX_TOOL_ARGS_CHARS = 800;
++const MAX_TOOL_DETAIL_CHARS = 1800;
++const MAX_REASONING_CHARS = 6000;
+ 
+ function base64ToBlobUrl(base64, mimeType = 'image/png') {
+   const binary = atob(base64);
+@@ -18,243 +24,128 @@ function base64ToBlobUrl(base64, mimeType = 'image/png') {
+   return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+ }
+ 
+-function renderInlineSafe(container, text) {
+-  // Safe inline parser: only handles inline `code`, **bold**, and plain text via textContent.
+-  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+-  let lastIndex = 0;
+-  let match;
+-  while ((match = tokenRe.exec(text)) !== null) {
+-    if (match.index > lastIndex) {
+-      container.append(document.createTextNode(text.slice(lastIndex, match.index)));
+-    }
+-    const token = match[0];
+-    if (token.startsWith('`') && token.endsWith('`')) {
+-      const code = document.createElement('code');
+-      code.className = 'aui-md-inline-code';
+-      code.textContent = token.slice(1, -1);
+-      container.append(code);
+-    } else if (token.startsWith('**') && token.endsWith('**')) {
+-      const strong = document.createElement('strong');
+-      strong.textContent = token.slice(2, -2);
+-      container.append(strong);
+-    }
+-    lastIndex = tokenRe.lastIndex;
+-  }
+-  if (lastIndex < text.length) {
+-    container.append(document.createTextNode(text.slice(lastIndex)));
+-  }
++function formatDuration(ms) {
++  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
++  if (ms < 1000) return `${Math.round(ms)}ms`;
++  return `${(ms / 1000).toFixed(1)}s`;
+ }
+ 
+-function createCodeBlock(language, codeText) {
+-  const wrapper = document.createElement('div');
+-  wrapper.className = 'aui-md-code-block';
+-
+-  const header = document.createElement('div');
+-  header.className = 'aui-md-code-header';
+-  const lang = document.createElement('span');
+-  lang.className = 'aui-md-code-lang';
+-  lang.textContent = language || 'code';
+-  const copyBtn = document.createElement('button');
+-  copyBtn.type = 'button';
+-  copyBtn.className = 'aui-md-code-copy';
+-  copyBtn.textContent = '复制';
+-  copyBtn.setAttribute('aria-label', '复制代码');
+-  copyBtn.addEventListener('click', async () => {
+-    try {
+-      if (navigator.clipboard?.writeText) {
+-        await navigator.clipboard.writeText(codeText);
+-      }
+-      copyBtn.textContent = '已复制';
+-      setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
+-    } catch {
+-      copyBtn.textContent = '复制失败';
+-      setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
+-    }
+-  });
+-  header.append(lang, copyBtn);
+-
+-  const pre = document.createElement('pre');
+-  pre.className = 'aui-md-pre';
+-  const code = document.createElement('code');
+-  code.textContent = codeText;
+-  pre.append(code);
+-
+-  wrapper.append(header, pre);
+-  return wrapper;
+-}
+-
+-/**
+- * Safe DOM-only Markdown renderer (no innerHTML, no script/HTML execution, no remote fetches).
+- * Handles fenced code blocks, headings, unordered/ordered lists, paragraphs, and inline code.
+- */
+-export function renderSafeMarkdown(container, rawText) {
+-  container.replaceChildren();
+-  const text = String(rawText ?? '').replace(/\r\n/g, '\n');
+-  if (!text) return;
+-
+-  const lines = text.split('\n');
+-  let i = 0;
+-  let paragraphLines = [];
+-
+-  const flushParagraph = () => {
+-    if (!paragraphLines.length) return;
+-    const p = document.createElement('p');
+-    p.className = 'aui-md-p';
+-    for (let idx = 0; idx < paragraphLines.length; idx++) {
+-      if (idx > 0) p.append(document.createElement('br'));
+-      renderInlineSafe(p, paragraphLines[idx]);
+-    }
+-    container.append(p);
+-    paragraphLines = [];
+-  };
+-
+-  while (i < lines.length) {
+-    const line = lines[i];
+-    const fence = line.match(/^```([\w.+-]*)\s*$/);
+-    if (fence) {
+-      flushParagraph();
+-      const lang = fence[1] || '';
+-      const codeLines = [];
+-      i++;
+-      while (i < lines.length && !lines[i].match(/^```\s*$/)) {
+-        codeLines.push(lines[i]);
+-        i++;
+-      }
+-      if (i < lines.length) i++;
+-      container.append(createCodeBlock(lang, codeLines.join('\n')));
+-      continue;
+-    }
+-
+-    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+-    if (heading) {
+-      flushParagraph();
+-      const level = Math.min(heading[1].length + 1, 6);
+-      const h = document.createElement(`h${level}`);
+-      h.className = 'aui-md-heading';
+-      renderInlineSafe(h, heading[2]);
+-      container.append(h);
+-      i++;
+-      continue;
+-    }
+-
+-    if (line.match(/^>\s?/)) {
+-      flushParagraph();
+-      const quote = document.createElement('blockquote');
+-      quote.className = 'aui-md-blockquote';
+-      const quoteLines = [];
+-      while (i < lines.length && lines[i].match(/^>\s?/)) {
+-        quoteLines.push(lines[i].replace(/^>\s?/, ''));
+-        i++;
+-      }
+-      const qp = document.createElement('p');
+-      qp.className = 'aui-md-p';
+-      for (let idx = 0; idx < quoteLines.length; idx++) {
+-        if (idx > 0) qp.append(document.createElement('br'));
+-        renderInlineSafe(qp, quoteLines[idx]);
+-      }
+-      quote.append(qp);
+-      container.append(quote);
+-      continue;
+-    }
+-
+-    if (
+-      line.includes('|') &&
+-      i + 1 < lines.length &&
+-      /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(lines[i + 1])
+-    ) {
+-      flushParagraph();
+-      const splitCells = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+-      const headers = splitCells(line);
+-      i += 2;
+-      const rows = [];
+-      while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+-        rows.push(splitCells(lines[i]));
+-        i++;
+-      }
+-      const wrap = document.createElement('div');
+-      wrap.className = 'aui-md-table-wrapper';
+-      const table = document.createElement('table');
+-      table.className = 'aui-md-table';
+-      const thead = document.createElement('thead');
+-      const headTr = document.createElement('tr');
+-      for (const hCell of headers) {
+-        const th = document.createElement('th');
+-        renderInlineSafe(th, hCell);
+-        headTr.append(th);
+-      }
+-      thead.append(headTr);
+-      table.append(thead);
+-      if (rows.length > 0) {
+-        const tbody = document.createElement('tbody');
+-        for (const r of rows) {
+-          const tr = document.createElement('tr');
+-          for (let c = 0; c < headers.length; c++) {
+-            const td = document.createElement('td');
+-            renderInlineSafe(td, r[c] ?? '');
+-            tr.append(td);
+-          }
+-          tbody.append(tr);
+-        }
+-        table.append(tbody);
+-      }
+-      wrap.append(table);
+-      container.append(wrap);
+-      continue;
+-    }
+-
+-    if (line.match(/^[-*]\s+/)) {
+-      flushParagraph();
+-      const ul = document.createElement('ul');
+-      ul.className = 'aui-md-list';
+-      while (i < lines.length && lines[i].match(/^[-*]\s+/)) {
+-        const li = document.createElement('li');
+-        renderInlineSafe(li, lines[i].replace(/^[-*]\s+/, ''));
+-        ul.append(li);
+-        i++;
+-      }
+-      container.append(ul);
+-      continue;
+-    }
+-
+-    if (line.trim() === '') {
+-      flushParagraph();
+-      i++;
+-      continue;
+-    }
+-
+-    paragraphLines.push(line);
+-    i++;
+-  }
+-  flushParagraph();
++function truncateSafeText(raw, maxChars) {
++  const text = String(raw ?? '').replace(/\r\n/g, '\n').trim();
++  if (!text) return '';
++  if (text.length <= maxChars) return text;
++  return `${text.slice(0, maxChars)}\n…（已截断，共 ${text.length} 字符）`;
+ }
+ 
+ export class ThreadViewport {
+-  constructor(rootEl) {
++  constructor(rootEl, options = {}) {
+     this.root = rootEl;
+     this.viewport = rootEl.querySelector('.aui-thread-viewport');
+     this.scrollButton = rootEl.querySelector('.aui-thread-scroll-to-bottom');
++    this.onCopy = typeof options.onCopy === 'function' ? options.onCopy : null;
+     this.pinnedToBottom = true;
++    this.disclosurePaused = false;
+     this.assistantEntries = new Map();
+     this.blobUrls = new Set();
++    this.lightbox = this.createLightbox();
+ 
+     this.viewport.addEventListener('scroll', () => {
+       const distance = this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight;
+-      this.pinnedToBottom = distance <= BOTTOM_THRESHOLD_PX;
++      if (distance > BOTTOM_THRESHOLD_PX) {
++        this.pinnedToBottom = false;
++        this.disclosurePaused = false;
++      } else if (!this.disclosurePaused) {
++        this.pinnedToBottom = true;
++      }
+       this.updateScrollButton();
+     });
+ 
+-    this.viewport.addEventListener('toggle', () => {
+-      // Pausing auto-scroll when the user expands a tool/reasoning disclosure matches assistant-ui Thread semantics.
+-      const distance = this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight;
+-      if (distance > BOTTOM_THRESHOLD_PX) {
++    this.viewport.addEventListener('click', event => {
++      const summary = event?.target?.closest?.('summary');
++      if (summary && summary.parentElement?.tagName === 'DETAILS') {
++        // Pause immediately before the browser's async `toggle` task fires.
+         this.pinnedToBottom = false;
+-        this.updateScrollButton();
++        this.disclosurePaused = true;
+       }
+     }, true);
+ 
++    this.viewport.addEventListener('toggle', event => {
++      // Pausing auto-scroll when the user toggles a tool/reasoning <details> keeps reading rock-solid.
++      const target = event?.target;
++      if (target && target.tagName && target.tagName !== 'DETAILS') return;
++      this.pinnedToBottom = false;
++      this.disclosurePaused = target ? Boolean(target.open) : true;
++      this.updateScrollButton();
++    }, true);
++
+     this.scrollButton?.addEventListener('click', () => {
+       this.scrollToBottom(true);
+     });
++
++    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
++      document.addEventListener('keydown', event => {
++        if (event.key === 'Escape' && !this.lightbox.overlay.hidden) {
++          event.preventDefault?.();
++          this.closeImagePreview();
++        }
++      });
++    }
++  }
++
++  createLightbox() {
++    const overlay = document.createElement('div');
++    overlay.className = 'aui-image-lightbox';
++    overlay.hidden = true;
++    overlay.setAttribute('role', 'dialog');
++    overlay.setAttribute('aria-modal', 'true');
++    overlay.setAttribute('aria-label', '图片预览');
++
++    const closeBtn = document.createElement('button');
++    closeBtn.type = 'button';
++    closeBtn.className = 'aui-image-lightbox-close';
++    closeBtn.textContent = '关闭';
++    closeBtn.setAttribute('aria-label', '关闭预览');
++    closeBtn.addEventListener('click', () => this.closeImagePreview());
++
++    const img = document.createElement('img');
++    img.className = 'aui-image-lightbox-img';
++    img.alt = '图片放大预览';
++
++    overlay.addEventListener('click', event => {
++      if (event.target === overlay) this.closeImagePreview();
++    });
++
++    overlay.append(closeBtn, img);
++    this.root.append(overlay);
++    return { overlay, img, closeBtn };
++  }
++
++  openImagePreview(src, alt = '图片放大预览') {
++    this.lightbox.img.src = src;
++    this.lightbox.img.alt = alt;
++    this.lightbox.overlay.hidden = false;
++    this.lightbox.closeBtn.focus?.();
++  }
++
++  closeImagePreview() {
++    this.lightbox.overlay.hidden = true;
++    this.lightbox.img.src = '';
++  }
++
++  createPreviewableImage(src, alt, buttonLabel) {
++    const btn = document.createElement('button');
++    btn.type = 'button';
++    btn.className = 'aui-message-image-btn';
++    btn.setAttribute('aria-label', buttonLabel);
++
++    const el = document.createElement('img');
++    el.alt = alt;
++    el.className = 'aui-message-image';
++    el.src = src;
++
++    btn.append(el);
++    btn.addEventListener('click', () => this.openImagePreview(src, alt));
++    return btn;
+   }
+ 
+   updateScrollButton() {
+@@ -264,7 +155,10 @@ export class ThreadViewport {
+   }
+ 
+   scrollToBottom(force = false) {
+-    if (force) this.pinnedToBottom = true;
++    if (force) {
++      this.pinnedToBottom = true;
++      this.disclosurePaused = false;
++    }
+     if (this.pinnedToBottom) {
+       this.viewport.scrollTop = this.viewport.scrollHeight;
+     }
+@@ -277,6 +171,10 @@ export class ThreadViewport {
+     return url;
+   }
+ 
++  renderMarkdownInto(container, text) {
++    renderSafeMarkdown(container, text, this.onCopy ? { onCopy: this.onCopy } : {});
++  }
++
+   appendUserMessage({ text, images = [] }) {
+     const article = document.createElement('article');
+     article.className = 'aui-user-message';
+@@ -286,11 +184,8 @@ export class ThreadViewport {
+       const gallery = document.createElement('div');
+       gallery.className = 'aui-user-attachments';
+       for (const img of images) {
+-        const el = document.createElement('img');
+-        el.alt = '已发送参考 PNG';
+-        el.className = 'aui-message-image';
+-        el.src = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
+-        gallery.append(el);
++        const url = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
++        gallery.append(this.createPreviewableImage(url, '已发送参考 PNG', '放大预览参考图'));
+       }
+       article.append(gallery);
+     }
+@@ -322,7 +217,9 @@ export class ThreadViewport {
+     reasoningGroup.className = 'aui-reasoning-group';
+     reasoningGroup.hidden = true;
+     const reasoningDetails = document.createElement('details');
++    reasoningDetails.className = 'aui-reasoning-details';
+     const reasoningSummary = document.createElement('summary');
++    reasoningSummary.className = 'aui-reasoning-summary';
+     reasoningSummary.textContent = '思考过程';
+     const reasoningBody = document.createElement('div');
+     reasoningBody.className = 'aui-reasoning-body';
+@@ -333,7 +230,9 @@ export class ThreadViewport {
+     toolGroup.className = 'aui-tool-group';
+     toolGroup.hidden = true;
+     const toolDetails = document.createElement('details');
++    toolDetails.className = 'aui-tool-details';
+     const toolSummary = document.createElement('summary');
++    toolSummary.className = 'aui-tool-summary';
+     toolSummary.textContent = '工具过程';
+     const toolList = document.createElement('ul');
+     toolList.className = 'aui-tool-list';
+@@ -382,47 +281,79 @@ export class ThreadViewport {
+   appendAssistantTextDelta(messageId, delta) {
+     const entry = this.ensureAssistantMessage(messageId);
+     entry.text += delta;
+-    renderSafeMarkdown(entry.content, entry.text);
++    this.renderMarkdownInto(entry.content, entry.text);
+     this.scrollToBottom();
+   }
+ 
+   appendAssistantThinkingDelta(messageId, delta) {
+     const entry = this.ensureAssistantMessage(messageId);
+     entry.thinking += delta;
+-    entry.reasoningBody.textContent = entry.thinking;
++    entry.reasoningBody.textContent = truncateSafeText(entry.thinking, MAX_REASONING_CHARS);
+     entry.reasoningGroup.hidden = !entry.thinking.trim();
+     this.scrollToBottom();
+   }
+ 
+-  upsertToolEvent(messageId, { id, name, status, detail, isError }) {
++  upsertToolEvent(messageId, { id, name, status, args, detail, durationMs, isError }) {
+     const entry = this.ensureAssistantMessage(messageId ?? this.lastAssistantId() ?? 'tool');
+     const toolKey = id || name || `tool-${entry.tools.size + 1}`;
+     let tool = entry.tools.get(toolKey);
++    const now = Date.now();
+     if (!tool) {
+       const li = document.createElement('li');
+       li.className = 'aui-tool-item';
+       const title = document.createElement('div');
+       title.className = 'aui-tool-title';
++      const argsBox = document.createElement('pre');
++      argsBox.className = 'aui-tool-args';
++      argsBox.hidden = true;
+       const output = document.createElement('pre');
+       output.className = 'aui-tool-detail';
+       output.hidden = true;
+-      li.append(title, output);
++      li.append(title, argsBox, output);
+       entry.toolList.append(li);
+-      tool = { li, title, output, name: name || '工具', status: status || '运行中', isError: false };
++      tool = {
++        li,
++        title,
++        argsBox,
++        output,
++        name: name || '工具',
++        status: status || '运行中',
++        isError: false,
++        startedAt: now,
++        durationMs: null,
++      };
+       entry.tools.set(toolKey, tool);
+     }
++
+     if (name) tool.name = name;
+     if (status) tool.status = status;
+     if (typeof isError === 'boolean') tool.isError = isError;
+-    tool.title.textContent = `${tool.name} · ${tool.status}`;
++    if (typeof durationMs === 'number' && Number.isFinite(durationMs)) {
++      tool.durationMs = durationMs;
++    } else if ((status === '完成' || status === '失败') && tool.durationMs === null && tool.startedAt) {
++      const elapsed = now - tool.startedAt;
++      if (elapsed > 0) tool.durationMs = elapsed;
++    }
++
++    const dur = formatDuration(tool.durationMs);
++    const statusLabel = dur ? `${tool.status} · ${dur}` : tool.status;
++    tool.title.textContent = `${tool.name} · ${statusLabel}`;
+     tool.li.dataset.error = tool.isError ? 'true' : 'false';
+-    if (detail) {
+-      tool.output.textContent = detail;
++
++    if (typeof args === 'string' && args.trim()) {
++      tool.argsBox.textContent = `参数：${truncateSafeText(args, MAX_TOOL_ARGS_CHARS)}`;
++      tool.argsBox.hidden = false;
++    }
++    if (typeof detail === 'string' && detail.trim()) {
++      tool.output.textContent = truncateSafeText(detail, MAX_TOOL_DETAIL_CHARS);
+       tool.output.hidden = false;
+     }
++
+     entry.toolGroup.hidden = false;
+     const count = entry.tools.size;
+-    entry.toolSummary.textContent = `工具过程（${count}）· ${tool.name} ${tool.status}`;
++    entry.toolSummary.textContent = count > 1
++      ? `${tool.name} · ${statusLabel}（共 ${count} 项）`
++      : `${tool.name} · ${statusLabel}`;
+     this.scrollToBottom();
+   }
+ 
+@@ -430,22 +361,19 @@ export class ThreadViewport {
+     const entry = this.ensureAssistantMessage(messageId);
+     if (typeof text === 'string' && text.length > 0) {
+       entry.text = text;
+-      renderSafeMarkdown(entry.content, entry.text);
++      this.renderMarkdownInto(entry.content, entry.text);
+     }
+     if (typeof thinking === 'string' && thinking.length > 0) {
+       entry.thinking = thinking;
+-      entry.reasoningBody.textContent = entry.thinking;
++      entry.reasoningBody.textContent = truncateSafeText(entry.thinking, MAX_REASONING_CHARS);
+       entry.reasoningGroup.hidden = false;
+     }
+     if (Array.isArray(images) && images.length > 0) {
+       entry.imagesWrap.replaceChildren();
+       for (const img of images) {
+         if (!img?.data) continue;
+-        const el = document.createElement('img');
+-        el.alt = 'Pi 返回图片';
+-        el.className = 'aui-message-image';
+-        el.src = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
+-        entry.imagesWrap.append(el);
++        const url = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
++        entry.imagesWrap.append(this.createPreviewableImage(url, 'Pi 返回图片', '放大预览生成图片'));
+       }
+       entry.imagesWrap.hidden = false;
+     }
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 024e5751bf744f49df1638bc2cb445b0e41fefdc..64963ec18f742558f618eae4142544372ca6450d 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -10,6 +10,7 @@ use base64::Engine;
+ use serde::{Deserialize, Serialize};
+ use serde_json::{json, Value};
+ use tauri::{AppHandle, Manager, Webview};
++use tauri_plugin_clipboard_manager::ClipboardExt;
+ use webview2_com::{take_pwstr, CoTaskMemPWSTR, WebMessageReceivedEventHandler};
+ use windows_core::PWSTR;
+ 
+@@ -22,6 +23,9 @@ use super::{ASSET_URL, LABEL};
+ 
+ const CHANNEL: &str = "pi-chat";
+ const MAX_WEB_MESSAGE_BYTES: usize = 96 * 1024 * 1024;
++const MAX_COPY_TEXT_BYTES: usize = 4 * 1024 * 1024;
++const MAX_TOOL_ARGS_CHARS: usize = 1000;
++const MAX_TOOL_TEXT_CHARS: usize = 3000;
+ const MAX_IMAGES: usize = 4;
+ const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+ const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+@@ -202,6 +206,82 @@ pub(super) fn shut_down(app: &AppHandle) {
+     }
+ }
+ 
++pub(super) fn apply_theme(app: &AppHandle, theme: &Value) {
++    post_to_panel(app, build_theme_event(theme));
++}
++
++fn build_theme_event(theme: &Value) -> Value {
++    json!({
++        "channel": CHANNEL,
++        "event": "theme",
++        "theme": theme,
++    })
++}
++
++fn truncate_chars(raw: &str, max_chars: usize) -> String {
++    let trimmed = raw.trim();
++    let total = trimmed.chars().count();
++    if total <= max_chars {
++        return trimmed.to_string();
++    }
++    let head: String = trimmed.chars().take(max_chars).collect();
++    format!("{head}\n…（已截断，共 {total} 字符）")
++}
++
++fn format_tool_args(args: Option<&Value>) -> String {
++    match args {
++        None | Some(Value::Null) => String::new(),
++        Some(Value::String(s)) => truncate_chars(s, MAX_TOOL_ARGS_CHARS),
++        Some(other) => {
++            let serialized = other.to_string();
++            if serialized == "{}" || serialized == "[]" {
++                String::new()
++            } else {
++                truncate_chars(&serialized, MAX_TOOL_ARGS_CHARS)
++            }
++        }
++    }
++}
++
++fn build_tool_execution_event(rec_type: &str, message_id: Option<u64>, record: &Value) -> Value {
++    let id = record
++        .get("toolCallId")
++        .and_then(Value::as_str)
++        .unwrap_or("");
++    let name = record
++        .get("toolName")
++        .and_then(Value::as_str)
++        .unwrap_or("工具");
++    let is_error = record
++        .get("isError")
++        .and_then(Value::as_bool)
++        .unwrap_or(false);
++    let args = format_tool_args(record.get("args"));
++    let duration_ms = record.get("durationMs").and_then(Value::as_u64);
++    let raw_text = match rec_type {
++        "tool_execution_update" => extract_result_text(record.get("partialResult")),
++        "tool_execution_end" => extract_result_text(record.get("result")),
++        _ => String::new(),
++    };
++    let text = truncate_chars(&raw_text, MAX_TOOL_TEXT_CHARS);
++    let event_name = match rec_type {
++        "tool_execution_start" => "tool_start",
++        "tool_execution_update" => "tool_update",
++        _ => "tool_end",
++    };
++    json!({
++        "channel": CHANNEL,
++        "event": event_name,
++        "messageId": message_id,
++        "id": id,
++        "name": name,
++        "isError": is_error,
++        "args": args,
++        "durationMs": duration_ms,
++        "text": text,
++    })
++}
++
+ fn post_to_panel(app: &AppHandle, payload: Value) {
+     let Some(panel) = app.get_webview(LABEL) else {
+         return;
+@@ -444,6 +524,8 @@ fn dispatch_command(app: &AppHandle, env: Envelope) {
+                 .unwrap_or_default();
+             post_state(app);
+             post_session_status(app, &initial_status);
++            let theme = crate::tabs::theme(app).unwrap_or_else(|| json!({ "font": null }));
++            apply_theme(app, &theme);
+             if should_init {
+                 spawn_status_refresh(app, true, None, true);
+             }
+@@ -470,6 +552,22 @@ fn dispatch_command(app: &AppHandle, env: Envelope) {
+             let images = env.images.unwrap_or_default();
+             handle_send_command(app, request_id, text, images);
+         }
++        Some("copy_text") => {
++            let request_id = env.request_id.unwrap_or_default();
++            let text = env.text.unwrap_or_default();
++            let ok = !text.is_empty()
++                && text.len() <= MAX_COPY_TEXT_BYTES
++                && app.clipboard().write_text(text).is_ok();
++            post_to_panel(
++                app,
++                json!({
++                    "channel": CHANNEL,
++                    "event": "copy_result",
++                    "requestId": request_id,
++                    "ok": ok,
++                }),
++            );
++        }
+         _ => {}
+     }
+ }
+@@ -926,10 +1024,7 @@ fn handle_rpc_record(app: &AppHandle, record: Value) {
+                     if let Some(call) = update.get("toolCall") {
+                         let id = call.get("id").and_then(Value::as_str).unwrap_or("");
+                         let name = call.get("name").and_then(Value::as_str).unwrap_or("工具");
+-                        let arguments = call
+-                            .get("arguments")
+-                            .map(|v| v.to_string())
+-                            .unwrap_or_default();
++                        let arguments = format_tool_args(call.get("arguments"));
+                         emit_or_buffer(
+                             app,
+                             json!({
+@@ -948,39 +1043,9 @@ fn handle_rpc_record(app: &AppHandle, record: Value) {
+         }
+         "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
+             let message_id = current_or_last_assistant_id(app);
+-            let id = record
+-                .get("toolCallId")
+-                .and_then(Value::as_str)
+-                .unwrap_or("");
+-            let name = record
+-                .get("toolName")
+-                .and_then(Value::as_str)
+-                .unwrap_or("工具");
+-            let is_error = record
+-                .get("isError")
+-                .and_then(Value::as_bool)
+-                .unwrap_or(false);
+-            let text = match rec_type {
+-                "tool_execution_update" => extract_result_text(record.get("partialResult")),
+-                "tool_execution_end" => extract_result_text(record.get("result")),
+-                _ => String::new(),
+-            };
+-            let event_name = match rec_type {
+-                "tool_execution_start" => "tool_start",
+-                "tool_execution_update" => "tool_update",
+-                _ => "tool_end",
+-            };
+             emit_or_buffer(
+                 app,
+-                json!({
+-                    "channel": CHANNEL,
+-                    "event": event_name,
+-                    "messageId": message_id,
+-                    "id": id,
+-                    "name": name,
+-                    "isError": is_error,
+-                    "text": text,
+-                }),
++                build_tool_execution_event(rec_type, message_id, &record),
+             );
+         }
+         "message_end" => {
+@@ -1025,7 +1090,8 @@ fn handle_rpc_record(app: &AppHandle, record: Value) {
+                     );
+                 }
+                 Some("toolResult") => {
+-                    let (text, _thinking, images) = extract_content_blocks(message.get("content"));
++                    let (raw_text, _thinking, images) = extract_content_blocks(message.get("content"));
++                    let text = truncate_chars(&raw_text, MAX_TOOL_TEXT_CHARS);
+                     let tool_call_id = message
+                         .get("toolCallId")
+                         .and_then(Value::as_str)
+@@ -1415,4 +1481,53 @@ process.stdin.on('end', () => process.exit(0));
+         client.shutdown();
+         let _ = std::fs::remove_dir_all(&dir);
+     }
++
++    #[test]
++    fn truncate_chars_preserves_chinese_utf8_boundaries_and_bounds_length() {
++        let short = "中文短文本";
++        assert_eq!(truncate_chars(short, 20), short);
++
++        let long = "中文日志".repeat(200);
++        let bounded = truncate_chars(&long, 30);
++        assert!(bounded.chars().count() < long.chars().count());
++        assert!(bounded.starts_with("中文日志"));
++        assert!(bounded.contains("已截断"));
++    }
++
++    #[test]
++    fn build_tool_execution_event_forwards_duration_and_bounded_args() {
++        let start_record = json!({
++            "type": "tool_execution_start",
++            "toolCallId": "call-1",
++            "toolName": "inspect_node",
++            "args": { "nodeId": "1:23", "payload": "A".repeat(2000) }
++        });
++        let start_ev = build_tool_execution_event("tool_execution_start", Some(7), &start_record);
++        assert_eq!(start_ev["event"], "tool_start");
++        assert_eq!(start_ev["name"], "inspect_node");
++        assert!(start_ev["args"].as_str().unwrap().contains("1:23"));
++        assert!(start_ev["args"].as_str().unwrap().contains("已截断"));
++
++        let end_record = json!({
++            "type": "tool_execution_end",
++            "toolCallId": "call-1",
++            "toolName": "inspect_node",
++            "isError": false,
++            "durationMs": 245,
++            "result": { "content": [{ "type": "text", "text": "ok" }] }
++        });
++        let end_ev = build_tool_execution_event("tool_execution_end", Some(7), &end_record);
++        assert_eq!(end_ev["event"], "tool_end");
++        assert_eq!(end_ev["durationMs"], 245);
++        assert_eq!(end_ev["text"], "ok");
++    }
++
++    #[test]
++    fn build_theme_event_wraps_theme_on_pi_chat_channel() {
++        let theme = json!({ "bg": "#2c2c2c", "text": "#ffffff", "font": null });
++        let ev = build_theme_event(&theme);
++        assert_eq!(ev["channel"], CHANNEL);
++        assert_eq!(ev["event"], "theme");
++        assert_eq!(ev["theme"]["bg"], "#2c2c2c");
++    }
+ }
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+index 3f93bff5863a4a3dbcbdfd3db3e7b165af464241..3ea2d54f94aaed68aaa756ce5eb01fa695a53f8b 100644
+--- a/src-tauri/src/pi_panel.rs
++++ b/src-tauri/src/pi_panel.rs
+@@ -86,6 +86,10 @@ pub fn shut_down(app: &AppHandle) {
+     chat::shut_down(app);
+ }
+ 
++pub fn apply_theme(app: &AppHandle, theme: &serde_json::Value) {
++    chat::apply_theme(app, theme);
++}
++
+ /// Hide without unloading, so returning to Pi does not recreate the draft
+ pub fn hide(app: &AppHandle, id: u32) {
+     #[cfg(feature = "pi-insert-acceptance")]
+diff --git a/src-tauri/src/tabs.rs b/src-tauri/src/tabs.rs
+index 2057a50694548253189bb60e8d8ac8e4f3844d0f..a6d14e5a7e7863ed3c16d1249de225ab3e751354 100644
+--- a/src-tauri/src/tabs.rs
++++ b/src-tauri/src/tabs.rs
+@@ -2867,6 +2867,8 @@ pub fn push_theme(app: &AppHandle) {
+     crate::settings::apply_theme(app, &theme);
+     crate::prompt::apply_theme(app, &theme);
+     #[cfg(windows)]
++    crate::pi_panel::apply_theme(app, &theme);
++    #[cfg(windows)]
+     crate::frame::match_theme_all(app);
+ }
+ 
