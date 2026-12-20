@@ -1,0 +1,185 @@
+// Disposable fake Pi RPC endpoint for #96 automated tests (strict LF JSONL).
+import { appendFileSync } from 'node:fs';
+
+const logPath = process.env.FAKE_PI_LOG || '';
+const log = entry => {
+  if (logPath) appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
+};
+const writeRecord = obj => {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+};
+
+log({
+  event: 'startup',
+  argv: process.argv.slice(2),
+  cwd: process.cwd(),
+});
+
+const pendingUi = new Map();
+let buffer = '';
+
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => {
+  buffer += chunk;
+  while (true) {
+    const idx = buffer.indexOf('\n');
+    if (idx === -1) break;
+    let line = buffer.slice(0, idx);
+    buffer = buffer.slice(idx + 1);
+    if (line.endsWith('\r')) line = line.slice(0, -1);
+    if (!line.length) continue;
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    void handleRecord(record);
+  }
+});
+
+process.stdin.on('end', () => {
+  log({ event: 'stdin_eof' });
+  process.exit(0);
+});
+
+async function handleRecord(record) {
+  log({ event: 'received', record });
+  if (record.type === 'extension_ui_response' && typeof record.id === 'string') {
+    const resolve = pendingUi.get(record.id);
+    if (resolve) {
+      pendingUi.delete(record.id);
+      resolve(record);
+    }
+    return;
+  }
+  const id = String(record.id ?? '');
+  if (record.type === 'get_state') {
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'get_state',
+      success: true,
+      data: { isStreaming: false, messageCount: 0, pendingMessageCount: 0 },
+    });
+    return;
+  }
+  if (record.type === 'prompt') {
+    const message = String(record.message ?? '');
+    const images = Array.isArray(record.images) ? record.images : [];
+    if (message.includes('[reject]')) {
+      writeRecord({
+        id,
+        type: 'response',
+        command: 'prompt',
+        success: false,
+        error: '模拟拒绝：当前无法接收该请求',
+      });
+      return;
+    }
+    if (message.includes('[crash]')) {
+      process.stderr.write('fake-pi simulated fatal stderr line\n');
+      process.exit(42);
+      return;
+    }
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'prompt',
+      success: true,
+      data: { disposition: 'started' },
+    });
+    writeRecord({ type: 'message_start', message: { role: 'assistant' } });
+
+    let uiCancelled = false;
+    if (message.includes('[ui-confirm]')) {
+      const uiId = `ui-${id}`;
+      const waited = new Promise(resolve => {
+        const timer = setTimeout(() => {
+          pendingUi.delete(uiId);
+          resolve(null);
+        }, 5000);
+        pendingUi.set(uiId, resp => {
+          clearTimeout(timer);
+          resolve(resp);
+        });
+      });
+      writeRecord({
+        type: 'extension_ui_request',
+        id: uiId,
+        method: 'confirm',
+        title: 'Fake Confirm',
+        message: 'Should auto cancel',
+      });
+      const resp = await waited;
+      uiCancelled = Boolean(resp && resp.cancelled === true);
+    }
+
+    writeRecord({
+      type: 'message_update',
+      assistantMessageEvent: { type: 'thinking_delta', delta: '分析请求内容…' },
+    });
+    writeRecord({
+      type: 'message_update',
+      assistantMessageEvent: {
+        type: 'toolcall_end',
+        toolCall: { id: 'tc-1', name: 'inspect_png', arguments: { count: images.length } },
+      },
+    });
+    writeRecord({
+      type: 'tool_execution_start',
+      toolCallId: 'tc-1',
+      toolName: 'inspect_png',
+    });
+    writeRecord({
+      type: 'tool_execution_end',
+      toolCallId: 'tc-1',
+      toolName: 'inspect_png',
+      isError: false,
+      result: { content: [{ type: 'text', text: `已检查 ${images.length} 张 PNG` }] },
+    });
+
+    const imgSummary = images.length > 0
+      ? `图片 ${images.length} 张 (${images[0].mimeType}, ${String(images[0].data ?? '').length} b64)`
+      : '无图片';
+    const chunks = [
+      `流式首段：${message}\u2028`,
+      `次段：${imgSummary}`,
+      uiCancelled ? ' · 已自动取消弹窗' : '',
+      '\n<img src=x onerror="window.__xss=1">',
+    ].filter(Boolean);
+
+    let fullText = '';
+    for (const delta of chunks) {
+      await new Promise(r => setTimeout(r, 40));
+      fullText += delta;
+      writeRecord({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', delta },
+      });
+    }
+
+    writeRecord({
+      type: 'message_end',
+      message: {
+        role: 'assistant',
+        stopReason: 'stop',
+        content: [
+          { type: 'thinking', thinking: '分析请求内容…' },
+          { type: 'text', text: fullText },
+        ],
+      },
+    });
+    writeRecord({ type: 'agent_end', messages: [], willRetry: false });
+    writeRecord({ type: 'agent_settled', aborted: false });
+    return;
+  }
+
+  writeRecord({
+    id,
+    type: 'response',
+    command: String(record.type ?? 'unknown'),
+    success: false,
+    error: `Unsupported fake command: ${record.type}`,
+  });
+}

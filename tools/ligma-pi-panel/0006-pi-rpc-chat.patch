@@ -1,0 +1,2809 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index 717e5f2..f5b344d 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -1,14 +1,76 @@
+-:root { color-scheme: light dark; font: 12px/1.5 system-ui, sans-serif; }
++:root {
++  color-scheme: light dark;
++  font: 12px/1.5 system-ui, sans-serif;
++  --pi-border: color-mix(in srgb, CanvasText 16%, transparent);
++  --pi-muted: color-mix(in srgb, CanvasText 8%, Canvas);
++  --pi-muted-text: color-mix(in srgb, CanvasText 65%, Canvas);
++  --pi-accent: AccentColor;
++  --pi-error: #c62828;
++}
+ * { box-sizing: border-box; }
+ body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: Canvas; color: CanvasText; }
+-header { padding: 12px; font-weight: 650; border-bottom: 1px solid GrayText; }
+-main { min-height: 0; flex: 1; display: flex; flex-direction: column; justify-content: end; padding: 12px; gap: 8px; }
+-textarea { min-width: 0; width: 100%; min-height: 72px; resize: none; font: inherit; padding: 8px; border: 1px solid GrayText; border-radius: 6px; }
+-p { margin: 0; }
+-ul { padding: 0; margin: 0; list-style: none; overflow: auto; }
+-li { display: flex; align-items: start; gap: 8px; margin-bottom: 8px; }
+-img { max-width: 70%; max-height: 128px; object-fit: contain; }
++header { padding: 10px 12px; font-weight: 650; border-bottom: 1px solid var(--pi-border); flex-shrink: 0; }
++main { min-height: 0; flex: 1; display: flex; flex-direction: column; padding: 8px 10px 10px; gap: 8px; }
++
++/* Adapted assistant-ui Thread layout for narrow Agents sidebar */
++.aui-thread-root { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
++.aui-thread-viewport { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 8px; }
++.aui-thread-scroll-to-bottom {
++  position: absolute; right: 8px; bottom: 8px;
++  padding: 4px 8px; border-radius: 999px; border: 1px solid var(--pi-border);
++  background: Canvas; color: CanvasText; cursor: pointer; font-size: 11px;
++}
++
++.aui-user-message { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
++.aui-user-attachments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
++.aui-user-message-content {
++  max-width: 88%; padding: 6px 10px; border-radius: 10px;
++  background: var(--pi-muted); color: CanvasText;
++  white-space: pre-wrap; overflow-wrap: anywhere;
++}
++
++.aui-assistant-message { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; padding: 0 2px; }
++.aui-assistant-content { min-width: 0; overflow-wrap: anywhere; }
++.aui-assistant-images { display: flex; flex-wrap: wrap; gap: 6px; }
++.aui-message-image { max-width: 100%; max-height: 140px; border-radius: 6px; object-fit: contain; border: 1px solid var(--pi-border); }
++.aui-streaming-indicator { font-size: 10px; color: var(--pi-muted-text); }
++.aui-message-error {
++  padding: 6px 8px; border-radius: 6px; border: 1px solid var(--pi-error);
++  color: var(--pi-error); overflow-wrap: anywhere;
++}
++
++.aui-reasoning-group, .aui-tool-group { font-size: 11px; color: var(--pi-muted-text); }
++.aui-reasoning-group summary, .aui-tool-group summary { cursor: pointer; user-select: none; }
++.aui-reasoning-body { margin-top: 4px; padding: 6px; border-left: 2px solid var(--pi-border); white-space: pre-wrap; overflow-wrap: anywhere; }
++.aui-tool-list { padding-left: 12px; margin: 4px 0 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
++.aui-tool-detail { margin: 2px 0 0; padding: 4px 6px; background: var(--pi-muted); border-radius: 4px; overflow-x: auto; max-height: 120px; }
++
++.aui-md-p { margin: 0 0 6px; }
++.aui-md-p:last-child { margin-bottom: 0; }
++.aui-md-heading { margin: 8px 0 4px; font-size: 13px; font-weight: 650; }
++.aui-md-list { margin: 4px 0; padding-left: 18px; }
++.aui-md-inline-code { padding: 1px 4px; border-radius: 4px; background: var(--pi-muted); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
++.aui-md-code-block { margin: 6px 0; border: 1px solid var(--pi-border); border-radius: 6px; overflow: hidden; }
++.aui-md-code-header { display: flex; justify-content: space-between; align-items: center; padding: 3px 8px; background: var(--pi-muted); font-size: 11px; }
++.aui-md-pre { margin: 0; padding: 8px; overflow-x: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
++.aui-md-blockquote { margin: 6px 0; padding: 4px 8px; border-left: 2px solid var(--pi-border); color: var(--pi-muted-text); }
++.aui-md-table-wrapper { margin: 6px 0; max-width: 100%; overflow-x: auto; }
++.aui-md-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 11px; }
++.aui-md-table th, .aui-md-table td { border: 1px solid var(--pi-border); padding: 4px 6px; text-align: left; }
++.aui-md-table th { background: var(--pi-muted); font-weight: 600; }
++
++/* Composer */
++.pi-composer { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--pi-border); padding-top: 8px; }
++.pi-composer ul { padding: 0; margin: 0; list-style: none; overflow: auto; max-height: 150px; }
++.pi-composer li { display: flex; align-items: start; gap: 8px; margin-bottom: 6px; }
++.pi-composer img { max-width: 70%; max-height: 96px; object-fit: contain; }
++.pi-composer textarea { min-width: 0; width: 100%; min-height: 60px; resize: none; font: inherit; padding: 8px; border: 1px solid var(--pi-border); border-radius: 6px; }
++.pi-composer-actions { display: flex; justify-content: flex-end; gap: 6px; }
++p[role="status"] { margin: 0; font-size: 11px; color: var(--pi-muted-text); overflow-wrap: anywhere; }
++p[role="status"][data-error="true"] { color: var(--pi-error); }
+ button { font: inherit; }
+-.pi-insert { overflow: auto; overflow-wrap: anywhere; }
++
++/* #95 acceptance card */
++.pi-insert { flex-shrink: 0; overflow: auto; overflow-wrap: anywhere; border-top: 1px solid var(--pi-border); padding-top: 6px; }
+ .pi-insert button { margin: 2px; }
+ .pi-insert img { vertical-align: middle; }
+diff --git a/dist/pi-draft.html b/dist/pi-draft.html
+index 52c16da..1bb9efd 100644
+--- a/dist/pi-draft.html
++++ b/dist/pi-draft.html
+@@ -4,16 +4,26 @@
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
+-  <title>Pi 草稿</title>
++  <title>Pi 面板</title>
+   <link rel="stylesheet" href="pi-draft.css">
+   <script src="pi-draft.js" defer></script>
++  <script type="module" src="pi-panel/app.js"></script>
+ </head>
+ <body>
+   <header>Pi</header>
+   <main>
+-    <ul aria-label="参考图附件"></ul>
+-    <p role="status">粘贴 PNG 作为参考图 · 本版不发送</p>
+-    <textarea aria-label="Pi 草稿" placeholder="输入草稿或粘贴参考 PNG" autocomplete="off" spellcheck="false"></textarea>
++    <section class="aui-thread-root" aria-label="Pi 对话">
++      <div class="aui-thread-viewport" role="log" aria-live="polite"></div>
++      <button type="button" class="aui-thread-scroll-to-bottom" aria-label="回到最新" hidden>回到最新</button>
++    </section>
++    <section class="pi-composer" aria-label="输入区">
++      <ul aria-label="参考图附件"></ul>
++      <p role="status">粘贴 PNG 作为参考图，显式点击发送</p>
++      <textarea aria-label="Pi 草稿" placeholder="输入内容或粘贴参考 PNG（Ctrl+Enter 发送）" autocomplete="off" spellcheck="false"></textarea>
++      <div class="pi-composer-actions">
++        <button type="button" class="pi-send" aria-label="发送">发送</button>
++      </div>
++    </section>
+   </main>
+ </body>
+ </html>
+diff --git a/dist/pi-draft.js b/dist/pi-draft.js
+index ecb094b..363c026 100644
+--- a/dist/pi-draft.js
++++ b/dist/pi-draft.js
+@@ -2,43 +2,81 @@ const draft = document.querySelector('textarea');
+ const attachments = document.querySelector('ul');
+ const status = document.querySelector('[role="status"]');
+ const hint = status.textContent;
++const entries = [];
++const listeners = new Set();
++
++const notifyChange = () => {
++  for (const listener of listeners) listener();
++};
++
++const setStatus = (text, isError = false) => {
++  status.textContent = text;
++  status.dataset.error = isError ? 'true' : 'false';
++};
++
++draft.addEventListener('input', notifyChange);
+ 
+ draft.addEventListener('paste', event => {
+   const images = Array.from(event.clipboardData?.files ?? []).filter(file => file.type === 'image/png');
+   if (!images.length) return;
+   event.preventDefault();
+-  status.textContent = hint;
++  setStatus(hint, false);
+   for (const image of images) {
+     if (image.size > 16 * 1024 * 1024 || attachments.childElementCount >= 4) {
+-      status.textContent = '最多保留 4 张参考图，每张不超过 16 MiB';
++      setStatus('最多保留 4 张参考图，每张不超过 16 MiB', true);
+       break;
+     }
+     const item = document.createElement('li');
+     const preview = document.createElement('img');
+     const remove = document.createElement('button');
+     const url = URL.createObjectURL(image);
++    const entry = { file: image, url, item };
++    entries.push(entry);
+     preview.alt = '参考 PNG 预览';
+     preview.src = url;
+     remove.type = 'button';
+     remove.textContent = '移除';
+     remove.setAttribute('aria-label', '移除参考 PNG');
+     const discard = () => {
++      const idx = entries.indexOf(entry);
++      if (idx >= 0) entries.splice(idx, 1);
+       URL.revokeObjectURL(url);
+       item.remove();
++      notifyChange();
+     };
+     preview.addEventListener('error', () => {
+       discard();
+-      status.textContent = '无法预览这张 PNG';
++      setStatus('无法预览这张 PNG', true);
+     }, { once: true });
+     remove.addEventListener('click', () => {
+       discard();
+-      status.textContent = hint;
++      setStatus(hint, false);
+       draft.focus();
+     });
+     item.append(preview, remove);
+     attachments.append(item);
++    notifyChange();
+   }
+ });
+ 
++window.MyFigmaPiDraft = {
++  getDraftText: () => draft.value,
++  getAttachments: () => entries.map(({ file, url }) => ({ file, url })),
++  clearDraft: () => {
++    draft.value = '';
++    while (entries.length > 0) {
++      const entry = entries.pop();
++      URL.revokeObjectURL(entry.url);
++      entry.item.remove();
++    }
++    notifyChange();
++  },
++  setStatus,
++  onChange: cb => {
++    listeners.add(cb);
++    return () => listeners.delete(cb);
++  },
++};
++
+ // No drops or default navigation to dropped files in the local webview
+ for (const type of ['dragover', 'drop']) document.addEventListener(type, event => event.preventDefault());
+diff --git a/dist/pi-panel/THIRD_PARTY_NOTICES.txt b/dist/pi-panel/THIRD_PARTY_NOTICES.txt
+new file mode 100644
+index 0000000..413cf76
+--- /dev/null
++++ b/dist/pi-panel/THIRD_PARTY_NOTICES.txt
+@@ -0,0 +1,36 @@
++Third-Party Notices
++===================
++
++This directory (`dist/pi-panel/`) adapts minimal message presentation components
++from `assistant-ui` (Pi example) for the isolated local MyFigma Ligma Pi panel.
++
++- Upstream repository: https://github.com/assistant-ui/assistant-ui
++- Upstream commit: 4d93430197e23774607467338fd778818fc8e085
++- Adapted source files:
++  - examples/with-pi/components/assistant-ui/elements/thread.tsx
++  - packages/ui/src/components/react/assistant-ui/elements/markdown-text.tsx
++- Excluded upstream parts: Next.js server/runtime, `@assistant-ui/react-pi`,
++  `@earendil-works/pi-coding-agent` in-process SDK, independent session manager,
++  and host UI dialog prompts.
++
++MIT License
++
++Copyright (c) 2026 AgentbaseAI Inc.
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+new file mode 100644
+index 0000000..be561ee
+--- /dev/null
++++ b/dist/pi-panel/app.js
+@@ -0,0 +1,220 @@
++// Connects the isolated Pi panel UI (assistant-ui ThreadViewport + #94 draft composer)
++// to the native WebView2 host bridge (`channel: "pi-chat"`).
++
++import { ThreadViewport } from './thread.js';
++
++const CHANNEL = 'pi-chat';
++
++function fileToBase64(file) {
++  return new Promise((resolve, reject) => {
++    const reader = new FileReader();
++    reader.onload = () => {
++      const bytes = new Uint8Array(reader.result);
++      let binary = '';
++      const chunk = 0x8000;
++      for (let i = 0; i < bytes.length; i += chunk) {
++        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
++      }
++      resolve(btoa(binary));
++    };
++    reader.onerror = () => reject(new Error('无法读取参考图内容'));
++    reader.readAsArrayBuffer(file);
++  });
++}
++
++function init() {
++  const threadRoot = document.querySelector('.aui-thread-root');
++  const sendButton = document.querySelector('button[aria-label="发送"]');
++  const draftInput = document.querySelector('textarea[aria-label="Pi 草稿"]');
++  const draftApi = window.MyFigmaPiDraft;
++  if (!threadRoot || !sendButton || !draftInput || !draftApi) return;
++
++  const thread = new ThreadViewport(threadRoot);
++  const host = window.chrome?.webview;
++
++  let busy = false;
++  let sending = false;
++  let nextRequestId = 0;
++  let pendingSend = null;
++
++  const updateSendState = () => {
++    const hasContent = draftApi.getDraftText().trim().length > 0 || draftApi.getAttachments().length > 0;
++    sendButton.disabled = busy || sending || !hasContent;
++    sendButton.textContent = sending ? '发送中…' : busy ? '回复中…' : '发送';
++  };
++
++  draftApi.onChange(updateSendState);
++  updateSendState();
++
++  const submit = async () => {
++    if (busy || sending) return;
++    const text = draftApi.getDraftText();
++    const attachments = draftApi.getAttachments();
++    if (!text.trim() && attachments.length === 0) return;
++    if (!host) {
++      draftApi.setStatus('Pi 会话仅在 Ligma 本地面板中可用。', true);
++      return;
++    }
++
++    sending = true;
++    updateSendState();
++    draftApi.setStatus('正在发送给 Pi…', false);
++
++    let encodedImages;
++    try {
++      encodedImages = [];
++      for (const att of attachments) {
++        const data = await fileToBase64(att.file);
++        encodedImages.push({ data, mimeType: 'image/png' });
++      }
++    } catch (error) {
++      sending = false;
++      updateSendState();
++      draftApi.setStatus(error?.message || '读取参考图失败，草稿已保留。', true);
++      return;
++    }
++
++    const requestId = `req-${++nextRequestId}`;
++    pendingSend = { requestId, text, images: encodedImages };
++    host.postMessage(JSON.stringify({
++      channel: CHANNEL,
++      cmd: 'send',
++      requestId,
++      text,
++      images: encodedImages,
++    }));
++  };
++
++  sendButton.addEventListener('click', () => { void submit(); });
++  draftInput.addEventListener('keydown', event => {
++    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
++      event.preventDefault();
++      void submit();
++    }
++  });
++
++  if (host) {
++    host.addEventListener('message', ({ data }) => {
++      if (!data || data.channel !== CHANNEL) return;
++      switch (data.event) {
++        case 'state':
++          busy = Boolean(data.busy);
++          sending = Boolean(data.sending);
++          updateSendState();
++          break;
++        case 'send_result': {
++          sending = false;
++          const current = pendingSend && pendingSend.requestId === data.requestId ? pendingSend : null;
++          pendingSend = null;
++          if (data.ok) {
++            if (current) {
++              thread.appendUserMessage({ text: current.text, images: current.images });
++            }
++            draftApi.clearDraft();
++            busy = data.disposition !== 'handled';
++            draftApi.setStatus(busy ? 'Pi 正在回复…' : '已发送', false);
++          } else {
++            // Preserve draft text and attachments on rejection or failure!
++            draftApi.setStatus(data.error || '发送失败，草稿和附件已保留。', true);
++          }
++          updateSendState();
++          break;
++        }
++        case 'assistant_start':
++          busy = true;
++          thread.ensureAssistantMessage(data.messageId);
++          updateSendState();
++          break;
++        case 'text_delta':
++          thread.appendAssistantTextDelta(data.messageId, data.delta || '');
++          break;
++        case 'thinking_delta':
++          thread.appendAssistantThinkingDelta(data.messageId, data.delta || '');
++          break;
++        case 'tool_call':
++          thread.upsertToolEvent(data.messageId, {
++            id: data.id,
++            name: data.name,
++            status: '准备执行',
++          });
++          break;
++        case 'tool_start':
++          thread.upsertToolEvent(data.messageId, {
++            id: data.id,
++            name: data.name,
++            status: '运行中',
++          });
++          break;
++        case 'tool_update':
++          thread.upsertToolEvent(data.messageId, {
++            id: data.id,
++            name: data.name,
++            status: '运行中',
++            detail: data.text,
++          });
++          break;
++        case 'tool_end':
++          thread.upsertToolEvent(data.messageId, {
++            id: data.id,
++            name: data.name,
++            status: data.isError ? '失败' : '完成',
++            detail: data.text,
++            isError: Boolean(data.isError),
++          });
++          break;
++        case 'tool_result':
++          thread.upsertToolEvent(data.messageId, {
++            id: data.toolCallId,
++            name: data.toolName,
++            status: data.isError ? '失败' : '完成',
++            detail: data.text,
++            isError: Boolean(data.isError),
++          });
++          break;
++        case 'assistant_end':
++          thread.finishAssistantMessage(data.messageId, {
++            text: data.text,
++            thinking: data.thinking,
++            stopReason: data.stopReason,
++            errorMessage: data.errorMessage,
++            images: data.images,
++          });
++          if (data.stopReason === 'error' && data.errorMessage) {
++            draftApi.setStatus(`Pi 错误：${data.errorMessage}`, true);
++          }
++          break;
++        case 'agent_settled':
++          busy = false;
++          sending = false;
++          thread.settleAll();
++          draftApi.setStatus(data.aborted ? '已停止生成。' : '就绪', false);
++          updateSendState();
++          break;
++        case 'status':
++          draftApi.setStatus(data.text || '', Boolean(data.isError));
++          break;
++        case 'process_exited':
++          busy = false;
++          sending = false;
++          pendingSend = null;
++          thread.settleAll();
++          draftApi.setStatus(data.error || 'Pi 进程已退出。', true);
++          updateSendState();
++          break;
++      }
++    });
++    const notifyReady = () => {
++      if (!document.hidden) {
++        host.postMessage(JSON.stringify({ channel: CHANNEL, cmd: 'ready' }));
++      }
++    };
++    notifyReady();
++    document.addEventListener('visibilitychange', notifyReady);
++  }
++}
++
++if (document.readyState === 'loading') {
++  document.addEventListener('DOMContentLoaded', init, { once: true });
++} else {
++  init();
++}
+diff --git a/dist/pi-panel/thread.js b/dist/pi-panel/thread.js
+new file mode 100644
+index 0000000..6d6aaed
+--- /dev/null
++++ b/dist/pi-panel/thread.js
+@@ -0,0 +1,474 @@
++// Minimal message thread components adapted from assistant-ui (MIT License).
++// Upstream: https://github.com/assistant-ui/assistant-ui
++// Commit: 4d93430197e23774607467338fd778818fc8e085
++// Sources: examples/with-pi/components/assistant-ui/elements/thread.tsx,
++//          packages/ui/src/components/react/assistant-ui/elements/markdown-text.tsx
++// Copyright (c) 2026 AgentbaseAI Inc. See THIRD_PARTY_NOTICES.txt.
++//
++// Zero external dependencies; DOM-only rendering (never uses innerHTML on model output).
++
++const BOTTOM_THRESHOLD_PX = 24;
++
++function base64ToBlobUrl(base64, mimeType = 'image/png') {
++  const binary = atob(base64);
++  const bytes = new Uint8Array(binary.length);
++  for (let i = 0; i < binary.length; i++) {
++    bytes[i] = binary.charCodeAt(i);
++  }
++  return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
++}
++
++function renderInlineSafe(container, text) {
++  // Safe inline parser: only handles inline `code`, **bold**, and plain text via textContent.
++  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
++  let lastIndex = 0;
++  let match;
++  while ((match = tokenRe.exec(text)) !== null) {
++    if (match.index > lastIndex) {
++      container.append(document.createTextNode(text.slice(lastIndex, match.index)));
++    }
++    const token = match[0];
++    if (token.startsWith('`') && token.endsWith('`')) {
++      const code = document.createElement('code');
++      code.className = 'aui-md-inline-code';
++      code.textContent = token.slice(1, -1);
++      container.append(code);
++    } else if (token.startsWith('**') && token.endsWith('**')) {
++      const strong = document.createElement('strong');
++      strong.textContent = token.slice(2, -2);
++      container.append(strong);
++    }
++    lastIndex = tokenRe.lastIndex;
++  }
++  if (lastIndex < text.length) {
++    container.append(document.createTextNode(text.slice(lastIndex)));
++  }
++}
++
++function createCodeBlock(language, codeText) {
++  const wrapper = document.createElement('div');
++  wrapper.className = 'aui-md-code-block';
++
++  const header = document.createElement('div');
++  header.className = 'aui-md-code-header';
++  const lang = document.createElement('span');
++  lang.className = 'aui-md-code-lang';
++  lang.textContent = language || 'code';
++  const copyBtn = document.createElement('button');
++  copyBtn.type = 'button';
++  copyBtn.className = 'aui-md-code-copy';
++  copyBtn.textContent = '复制';
++  copyBtn.setAttribute('aria-label', '复制代码');
++  copyBtn.addEventListener('click', async () => {
++    try {
++      if (navigator.clipboard?.writeText) {
++        await navigator.clipboard.writeText(codeText);
++      }
++      copyBtn.textContent = '已复制';
++      setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
++    } catch {
++      copyBtn.textContent = '复制失败';
++      setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
++    }
++  });
++  header.append(lang, copyBtn);
++
++  const pre = document.createElement('pre');
++  pre.className = 'aui-md-pre';
++  const code = document.createElement('code');
++  code.textContent = codeText;
++  pre.append(code);
++
++  wrapper.append(header, pre);
++  return wrapper;
++}
++
++/**
++ * Safe DOM-only Markdown renderer (no innerHTML, no script/HTML execution, no remote fetches).
++ * Handles fenced code blocks, headings, unordered/ordered lists, paragraphs, and inline code.
++ */
++export function renderSafeMarkdown(container, rawText) {
++  container.replaceChildren();
++  const text = String(rawText ?? '').replace(/\r\n/g, '\n');
++  if (!text) return;
++
++  const lines = text.split('\n');
++  let i = 0;
++  let paragraphLines = [];
++
++  const flushParagraph = () => {
++    if (!paragraphLines.length) return;
++    const p = document.createElement('p');
++    p.className = 'aui-md-p';
++    for (let idx = 0; idx < paragraphLines.length; idx++) {
++      if (idx > 0) p.append(document.createElement('br'));
++      renderInlineSafe(p, paragraphLines[idx]);
++    }
++    container.append(p);
++    paragraphLines = [];
++  };
++
++  while (i < lines.length) {
++    const line = lines[i];
++    const fence = line.match(/^```([\w.+-]*)\s*$/);
++    if (fence) {
++      flushParagraph();
++      const lang = fence[1] || '';
++      const codeLines = [];
++      i++;
++      while (i < lines.length && !lines[i].match(/^```\s*$/)) {
++        codeLines.push(lines[i]);
++        i++;
++      }
++      if (i < lines.length) i++;
++      container.append(createCodeBlock(lang, codeLines.join('\n')));
++      continue;
++    }
++
++    const heading = line.match(/^(#{1,4})\s+(.+)$/);
++    if (heading) {
++      flushParagraph();
++      const level = Math.min(heading[1].length + 1, 6);
++      const h = document.createElement(`h${level}`);
++      h.className = 'aui-md-heading';
++      renderInlineSafe(h, heading[2]);
++      container.append(h);
++      i++;
++      continue;
++    }
++
++    if (line.match(/^>\s?/)) {
++      flushParagraph();
++      const quote = document.createElement('blockquote');
++      quote.className = 'aui-md-blockquote';
++      const quoteLines = [];
++      while (i < lines.length && lines[i].match(/^>\s?/)) {
++        quoteLines.push(lines[i].replace(/^>\s?/, ''));
++        i++;
++      }
++      const qp = document.createElement('p');
++      qp.className = 'aui-md-p';
++      for (let idx = 0; idx < quoteLines.length; idx++) {
++        if (idx > 0) qp.append(document.createElement('br'));
++        renderInlineSafe(qp, quoteLines[idx]);
++      }
++      quote.append(qp);
++      container.append(quote);
++      continue;
++    }
++
++    if (
++      line.includes('|') &&
++      i + 1 < lines.length &&
++      /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(lines[i + 1])
++    ) {
++      flushParagraph();
++      const splitCells = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
++      const headers = splitCells(line);
++      i += 2;
++      const rows = [];
++      while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
++        rows.push(splitCells(lines[i]));
++        i++;
++      }
++      const wrap = document.createElement('div');
++      wrap.className = 'aui-md-table-wrapper';
++      const table = document.createElement('table');
++      table.className = 'aui-md-table';
++      const thead = document.createElement('thead');
++      const headTr = document.createElement('tr');
++      for (const hCell of headers) {
++        const th = document.createElement('th');
++        renderInlineSafe(th, hCell);
++        headTr.append(th);
++      }
++      thead.append(headTr);
++      table.append(thead);
++      if (rows.length > 0) {
++        const tbody = document.createElement('tbody');
++        for (const r of rows) {
++          const tr = document.createElement('tr');
++          for (let c = 0; c < headers.length; c++) {
++            const td = document.createElement('td');
++            renderInlineSafe(td, r[c] ?? '');
++            tr.append(td);
++          }
++          tbody.append(tr);
++        }
++        table.append(tbody);
++      }
++      wrap.append(table);
++      container.append(wrap);
++      continue;
++    }
++
++    if (line.match(/^[-*]\s+/)) {
++      flushParagraph();
++      const ul = document.createElement('ul');
++      ul.className = 'aui-md-list';
++      while (i < lines.length && lines[i].match(/^[-*]\s+/)) {
++        const li = document.createElement('li');
++        renderInlineSafe(li, lines[i].replace(/^[-*]\s+/, ''));
++        ul.append(li);
++        i++;
++      }
++      container.append(ul);
++      continue;
++    }
++
++    if (line.trim() === '') {
++      flushParagraph();
++      i++;
++      continue;
++    }
++
++    paragraphLines.push(line);
++    i++;
++  }
++  flushParagraph();
++}
++
++export class ThreadViewport {
++  constructor(rootEl) {
++    this.root = rootEl;
++    this.viewport = rootEl.querySelector('.aui-thread-viewport');
++    this.scrollButton = rootEl.querySelector('.aui-thread-scroll-to-bottom');
++    this.pinnedToBottom = true;
++    this.assistantEntries = new Map();
++    this.blobUrls = new Set();
++
++    this.viewport.addEventListener('scroll', () => {
++      const distance = this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight;
++      this.pinnedToBottom = distance <= BOTTOM_THRESHOLD_PX;
++      this.updateScrollButton();
++    });
++
++    this.viewport.addEventListener('toggle', () => {
++      // Pausing auto-scroll when the user expands a tool/reasoning disclosure matches assistant-ui Thread semantics.
++      const distance = this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight;
++      if (distance > BOTTOM_THRESHOLD_PX) {
++        this.pinnedToBottom = false;
++        this.updateScrollButton();
++      }
++    }, true);
++
++    this.scrollButton?.addEventListener('click', () => {
++      this.scrollToBottom(true);
++    });
++  }
++
++  updateScrollButton() {
++    if (!this.scrollButton) return;
++    const hasOverflow = this.viewport.scrollHeight - this.viewport.clientHeight > BOTTOM_THRESHOLD_PX;
++    this.scrollButton.hidden = !hasOverflow || this.pinnedToBottom;
++  }
++
++  scrollToBottom(force = false) {
++    if (force) this.pinnedToBottom = true;
++    if (this.pinnedToBottom) {
++      this.viewport.scrollTop = this.viewport.scrollHeight;
++    }
++    this.updateScrollButton();
++  }
++
++  createBlobUrlFromBase64(base64, mimeType = 'image/png') {
++    const url = base64ToBlobUrl(base64, mimeType);
++    this.blobUrls.add(url);
++    return url;
++  }
++
++  appendUserMessage({ text, images = [] }) {
++    const article = document.createElement('article');
++    article.className = 'aui-user-message';
++    article.setAttribute('aria-label', '用户消息');
++
++    if (images.length > 0) {
++      const gallery = document.createElement('div');
++      gallery.className = 'aui-user-attachments';
++      for (const img of images) {
++        const el = document.createElement('img');
++        el.alt = '已发送参考 PNG';
++        el.className = 'aui-message-image';
++        el.src = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
++        gallery.append(el);
++      }
++      article.append(gallery);
++    }
++
++    if (text && text.length > 0) {
++      const bubble = document.createElement('div');
++      bubble.className = 'aui-user-message-content';
++      bubble.textContent = text;
++      article.append(bubble);
++    }
++
++    this.viewport.append(article);
++    this.scrollToBottom(true);
++    return article;
++  }
++
++  ensureAssistantMessage(messageId) {
++    const key = String(messageId);
++    const existing = this.assistantEntries.get(key);
++    if (existing) return existing;
++
++    const article = document.createElement('article');
++    article.className = 'aui-assistant-message';
++    article.dataset.messageId = key;
++    article.dataset.streaming = 'true';
++    article.setAttribute('aria-label', 'Pi 回复');
++
++    const reasoningGroup = document.createElement('div');
++    reasoningGroup.className = 'aui-reasoning-group';
++    reasoningGroup.hidden = true;
++    const reasoningDetails = document.createElement('details');
++    const reasoningSummary = document.createElement('summary');
++    reasoningSummary.textContent = '思考过程';
++    const reasoningBody = document.createElement('div');
++    reasoningBody.className = 'aui-reasoning-body';
++    reasoningDetails.append(reasoningSummary, reasoningBody);
++    reasoningGroup.append(reasoningDetails);
++
++    const toolGroup = document.createElement('div');
++    toolGroup.className = 'aui-tool-group';
++    toolGroup.hidden = true;
++    const toolDetails = document.createElement('details');
++    const toolSummary = document.createElement('summary');
++    toolSummary.textContent = '工具过程';
++    const toolList = document.createElement('ul');
++    toolList.className = 'aui-tool-list';
++    toolDetails.append(toolSummary, toolList);
++    toolGroup.append(toolDetails);
++
++    const content = document.createElement('div');
++    content.className = 'aui-assistant-content';
++
++    const imagesWrap = document.createElement('div');
++    imagesWrap.className = 'aui-assistant-images';
++    imagesWrap.hidden = true;
++
++    const streamingIndicator = document.createElement('span');
++    streamingIndicator.className = 'aui-streaming-indicator';
++    streamingIndicator.textContent = '●';
++    streamingIndicator.setAttribute('aria-label', '正在生成');
++
++    const errorBox = document.createElement('div');
++    errorBox.className = 'aui-message-error';
++    errorBox.hidden = true;
++
++    article.append(reasoningGroup, toolGroup, content, imagesWrap, streamingIndicator, errorBox);
++    this.viewport.append(article);
++
++    const entry = {
++      article,
++      reasoningGroup,
++      reasoningBody,
++      toolGroup,
++      toolSummary,
++      toolList,
++      content,
++      imagesWrap,
++      streamingIndicator,
++      errorBox,
++      text: '',
++      thinking: '',
++      tools: new Map(),
++    };
++    this.assistantEntries.set(key, entry);
++    this.scrollToBottom();
++    return entry;
++  }
++
++  appendAssistantTextDelta(messageId, delta) {
++    const entry = this.ensureAssistantMessage(messageId);
++    entry.text += delta;
++    renderSafeMarkdown(entry.content, entry.text);
++    this.scrollToBottom();
++  }
++
++  appendAssistantThinkingDelta(messageId, delta) {
++    const entry = this.ensureAssistantMessage(messageId);
++    entry.thinking += delta;
++    entry.reasoningBody.textContent = entry.thinking;
++    entry.reasoningGroup.hidden = !entry.thinking.trim();
++    this.scrollToBottom();
++  }
++
++  upsertToolEvent(messageId, { id, name, status, detail, isError }) {
++    const entry = this.ensureAssistantMessage(messageId ?? this.lastAssistantId() ?? 'tool');
++    const toolKey = id || name || `tool-${entry.tools.size + 1}`;
++    let tool = entry.tools.get(toolKey);
++    if (!tool) {
++      const li = document.createElement('li');
++      li.className = 'aui-tool-item';
++      const title = document.createElement('div');
++      title.className = 'aui-tool-title';
++      const output = document.createElement('pre');
++      output.className = 'aui-tool-detail';
++      output.hidden = true;
++      li.append(title, output);
++      entry.toolList.append(li);
++      tool = { li, title, output, name: name || '工具', status: status || '运行中', isError: false };
++      entry.tools.set(toolKey, tool);
++    }
++    if (name) tool.name = name;
++    if (status) tool.status = status;
++    if (typeof isError === 'boolean') tool.isError = isError;
++    tool.title.textContent = `${tool.name} · ${tool.status}`;
++    tool.li.dataset.error = tool.isError ? 'true' : 'false';
++    if (detail) {
++      tool.output.textContent = detail;
++      tool.output.hidden = false;
++    }
++    entry.toolGroup.hidden = false;
++    const count = entry.tools.size;
++    entry.toolSummary.textContent = `工具过程（${count}）· ${tool.name} ${tool.status}`;
++    this.scrollToBottom();
++  }
++
++  finishAssistantMessage(messageId, { text, thinking, stopReason, errorMessage, images = [] }) {
++    const entry = this.ensureAssistantMessage(messageId);
++    if (typeof text === 'string' && text.length > 0) {
++      entry.text = text;
++      renderSafeMarkdown(entry.content, entry.text);
++    }
++    if (typeof thinking === 'string' && thinking.length > 0) {
++      entry.thinking = thinking;
++      entry.reasoningBody.textContent = entry.thinking;
++      entry.reasoningGroup.hidden = false;
++    }
++    if (Array.isArray(images) && images.length > 0) {
++      entry.imagesWrap.replaceChildren();
++      for (const img of images) {
++        if (!img?.data) continue;
++        const el = document.createElement('img');
++        el.alt = 'Pi 返回图片';
++        el.className = 'aui-message-image';
++        el.src = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
++        entry.imagesWrap.append(el);
++      }
++      entry.imagesWrap.hidden = false;
++    }
++    if (stopReason === 'error' || errorMessage) {
++      entry.errorBox.textContent = errorMessage || '模型返回错误。';
++      entry.errorBox.hidden = false;
++    }
++    entry.article.dataset.streaming = 'false';
++    entry.streamingIndicator.hidden = true;
++    this.scrollToBottom();
++  }
++
++  settleAll() {
++    for (const entry of this.assistantEntries.values()) {
++      entry.article.dataset.streaming = 'false';
++      entry.streamingIndicator.hidden = true;
++    }
++    this.updateScrollButton();
++  }
++
++  lastAssistantId() {
++    let last = null;
++    for (const key of this.assistantEntries.keys()) last = key;
++    return last;
++  }
++}
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index 2ac9fd9..0c7ddc2 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -38,6 +38,8 @@ mod objects;
+ mod page_avatars;
+ #[cfg(windows)]
+ mod pi_panel;
++#[cfg(windows)]
++mod pi_rpc;
+ mod plugins;
+ mod presence;
+ mod preview;
+@@ -213,6 +215,8 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
+ /// Undoes what Ligma started or borrowed, before it quits. Also run when an
+ /// update's installer quits Ligma
+ fn shut_down(app: &tauri::AppHandle) {
++    #[cfg(windows)]
++    pi_panel::shut_down(app);
+     if let Some(mut agent) = app.state::<FontAgent>().0.lock().unwrap().take() {
+         let _ = agent.kill();
+     }
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+new file mode 100644
+index 0000000..b626aad
+--- /dev/null
++++ b/src-tauri/src/pi_chat.rs
+@@ -0,0 +1,789 @@
++//! Local Pi panel chat bridge over WebView2 WebMessageReceived / PostWebMessageAsJson.
++//! Bound exclusively to the main window's bundled `myfigma-pi-draft` WebView and exact
++//! `ASSET_URL`. No Tauri IPC commands are registered; remote editor tabs have zero access.
++
++use std::path::PathBuf;
++use std::sync::{Arc, Mutex};
++use std::time::Duration;
++
++use base64::Engine;
++use serde::Deserialize;
++use serde_json::{json, Value};
++use tauri::{AppHandle, Manager, Webview};
++use webview2_com::{take_pwstr, CoTaskMemPWSTR, WebMessageReceivedEventHandler};
++use windows_core::PWSTR;
++
++use crate::pi_rpc::{PiEventHandler, PiLaunch, PiRpcClient, PromptDisposition, PromptImage};
++
++use super::{ASSET_URL, LABEL};
++
++const CHANNEL: &str = "pi-chat";
++const MAX_WEB_MESSAGE_BYTES: usize = 96 * 1024 * 1024;
++const MAX_IMAGES: usize = 4;
++const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
++const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
++const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
++
++#[derive(Deserialize)]
++struct Envelope {
++    channel: Option<String>,
++    cmd: Option<String>,
++    #[serde(rename = "requestId")]
++    request_id: Option<String>,
++    text: Option<String>,
++    images: Option<Vec<PromptImage>>,
++}
++
++#[derive(Default)]
++struct ChatState {
++    client: Option<Arc<PiRpcClient>>,
++    sending: bool,
++    busy: bool,
++    buffering_turn: bool,
++    buffered_events: Vec<Value>,
++    next_assistant_id: u64,
++    current_assistant_id: Option<u64>,
++    last_assistant_id: Option<u64>,
++}
++
++pub(super) struct PiChatRuntime {
++    state: Mutex<ChatState>,
++}
++
++impl Default for PiChatRuntime {
++    fn default() -> Self {
++        Self {
++            state: Mutex::new(ChatState::default()),
++        }
++    }
++}
++
++struct PanelEventSink {
++    app: AppHandle,
++}
++
++impl PiEventHandler for PanelEventSink {
++    fn on_event(&self, record: Value) {
++        handle_rpc_record(&self.app, record);
++    }
++
++    fn on_exit(&self, message: String) {
++        let Some(runtime) = self.app.try_state::<PiChatRuntime>() else {
++            return;
++        };
++        {
++            let mut state = runtime.state.lock().unwrap();
++            state.client = None;
++            state.busy = false;
++            state.sending = false;
++            state.buffering_turn = false;
++            state.buffered_events.clear();
++            state.current_assistant_id = None;
++        }
++        post_to_panel(
++            &self.app,
++            json!({
++                "channel": CHANNEL,
++                "event": "process_exited",
++                "error": message,
++            }),
++        );
++    }
++}
++
++pub(super) fn attach(panel: &Webview) {
++    let app = panel.app_handle().clone();
++    if panel.label() != LABEL || panel.window().label() != crate::tabs::MAIN {
++        return;
++    }
++    if app.try_state::<PiChatRuntime>().is_none() {
++        app.manage(PiChatRuntime::default());
++    }
++    let _ = panel.with_webview(move |platform| unsafe {
++        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
++            return;
++        };
++        let Ok(core) = platform.controller().CoreWebView2() else {
++            return;
++        };
++        let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
++            let Some(args) = args else {
++                return Ok(());
++            };
++            let mut source = PWSTR::null();
++            args.Source(&mut source)?;
++            if take_pwstr(source) != ASSET_URL {
++                return Ok(());
++            }
++            let mut message = PWSTR::null();
++            if args.TryGetWebMessageAsString(&mut message).is_ok() {
++                let text = take_pwstr(message);
++                if text.len() <= MAX_WEB_MESSAGE_BYTES {
++                    if let Ok(env) = serde_json::from_str::<Envelope>(&text) {
++                        if env.channel.as_deref() == Some(CHANNEL) {
++                            dispatch_command(&app, env);
++                        }
++                    }
++                }
++            }
++            Ok(())
++        }));
++        let mut token = 0;
++        let _ = core.add_WebMessageReceived(&handler, &mut token);
++    });
++}
++
++#[allow(dead_code)]
++pub fn is_busy(app: &AppHandle) -> bool {
++    app.try_state::<PiChatRuntime>()
++        .is_some_and(|rt| {
++            let state = rt.state.lock().unwrap();
++            state.busy || state.sending
++        })
++}
++
++pub(super) fn shut_down(app: &AppHandle) {
++    let client = app.try_state::<PiChatRuntime>().and_then(|rt| {
++        let mut state = rt.state.lock().unwrap();
++        state.busy = false;
++        state.sending = false;
++        state.buffering_turn = false;
++        state.buffered_events.clear();
++        state.client.take()
++    });
++    if let Some(client) = client {
++        client.shutdown();
++    }
++}
++
++fn post_to_panel(app: &AppHandle, payload: Value) {
++    let Some(panel) = app.get_webview(LABEL) else {
++        return;
++    };
++    let Ok(json_text) = serde_json::to_string(&payload) else {
++        return;
++    };
++    let _ = panel.with_webview(move |platform| unsafe {
++        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
++            return;
++        };
++        if let Ok(core) = platform.controller().CoreWebView2() {
++            let message = CoTaskMemPWSTR::from(json_text.as_str());
++            let _ = core.PostWebMessageAsJson(*message.as_ref().as_pcwstr());
++        }
++    });
++}
++
++fn dispatch_command(app: &AppHandle, env: Envelope) {
++    match env.cmd.as_deref() {
++        Some("ready") => {
++            let (busy, sending) = app
++                .try_state::<PiChatRuntime>()
++                .map(|rt| {
++                    let s = rt.state.lock().unwrap();
++                    (s.busy, s.sending)
++                })
++                .unwrap_or((false, false));
++            post_to_panel(
++                app,
++                json!({
++                    "channel": CHANNEL,
++                    "event": "state",
++                    "busy": busy,
++                    "sending": sending,
++                }),
++            );
++        }
++        Some("send") => {
++            let request_id = env.request_id.unwrap_or_default();
++            let text = env.text.unwrap_or_default();
++            let images = env.images.unwrap_or_default();
++            handle_send_command(app, request_id, text, images);
++        }
++        _ => {}
++    }
++}
++
++fn validate_images(images: &[PromptImage]) -> Result<(), String> {
++    if images.len() > MAX_IMAGES {
++        return Err("最多保留 4 张参考图，每张不超过 16 MiB。".to_string());
++    }
++    for img in images {
++        if img.mime_type != "image/png" {
++            return Err("仅支持 PNG 参考图。".to_string());
++        }
++        let decoded = base64::engine::general_purpose::STANDARD
++            .decode(img.data.as_bytes())
++            .map_err(|_| "参考图编码无效，未发送。".to_string())?;
++        if decoded.is_empty() || decoded.len() > MAX_IMAGE_BYTES {
++            return Err("参考图大小超出限制（单张不超过 16 MiB）。".to_string());
++        }
++        if !decoded.starts_with(&PNG_SIGNATURE) {
++            return Err("参考图不是有效的 PNG 文件。".to_string());
++        }
++    }
++    Ok(())
++}
++
++fn resolve_session_dir(app: &AppHandle) -> Result<PathBuf, String> {
++    if let Ok(override_dir) = std::env::var("MYFIGMA_PI_SESSION_DIR") {
++        let trimmed = override_dir.trim();
++        if !trimmed.is_empty() {
++            return Ok(PathBuf::from(trimmed));
++        }
++    }
++    let data_dir = app
++        .path()
++        .app_local_data_dir()
++        .map_err(|e| format!("无法获取本地数据目录：{e}"))?;
++    Ok(data_dir.join("pi-sessions"))
++}
++
++fn handle_send_command(
++    app: &AppHandle,
++    request_id: String,
++    text: String,
++    images: Vec<PromptImage>,
++) {
++    if text.trim().is_empty() && images.is_empty() {
++        post_send_error(app, &request_id, "请输入内容或粘贴参考 PNG 后再发送。");
++        return;
++    }
++    if let Err(err) = validate_images(&images) {
++        post_send_error(app, &request_id, &err);
++        return;
++    }
++
++    let Some(runtime) = app.try_state::<PiChatRuntime>() else {
++        post_send_error(app, &request_id, "Pi 面板运行时未初始化。");
++        return;
++    };
++
++    {
++        let mut state = runtime.state.lock().unwrap();
++        if state.sending || state.busy {
++            post_send_error(app, &request_id, "Pi 正在回复，请等待当前回复完成。");
++            return;
++        }
++        state.sending = true;
++        state.buffering_turn = true;
++        state.buffered_events.clear();
++    }
++
++    let app_handle = app.clone();
++    std::thread::spawn(move || {
++        let client = match ensure_client(&app_handle) {
++            Ok(client) => client,
++            Err(err) => {
++                finish_send_error(&app_handle, &request_id, &format!("Pi 不可用：{err}"));
++                return;
++            }
++        };
++
++        match client.send_prompt(&text, &images, PROMPT_TIMEOUT) {
++            Ok(disposition) => {
++                let disp_str = match disposition {
++                    PromptDisposition::Started => "started",
++                    PromptDisposition::Queued => "queued",
++                    PromptDisposition::Handled => "handled",
++                };
++                let buffered = {
++                    let runtime = app_handle.state::<PiChatRuntime>();
++                    let mut state = runtime.state.lock().unwrap();
++                    state.sending = false;
++                    state.busy = disposition != PromptDisposition::Handled;
++                    state.buffering_turn = false;
++                    std::mem::take(&mut state.buffered_events)
++                };
++                post_to_panel(
++                    &app_handle,
++                    json!({
++                        "channel": CHANNEL,
++                        "event": "send_result",
++                        "requestId": request_id,
++                        "ok": true,
++                        "disposition": disp_str,
++                    }),
++                );
++                for event in buffered {
++                    post_to_panel(&app_handle, event);
++                }
++            }
++            Err(err) => {
++                finish_send_error(&app_handle, &request_id, &format!("发送失败：{err}"));
++            }
++        }
++    });
++}
++
++fn ensure_client(app: &AppHandle) -> Result<Arc<PiRpcClient>, String> {
++    let runtime = app.state::<PiChatRuntime>();
++    {
++        let state = runtime.state.lock().unwrap();
++        if let Some(client) = &state.client {
++            if client.is_running() {
++                return Ok(Arc::clone(client));
++            }
++        }
++    }
++
++    let session_dir = resolve_session_dir(app)?;
++    let launch = PiLaunch::resolve(session_dir, None, None)?;
++    let sink = Arc::new(PanelEventSink { app: app.clone() });
++    let started = Arc::new(PiRpcClient::start(&launch, sink)?);
++
++    let mut state = runtime.state.lock().unwrap();
++    if let Some(existing) = &state.client {
++        if existing.is_running() {
++            started.shutdown();
++            return Ok(Arc::clone(existing));
++        }
++    }
++    state.client = Some(Arc::clone(&started));
++    Ok(started)
++}
++
++fn finish_send_error(app: &AppHandle, request_id: &str, error: &str) {
++    if let Some(runtime) = app.try_state::<PiChatRuntime>() {
++        let mut state = runtime.state.lock().unwrap();
++        state.sending = false;
++        state.buffering_turn = false;
++        state.buffered_events.clear();
++    }
++    post_send_error(app, request_id, error);
++}
++
++fn post_send_error(app: &AppHandle, request_id: &str, error: &str) {
++    post_to_panel(
++        app,
++        json!({
++            "channel": CHANNEL,
++            "event": "send_result",
++            "requestId": request_id,
++            "ok": false,
++            "error": error,
++        }),
++    );
++}
++
++fn emit_or_buffer(app: &AppHandle, event: Value) {
++    let Some(runtime) = app.try_state::<PiChatRuntime>() else {
++        return;
++    };
++    let should_post = {
++        let mut state = runtime.state.lock().unwrap();
++        if state.buffering_turn {
++            state.buffered_events.push(event.clone());
++            false
++        } else {
++            true
++        }
++    };
++    if should_post {
++        post_to_panel(app, event);
++    }
++}
++
++fn handle_rpc_record(app: &AppHandle, record: Value) {
++    let Some(rec_type) = record.get("type").and_then(Value::as_str) else {
++        return;
++    };
++    match rec_type {
++        "message_start" => {
++            let role = record
++                .get("message")
++                .and_then(|m| m.get("role"))
++                .and_then(Value::as_str);
++            if role == Some("assistant") {
++                let message_id = start_assistant_message(app);
++                emit_or_buffer(
++                    app,
++                    json!({
++                        "channel": CHANNEL,
++                        "event": "assistant_start",
++                        "messageId": message_id,
++                    }),
++                );
++            }
++        }
++        "message_update" => {
++            let Some(update) = record.get("assistantMessageEvent") else {
++                return;
++            };
++            let Some(update_type) = update.get("type").and_then(Value::as_str) else {
++                return;
++            };
++            let (message_id, synthesized) = ensure_assistant_message(app);
++            if synthesized {
++                emit_or_buffer(
++                    app,
++                    json!({
++                        "channel": CHANNEL,
++                        "event": "assistant_start",
++                        "messageId": message_id,
++                    }),
++                );
++            }
++            match update_type {
++                "text_delta" => {
++                    if let Some(delta) = update.get("delta").and_then(Value::as_str) {
++                        emit_or_buffer(
++                            app,
++                            json!({
++                                "channel": CHANNEL,
++                                "event": "text_delta",
++                                "messageId": message_id,
++                                "delta": delta,
++                            }),
++                        );
++                    }
++                }
++                "thinking_delta" => {
++                    if let Some(delta) = update.get("delta").and_then(Value::as_str) {
++                        emit_or_buffer(
++                            app,
++                            json!({
++                                "channel": CHANNEL,
++                                "event": "thinking_delta",
++                                "messageId": message_id,
++                                "delta": delta,
++                            }),
++                        );
++                    }
++                }
++                "toolcall_end" => {
++                    if let Some(call) = update.get("toolCall") {
++                        let id = call.get("id").and_then(Value::as_str).unwrap_or("");
++                        let name = call.get("name").and_then(Value::as_str).unwrap_or("工具");
++                        let arguments = call
++                            .get("arguments")
++                            .map(|v| v.to_string())
++                            .unwrap_or_default();
++                        emit_or_buffer(
++                            app,
++                            json!({
++                                "channel": CHANNEL,
++                                "event": "tool_call",
++                                "messageId": message_id,
++                                "id": id,
++                                "name": name,
++                                "arguments": arguments,
++                            }),
++                        );
++                    }
++                }
++                _ => {}
++            }
++        }
++        "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
++            let message_id = current_or_last_assistant_id(app);
++            let id = record
++                .get("toolCallId")
++                .and_then(Value::as_str)
++                .unwrap_or("");
++            let name = record
++                .get("toolName")
++                .and_then(Value::as_str)
++                .unwrap_or("工具");
++            let is_error = record
++                .get("isError")
++                .and_then(Value::as_bool)
++                .unwrap_or(false);
++            let text = match rec_type {
++                "tool_execution_update" => extract_result_text(record.get("partialResult")),
++                "tool_execution_end" => extract_result_text(record.get("result")),
++                _ => String::new(),
++            };
++            let event_name = match rec_type {
++                "tool_execution_start" => "tool_start",
++                "tool_execution_update" => "tool_update",
++                _ => "tool_end",
++            };
++            emit_or_buffer(
++                app,
++                json!({
++                    "channel": CHANNEL,
++                    "event": event_name,
++                    "messageId": message_id,
++                    "id": id,
++                    "name": name,
++                    "isError": is_error,
++                    "text": text,
++                }),
++            );
++        }
++        "message_end" => {
++            let Some(message) = record.get("message") else {
++                return;
++            };
++            match message.get("role").and_then(Value::as_str) {
++                Some("assistant") => {
++                    let (message_id, synthesized) = ensure_assistant_message(app);
++                    if synthesized {
++                        emit_or_buffer(
++                            app,
++                            json!({
++                                "channel": CHANNEL,
++                                "event": "assistant_start",
++                                "messageId": message_id,
++                            }),
++                        );
++                    }
++                    let (text, thinking, images) = extract_content_blocks(message.get("content"));
++                    let stop_reason = message
++                        .get("stopReason")
++                        .and_then(Value::as_str)
++                        .unwrap_or("stop");
++                    let error_message = message
++                        .get("errorMessage")
++                        .and_then(Value::as_str)
++                        .map(str::to_string);
++                    clear_current_assistant(app);
++                    emit_or_buffer(
++                        app,
++                        json!({
++                            "channel": CHANNEL,
++                            "event": "assistant_end",
++                            "messageId": message_id,
++                            "text": text,
++                            "thinking": thinking,
++                            "stopReason": stop_reason,
++                            "errorMessage": error_message,
++                            "images": images,
++                        }),
++                    );
++                }
++                Some("toolResult") => {
++                    let (text, _thinking, images) = extract_content_blocks(message.get("content"));
++                    let tool_call_id = message
++                        .get("toolCallId")
++                        .and_then(Value::as_str)
++                        .unwrap_or("");
++                    let tool_name = message
++                        .get("toolName")
++                        .and_then(Value::as_str)
++                        .unwrap_or("工具");
++                    let is_error = message
++                        .get("isError")
++                        .and_then(Value::as_bool)
++                        .unwrap_or(false);
++                    emit_or_buffer(
++                        app,
++                        json!({
++                            "channel": CHANNEL,
++                            "event": "tool_result",
++                            "messageId": current_or_last_assistant_id(app),
++                            "toolCallId": tool_call_id,
++                            "toolName": tool_name,
++                            "isError": is_error,
++                            "text": text,
++                            "images": images,
++                        }),
++                    );
++                }
++                _ => {}
++            }
++        }
++        "agent_settled" => {
++            let aborted = record
++                .get("aborted")
++                .and_then(Value::as_bool)
++                .unwrap_or(false);
++            if let Some(runtime) = app.try_state::<PiChatRuntime>() {
++                let mut state = runtime.state.lock().unwrap();
++                state.busy = false;
++                state.current_assistant_id = None;
++            }
++            emit_or_buffer(
++                app,
++                json!({
++                    "channel": CHANNEL,
++                    "event": "agent_settled",
++                    "aborted": aborted,
++                }),
++            );
++        }
++        "auto_retry_start" => {
++            let attempt = record.get("attempt").and_then(Value::as_u64).unwrap_or(1);
++            let max = record.get("maxAttempts").and_then(Value::as_u64).unwrap_or(3);
++            emit_or_buffer(
++                app,
++                json!({
++                    "channel": CHANNEL,
++                    "event": "status",
++                    "text": format!("模型请求失败，正在重试（{attempt}/{max}）…"),
++                    "isError": false,
++                }),
++            );
++        }
++        "extension_error" => {
++            let error = record
++                .get("error")
++                .and_then(Value::as_str)
++                .unwrap_or("未知错误");
++            emit_or_buffer(
++                app,
++                json!({
++                    "channel": CHANNEL,
++                    "event": "status",
++                    "text": format!("扩展错误：{error}"),
++                    "isError": true,
++                }),
++            );
++        }
++        "extension_ui_request" => {
++            if record.get("method").and_then(Value::as_str) == Some("notify") {
++                if let Some(text) = record
++                    .get("message")
++                    .and_then(Value::as_str)
++                    .filter(|s| !s.trim().is_empty())
++                {
++                    let is_error = matches!(
++                        record.get("notifyType").and_then(Value::as_str),
++                        Some("error" | "warning")
++                    );
++                    emit_or_buffer(
++                        app,
++                        json!({
++                            "channel": CHANNEL,
++                            "event": "status",
++                            "text": text,
++                            "isError": is_error,
++                        }),
++                    );
++                }
++            }
++        }
++        _ => {}
++    }
++}
++
++fn start_assistant_message(app: &AppHandle) -> u64 {
++    let runtime = app.state::<PiChatRuntime>();
++    let mut state = runtime.state.lock().unwrap();
++    state.next_assistant_id += 1;
++    let id = state.next_assistant_id;
++    state.current_assistant_id = Some(id);
++    state.last_assistant_id = Some(id);
++    id
++}
++
++fn ensure_assistant_message(app: &AppHandle) -> (u64, bool) {
++    let runtime = app.state::<PiChatRuntime>();
++    let mut state = runtime.state.lock().unwrap();
++    if let Some(id) = state.current_assistant_id {
++        (id, false)
++    } else {
++        state.next_assistant_id += 1;
++        let id = state.next_assistant_id;
++        state.current_assistant_id = Some(id);
++        state.last_assistant_id = Some(id);
++        (id, true)
++    }
++}
++
++fn clear_current_assistant(app: &AppHandle) {
++    if let Some(runtime) = app.try_state::<PiChatRuntime>() {
++        runtime.state.lock().unwrap().current_assistant_id = None;
++    }
++}
++
++fn current_or_last_assistant_id(app: &AppHandle) -> Option<u64> {
++    app.try_state::<PiChatRuntime>().and_then(|rt| {
++        let s = rt.state.lock().unwrap();
++        s.current_assistant_id.or(s.last_assistant_id)
++    })
++}
++
++fn extract_result_text(result: Option<&Value>) -> String {
++    let Some(content) = result.and_then(|r| r.get("content")).and_then(Value::as_array) else {
++        return String::new();
++    };
++    content
++        .iter()
++        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
++        .filter_map(|b| b.get("text").and_then(Value::as_str))
++        .filter(|s| !s.is_empty())
++        .collect::<Vec<_>>()
++        .join("\n")
++}
++
++fn extract_content_blocks(content: Option<&Value>) -> (String, String, Vec<Value>) {
++    let mut texts = Vec::new();
++    let mut thinkings = Vec::new();
++    let mut images = Vec::new();
++    if let Some(arr) = content.and_then(Value::as_array) {
++        for block in arr {
++            match block.get("type").and_then(Value::as_str) {
++                Some("text") => {
++                    if let Some(t) = block.get("text").and_then(Value::as_str) {
++                        if !t.is_empty() {
++                            texts.push(t);
++                        }
++                    }
++                }
++                Some("thinking") => {
++                    if let Some(t) = block.get("thinking").and_then(Value::as_str) {
++                        if !t.is_empty() {
++                            thinkings.push(t);
++                        }
++                    }
++                }
++                Some("image") => {
++                    if let Some(data) = block.get("data").and_then(Value::as_str) {
++                        if !data.trim().is_empty() {
++                            let mime = block
++                                .get("mimeType")
++                                .and_then(Value::as_str)
++                                .unwrap_or("image/png");
++                            images.push(json!({ "data": data, "mimeType": mime }));
++                        }
++                    }
++                }
++                _ => {}
++            }
++        }
++    }
++    (texts.join("\n"), thinkings.join("\n"), images)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const VALID_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHklEQVR4nGPQCn/2Hx/+UGuBFzOMGjBqwKgBw8UAAMslhR/S6iDKAAAAAElFTkSuQmCC";
++
++    #[test]
++    fn validate_images_accepts_valid_png_and_rejects_invalid_inputs() {
++        let valid = PromptImage {
++            data: VALID_PNG_B64.to_string(),
++            mime_type: "image/png".to_string(),
++        };
++        assert!(validate_images(&[valid.clone()]).is_ok());
++        assert!(validate_images(&[valid.clone(), valid.clone(), valid.clone(), valid.clone()]).is_ok());
++
++        // > 4 images
++        assert!(validate_images(&vec![valid.clone(); 5]).is_err());
++
++        // Non-PNG mimeType
++        let wrong_mime = PromptImage {
++            data: VALID_PNG_B64.to_string(),
++            mime_type: "image/jpeg".to_string(),
++        };
++        assert!(validate_images(&[wrong_mime]).is_err());
++
++        // Invalid PNG signature (plain text base64)
++        let bad_sig = PromptImage {
++            data: base64::engine::general_purpose::STANDARD.encode(b"not a png file"),
++            mime_type: "image/png".to_string(),
++        };
++        assert!(validate_images(&[bad_sig]).is_err());
++
++        // Invalid base64
++        let bad_b64 = PromptImage {
++            data: "!!!not-base64!!!".to_string(),
++            mime_type: "image/png".to_string(),
++        };
++        assert!(validate_images(&[bad_b64]).is_err());
++    }
++}
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+index 2842b13..3f93bff 100644
+--- a/src-tauri/src/pi_panel.rs
++++ b/src-tauri/src/pi_panel.rs
+@@ -8,6 +8,8 @@ pub const LABEL: &str = "myfigma-pi-draft";
+ const ASSET: &str = "pi-draft.html";
+ const ASSET_URL: &str = "http://tauri.localhost/pi-draft.html";
+ 
++#[path = "pi_chat.rs"]
++mod chat;
+ #[cfg(feature = "pi-insert-acceptance")]
+ #[path = "pi_insert.rs"]
+ mod insert;
+@@ -72,6 +74,7 @@ pub fn init(window: &Window) -> tauri::Result<()> {
+         builder
+     };
+     let panel = window.add_child(builder)?;
++    chat::attach(&panel);
+     #[cfg(feature = "pi-insert-acceptance")]
+     if insert::enabled(app) {
+         insert::attach(&panel);
+@@ -79,6 +82,10 @@ pub fn init(window: &Window) -> tauri::Result<()> {
+     panel.hide()
+ }
+ 
++pub fn shut_down(app: &AppHandle) {
++    chat::shut_down(app);
++}
++
+ /// Hide without unloading, so returning to Pi does not recreate the draft
+ pub fn hide(app: &AppHandle, id: u32) {
+     #[cfg(feature = "pi-insert-acceptance")]
+diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
+new file mode 100644
+index 0000000..8a2c658
+--- /dev/null
++++ b/src-tauri/src/pi_rpc.rs
+@@ -0,0 +1,991 @@
++//! Local Pi CLI RPC runtime (LF-only JSONL framing, request/response correlation,
++//! automatic dialog cancellation, and clean process-tree teardown).
++
++use std::collections::{HashMap, VecDeque};
++use std::io::{BufRead, BufReader, Write};
++use std::os::windows::process::CommandExt;
++use std::path::{Path, PathBuf};
++use std::process::{Child, ChildStdin, Command, Stdio};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{mpsc, Arc, Mutex};
++use std::time::{Duration, Instant};
++
++use serde::{Deserialize, Serialize};
++use serde_json::{json, Map, Value};
++
++const CREATE_NO_WINDOW: u32 = 0x0800_0000;
++const STDERR_TAIL_LIMIT: usize = 12;
++const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct PiLaunch {
++    pub program: PathBuf,
++    pub args: Vec<String>,
++    pub raw_cmd_args: Option<String>,
++    pub working_dir: PathBuf,
++    pub session_dir: PathBuf,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct PromptImage {
++    pub data: String,
++    #[serde(rename = "mimeType")]
++    pub mime_type: String,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum PromptDisposition {
++    Started,
++    Queued,
++    Handled,
++}
++
++#[derive(Debug, Clone)]
++pub struct PiCommandResult {
++    pub success: bool,
++    pub data: Option<Value>,
++    pub error: Option<String>,
++}
++
++pub trait PiEventHandler: Send + Sync + 'static {
++    fn on_event(&self, record: Value);
++    fn on_exit(&self, message: String);
++}
++
++impl PiLaunch {
++    pub fn resolve(
++        session_dir: PathBuf,
++        command_override: Option<String>,
++        workspace_override: Option<PathBuf>,
++    ) -> Result<Self, String> {
++        let working_dir = resolve_workspace_root(workspace_override);
++        let standard = standard_args(&session_dir);
++
++        let override_cmd = command_override
++            .or_else(|| std::env::var("MYFIGMA_PI_COMMAND").ok())
++            .map(|s| s.trim().to_string())
++            .filter(|s| !s.is_empty());
++
++        let pi_bin = if let Some(cmd) = override_cmd {
++            resolve_explicit_command(&cmd)?
++        } else {
++            discover_pi_binary()?
++        };
++
++        build_launch(pi_bin, standard, working_dir, session_dir)
++    }
++}
++
++fn standard_args(session_dir: &Path) -> Vec<String> {
++    vec![
++        "--mode".to_string(),
++        "rpc".to_string(),
++        "--approve".to_string(),
++        "--no-mcp".to_string(),
++        "--session-dir".to_string(),
++        session_dir.to_string_lossy().into_owned(),
++    ]
++}
++
++fn resolve_explicit_command(cmd: &str) -> Result<PathBuf, String> {
++    let direct = PathBuf::from(cmd);
++    if direct.is_file() {
++        return Ok(direct);
++    }
++    if !cmd.contains(['\\', '/']) {
++        if let Some(found) = find_on_path(cmd) {
++            return Ok(found);
++        }
++    }
++    Err(format!("未找到 Pi 命令：{cmd}"))
++}
++
++fn discover_pi_binary() -> Result<PathBuf, String> {
++    if let Some(found) = find_on_path("pi.exe").or_else(|| find_on_path("pi.cmd")) {
++        return Ok(found);
++    }
++    if let Ok(profile) = std::env::var("USERPROFILE") {
++        let candidate = PathBuf::from(profile)
++            .join(".pi")
++            .join("agent")
++            .join("bin")
++            .join("pi.cmd");
++        if candidate.is_file() {
++            return Ok(candidate);
++        }
++    }
++    Err("未找到 Pi 命令。请安装 Pi，或设置 MYFIGMA_PI_COMMAND。".to_string())
++}
++
++fn build_launch(
++    pi_bin: PathBuf,
++    standard: Vec<String>,
++    working_dir: PathBuf,
++    session_dir: PathBuf,
++) -> Result<PiLaunch, String> {
++    let ext = pi_bin
++        .extension()
++        .and_then(|e| e.to_str())
++        .map(|e| e.to_ascii_lowercase());
++
++    match ext.as_deref() {
++        Some("js") | Some("mjs") => {
++            let node = find_on_path("node.exe")
++                .or_else(|| find_on_path("node"))
++                .ok_or_else(|| "未在 PATH 中找到 node.exe，无法运行 Pi 脚本。".to_string())?;
++            let mut args = Vec::with_capacity(standard.len() + 1);
++            args.push(pi_bin.to_string_lossy().into_owned());
++            args.extend(standard);
++            Ok(PiLaunch {
++                program: node,
++                args,
++                raw_cmd_args: None,
++                working_dir,
++                session_dir,
++            })
++        }
++        Some("cmd") | Some("bat") => {
++            if let Some(parent) = pi_bin.parent() {
++                let launcher = parent.join("pi-launcher.js");
++                if launcher.is_file() {
++                    if let Some(node) = find_on_path("node.exe").or_else(|| find_on_path("node")) {
++                        let mut args = Vec::with_capacity(standard.len() + 1);
++                        args.push(launcher.to_string_lossy().into_owned());
++                        args.extend(standard);
++                        return Ok(PiLaunch {
++                            program: node,
++                            args,
++                            raw_cmd_args: None,
++                            working_dir,
++                            session_dir,
++                        });
++                    }
++                }
++            }
++            let cmd_exe = std::env::var_os("ComSpec")
++                .map(PathBuf::from)
++                .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
++            let mut line = String::from("/d /s /c \"");
++            line.push('"');
++            line.push_str(&pi_bin.to_string_lossy());
++            line.push('"');
++            for arg in &standard {
++                line.push(' ');
++                line.push_str(&quote_for_cmd(arg));
++            }
++            line.push('"');
++            Ok(PiLaunch {
++                program: cmd_exe,
++                args: Vec::new(),
++                raw_cmd_args: Some(line),
++                working_dir,
++                session_dir,
++            })
++        }
++        _ => Ok(PiLaunch {
++            program: pi_bin,
++            args: standard,
++            raw_cmd_args: None,
++            working_dir,
++            session_dir,
++        }),
++    }
++}
++
++fn quote_for_cmd(value: &str) -> String {
++    if value.is_empty() {
++        return "\"\"".to_string();
++    }
++    if value
++        .chars()
++        .all(|c| !c.is_whitespace() && !matches!(c, '"' | '&' | '|' | '<' | '>' | '^'))
++    {
++        return value.to_string();
++    }
++    format!("\"{}\"", value.replace('"', "\\\""))
++}
++
++pub fn find_on_path(file_name: &str) -> Option<PathBuf> {
++    let path_var = std::env::var_os("PATH")?;
++    for dir in std::env::split_paths(&path_var) {
++        if dir.as_os_str().is_empty() {
++            continue;
++        }
++        let candidate = dir.join(file_name);
++        if candidate.is_file() {
++            return Some(candidate);
++        }
++    }
++    None
++}
++
++pub fn resolve_workspace_root(workspace_override: Option<PathBuf>) -> PathBuf {
++    if let Some(dir) = workspace_override.filter(|p| p.is_dir()) {
++        return dir;
++    }
++    if let Ok(env_dir) = std::env::var("MYFIGMA_WORKSPACE") {
++        let candidate = PathBuf::from(env_dir.trim());
++        if candidate.is_dir() {
++            return candidate;
++        }
++    }
++    let mut seeds = Vec::new();
++    if let Ok(cwd) = std::env::current_dir() {
++        seeds.push(cwd);
++    }
++    if let Ok(exe) = std::env::current_exe() {
++        if let Some(parent) = exe.parent() {
++            seeds.push(parent.to_path_buf());
++        }
++    }
++    for seed in seeds {
++        let mut current = Some(seed.as_path());
++        while let Some(dir) = current {
++            if dir.join("AGENTS.md").is_file()
++                && dir.join("tools").is_dir()
++                && dir.join("README.md").is_file()
++            {
++                return dir.to_path_buf();
++            }
++            current = dir.parent();
++        }
++    }
++    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
++}
++
++/// Strict LF-only JSONL reader: splits only on 0x0A (`\n`), strips optional trailing `\r`,
++/// and preserves U+2028 / U+2029 inside JSON strings.
++pub fn read_jsonl_line<R: BufRead>(
++    reader: &mut R,
++    buf: &mut Vec<u8>,
++) -> std::io::Result<Option<String>> {
++    buf.clear();
++    let read = reader.read_until(b'\n', buf)?;
++    if read == 0 {
++        return Ok(None);
++    }
++    if buf.last() == Some(&b'\n') {
++        buf.pop();
++    }
++    if buf.last() == Some(&b'\r') {
++        buf.pop();
++    }
++    Ok(Some(String::from_utf8_lossy(buf).into_owned()))
++}
++
++struct RpcInner {
++    stdin: Mutex<Option<ChildStdin>>,
++    child: Mutex<Option<Child>>,
++    child_pid: u32,
++    running: AtomicBool,
++    stopping: AtomicBool,
++    next_id: AtomicU64,
++    pending: Mutex<HashMap<String, mpsc::Sender<Result<Value, String>>>>,
++    stderr_tail: Mutex<VecDeque<String>>,
++}
++
++impl RpcInner {
++    fn write_json_line(&self, value: &Value) -> Result<(), String> {
++        let encoded =
++            serde_json::to_string(value).map_err(|e| format!("序列化 Pi RPC 请求失败：{e}"))?;
++        let mut guard = self.stdin.lock().unwrap();
++        let stdin = guard
++            .as_mut()
++            .ok_or_else(|| "Pi 输入流不可用。".to_string())?;
++        stdin
++            .write_all(encoded.as_bytes())
++            .and_then(|()| stdin.write_all(b"\n"))
++            .and_then(|()| stdin.flush())
++            .map_err(|e| format!("写入 Pi 请求失败：{e}"))
++    }
++
++    fn fail_pending(&self, message: &str) {
++        let waiters: Vec<_> = {
++            let mut map = self.pending.lock().unwrap();
++            map.drain().map(|(_, tx)| tx).collect()
++        };
++        for tx in waiters {
++            let _ = tx.send(Err(message.to_string()));
++        }
++    }
++
++    fn build_exit_message(&self, exit_code: Option<i32>) -> String {
++        let tail = {
++            let lines = self.stderr_tail.lock().unwrap();
++            lines.iter().cloned().collect::<Vec<_>>().join(" ")
++        };
++        let code_text = exit_code
++            .map(|c| format!("（代码 {c}）"))
++            .unwrap_or_default();
++        if tail.trim().is_empty() {
++            format!("Pi 进程已退出{code_text}。")
++        } else {
++            format!("Pi 进程已退出{code_text}：{tail}")
++        }
++    }
++
++    fn shutdown(&self) {
++        self.stopping.store(true, Ordering::SeqCst);
++        // Close stdin first so Pi detects EOF and cleans up its tracked children.
++        let _ = self.stdin.lock().unwrap().take();
++        self.fail_pending("Pi 会话已关闭。");
++
++        let mut child_guard = self.child.lock().unwrap();
++        if let Some(mut child) = child_guard.take() {
++            let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
++            let mut exited = false;
++            while Instant::now() < deadline {
++                match child.try_wait() {
++                    Ok(Some(_)) => {
++                        exited = true;
++                        break;
++                    }
++                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
++                    Err(_) => break,
++                }
++            }
++            if !exited {
++                let _ = Command::new("taskkill.exe")
++                    .args(["/PID", &self.child_pid.to_string(), "/T", "/F"])
++                    .creation_flags(CREATE_NO_WINDOW)
++                    .stdin(Stdio::null())
++                    .stdout(Stdio::null())
++                    .stderr(Stdio::null())
++                    .status();
++                let _ = child.kill();
++                let _ = child.wait();
++            }
++        }
++        self.running.store(false, Ordering::SeqCst);
++    }
++}
++
++pub struct PiRpcClient {
++    inner: Arc<RpcInner>,
++}
++
++impl PiRpcClient {
++    pub fn start(launch: &PiLaunch, handler: Arc<dyn PiEventHandler>) -> Result<Self, String> {
++        std::fs::create_dir_all(&launch.session_dir)
++            .map_err(|e| format!("无法创建 Pi 会话目录：{} ({e})", launch.session_dir.display()))?;
++
++        let mut command = Command::new(&launch.program);
++        command
++            .current_dir(&launch.working_dir)
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::piped())
++            .creation_flags(CREATE_NO_WINDOW);
++        if let Some(raw) = &launch.raw_cmd_args {
++            command.raw_arg(raw);
++        } else {
++            command.args(&launch.args);
++        }
++
++        let mut child = command
++            .spawn()
++            .map_err(|e| format!("无法启动 Pi 进程：{} ({e})", launch.program.display()))?;
++        let child_pid = child.id();
++        let stdin = child
++            .stdin
++            .take()
++            .ok_or_else(|| "无法获取 Pi 标准输入。".to_string())?;
++        let stdout = child
++            .stdout
++            .take()
++            .ok_or_else(|| "无法获取 Pi 标准输出。".to_string())?;
++        let stderr = child
++            .stderr
++            .take()
++            .ok_or_else(|| "无法获取 Pi 标准错误。".to_string())?;
++
++        let inner = Arc::new(RpcInner {
++            stdin: Mutex::new(Some(stdin)),
++            child: Mutex::new(Some(child)),
++            child_pid,
++            running: AtomicBool::new(true),
++            stopping: AtomicBool::new(false),
++            next_id: AtomicU64::new(0),
++            pending: Mutex::new(HashMap::new()),
++            stderr_tail: Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LIMIT)),
++        });
++
++        let stderr_inner = Arc::clone(&inner);
++        let stderr_done = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
++        let stderr_done_worker = Arc::clone(&stderr_done);
++        std::thread::Builder::new()
++            .name("pi-rpc-stderr".into())
++            .spawn(move || {
++                let mut reader = BufReader::new(stderr);
++                let mut buf = Vec::new();
++                while let Ok(Some(line)) = read_jsonl_line(&mut reader, &mut buf) {
++                    if !line.trim().is_empty() {
++                        let mut tail = stderr_inner.stderr_tail.lock().unwrap();
++                        if tail.len() >= STDERR_TAIL_LIMIT {
++                            tail.pop_front();
++                        }
++                        tail.push_back(line);
++                    }
++                }
++                let (lock, cvar) = &*stderr_done_worker;
++                *lock.lock().unwrap() = true;
++                cvar.notify_all();
++            })
++            .map_err(|e| format!("无法启动 Pi stderr 读取线程：{e}"))?;
++
++        let stdout_inner = Arc::clone(&inner);
++        std::thread::Builder::new()
++            .name("pi-rpc-stdout".into())
++            .spawn(move || {
++                let mut reader = BufReader::new(stdout);
++                let mut buf = Vec::new();
++                loop {
++                    match read_jsonl_line(&mut reader, &mut buf) {
++                        Ok(Some(line)) => {
++                            if line.is_empty() {
++                                continue;
++                            }
++                            let Ok(record) = serde_json::from_str::<Value>(&line) else {
++                                continue;
++                            };
++                            dispatch_record(&stdout_inner, &*handler, record);
++                        }
++                        Ok(None) => break,
++                        Err(err) => {
++                            if !stdout_inner.stopping.load(Ordering::SeqCst) {
++                                stdout_inner.fail_pending(&format!("Pi 输出读取失败：{err}"));
++                            }
++                            break;
++                        }
++                    }
++                }
++
++                // Wait briefly for stderr thread to drain diagnostics before reporting exit.
++                let (lock, cvar) = &*stderr_done;
++                let done = lock.lock().unwrap();
++                if !*done {
++                    let _ = cvar.wait_timeout(done, Duration::from_millis(500));
++                }
++
++                let exit_code = {
++                    let mut guard = stdout_inner.child.lock().unwrap();
++                    if let Some(child) = guard.as_mut() {
++                        let deadline = Instant::now() + Duration::from_millis(500);
++                        let mut code = None;
++                        while Instant::now() < deadline {
++                            match child.try_wait() {
++                                Ok(Some(status)) => {
++                                    code = status.code();
++                                    break;
++                                }
++                                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
++                                Err(_) => break,
++                            }
++                        }
++                        code
++                    } else {
++                        None
++                    }
++                };
++
++                stdout_inner.running.store(false, Ordering::SeqCst);
++                let message = stdout_inner.build_exit_message(exit_code);
++                stdout_inner.fail_pending(&message);
++                if !stdout_inner.stopping.load(Ordering::SeqCst) {
++                    handler.on_exit(message);
++                }
++            })
++            .map_err(|e| format!("无法启动 Pi stdout 读取线程：{e}"))?;
++
++        Ok(Self { inner })
++    }
++
++    pub fn is_running(&self) -> bool {
++        self.inner.running.load(Ordering::SeqCst)
++    }
++
++    pub fn request(
++        &self,
++        cmd_type: &str,
++        payload: Map<String, Value>,
++        timeout: Duration,
++    ) -> Result<PiCommandResult, String> {
++        if !self.is_running() {
++            return Err("Pi 会话尚未启动或已退出。".to_string());
++        }
++        let id = (self.inner.next_id.fetch_add(1, Ordering::SeqCst) + 1).to_string();
++        let (tx, rx) = mpsc::channel();
++        self.inner.pending.lock().unwrap().insert(id.clone(), tx);
++
++        let mut command = Map::new();
++        command.insert("id".to_string(), Value::String(id.clone()));
++        command.insert("type".to_string(), Value::String(cmd_type.to_string()));
++        for (k, v) in payload {
++            command.insert(k, v);
++        }
++
++        if let Err(err) = self.inner.write_json_line(&Value::Object(command)) {
++            self.inner.pending.lock().unwrap().remove(&id);
++            return Err(err);
++        }
++
++        let response = match rx.recv_timeout(timeout) {
++            Ok(Ok(val)) => val,
++            Ok(Err(err)) => return Err(err),
++            Err(mpsc::RecvTimeoutError::Timeout) => {
++                self.inner.pending.lock().unwrap().remove(&id);
++                return Err(format!("Pi 响应超时（{cmd_type}）。"));
++            }
++            Err(mpsc::RecvTimeoutError::Disconnected) => {
++                self.inner.pending.lock().unwrap().remove(&id);
++                return Err("Pi 连接已断开。".to_string());
++            }
++        };
++
++        let success = response
++            .get("success")
++            .and_then(Value::as_bool)
++            .unwrap_or(false);
++        if success {
++            let data = response.get("data").cloned();
++            Ok(PiCommandResult {
++                success: true,
++                data,
++                error: None,
++            })
++        } else {
++            let error = response
++                .get("error")
++                .and_then(Value::as_str)
++                .map(str::to_string)
++                .unwrap_or_else(|| "Pi 拒绝了命令。".to_string());
++            Ok(PiCommandResult {
++                success: false,
++                data: None,
++                error: Some(error),
++            })
++        }
++    }
++
++    pub fn send_prompt(
++        &self,
++        message: &str,
++        images: &[PromptImage],
++        timeout: Duration,
++    ) -> Result<PromptDisposition, String> {
++        let mut payload = Map::new();
++        payload.insert("message".to_string(), Value::String(message.to_string()));
++        if !images.is_empty() {
++            let arr = images
++                .iter()
++                .map(|img| {
++                    json!({
++                        "type": "image",
++                        "data": img.data,
++                        "mimeType": img.mime_type,
++                    })
++                })
++                .collect();
++            payload.insert("images".to_string(), Value::Array(arr));
++        }
++
++        let result = self.request("prompt", payload, timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "Pi 拒绝了本次发送。".to_string()));
++        }
++        let disposition = result
++            .data
++            .as_ref()
++            .and_then(|d| d.get("disposition"))
++            .and_then(Value::as_str)
++            .unwrap_or("started");
++        Ok(match disposition {
++            "queued" => PromptDisposition::Queued,
++            "handled" => PromptDisposition::Handled,
++            _ => PromptDisposition::Started,
++        })
++    }
++
++    pub fn shutdown(&self) {
++        self.inner.shutdown();
++    }
++}
++
++impl Drop for PiRpcClient {
++    fn drop(&mut self) {
++        self.inner.shutdown();
++    }
++}
++
++fn dispatch_record(inner: &RpcInner, handler: &dyn PiEventHandler, record: Value) {
++    let rec_type = record.get("type").and_then(Value::as_str);
++    if rec_type == Some("response") {
++        if let Some(id) = record.get("id").and_then(Value::as_str) {
++            let waiter = inner.pending.lock().unwrap().remove(id);
++            if let Some(tx) = waiter {
++                let _ = tx.send(Ok(record));
++            }
++            return;
++        }
++    }
++
++    if rec_type == Some("extension_ui_request") {
++        let method = record.get("method").and_then(Value::as_str);
++        if matches!(method, Some("select" | "confirm" | "input" | "editor")) {
++            if let Some(id) = record.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
++                let cancel = json!({
++                    "type": "extension_ui_response",
++                    "id": id,
++                    "cancelled": true,
++                });
++                let _ = inner.write_json_line(&cancel);
++            }
++            return;
++        }
++    }
++
++    handler.on_event(record);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::io::Cursor;
++
++    const PNG_16X16_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHklEQVR4nGPQCn/2Hx/+UGuBFzOMGjBqwKgBw8UAAMslhR/S6iDKAAAAAElFTkSuQmCC";
++
++    const INLINE_FAKE_PI: &str = r#"
++const pendingUi = new Map();
++let buf = '';
++const send = o => process.stdout.write(JSON.stringify(o) + '\n');
++process.stdin.setEncoding('utf8');
++process.stdin.on('data', chunk => {
++  buf += chunk;
++  while (true) {
++    const i = buf.indexOf('\n');
++    if (i === -1) break;
++    let line = buf.slice(0, i);
++    buf = buf.slice(i + 1);
++    if (line.endsWith('\r')) line = line.slice(0, -1);
++    if (!line) continue;
++    let rec;
++    try { rec = JSON.parse(line); } catch { continue; }
++    void handle(rec);
++  }
++});
++process.stdin.on('end', () => process.exit(0));
++async function handle(rec) {
++  if (rec.type === 'extension_ui_response' && typeof rec.id === 'string') {
++    const fn = pendingUi.get(rec.id);
++    if (fn) { pendingUi.delete(rec.id); fn(rec); }
++    return;
++  }
++  const id = String(rec.id ?? '');
++  if (rec.type === 'prompt') {
++    const msg = String(rec.message ?? '');
++    const imgs = Array.isArray(rec.images) ? rec.images : [];
++    if (msg.includes('[reject]')) {
++      send({ id, type: 'response', command: 'prompt', success: false, error: '模拟拒绝：当前无法接收该请求' });
++      return;
++    }
++    if (msg.includes('[crash]')) {
++      process.stderr.write('fake-pi simulated fatal stderr line\n');
++      process.exit(42);
++      return;
++    }
++    send({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
++    send({ type: 'message_start', message: { role: 'assistant' } });
++    let cancelled = false;
++    if (msg.includes('[ui-confirm]')) {
++      const uiId = 'ui-' + id;
++      const wait = new Promise(resolve => {
++        const t = setTimeout(() => { pendingUi.delete(uiId); resolve(null); }, 4000);
++        pendingUi.set(uiId, r => { clearTimeout(t); resolve(r); });
++      });
++      send({ type: 'extension_ui_request', id: uiId, method: 'confirm', title: 'Confirm', message: '?' });
++      const r = await wait;
++      cancelled = Boolean(r && r.cancelled === true);
++    }
++    const imgInfo = imgs.length ? `图片 ${imgs.length} 张 (${imgs[0].mimeType}, ${imgs[0].data.length} b64)` : '无图片';
++    const d1 = `流式首段：${msg}\u2028`;
++    const d2 = `次段：${imgInfo}${cancelled ? ' · 已自动取消弹窗' : ''}`;
++    send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: d1 } });
++    send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: d2 } });
++    send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: d1 + d2 }] } });
++    send({ type: 'agent_end', messages: [], willRetry: false });
++    send({ type: 'agent_settled', aborted: false });
++  }
++}
++"#;
++
++    struct RecordingHandler {
++        events: Mutex<Vec<Value>>,
++        settled_tx: Mutex<Option<mpsc::Sender<bool>>>,
++        exit_tx: Mutex<Option<mpsc::Sender<String>>>,
++    }
++
++    impl RecordingHandler {
++        fn new() -> (Arc<Self>, mpsc::Receiver<bool>, mpsc::Receiver<String>) {
++            let (stx, srx) = mpsc::channel();
++            let (etx, erx) = mpsc::channel();
++            (
++                Arc::new(Self {
++                    events: Mutex::new(Vec::new()),
++                    settled_tx: Mutex::new(Some(stx)),
++                    exit_tx: Mutex::new(Some(etx)),
++                }),
++                srx,
++                erx,
++            )
++        }
++    }
++
++    impl PiEventHandler for RecordingHandler {
++        fn on_event(&self, record: Value) {
++            if record.get("type").and_then(Value::as_str) == Some("agent_settled") {
++                let aborted = record
++                    .get("aborted")
++                    .and_then(Value::as_bool)
++                    .unwrap_or(false);
++                if let Some(tx) = self.settled_tx.lock().unwrap().as_ref() {
++                    let _ = tx.send(aborted);
++                }
++            }
++            self.events.lock().unwrap().push(record);
++        }
++
++        fn on_exit(&self, message: String) {
++            if let Some(tx) = self.exit_tx.lock().unwrap().as_ref() {
++                let _ = tx.send(message);
++            }
++        }
++    }
++
++    fn temp_dir(label: &str) -> PathBuf {
++        let dir = std::env::temp_dir().join(format!(
++            "myfigma-pi-rpc-test-{}-{}",
++            label,
++            std::process::id()
++        ));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        dir
++    }
++
++    fn write_fake_pi(dir: &Path) -> PathBuf {
++        let script = dir.join("fake-pi.mjs");
++        std::fs::write(&script, INLINE_FAKE_PI).unwrap();
++        script
++    }
++
++    #[test]
++    fn read_jsonl_line_preserves_unicode_line_separators_and_strips_crlf() {
++        let input = format!("{{\"text\":\"a\u{2028}b\u{2029}c\"}}\r\n{{\"n\":2}}\n");
++        let mut cursor = Cursor::new(input.into_bytes());
++        let mut buf = Vec::new();
++        let line1 = read_jsonl_line(&mut cursor, &mut buf).unwrap().unwrap();
++        let parsed1: Value = serde_json::from_str(&line1).unwrap();
++        assert_eq!(parsed1["text"], "a\u{2028}b\u{2029}c");
++
++        let line2 = read_jsonl_line(&mut cursor, &mut buf).unwrap().unwrap();
++        let parsed2: Value = serde_json::from_str(&line2).unwrap();
++        assert_eq!(parsed2["n"], 2);
++
++        assert_eq!(read_jsonl_line(&mut cursor, &mut buf).unwrap(), None);
++    }
++
++    #[test]
++    fn resolve_launch_uses_override_script_and_standard_args() {
++        let dir = temp_dir("resolve");
++        let script = write_fake_pi(&dir);
++
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        assert!(launch
++            .program
++            .file_name()
++            .unwrap()
++            .to_string_lossy()
++            .to_ascii_lowercase()
++            .contains("node"));
++        assert_eq!(launch.args[0], script.to_string_lossy());
++        assert!(launch.args.windows(2).any(|w| w == ["--mode", "rpc"]));
++        assert!(launch.args.contains(&"--approve".to_string()));
++        assert!(launch.args.contains(&"--no-mcp".to_string()));
++        assert!(launch
++            .args
++            .windows(2)
++            .any(|w| w == ["--session-dir", &dir.to_string_lossy()]));
++
++        let err = PiLaunch::resolve(
++            dir.clone(),
++            Some(dir.join("missing-pi.exe").to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap_err();
++        assert!(err.contains("未找到"), "unexpected error: {err}");
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn rpc_client_streams_prompt_with_image_and_auto_cancels_ui_request() {
++        let dir = temp_dir("stream");
++        let script = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        let (handler, settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler.clone()).unwrap();
++        assert!(client.is_running());
++
++        let images = vec![PromptImage {
++            data: PNG_16X16_B64.to_string(),
++            mime_type: "image/png".to_string(),
++        }];
++        let disp = client
++            .send_prompt("hello [ui-confirm]", &images, Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(disp, PromptDisposition::Started);
++
++        let aborted = settled_rx.recv_timeout(Duration::from_secs(10)).unwrap();
++        assert!(!aborted);
++
++        let events = handler.events.lock().unwrap();
++        let deltas: String = events
++            .iter()
++            .filter(|e| e.get("type").and_then(Value::as_str) == Some("message_update"))
++            .filter_map(|e| e.get("assistantMessageEvent"))
++            .filter(|u| u.get("type").and_then(Value::as_str) == Some("text_delta"))
++            .filter_map(|u| u.get("delta").and_then(Value::as_str))
++            .collect();
++        assert!(
++            deltas.contains("流式首段：hello [ui-confirm]\u{2028}"),
++            "deltas={deltas}"
++        );
++        assert!(deltas.contains("图片 1 张 (image/png,"), "deltas={deltas}");
++        assert!(deltas.contains("已自动取消弹窗"), "deltas={deltas}");
++        drop(events);
++
++        client.shutdown();
++        assert!(!client.is_running());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn rpc_client_returns_readable_error_on_rejected_prompt() {
++        let dir = temp_dir("reject");
++        let script = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        let (handler, _settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler).unwrap();
++        let err = client
++            .send_prompt("please fail [reject]", &[], Duration::from_secs(10))
++            .unwrap_err();
++        assert!(err.contains("模拟拒绝：当前无法接收该请求"), "err={err}");
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn rpc_client_reports_stderr_on_crash() {
++        let dir = temp_dir("crash");
++        let script = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        let (handler, _settled_rx, exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler).unwrap();
++        let err = client
++            .send_prompt("die [crash]", &[], Duration::from_secs(10))
++            .unwrap_err();
++        let exit_msg = exit_rx.recv_timeout(Duration::from_secs(10)).unwrap();
++        assert!(
++            err.contains("fake-pi simulated fatal stderr line")
++                || exit_msg.contains("fake-pi simulated fatal stderr line"),
++            "err={err}, exit_msg={exit_msg}"
++        );
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    #[ignore = "invokes local real Pi 1.8.0 against configured model on a disposable session-dir"]
++    fn real_pi_receives_image_png_and_streams_reply() {
++        let dir = temp_dir("real-pi");
++        let launch = PiLaunch::resolve(dir.clone(), None, None).unwrap();
++        let (handler, settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler.clone()).unwrap();
++
++        let images = vec![PromptImage {
++            data: PNG_16X16_B64.to_string(),
++            mime_type: "image/png".to_string(),
++        }];
++        let disp = client
++            .send_prompt(
++                "请用不超过15个中文字回答：你收到了附带的图片吗？",
++                &images,
++                Duration::from_secs(30),
++            )
++            .unwrap();
++        assert_eq!(disp, PromptDisposition::Started);
++
++        let aborted = settled_rx.recv_timeout(Duration::from_secs(60)).unwrap();
++        assert!(!aborted, "real Pi run should settle without abort");
++
++        let events = handler.events.lock().unwrap();
++        let deltas: String = events
++            .iter()
++            .filter(|e| e.get("type").and_then(Value::as_str) == Some("message_update"))
++            .filter_map(|e| e.get("assistantMessageEvent"))
++            .filter(|u| u.get("type").and_then(Value::as_str) == Some("text_delta"))
++            .filter_map(|u| u.get("delta").and_then(Value::as_str))
++            .collect();
++        drop(events);
++        assert!(
++            !deltas.trim().is_empty(),
++            "real Pi must stream non-empty text_delta reply"
++        );
++
++        let messages_resp = client
++            .request("get_messages", Map::new(), Duration::from_secs(15))
++            .unwrap();
++        assert!(messages_resp.success, "get_messages should succeed");
++        let messages_json = messages_resp
++            .data
++            .map(|d| d.to_string())
++            .unwrap_or_default();
++        println!("REAL_PI_REPLY={}", deltas.trim());
++        assert!(
++            messages_json.contains("\"type\":\"image\"")
++                && messages_json.contains("\"mimeType\":\"image/png\"")
++                && messages_json.contains(PNG_16X16_B64),
++            "real Pi get_messages must contain exact non-empty image/png block"
++        );
++        client.shutdown();
++        assert!(!client.is_running());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++}

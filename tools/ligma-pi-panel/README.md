@@ -1,6 +1,6 @@
-# Windows 自用 Ligma Pi 面板：#94 / #95
+# Windows 自用 Ligma Pi 面板：#94 / #95 / #96
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)及 [验收 PNG 回贴](0005-test-png-insert.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)及 [Pi RPC 图文对话](0006-pi-rpc-chat.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -29,7 +29,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
 ## 边界与已知限制
 
 - Pi 入口跟随编辑器竖栏。File 使用 `left-panel-body`；真实 Agents 使用对齐的对话与工具栏锚点，保留上方文件标题及原生调整宽度的边缘。多个测点验证区域和重叠，不猜宽度，也不代用户切到 File。左栏折叠、无法确认区域或超过几何限制时不打开，已打开的面板会隐藏。Windows 主窗口的普通 Design 页签受支持；分屏、独立窗口和其他文件类型未适配。
-- 本地草稿由同窗口内单独的 **WebView2** 承载，使用自己的 `PiDraftWebView` profile，不注入远程页面、没有 Tauri 应用命令权限，不发网络请求。Figma 侧只请求显示、移动、隐藏；Rust 校验来源页签和位置范围。面板隐藏不重载，退出不保存草稿。默认构建允许最多 4 张参考 PNG，每张 16 MiB；只粘贴和移除，没有发送、读取选区、图层写入、Pi RPC 或 assistant-ui。
+- 本地草稿与 Pi 对话由同窗口内单独的 **WebView2** 承载，使用自己的 `PiDraftWebView` profile，不注入远程页面、保持 `pi_panel_ipc_guard` 拒绝全部 Tauri IPC，仅通过主窗口本地 Pi sibling 的原生 WebView2 `WebMessageReceived` / `PostWebMessageAsJson`（严格校验精确 `http://tauri.localhost/pi-draft.html` 来源）与 Rust 通信，不发网络请求。Figma 侧只请求显示、移动、隐藏；Rust 校验来源页签和位置范围。面板隐藏不重载，退出 Ligma 时清理 Pi 子进程树且不保存草稿。默认构建允许最多 4 张参考 PNG，每张 16 MiB；粘贴只预览、不自动发送，显式点击「发送」（或 `Ctrl+Enter`）才向独立 Pi RPC 会话提交图文，发送被拒或失败时保留草稿和附件。
 
 ## 自动化与 Windows 验收
 
@@ -97,3 +97,35 @@ node "$workflow/test-draft.mjs" "$scratch/dist"
 )
 # 候选：$scratch/src-tauri/target/release/myfigma-ligma-pi-insert-acceptance.exe
 ```
+
+## #96：Pi RPC 图文对话与最小 `assistant-ui` 消息区
+
+- **Pi RPC 运行时（`src-tauri/src/pi_rpc.rs` + `src-tauri/src/pi_chat.rs`）**：
+  - 进程发现顺序：`MYFIGMA_PI_COMMAND` 覆盖 → `PATH` 中的 `pi.exe` / `pi.cmd` → `%USERPROFILE%\.pi\agent\bin\pi.cmd`；若 `.cmd` 同目录存在 `pi-launcher.js` 且 `PATH` 有 `node.exe`，直接无窗口（`CREATE_NO_WINDOW`）启动 `node.exe`；否则回退无窗口 `cmd.exe /d /s /c`。
+  - 启动参数：`--mode rpc --approve --no-mcp --session-dir <app_local_data_dir>/pi-sessions`（测试可用 `MYFIGMA_PI_SESSION_DIR` 覆盖），工作区优先 `MYFIGMA_WORKSPACE`，否则向上查找 `AGENTS.md` + `tools` + `README.md`。不改 Pi CLI `settings.json`，不接管 CLI 默认 `sessions`。
+  - 严格按 LF（`0x0A`）切分 JSONL 并剥离尾部 `\r`（保留字符串内 U+2028/U+2029），保留最近 12 行 stderr 诊断；对 `extension_ui_request` 的 `select|confirm|input|editor` 弹窗自动回发 `cancelled: true`，避免阻塞；退出 Ligma 时先关闭 stdin 等待 2 秒优雅退出，超时回退无窗口 `taskkill /PID <pid> /T /F`。
+  - 发送被拒或失败时保留文字草稿与待发送 PNG 附件，给出可读提示；Pi 启动失败或异常退出不影响 Figma 画布、页签或属性栏。
+- **隔离与消息组件（`dist/pi-panel/`）**：
+  - 保留 `main.rs` 的 `pi_panel_ipc_guard`（拒绝全部 Tauri IPC）与严格 CSP（`default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'`）；仅在主窗口 `myfigma-pi-draft` sibling 校验精确 `ASSET_URL` 接收 `channel: "pi-chat"` 消息，与 `#95` `pi_insert` 互不冲突；远程编辑器页签无法调用 Pi RPC 或读取私有消息。
+  - 从 MIT 开源 `assistant-ui/assistant-ui@4d93430197e23774607467338fd778818fc8e085` 摘取最小消息呈现组件（`ThreadViewport`、`UserMessage`、`AssistantMessage`、`ScrollToBottom`、折叠工具／思考分组及纯 DOM 安全 Markdown），零外部依赖，无 Next.js／Pi SDK／独立会话管理，不执行 HTML 或脚本；版权与完整 MIT 许可见 `dist/pi-panel/THIRD_PARTY_NOTICES.txt`。
+
+### 自动化与真实 Pi 1.8.0 验证命令
+
+```bash
+# Rust 单元测试（LF JSONL + U+2028/U+2029、弹窗自动取消、带图发送、拒绝错误、崩溃 stderr、PNG 校验）
+cargo test --manifest-path "$scratch/src-tauri/Cargo.toml" --locked --offline pi_
+# 真实 Pi 1.8.0 RPC 冒烟（独立临时 session-dir，验证非空 image/png 到达真实 Pi 并返回流式回复，不改 CLI 配置／会话）
+cargo test --manifest-path "$scratch/src-tauri/Cargo.toml" --locked --offline real_pi_receives_image_png_and_streams_reply -- --ignored --nocapture
+# assistant-ui ES 模块消息区单测
+node "$workflow/test-thread.mjs" "$scratch/dist"
+# 以下 WebView2 CDP 与 Edge 无头测试须在普通用户权限（Medium Integrity）终端运行
+node "$workflow/test-chat.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe"
+node "$workflow/test-chat.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe" --real-pi
+node "$workflow/test-draft.mjs" "$scratch/dist"
+node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe"
+node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-insert-fixture.exe" --insert
+```
+
+- **自动化通过（Fake Pi + 单元测试）**：`cargo test --locked --offline` 63 通过 / 0 失败（含 `pi_rpc` 5 项 + `pi_chat` 1 项）；`test-thread.mjs` 通过（安全 Markdown、代码块复制、表格横滚容器、工具折叠、上滚不抢位置、零 `innerHTML`）；`0001`–`0006` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`；`myfigma-ligma-pi.exe`、`myfigma-ligma-pi-test.exe`、`myfigma-ligma-pi-insert-fixture.exe` 均通过 `--locked --offline` release 构建。
+- **真实 Pi 1.8.0 RPC 冒烟通过**：`real_pi_receives_image_png_and_streams_reply` 使用本机已配置模型在独立临时 `--session-dir` 发送 16×16 PNG，真实 Pi `get_messages` 含精确非空 `image/png` 块并返回流式回复（「已收到，图中是左蓝右橙的渐变图。」），退出后 `~/.pi/agent/settings.json` 与 `~/.pi/agent/sessions` 均未变化。
+- **待普通用户权限（Medium Integrity）终端与实机复验**：当前自动化环境为 High Integrity 提权终端，WebView2 忽略 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 且 Edge 无头自动降权分离 stdout，因此 `test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-draft.mjs`、`test-editor.mjs` 回归及真实登录 Ligma 面板实机验收需在普通用户权限终端执行。
