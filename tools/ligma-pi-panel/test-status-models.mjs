@@ -391,7 +391,29 @@ assert.equal(setModelCmd.provider, 'openai-codex');
 assert.equal(setModelCmd.modelId, 'gpt-5.4');
 assert.equal(sendButton.disabled, true, '切换模型期间发送按钮应禁用');
 
-// Simulate failed set_model
+// A delayed stale idle state from before the switch must not unlock pending switch controls
+fakeHost.emit({
+  channel: 'pi-chat',
+  event: 'state',
+  busy: false,
+  sending: false,
+  stopping: false,
+  resetting: false,
+  switching: false,
+});
+assert.equal(sendButton.disabled, true, '延迟到达的旧 state 不得提前解锁切换期间控件');
+assert.equal(appModelBtn.disabled, true, '等待切换结果时模型按钮应保持锁定');
+
+// Backend start state plus rejected ack; controls remain locked until the matching final state
+fakeHost.emit({
+  channel: 'pi-chat',
+  event: 'state',
+  busy: false,
+  sending: false,
+  stopping: false,
+  resetting: false,
+  switching: true,
+});
 fakeHost.emit({
   channel: 'pi-chat',
   event: 'switch_result',
@@ -400,6 +422,18 @@ fakeHost.emit({
   ok: false,
   error: '切换模型失败：配额不足。当前模型保持不变。',
 });
+assert.equal(sendButton.disabled, true, '收到失败 ack 后仍应等待对应最终 state 才解锁');
+fakeHost.emit({
+  channel: 'pi-chat',
+  event: 'state',
+  busy: false,
+  sending: false,
+  stopping: false,
+  resetting: false,
+  switching: false,
+});
+assert.equal(sendButton.disabled, false, '失败 ack 与对应 state 到齐后恢复发送控件');
+assert.equal(appModelBtn.disabled, false, '失败 ack 与对应 state 到齐后恢复模型控件');
 assert.equal(lastNotice.isError, true);
 assert.ok(lastNotice.text.includes('当前模型保持不变'));
 assert.equal(appModelBtn.textContent, 'deepseek-v4.1-flash', '失败后保留原模型');
@@ -414,6 +448,15 @@ const gptBtn2 = appStatusRoot
   .find(b => b.dataset.modelId === 'gpt-5.4');
 gptBtn2.click();
 const setModelCmd2 = posted.filter(m => m.cmd === 'set_model')[1];
+fakeHost.emit({
+  channel: 'pi-chat',
+  event: 'state',
+  busy: false,
+  sending: false,
+  stopping: false,
+  resetting: false,
+  switching: true,
+});
 fakeHost.emit({
   channel: 'pi-chat',
   event: 'session_status',
@@ -441,9 +484,47 @@ fakeHost.emit({
   kind: 'model',
   ok: true,
 });
+assert.equal(sendButton.disabled, true, '成功 ack 后仍应等待对应最终 state 才解锁');
+fakeHost.emit({
+  channel: 'pi-chat',
+  event: 'state',
+  busy: false,
+  sending: false,
+  stopping: false,
+  resetting: false,
+  switching: false,
+});
+assert.equal(sendButton.disabled, false, '成功 ack 与对应 state 到齐后恢复发送控件');
 assert.equal(appModelBtn.textContent, 'gpt-5.4');
 assert.equal(draftText, '保留的草稿内容', '切模型成功后保留草稿');
 assert.equal(draftAttachments.length, 1, '切模型成功后保留 PNG 附件');
 assert.equal(viewport.children.length, 1, '切模型成功后保留对话历史');
+
+// Process disconnection while a switch is pending releases the controls without waiting for ack/state
+appModelBtn.click();
+const deepseekBtn = appStatusRoot
+  .querySelectorAll('button[data-role="model-option"]')
+  .find(b => b.dataset.modelId === 'deepseek-v4.1-flash');
+assert.ok(deepseekBtn);
+deepseekBtn.click();
+const setModelCmd3 = posted.filter(m => m.cmd === 'set_model')[2];
+assert.ok(setModelCmd3);
+fakeHost.emit({
+  channel: 'pi-chat',
+  event: 'state',
+  busy: false,
+  sending: false,
+  stopping: false,
+  resetting: false,
+  switching: true,
+});
+assert.equal(sendButton.disabled, true, '断开前切换期间发送控件保持禁用');
+fakeHost.emit({
+  channel: 'pi-chat',
+  event: 'process_exited',
+  error: 'Pi 进程已退出。',
+});
+assert.equal(sendButton.disabled, false, 'Pi 断连后应立即释放等待中的切换控件');
+assert.equal(appModelBtn.disabled, false, 'Pi 断连后模型控件应恢复可用');
 
 console.log('PASS: #99 状态栏摘要、详情面板、未知值语义、可搜索模型与推理档位选择器及 app.js 联动');

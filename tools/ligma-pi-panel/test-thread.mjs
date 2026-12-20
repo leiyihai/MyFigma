@@ -309,17 +309,34 @@ assert.equal(thread.pinnedToBottom, true);
 toolDetails.open = true;
 viewport.dispatch('toggle', { target: toolDetails });
 assert.equal(thread.pinnedToBottom, false, '展开 <details> 应暂停自动跟随');
+assert.equal(thread.disclosurePaused, true, '展开 <details> 应记录暂停状态');
+assert.equal(viewport.scrollTop, 300, '展开 <details> 本身不得抢走滚动位置');
 viewport.scrollHeight = 650;
 thread.appendAssistantTextDelta(1, '\n第三段增量');
 assert.equal(viewport.scrollTop, 300, '展开 <details> 后新流式输出不得拉回底部');
 assert.equal(scrollBtn.hidden, false, '暂停跟随且有溢出时应显示「回到最新」');
 
+// Manually scrolling back to the bottom clears the disclosure pause and resumes streaming follow
+viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+viewport.dispatch('scroll');
+assert.equal(thread.disclosurePaused, false, '手动滚回底部后应清除展开详情的暂停状态');
+assert.equal(thread.pinnedToBottom, true, '手动滚回底部后应恢复流式跟随');
+assert.equal(scrollBtn.hidden, true, '回到底部后应隐藏「回到最新」');
+viewport.scrollHeight = 700;
+thread.appendAssistantTextDelta(1, '\n第四段增量');
+assert.equal(viewport.scrollTop, 700, '恢复跟随后新流式输出应继续滚到底部');
+
+// Clicking the button also scrolls to bottom and resumes follow
+viewport.scrollHeight = 750;
+viewport.scrollTop = 100;
+viewport.dispatch('scroll');
+assert.equal(thread.pinnedToBottom, false);
 scrollBtn.dispatch('click');
 assert.equal(thread.pinnedToBottom, true);
-assert.equal(viewport.scrollTop, 650, '点击回到最新应滚动到底部并恢复跟随');
+assert.equal(viewport.scrollTop, 750, '点击回到最新应滚动到底部并恢复跟随');
 
 // Scrolling up unpins auto-scroll and shows scroll-to-bottom button
-viewport.scrollHeight = 700;
+viewport.scrollHeight = 800;
 viewport.clientHeight = 200;
 viewport.scrollTop = 100;
 viewport.dispatch('scroll');
@@ -332,7 +349,7 @@ assert.equal(viewport.scrollTop, 100, '上滚阅读历史时不得被新输出�
 
 scrollBtn.dispatch('click');
 assert.equal(thread.pinnedToBottom, true);
-assert.equal(viewport.scrollTop, 700, '点击回到最新应滚动到底部');
+assert.equal(viewport.scrollTop, 800, '点击回到最新应滚动到底部');
 
 // 3. Ligma theme sync (dark/light luminance + CSS vars + local font without external stylesheet)
 const { applyTheme, parseCssColorLuminance } = await import(
