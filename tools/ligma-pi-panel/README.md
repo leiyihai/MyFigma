@@ -183,7 +183,7 @@ node "$workflow/test-thread.mjs" "$scratch/dist"
 
 - **自动化通过（Fake Pi 切换 + 单元测试）**：`cargo test --locked --offline` 67 通过 / 0 失败（新增 `.git/HEAD` 多形态读取、未知字段绝不伪造零、`set_model`/`set_thinking_level` 后下一次 `prompt` 生效、忙碌／不支持档位拒绝、失败保留原选择及 `modelChangedAtMs` 钩子）；`test-status-models.mjs` 与 `test-thread.mjs` 全部通过；`0001`–`0007` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`，离线 release 构建通过。
 - **真实 Pi 1.8.0 只读 RPC 对照通过**：`real_pi_status_and_models_rpc_cross_check` 在独立临时 `--session-dir` 实测返回本机真实模型（`opencode-go/deepseek-v4.1-flash`，上下文 `1M`）、推理档位 `high`、45 个已配置模型、支持档位 `["low", "high", "max"]`、会话 ID、统计与工作区 Git 分支 `agent/pi-panel-99-status-models`，退出后 `~/.pi/agent/settings.json` 字节完全不变。
-- **待真实账号实机切换验收**：在普通用户权限 Ligma 自用构建中登录真实账号，打开 Pi 面板在空闲时搜索并切换已配置模型／推理档位，确认下一条真实消息生效、草稿／附件／对话不丢、忙碌时禁用切换，且不改动 `~/.pi/agent/settings.json`。
+- **真实账号实机切换通过**：用户在空闲状态切换已配置模型和推理档位，确认切换前的对话、草稿与参考图保留，发送后正常回复。忙碌时锁定、失败保留原选择与未改 CLI 配置另由自动化和 RPC 对照验证。额度显示问题单列 #100。
 
 ## #100：订阅额度和重置时间
 
