@@ -89,6 +89,8 @@ function buildFakeUsage(model, capturedAt, overrides = {}) {
     status: 'ready',
     providerId: model.provider,
     capturedAt,
+    publishedAtMs: overrides.publishedAtMs ?? Date.now(),
+    model: `${model.provider}/${model.id}`,
     accountEmail: 'private@example.com',
     accessToken: 'must-not-leak',
     windows: [
@@ -250,6 +252,7 @@ async function handleRecord(record) {
       return;
     }
     const receivedAt = Date.now();
+    const previousModel = currentModel;
     currentModel = {
       provider: found.provider,
       id: found.id,
@@ -272,12 +275,20 @@ async function handleRecord(record) {
       success: true,
       data: currentModel,
     });
-    // Emulate pi-subscription-usage model_select: unavailable first, then fresh
-    // quota, then a late stale event from the same provider (as in a same-provider
-    // model switch) that the panel must ignore.
+    // Emulate pi-subscription-usage model_select: clear first, then republished cached
+    // account quota for the targeted model (old capturedAt, fresh publication time),
+    // then a late event from the previous same-provider model with a newer publication
+    // time that the panel must reject by actual Pi context model identity.
     emitUnavailableUsage();
-    emitReadyUsage(currentModel, Math.max(Date.now(), receivedAt) + 50);
-    emitReadyUsage(currentModel, receivedAt - 1000, { short: 99, weekly: 98, monthly: 97 });
+    emitReadyUsage(currentModel, Math.max(Date.now(), receivedAt) - 5000, {
+      publishedAtMs: Date.now(),
+    });
+    emitReadyUsage(previousModel, receivedAt - 1000, {
+      short: 99,
+      weekly: 98,
+      monthly: 97,
+      publishedAtMs: Date.now(),
+    });
     return;
   }
   if (record.type === 'set_thinking_level') {

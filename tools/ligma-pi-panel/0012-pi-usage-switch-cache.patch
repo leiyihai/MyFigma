@@ -1,0 +1,671 @@
+diff --git a/dist/pi-panel/status-bar.js b/dist/pi-panel/status-bar.js
+index 3393184..a55987b 100644
+--- a/dist/pi-panel/status-bar.js
++++ b/dist/pi-panel/status-bar.js
+@@ -126,15 +126,36 @@ function usageWindows(usage) {
+     && isFiniteNumber(w.remainingPercent) && isFiniteNumber(w.usedPercent));
+ }
+ 
+-export function usageIsStale(usage, modelChangedAtMs) {
++export function usageModelMatches(usage, model = null) {
++  let tagged = '';
++  if (typeof usage?.model === 'string') {
++    tagged = usage.model.trim();
++  } else if (usage?.model && typeof usage.model === 'object') {
++    const p = typeof usage.model.provider === 'string' ? usage.model.provider.trim() : '';
++    const i = typeof usage.model.id === 'string' ? usage.model.id.trim() : '';
++    if (p && i) tagged = `${p}/${i}`;
++  }
++  if (!tagged) return true;
++  const provider = typeof model?.provider === 'string' ? model.provider.trim() : '';
++  const id = typeof model?.id === 'string' ? model.id.trim() : '';
++  if (!provider || !id) return true;
++  return tagged === `${provider}/${id}`;
++}
++
++export function usageIsStale(usage, modelChangedAtMs, model = null) {
+   if (!usage || !usage.available) return false;
++  if (!usageModelMatches(usage, model)) return true;
+   if (!isFiniteNumber(modelChangedAtMs)) return false;
++  const publishedAt = Number(usage.publishedAtMs);
+   const capturedAt = Number(usage.capturedAt);
+-  return Number.isFinite(capturedAt) && capturedAt < modelChangedAtMs;
++  const observedAt = usage.publishedAtMs !== undefined && Number.isFinite(publishedAt)
++    ? publishedAt
++    : capturedAt;
++  return Number.isFinite(observedAt) && observedAt < modelChangedAtMs;
+ }
+ 
+-export function formatUsageSummary(usage, modelChangedAtMs = null) {
+-  if (!usage || usageIsStale(usage, modelChangedAtMs)) return USAGE_UNAVAILABLE;
++export function formatUsageSummary(usage, modelChangedAtMs = null, model = null) {
++  if (!usage || usageIsStale(usage, modelChangedAtMs, model)) return USAGE_UNAVAILABLE;
+   const windows = usageWindows(usage);
+   if (windows.length === 0) return USAGE_UNAVAILABLE;
+   const shortWindow = windows.find(w => w.kind === 'hourly' || w.kind === 'rolling' || w.kind === 'quota');
+@@ -157,8 +178,8 @@ function formatUsageReset(resetsAt) {
+   return ` · 重置 ${pad(reset.getMonth() + 1)}/${pad(reset.getDate())} ${pad(reset.getHours())}:${pad(reset.getMinutes())}`;
+ }
+ 
+-export function formatUsageDetailsLines(usage, modelChangedAtMs = null) {
+-  if (!usage || usageIsStale(usage, modelChangedAtMs)) return ['订阅额度：额度不可用'];
++export function formatUsageDetailsLines(usage, modelChangedAtMs = null, model = null) {
++  if (!usage || usageIsStale(usage, modelChangedAtMs, model)) return ['订阅额度：额度不可用'];
+   const windows = usageWindows(usage);
+   if (windows.length === 0) return ['订阅额度：额度不可用'];
+   const provider = typeof usage.providerId === 'string' && usage.providerId.trim()
+@@ -179,8 +200,8 @@ export function formatUsageDetailsLines(usage, modelChangedAtMs = null) {
+   return lines;
+ }
+ 
+-export function formatUsageDetails(usage, modelChangedAtMs = null) {
+-  return formatUsageDetailsLines(usage, modelChangedAtMs).join('\n');
++export function formatUsageDetails(usage, modelChangedAtMs = null, model = null) {
++  return formatUsageDetailsLines(usage, modelChangedAtMs, model).join('\n');
+ }
+ 
+ function makeButton(className, role, ariaLabel, text) {
+@@ -458,6 +479,7 @@ export class StatusBar {
+     this.usageSummarySlot.textContent = formatUsageSummary(
+       this.status.usage,
+       this.status.modelChangedAtMs,
++      this.status.model,
+     );
+     this.detailsToggle.textContent = this.detailsOpen ? '收起详情' : '详情';
+   }
+@@ -483,7 +505,11 @@ export class StatusBar {
+   }
+ 
+   _renderUsageDetails() {
+-    const lines = formatUsageDetailsLines(this.status.usage, this.status.modelChangedAtMs);
++    const lines = formatUsageDetailsLines(
++      this.status.usage,
++      this.status.modelChangedAtMs,
++      this.status.model,
++    );
+     const nodes = lines.map((line, index) => {
+       const el = document.createElement('div');
+       el.className = index === 0 ? 'pi-usage-title' : 'pi-usage-line';
+diff --git a/dist/pi-panel/usage-bridge.js b/dist/pi-panel/usage-bridge.js
+index a5e4de0..2d80965 100644
+--- a/dist/pi-panel/usage-bridge.js
++++ b/dist/pi-panel/usage-bridge.js
+@@ -3,7 +3,18 @@
+ const STATUS_KEY = "ligma-companion-usage";
+ const CHANNEL = "subscription-usage/status/v1";
+ 
+-function sanitize(event) {
++function modelIdentity(model) {
++  if (typeof model === "string") {
++    const trimmed = model.trim();
++    return trimmed.includes("/") ? trimmed : undefined;
++  }
++  if (!model || typeof model !== "object") return undefined;
++  const provider = typeof model.provider === "string" ? model.provider.trim() : "";
++  const id = typeof model.id === "string" ? model.id.trim() : "";
++  return provider && id ? `${provider}/${id}` : undefined;
++}
++
++function sanitize(event, model, publishedAtMs) {
+   if (!event || event.v !== 1 || event.status !== "ready") {
+     return { v: 1, status: "unavailable" };
+   }
+@@ -27,24 +38,34 @@ function sanitize(event) {
+   if (windows.length === 0) {
+     return { v: 1, status: "unavailable" };
+   }
+-  return {
++  const out = {
+     v: 1,
+     status: "ready",
+     providerId: typeof event.providerId === "string" ? event.providerId : undefined,
+-    capturedAt: Number.isFinite(Number(event.capturedAt)) ? Number(event.capturedAt) : Date.now(),
++    capturedAt: Number.isFinite(Number(event.capturedAt)) ? Number(event.capturedAt) : publishedAtMs,
++    publishedAtMs,
+     windows,
+   };
++  const tagged = modelIdentity(model);
++  if (tagged) out.model = tagged;
++  return out;
+ }
+ 
+ export default function ligmaPiUsageBridge(pi) {
+   let ui;
+-  let pendingText;
++  let pending;
++  let ctx;
++  let selectedModel;
++
++  function actualModel() {
++    return modelIdentity(ctx?.model) ?? modelIdentity(selectedModel);
++  }
+ 
+-  function forward(text) {
+-    pendingText = text;
++  function forward(payload) {
++    pending = payload;
+     if (!ui) return;
+     try {
+-      ui.setStatus(STATUS_KEY, text);
++      ui.setStatus(STATUS_KEY, JSON.stringify(payload));
+     } catch {
+       // The RPC client may be shutting down; the next session_start republishes.
+       ui = undefined;
+@@ -52,21 +73,34 @@ export default function ligmaPiUsageBridge(pi) {
+   }
+ 
+   pi.events.on(CHANNEL, (event) => {
+-    forward(JSON.stringify(sanitize(event)));
++    forward(sanitize(event, actualModel(), Date.now()));
+   });
+ 
+-  pi.on("session_start", (_event, ctx) => {
+-    ui = ctx.ui;
+-    if (pendingText !== undefined) {
++  pi.on("session_start", (_event, nextCtx) => {
++    ctx = nextCtx;
++    selectedModel = nextCtx?.model ?? selectedModel;
++    ui = nextCtx?.ui;
++    if (pending) {
++      if (pending.status === "ready" && !pending.model) {
++        const tagged = actualModel();
++        if (tagged) pending = { ...pending, model: tagged };
++      }
+       try {
+-        ui.setStatus(STATUS_KEY, pendingText);
++        ui.setStatus(STATUS_KEY, JSON.stringify(pending));
+       } catch {
+         // Ignore a status update during startup; the extension will emit again.
+       }
+     }
+   });
+ 
++  pi.on("model_select", (event, nextCtx) => {
++    ctx = nextCtx ?? ctx;
++    selectedModel = event?.model ?? nextCtx?.model ?? selectedModel;
++  });
++
+   pi.on("session_shutdown", () => {
+     ui = undefined;
++    ctx = undefined;
++    selectedModel = undefined;
+   });
+ }
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 5d791ab..8111093 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -252,6 +252,7 @@ struct ChatState {
+     next_assistant_id: u64,
+     current_assistant_id: Option<u64>,
+     last_assistant_id: Option<u64>,
++    pending_model_target: Option<String>,
+     exit_gate: ExitGate,
+ }
+ 
+@@ -341,6 +342,7 @@ impl PiChatSession {
+             state.switching = false;
+             state.status_initializing = false;
+             state.status_loaded = false;
++            state.pending_model_target = None;
+             state.cancel_pending_send = false;
+             state.buffering_turn = false;
+             state.buffered_events.clear();
+@@ -928,6 +930,7 @@ impl PiChatSession {
+                         state.last_assistant_id = None;
+                         state.buffering_turn = false;
+                         state.buffered_events.clear();
++                        state.pending_model_target = None;
+                         state.status.set_usage(SubscriptionUsage::unavailable());
+                         state.state_event()
+                     };
+@@ -1053,6 +1056,7 @@ impl PiChatSession {
+             state.stopping = false;
+             state.resetting = false;
+             state.cancel_pending_send = false;
++            state.pending_model_target = None;
+             state.buffering_turn = false;
+             state.buffered_events.clear();
+             state.current_assistant_id = None;
+@@ -1487,14 +1491,28 @@ fn refresh_status_with_client(
+     guard.status.clone()
+ }
+ 
++fn model_identity_for(model: &ModelOption) -> String {
++    format!("{}/{}", model.provider, model.id)
++}
++
+ fn apply_usage_event(
+     state: &Mutex<ChatState>,
+     usage: SubscriptionUsage,
+ ) -> Option<SessionStatusPayload> {
+     let mut guard = state.lock().unwrap();
++    let expected_model = guard
++        .pending_model_target
++        .clone()
++        .or_else(|| guard.status.model.as_ref().map(model_identity_for));
++    if let (Some(tagged), Some(expected)) = (usage.model.as_deref(), expected_model.as_deref()) {
++        if tagged != expected {
++            return None;
++        }
++    }
+     if usage.available {
+         if let Some(changed_at_ms) = guard.status.model_changed_at_ms {
+-            if usage.captured_at_ms < changed_at_ms {
++            let published_at_ms = usage.published_at_ms.unwrap_or(usage.captured_at_ms);
++            if published_at_ms < changed_at_ms {
+                 return None;
+             }
+         }
+@@ -1521,16 +1539,20 @@ fn switch_model_with_client_observing<F: FnOnce()>(
+     model_id: &str,
+     on_switching: F,
+ ) -> Result<SessionStatusPayload, String> {
+-    if provider.trim().is_empty() || model_id.trim().is_empty() {
++    let provider = provider.trim();
++    let model_id = model_id.trim();
++    if provider.is_empty() || model_id.is_empty() {
+         return Err("请选择有效的模型。".to_string());
+     }
+     let switch_started_at_ms = now_unix_ms();
++    let target_identity = format!("{provider}/{model_id}");
+     let (previous_usage, previous_model_changed_at_ms) = {
+         let mut guard = state.lock().unwrap();
+         if guard.is_busy() {
+             return Err("任务运行中，暂时不能切换模型。".to_string());
+         }
+         guard.switching = true;
++        guard.pending_model_target = Some(target_identity);
+         let previous_usage = guard.status.usage.clone();
+         let previous_changed = guard.status.model_changed_at_ms;
+         guard.status.set_usage(SubscriptionUsage::unavailable());
+@@ -1545,6 +1567,7 @@ fn switch_model_with_client_observing<F: FnOnce()>(
+         Err(err) => {
+             let mut guard = state.lock().unwrap();
+             guard.switching = false;
++            guard.pending_model_target = None;
+             guard.status.set_usage(previous_usage);
+             guard.status.model_changed_at_ms = previous_model_changed_at_ms;
+             return Err(format!("切换模型失败：{err}。当前模型保持不变。"));
+@@ -1556,6 +1579,7 @@ fn switch_model_with_client_observing<F: FnOnce()>(
+     let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
+ 
+     let mut guard = state.lock().unwrap();
++    guard.pending_model_target = None;
+     apply_workspace_fields(&mut guard.status, workspace);
+     // The cross-model switch succeeded: clear model-derived fields before applying fresh RPC results.
+     // Failed set_model returns above, so the previous model's selection and stats stay intact.
+@@ -2167,12 +2191,20 @@ process.stdin.on('data', chunk => {
+ process.stdin.on('end', () => process.exit(0));
+ "#;
+ 
+-    fn usage_ready_json(provider: &str, captured_at: u64, remaining: f64) -> String {
++    fn usage_ready_json(
++        provider: &str,
++        model: &str,
++        captured_at: u64,
++        published_at: u64,
++        remaining: f64,
++    ) -> String {
+         json!({
+             "v": 1,
+             "status": "ready",
+             "providerId": provider,
+             "capturedAt": captured_at,
++            "publishedAtMs": published_at,
++            "model": model,
+             "windows": [
+                 {
+                     "kind": "hourly",
+@@ -2215,53 +2247,156 @@ process.stdin.on('end', () => process.exit(0));
+         let initial = refresh_status_with_client(&state, &client, &dir, true);
+         assert_eq!(initial.usage, SubscriptionUsage::unavailable());
+ 
+-        let old_usage = parse_usage_status_text(&usage_ready_json("opencode-go", 1000, 84.0)).unwrap();
++        let old_usage = parse_usage_status_text(&usage_ready_json(
++            "opencode-go",
++            "opencode-go/deepseek-v4.1-flash",
++            1000,
++            1000,
++            84.0,
++        ))
++        .unwrap();
+         let shown = apply_usage_event(&state, old_usage.clone()).unwrap();
+         assert!(shown.usage.available);
+         assert_eq!(shown.usage.windows.len(), 2);
+         assert_eq!(shown.usage.windows[0].remaining_percent, 84.0);
+ 
+-        // Switch to another model served by the same provider; old value clears immediately
+-        // and the started timestamp guards late events from the previous model.
+-        let switched = switch_model_with_client(
++        // Switch to another model served by the same provider: old value clears immediately
++        // while set_model is pending, and cached republished usage for the targeted model is
++        // accepted with its real old capturedAt preserved.
++        let mut saw_cleared_and_pending = false;
++        let switched = switch_model_with_client_observing(
+             &state,
+             &client,
+             &dir,
+             "opencode-go",
+             "deepseek-v4.1-lite",
++            || {
++                {
++                    let guard = state.lock().unwrap();
++                    assert!(!guard.status.usage.available, "switching model must clear old usage");
++                    assert_eq!(
++                        guard.pending_model_target.as_deref(),
++                        Some("opencode-go/deepseek-v4.1-lite")
++                    );
++                }
++                let cached = parse_usage_status_text(&usage_ready_json(
++                    "opencode-go",
++                    "opencode-go/deepseek-v4.1-lite",
++                    1000,
++                    now_unix_ms(),
++                    55.0,
++                ))
++                .unwrap();
++                let accepted = apply_usage_event(&state, cached).unwrap();
++                assert!(accepted.usage.available, "pending target must accept cached republish during set_model");
++                saw_cleared_and_pending = true;
++            },
+         )
+         .unwrap();
++        assert!(saw_cleared_and_pending);
+         assert_eq!(switched.model.as_ref().unwrap().id, "deepseek-v4.1-lite");
+-        assert!(!switched.usage.available, "switching model must clear old usage");
+         let switch_started = switched.model_changed_at_ms.unwrap();
+-
+-        let late_same_provider =
+-            parse_usage_status_text(&usage_ready_json("opencode-go", switch_started - 1, 99.0))
+-                .unwrap();
+         assert!(
+-            apply_usage_event(&state, late_same_provider).is_none(),
+-            "late event from previous same-provider model must be ignored"
++            switched.usage.available,
++            "genuinely republished cached observation for targeted current model must be accepted"
+         );
+-        assert!(!state.lock().unwrap().status.usage.available);
++        assert_eq!(switched.usage.captured_at_ms, 1000, "must retain real capturedAt for display");
++        assert!(
++            switched.usage.published_at_ms.is_some_and(|published| published >= switch_started),
++            "cached republish must carry publication time at/after the switch barrier"
++        );
++        assert_eq!(switched.usage.model.as_deref(), Some("opencode-go/deepseek-v4.1-lite"));
++        assert_eq!(switched.usage.windows[0].remaining_percent, 55.0);
++        assert!(state.lock().unwrap().pending_model_target.is_none());
+ 
+-        let late_cross_provider =
+-            parse_usage_status_text(&usage_ready_json("openai-codex", switch_started - 1, 98.0))
+-                .unwrap();
++        let revision_before_late = state.lock().unwrap().status.usage_revision;
++        let late_old_model = parse_usage_status_text(&usage_ready_json(
++            "opencode-go",
++            "opencode-go/deepseek-v4.1-flash",
++            1000,
++            switch_started + 100,
++            99.0,
++        ))
++        .unwrap();
++        assert!(
++            apply_usage_event(&state, late_old_model).is_none(),
++            "late event from previous same-provider model must be ignored even with newer publication"
++        );
++        let late_stale_publication = parse_usage_status_text(&usage_ready_json(
++            "opencode-go",
++            "opencode-go/deepseek-v4.1-lite",
++            999,
++            switch_started - 1,
++            98.0,
++        ))
++        .unwrap();
++        assert!(
++            apply_usage_event(&state, late_stale_publication).is_none(),
++            "target model event published before the switch barrier must be ignored"
++        );
++        let late_cross_provider = parse_usage_status_text(&usage_ready_json(
++            "openai-codex",
++            "openai-codex/gpt-5.4",
++            1000,
++            switch_started + 100,
++            97.0,
++        ))
++        .unwrap();
+         assert!(apply_usage_event(&state, late_cross_provider).is_none());
++        {
++            let guard = state.lock().unwrap();
++            assert_eq!(
++                guard.status.usage_revision, revision_before_late,
++                "rejected late events must not bump usageRevision"
++            );
++            assert_eq!(guard.status.usage.windows[0].remaining_percent, 55.0);
++        }
+ 
+-        let fresh_usage =
+-            parse_usage_status_text(&usage_ready_json("opencode-go", switch_started + 500, 55.0))
+-                .unwrap();
++        let fresh_usage = parse_usage_status_text(&usage_ready_json(
++            "opencode-go",
++            "opencode-go/deepseek-v4.1-lite",
++            switch_started + 500,
++            switch_started + 500,
++            55.0,
++        ))
++        .unwrap();
+         let updated = apply_usage_event(&state, fresh_usage.clone()).unwrap();
+         assert!(updated.usage.available);
+         assert_eq!(updated.usage.windows[0].remaining_percent, 55.0);
++        assert_eq!(
++            updated.usage_revision,
++            revision_before_late + 1,
++            "accepted usage event increments usageRevision once"
++        );
+ 
+-        // Failed switch restores the previous usage selection and timestamp.
+-        let fail_err = switch_model_with_client(&state, &client, &dir, "bad", "unknown").unwrap_err();
++        // Failed switch accepted a target-tagged event during set_model, then rolled back
++        // previous usage selection, timestamp, and pending target.
++        let fail_err = switch_model_with_client_observing(
++            &state,
++            &client,
++            &dir,
++            "bad",
++            "unknown",
++            || {
++                let cached = parse_usage_status_text(&usage_ready_json(
++                    "bad",
++                    "bad/unknown",
++                    1000,
++                    now_unix_ms(),
++                    77.0,
++                ))
++                .unwrap();
++                let accepted = apply_usage_event(&state, cached).unwrap();
++                assert!(accepted.usage.available);
++                assert_eq!(accepted.usage.windows[0].remaining_percent, 77.0);
++            },
++        )
++        .unwrap_err();
+         assert!(fail_err.contains("目标模型不可用"), "fail_err={fail_err}");
+         {
+             let guard = state.lock().unwrap();
+             assert!(!guard.switching);
++            assert!(guard.pending_model_target.is_none());
+             assert_eq!(guard.status.usage, fresh_usage);
+             assert_eq!(guard.status.model_changed_at_ms, Some(switch_started));
+         }
+@@ -2275,6 +2410,68 @@ process.stdin.on('end', () => process.exit(0));
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    #[test]
++    fn usage_accepts_startup_ready_and_new_session_republish_after_barrier() {
++        let state = Mutex::new(ChatState::default());
++
++        // Startup readiness: usage can arrive before the status RPC knows the active model.
++        let startup = parse_usage_status_text(&usage_ready_json(
++            "opencode-go",
++            "opencode-go/deepseek-v4.1-flash",
++            100,
++            1000,
++            80.0,
++        ))
++        .unwrap();
++        let shown = apply_usage_event(&state, startup).unwrap();
++        assert!(shown.usage.available);
++        assert!(shown.model.is_none());
++        assert_eq!(shown.usage.captured_at_ms, 100);
++
++        {
++            let mut guard = state.lock().unwrap();
++            guard.status.model = Some(ModelOption {
++                provider: "opencode-go".to_string(),
++                id: "deepseek-v4.1-flash".to_string(),
++                name: "DeepSeek V4.1 Flash".to_string(),
++                context_window: Some(1_000_000.0),
++            });
++            guard.status.model_changed_at_ms = Some(900);
++        }
++        let late_old = parse_usage_status_text(&usage_ready_json(
++            "opencode-go",
++            "opencode-go/deepseek-v4.1-lite",
++            100,
++            1000,
++            70.0,
++        ))
++        .unwrap();
++        assert!(apply_usage_event(&state, late_old).is_none());
++
++        // New session resets displayed usage and bumps revision; a fresh publication for the
++        // current model after the existing barrier is accepted with its real capturedAt.
++        let before_reset = state.lock().unwrap().status.usage_revision;
++        {
++            let mut guard = state.lock().unwrap();
++            guard.pending_model_target = None;
++            guard.status.set_usage(SubscriptionUsage::unavailable());
++        }
++        assert_eq!(state.lock().unwrap().status.usage_revision, before_reset + 1);
++        let republished = parse_usage_status_text(&usage_ready_json(
++            "opencode-go",
++            "opencode-go/deepseek-v4.1-flash",
++            50,
++            1200,
++            75.0,
++        ))
++        .unwrap();
++        let after = apply_usage_event(&state, republished).unwrap();
++        assert!(after.usage.available);
++        assert_eq!(after.usage.captured_at_ms, 50);
++        assert_eq!(after.usage_revision, before_reset + 2);
++        assert_eq!(after.usage.windows[0].remaining_percent, 75.0);
++    }
++
+     #[test]
+     fn idle_only_switch_guards_and_failure_preservation() {
+         let dir = std::env::temp_dir().join(format!("myfigma-pi-chat-switch-{}", std::process::id()));
+diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
+index f47dff0..9bc6bd2 100644
+--- a/src-tauri/src/pi_rpc.rs
++++ b/src-tauri/src/pi_rpc.rs
+@@ -130,6 +130,10 @@ pub struct SubscriptionUsage {
+     pub provider_id: Option<String>,
+     #[serde(rename = "capturedAt")]
+     pub captured_at_ms: u64,
++    #[serde(rename = "publishedAtMs", skip_serializing_if = "Option::is_none")]
++    pub published_at_ms: Option<u64>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub model: Option<String>,
+     pub windows: Vec<UsageWindow>,
+ }
+ 
+@@ -145,6 +149,8 @@ impl SubscriptionUsage {
+             available: false,
+             provider_id: None,
+             captured_at_ms: 0,
++            published_at_ms: None,
++            model: None,
+             windows: Vec::new(),
+         }
+     }
+@@ -184,6 +190,13 @@ pub fn parse_usage_status_text(status_text: &str) -> Option<SubscriptionUsage> {
+         .filter(|v| v.is_finite() && *v >= 0.0)
+         .map(|v| v.round() as u64)
+         .unwrap_or_else(now_unix_ms);
++    let published_at_ms = obj
++        .get("publishedAtMs")
++        .and_then(Value::as_f64)
++        .filter(|v| v.is_finite() && *v >= 0.0)
++        .map(|v| v.round() as u64);
++    let model = parse_usage_model_identity(obj.get("model"))
++        .or_else(|| parse_usage_model_identity(obj.get("modelIdentity")));
+     let mut windows = Vec::new();
+     if let Some(arr) = obj.get("windows").and_then(Value::as_array) {
+         for item in arr.iter().take(32) {
+@@ -226,10 +239,30 @@ pub fn parse_usage_status_text(status_text: &str) -> Option<SubscriptionUsage> {
+         available: true,
+         provider_id,
+         captured_at_ms,
++        published_at_ms,
++        model,
+         windows,
+     })
+ }
+ 
++fn parse_usage_model_identity(value: Option<&Value>) -> Option<String> {
++    let value = value?;
++    if let Some(raw) = value.as_str() {
++        let trimmed = raw.trim();
++        let (provider, id) = trimmed.split_once('/')?;
++        let provider = provider.trim();
++        let id = id.trim();
++        if provider.is_empty() || id.is_empty() {
++            return None;
++        }
++        return Some(format!("{provider}/{id}"));
++    }
++    let obj = value.as_object()?;
++    let provider = read_nonempty_str(obj, "provider")?;
++    let id = read_nonempty_str(obj, "id")?;
++    Some(format!("{provider}/{id}"))
++}
++
+ pub fn parse_usage_extension_record(record: &Value) -> Option<SubscriptionUsage> {
+     if record.get("type").and_then(Value::as_str) != Some("extension_ui_request")
+         || record.get("method").and_then(Value::as_str) != Some("setStatus")
+@@ -1696,6 +1729,8 @@ async function handle(rec) {
+                 "status": "ready",
+                 "providerId": "openai-codex",
+                 "capturedAt": 1700000000000u64,
++                "publishedAtMs": 1700000000500u64,
++                "model": "openai-codex/gpt-5.4",
+                 "displayMode": "remaining",
+                 "accountEmail": "private@example.com",
+                 "accessToken": "must-not-leak",
+@@ -1724,6 +1759,8 @@ async function handle(rec) {
+         assert!(usage.available);
+         assert_eq!(usage.provider_id.as_deref(), Some("openai-codex"));
+         assert_eq!(usage.captured_at_ms, 1700000000000);
++        assert_eq!(usage.published_at_ms, Some(1700000000500));
++        assert_eq!(usage.model.as_deref(), Some("openai-codex/gpt-5.4"));
+         assert_eq!(usage.windows.len(), 2);
+         assert_eq!(usage.windows[0].remaining_percent, 84.0);
+         assert_eq!(usage.windows[0].window_minutes, Some(300.0));
+@@ -1734,8 +1771,18 @@ async function handle(rec) {
+         assert!(!serialized.contains("must-not-leak"));
+         assert!(!serialized.contains("displayPercent"));
+ 
++        let object_model = parse_usage_status_text(&serde_json::to_string(&json!({
++            "v": 1, "status": "ready", "providerId": "p", "capturedAt": 1,
++            "model": { "provider": "opencode-go", "id": "deepseek-v4.1-lite" },
++            "windows": [{ "kind": "hourly", "label": "5h", "remainingPercent": 50, "usedPercent": 50 }]
++        })).unwrap()).unwrap();
++        assert_eq!(object_model.model.as_deref(), Some("opencode-go/deepseek-v4.1-lite"));
++        assert_eq!(object_model.published_at_ms, None);
++
+         let unavailable = parse_usage_status_text(r#"{"v":1,"status":"unavailable"}"#).unwrap();
+         assert!(!unavailable.available);
++        assert_eq!(unavailable.published_at_ms, None);
++        assert_eq!(unavailable.model, None);
+         assert!(unavailable.windows.is_empty());
+         assert_eq!(parse_usage_status_text("not-json"), None);
+         assert_eq!(parse_usage_status_text(r#"{"v":2,"status":"ready","windows":[]}"#), None);
