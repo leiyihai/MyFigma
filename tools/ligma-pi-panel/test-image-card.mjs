@@ -389,18 +389,16 @@ try {
   assert.equal(lightbox.hidden, true, '触发拖拽后的紧随 click 不得误打开灯箱');
   posted.length = 0;
 
-  // 2. Context menu on generated image card: isTrusted and !document.hidden guards
+  // 2. Context menu on generated image card: ONLY ['复制图片', '查看大图'] (「插入当前页面」 hidden) + isTrusted / !document.hidden guards
   let cm = openContextMenuOn(card1);
-  assert.deepEqual(cm.labels(), ['插入当前页面', '复制图片', '查看大图']);
-  const insertItemUntrusted = cm.item('插入当前页面');
+  assert.deepEqual(cm.labels(), ['复制图片', '查看大图'], '生成图右键菜单不得包含「插入当前页面」，仅保留「复制图片」与「查看大图」');
+  assert.equal(cm.item('插入当前页面'), null, '右键菜单必须隐藏「插入当前页面」');
   const copyItemUntrusted = cm.item('复制图片');
-  insertItemUntrusted.dispatch('click', { isTrusted: false });
   copyItemUntrusted.dispatch('click', { isTrusted: false });
   doc.hidden = true;
-  insertItemUntrusted.dispatch('click', { isTrusted: true });
   copyItemUntrusted.dispatch('click', { isTrusted: true });
   doc.hidden = false;
-  assert.equal(posted.length, 0, '伪点击或隐藏态点击不得发送任何回贴或复制消息');
+  assert.equal(posted.length, 0, '伪点击或隐藏态点击不得发送任何复制消息');
 
   // Context menu dismisses on Escape, scroll, blur, outside click
   doc.dispatch('keydown', { key: 'Escape' });
@@ -422,10 +420,8 @@ try {
   assert.equal(lightbox.hidden, false, '点击右键菜单「查看大图」应打开灯箱');
   mounted.thread.closeImagePreview();
 
-  // 3. Trusted propose via context menu -> inline target confirmation -> confirm -> cancel
-  cm = openContextMenuOn(card1);
-  cm.item('插入当前页面').dispatch('click', { isTrusted: true });
-  assert.equal(cm.menu.hidden, true, '点击菜单项后应关闭右键菜单');
+  // 3. Underlying insert logic remains intact via ImageCardController.proposeInsert -> inline confirmation -> confirm/cancel
+  assert.equal(mounted.imageCards.proposeInsert(101), true, '底层 proposeInsert 接口必须保持可用');
   assert.equal(posted.length, 1);
   assert.equal(posted[0].cmd, 'propose_generated_insert');
   assert.equal(posted[0].imageId, 101);
@@ -490,7 +486,7 @@ try {
   assert.ok(card2);
 
   // Single active prompt: propose on card 1, then propose on card 2 -> clears card 1's prompt
-  openContextMenuOn(card1).item('插入当前页面').dispatch('click', { isTrusted: true });
+  assert.equal(mounted.imageCards.proposeInsert(101), true);
   const req1 = posted.at(-1).requestId;
   fakeHost.emit({
     channel: 'pi-chat',
@@ -503,7 +499,7 @@ try {
   });
   assert.equal(confirmBox1.hidden, false);
 
-  openContextMenuOn(card2).item('插入当前页面').dispatch('click', { isTrusted: true });
+  assert.equal(mounted.imageCards.proposeInsert(102), true);
   assert.equal(confirmBox1.hidden, true, '另一张卡片发起回贴时必须清除旧确认框');
   const req2 = posted.at(-1).requestId;
   assert.equal(posted.at(-1).cmd, 'propose_generated_insert');
@@ -563,9 +559,9 @@ try {
 
   // 5b. process_exited closes open confirmation prompts & resets busy without destroying cards or breaking Copy
   const confirmBox2 = card2.querySelector('.pi-image-card-confirm');
-  openContextMenuOn(card2).item('插入当前页面').dispatch('click', { isTrusted: true });
-  assert.equal(openContextMenuOn(card1).item('插入当前页面').disabled, true, '回贴进行中右键菜单插入项应禁用');
-  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(mounted.imageCards.proposeInsert(102), true);
+  assert.equal(mounted.imageCards.busy, true, '回贴进行中 busy 应为 true');
+  assert.equal(mounted.imageCards.proposeInsert(101), false, '回贴进行中不得重入 proposeInsert');
   fakeHost.emit({
     channel: 'pi-chat',
     event: 'generated_insert_confirm',
@@ -582,12 +578,10 @@ try {
   assert.equal(revokedBlobs.size, 0, 'process_exited 不得回收已有卡片的 blob URL');
 
   // Also test process_exited while insert request is in-flight (busy === true)
-  openContextMenuOn(card1).item('插入当前页面').dispatch('click', { isTrusted: true });
-  assert.equal(openContextMenuOn(card1).item('插入当前页面').disabled, true, '请求进行中插入项应禁用');
+  assert.equal(mounted.imageCards.proposeInsert(101), true);
+  assert.equal(mounted.imageCards.busy, true, '请求进行中 busy 应为 true');
   fakeHost.emit({ channel: 'pi-chat', event: 'process_exited', error: 'Pi 进程再次退出' });
-  assert.equal(openContextMenuOn(card1).item('插入当前页面').disabled, false, 'process_exited 必须重置 busy 状态');
-  assert.equal(openContextMenuOn(card2).item('插入当前页面').disabled, false, 'process_exited 必须重新启用所有卡片的插入项');
-  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(mounted.imageCards.busy, false, 'process_exited 必须重置 busy 状态');
   assert.equal(viewport.querySelectorAll('.pi-image-card').length, 2);
 
   // Copy image via context menu still works after process_exited

@@ -336,6 +336,36 @@ try {
       return !!last && last.dataset.streaming === 'false' && last.textContent.includes('无额度也能聊天');
     })()`), '额度不可用仍可收到流式回复');
 
+    // 2c. Top header inline rename + new session + switch back via history popover
+    await panel.click('[data-role="session-title"]');
+    await wait(() => panel.ui('!document.querySelector("[data-role=\\"session-rename-input\\"]")?.hidden'), '进入顶栏内联重命名');
+    await panel.ui(`(() => {
+      const inp = document.querySelector('[data-role="session-rename-input"]');
+      inp.value = 'HUD 界面讨论';
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await wait(() => panel.ui('document.querySelector("[data-role=\\"session-title\\"]")?.textContent === "HUD 界面讨论"'), '顶栏标题更新为重命名结果');
+
+    await panel.click('button[aria-label="新建会话"]');
+    await wait(() => panel.ui('document.querySelectorAll(".aui-user-message").length === 0'), '新建会话清空对话');
+    await panel.click('textarea[aria-label="Pi 草稿"]');
+    await panel.send('Input.insertText', { text: '第二会话消息' });
+    await panel.click('button[aria-label="发送"]');
+    await wait(() => panel.ui(`(() => {
+      const msgs = document.querySelectorAll('.aui-assistant-message');
+      const last = msgs[msgs.length - 1];
+      return !!last && last.dataset.streaming === 'false' && last.textContent.includes('第二会话消息');
+    })()`), '第二会话回复完成');
+
+    await panel.click('[data-role="history-btn"]');
+    await wait(() => panel.ui('!document.querySelector("[data-role=\\"session-popover\\"]")?.hidden && document.querySelectorAll(".pi-session-item").length >= 2'), '打开历史会话列表');
+    await panel.ui(`(() => {
+      const target = [...document.querySelectorAll('.pi-session-item')].find(el => el.textContent.includes('HUD 界面讨论'));
+      if (!target) throw new Error('missing HUD 界面讨论');
+      target.click();
+    })()`);
+    await wait(() => panel.ui('document.querySelector("[data-role=\\"session-title\\"]")?.textContent === "HUD 界面讨论" && document.querySelectorAll(".aui-user-message").length === 2'), '切回历史会话并恢复 2 条用户消息');
+
     // 3. Rejected prompt preserves draft text AND pasted PNG attachment + readable error
     await pastePng(panel);
     await panel.click('textarea[aria-label="Pi 草稿"]');
@@ -376,13 +406,72 @@ try {
     await editor.click('#props');
     assert.equal(await editor.ui('document.getElementById("props").textContent'), 'Properties 1', 'Pi 异常不得影响属性栏');
 
-    console.log('PASS #96 (Fake Pi): 图文发送、流式回复、弹窗自动取消、拒绝保草稿、安全隔离全部通过');
+    // Close first instance, then restart Ligma on the SAME isolated sessionDir to verify auto-resume!
+    const chromeTarget1 = await wait(async () => (await targets()).find(t => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(t.url)), '本地页签栏');
+    const chrome1 = await connect(chromeTarget1);
+    await chrome1.ui('document.querySelector(".tab[title=\\"Disposable editor #96\\"] .close")?.click()');
+    for (const ws of sockets) ws.close();
+    sockets.clear();
+    if (app.pid && app.exitCode === null) {
+      try { execFileSync('taskkill.exe', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+    }
+    await sleep(400);
+
+    const restartedAt = Date.now();
+    const targetsAfterRestart = async (dir = profile) => {
+      try {
+        const file = join(dir, 'EBWebView', 'DevToolsActivePort');
+        if (statSync(file).mtimeMs < restartedAt) return [];
+        const port = Number(readFileSync(file, 'utf8').split(/\r?\n/)[0]);
+        return await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) })).json();
+      } catch {
+        return [];
+      }
+    };
+    const app2 = spawn(exe, [`figma://${design}`], { env, stdio: 'ignore' });
+    try {
+      const editorTarget2 = await wait(async () => (await targetsAfterRestart()).find(t => t.url.includes(key)), '重启后合成编辑器页签');
+      const editor2 = await connect(editorTarget2);
+      editor2.events.set('Fetch.requestPaused', ({ requestId }) => {
+        void editor2.send('Fetch.fulfillRequest', {
+          requestId,
+          responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+          body: Buffer.from(fixture).toString('base64'),
+        });
+      });
+      await editor2.send('Fetch.enable', { patterns: [{ urlPattern: `https://www.figma.com/${design}`, resourceType: 'Document' }] });
+      await editor2.send('Page.navigate', { url: `https://www.figma.com/${design}` });
+      await wait(() => editor2.ui(`document.title === 'Disposable editor #96'`), '重启后合成编辑器加载');
+      await wait(() => editor2.ui('!!document.querySelector(\'button[aria-label="Pi"]\')'), '重启后 Pi 按钮注入');
+      await editor2.click('button[aria-label="Pi"]');
+      const panelTarget2 = await wait(async () => (await targetsAfterRestart(join(profile, 'PiDraftWebView'))).find(t => t.url.endsWith('/pi-draft.html')), '重启后本地 Pi WebView');
+      const panel2 = await connect(panelTarget2);
+      await wait(
+        () => panel2.ui('!document.hidden && document.querySelector("[data-role=\\"session-title\\"]")?.textContent === "HUD 界面讨论" && document.querySelectorAll(".aui-user-message").length === 2'),
+        '重启 Ligma 后自动恢复最近历史会话名称与消息',
+        120,
+      );
+      const chromeTarget2 = await wait(async () => (await targetsAfterRestart()).find(t => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(t.url)), '重启后本地页签栏');
+      const chrome2 = await connect(chromeTarget2);
+      await chrome2.ui('document.querySelector(".tab[title=\\"Disposable editor #96\\"] .close")?.click()');
+    } finally {
+      for (const ws of sockets) ws.close();
+      sockets.clear();
+      if (app2.pid && app2.exitCode === null) {
+        try { execFileSync('taskkill.exe', ['/PID', String(app2.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+      }
+    }
+
+    console.log('PASS #96 + 会话历史 (Fake Pi): 图文发送、流式回复、顶栏重命名、历史切换、重启自动恢复、拒绝保草稿、安全隔离全部通过');
   }
 
-  // Close synthetic tab cleanly
-  const chromeTarget = await wait(async () => (await targets()).find(t => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(t.url)), '本地页签栏');
-  const chrome = await connect(chromeTarget);
-  await chrome.ui('document.querySelector(".tab[title=\\"Disposable editor #96\\"] .close")?.click()');
+  if (realPi) {
+    // Close synthetic tab cleanly
+    const chromeTarget = await wait(async () => (await targets()).find(t => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(t.url)), '本地页签栏');
+    const chrome = await connect(chromeTarget);
+    await chrome.ui('document.querySelector(".tab[title=\\"Disposable editor #96\\"] .close")?.click()');
+  }
 } finally {
   for (const ws of sockets) ws.close();
   if (app.pid && app.exitCode === null) {

@@ -498,7 +498,7 @@ try {
   })()`);
   assert.equal(contextMenuCheck.hasActions, false, '生成图卡片正文不得有常驻操作按钮条');
   assert.equal(contextMenuCheck.menuVisible, true, '右键生成图卡片应弹出自定义菜单');
-  assert.deepEqual(contextMenuCheck.items, ['插入当前页面', '复制图片', '查看大图']);
+  assert.deepEqual(contextMenuCheck.items, ['复制图片', '查看大图'], '右键生成图菜单不得显示「插入当前页面」');
   assert.ok(contextMenuCheck.left >= 0 && contextMenuCheck.right <= contextMenuCheck.vw, `右键菜单不得超出 308px 水平视口: [${contextMenuCheck.left}, ${contextMenuCheck.right}] vs ${contextMenuCheck.vw}`);
   assert.ok(contextMenuCheck.top >= 0 && contextMenuCheck.bottom <= contextMenuCheck.vh, `右键菜单不得超出垂直视口: [${contextMenuCheck.top}, ${contextMenuCheck.bottom}] vs ${contextMenuCheck.vh}`);
   await ui(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
@@ -572,6 +572,27 @@ try {
   assert.equal(afterScrollUp.scrollTop, 40, '上滚阅读历史时流式输出不得拉回底部');
   assert.equal(afterScrollUp.btnHidden, false, '上滚阅读历史时应显示「回到最新」');
 
+  // Verify top session header stays single-row with zero horizontal overflow at 308px (even with a long session name)
+  await ui(`window.__mockHost.emit({
+    channel: 'pi-chat',
+    event: 'session_status',
+    status: { sessionId: 'long-sess', sessionName: '非常非常长的中文会话名称用于验证窄侧栏截断且绝不换行溢出' },
+  })`);
+  await sleep(40);
+  const header308 = await ui(`(() => {
+    const h = document.querySelector('.pi-header');
+    const r = h.getBoundingClientRect();
+    const title = document.querySelector('.pi-session-title');
+    return {
+      height: r.height,
+      overflow: h.scrollWidth > h.clientWidth,
+      titleText: title?.textContent || '',
+    };
+  })()`);
+  assert.ok(header308.height <= 46, `308px 顶栏应保持单行紧凑，实际高度: ${header308.height}`);
+  assert.equal(header308.overflow, false, '308px 顶栏不得横向溢出');
+  assert.match(header308.titleText, /非常非常长/);
+
   // Also verify ultra-narrow 200px sidebar width still has ZERO horizontal overflow!
   await send('Emulation.setDeviceMetricsOverride', {
     width: 200,
@@ -583,15 +604,20 @@ try {
   const metrics200 = await ui(`(() => {
     const doc = document.documentElement;
     const vp = document.querySelector('.aui-thread-viewport');
+    const h = document.querySelector('.pi-header');
     return {
       docOverflow: doc.scrollWidth > doc.clientWidth,
       vpOverflow: vp.scrollWidth > vp.clientWidth,
+      headerOverflow: h.scrollWidth > h.clientWidth,
+      headerHeight: h.getBoundingClientRect().height,
       docScrollWidth: doc.scrollWidth,
       docClientWidth: doc.clientWidth,
     };
   })()`);
   assert.equal(metrics200.docOverflow, false, `200px 极窄宽度下不得横向溢出: ${metrics200.docScrollWidth} > ${metrics200.docClientWidth}`);
   assert.equal(metrics200.vpOverflow, false, '200px 极窄宽度下视口不得横向溢出');
+  assert.equal(metrics200.headerOverflow, false, '200px 极窄宽度下顶栏不得横向溢出');
+  assert.ok(metrics200.headerHeight <= 46, `200px 极窄宽度下顶栏应保持单行，实际高度: ${metrics200.headerHeight}`);
   assert.equal(cspViolations.length, 0, `不得触发 CSP 违规：${cspViolations.join('; ')}`);
 
   console.log('PASS #97 (Real Chromium/Edge 308px & 200px): 主题同步、窄栏无溢出、流式 Markdown、代码复制、工具折叠、滚动稳定与零 XSS 全部通过');

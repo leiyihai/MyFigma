@@ -1,5 +1,6 @@
-// Disposable fake Pi RPC endpoint for #96/#101 automated tests (strict LF JSONL).
-import { appendFileSync } from 'node:fs';
+// Disposable fake Pi RPC endpoint for #96/#101/session-history automated tests (strict LF JSONL).
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 function crc32(bytes) {
@@ -106,6 +107,8 @@ function emitToolStep(steps) {
 }
 
 function emitFinalReply(reply) {
+  const msg = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: reply }] };
+  recordSessionMessage(msg);
   writeRecord({ type: 'message_start', message: { role: 'assistant' } });
   writeRecord({
     type: 'message_update',
@@ -113,15 +116,23 @@ function emitFinalReply(reply) {
   });
   writeRecord({
     type: 'message_end',
-    message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: reply }] },
+    message: msg,
   });
   writeRecord({ type: 'agent_end', messages: [], willRetry: false });
   writeRecord({ type: 'agent_settled', aborted: false });
 }
 
+const argv = process.argv.slice(2);
+function getArg(flag) {
+  const idx = argv.indexOf(flag);
+  return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : '';
+}
+const sessionDir = getArg('--session-dir');
+const initialSessionPath = getArg('--session');
+
 log({
   event: 'startup',
-  argv: process.argv.slice(2),
+  argv,
   cwd: process.cwd(),
 });
 
@@ -129,10 +140,72 @@ const pendingUi = new Map();
 let activeRun = null;
 let messageCount = 0;
 let cancelNextNewSession = false;
+let cancelNextSwitchSession = false;
 let ignoreEof = false;
 let keepAliveTimer = null;
 const commandHistory = [];
 let buffer = '';
+let sessionSeq = 1;
+let currentSessionId = 'fake-sess-0099abcd';
+let currentSessionName = '模拟会话';
+let currentSessionFile = '';
+let currentSessionCreated = false;
+let sessionMessages = [];
+
+function loadSessionFromDisk(filePath) {
+  const raw = readFileSync(filePath, 'utf8');
+  let id = '';
+  let name = null;
+  const loaded = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let rec;
+    try { rec = JSON.parse(line); } catch { continue; }
+    if (rec.type === 'session' && typeof rec.id === 'string' && rec.id.trim()) {
+      id = rec.id.trim();
+    } else if (rec.type === 'session_info' && typeof rec.name === 'string' && rec.name.trim()) {
+      name = rec.name.trim();
+    } else if (rec.type === 'message' && rec.message) {
+      loaded.push(rec.message);
+    }
+  }
+  currentSessionFile = filePath;
+  currentSessionCreated = true;
+  currentSessionId = id || `fake-sess-loaded-${++sessionSeq}`;
+  currentSessionName = name;
+  sessionMessages = loaded;
+  messageCount = loaded.length;
+  fakeStats.sessionId = currentSessionId;
+}
+
+function ensureSessionFile() {
+  if (!sessionDir) return;
+  if (!currentSessionFile) {
+    mkdirSync(sessionDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    currentSessionFile = join(sessionDir, `${stamp}_${currentSessionId}.jsonl`);
+  }
+  if (!currentSessionCreated) {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(
+      currentSessionFile,
+      `${JSON.stringify({ type: 'session', version: 3, id: currentSessionId, timestamp: new Date().toISOString(), cwd: process.cwd() })}\n`,
+      'utf8',
+    );
+    currentSessionCreated = true;
+  }
+}
+
+function appendSessionLine(obj) {
+  if (!sessionDir) return;
+  ensureSessionFile();
+  appendFileSync(currentSessionFile, `${JSON.stringify(obj)}\n`, 'utf8');
+}
+
+function recordSessionMessage(message) {
+  sessionMessages.push(message);
+  appendSessionLine({ type: 'message', timestamp: new Date().toISOString(), message });
+}
 let currentModel = {
   provider: 'opencode-go',
   id: 'deepseek-v4.1-flash',
@@ -164,11 +237,14 @@ const fakeModels = [
   },
 ];
 let fakeStats = {
-  sessionId: 'fake-sess-0099abcd',
+  sessionId: currentSessionId,
   tokens: { input: 1000, output: 250, cacheRead: 750, cacheWrite: 0, total: 2000 },
   cost: 0.0085,
   contextUsage: { tokens: 120000, contextWindow: 1000000, percent: 12 },
 };
+if (initialSessionPath && existsSync(initialSessionPath)) {
+  loadSessionFromDisk(initialSessionPath);
+}
 const fakeUsageByModel = {
   'opencode-go/deepseek-v4.1-flash': {
     short: 84,
@@ -297,8 +373,9 @@ async function handleRecord(record) {
       data: {
         model: currentModel,
         thinkingLevel: currentThinking,
-        sessionId: fakeStats.sessionId,
-        sessionName: '模拟会话',
+        sessionId: currentSessionId,
+        sessionFile: currentSessionFile || null,
+        sessionName: currentSessionName,
         isStreaming: Boolean(activeRun),
         messageCount,
         pendingMessageCount: 0,
@@ -459,12 +536,84 @@ async function handleRecord(record) {
       return;
     }
     messageCount = 0;
+    sessionSeq += 1;
+    currentSessionId = `fake-sess-${String(sessionSeq).padStart(4, '0')}`;
+    currentSessionName = null;
+    currentSessionFile = '';
+    currentSessionCreated = false;
+    sessionMessages = [];
+    fakeStats.sessionId = currentSessionId;
     writeRecord({
       id,
       type: 'response',
       command: 'new_session',
       success: true,
       data: { cancelled: false },
+    });
+    return;
+  }
+  if (record.type === 'set_session_name') {
+    const nextName = String(record.name ?? '').trim();
+    if (!nextName) {
+      writeRecord({
+        id,
+        type: 'response',
+        command: 'set_session_name',
+        success: false,
+        error: 'Session name cannot be empty',
+      });
+      return;
+    }
+    currentSessionName = nextName;
+    appendSessionLine({ type: 'session_info', name: nextName, timestamp: new Date().toISOString() });
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'set_session_name',
+      success: true,
+    });
+    return;
+  }
+  if (record.type === 'switch_session') {
+    const targetPath = String(record.sessionPath ?? '');
+    if (cancelNextSwitchSession || targetPath.includes('cancel')) {
+      cancelNextSwitchSession = false;
+      writeRecord({
+        id,
+        type: 'response',
+        command: 'switch_session',
+        success: true,
+        data: { cancelled: true },
+      });
+      return;
+    }
+    if (!targetPath || !existsSync(targetPath)) {
+      writeRecord({
+        id,
+        type: 'response',
+        command: 'switch_session',
+        success: false,
+        error: `Session not found: ${targetPath}`,
+      });
+      return;
+    }
+    loadSessionFromDisk(targetPath);
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'switch_session',
+      success: true,
+      data: { cancelled: false },
+    });
+    return;
+  }
+  if (record.type === 'get_messages') {
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'get_messages',
+      success: true,
+      data: { messages: sessionMessages },
     });
     return;
   }
@@ -492,6 +641,12 @@ async function handleRecord(record) {
       return;
     }
     messageCount += 1;
+    const userBlocks = [];
+    if (message) userBlocks.push({ type: 'text', text: message });
+    for (const img of images) {
+      userBlocks.push({ type: 'image', mimeType: img.mimeType || 'image/png', data: img.data });
+    }
+    recordSessionMessage({ role: 'user', content: userBlocks });
     writeRecord({
       id,
       type: 'response',
@@ -689,16 +844,18 @@ async function handleRecord(record) {
       });
     }
 
+    const assistantMsg = {
+      role: 'assistant',
+      stopReason: 'stop',
+      content: [
+        { type: 'thinking', thinking: '分析请求内容…' },
+        { type: 'text', text: fullText },
+      ],
+    };
+    recordSessionMessage(assistantMsg);
     writeRecord({
       type: 'message_end',
-      message: {
-        role: 'assistant',
-        stopReason: 'stop',
-        content: [
-          { type: 'thinking', thinking: '分析请求内容…' },
-          { type: 'text', text: fullText },
-        ],
-      },
+      message: assistantMsg,
     });
     writeRecord({ type: 'agent_end', messages: [], willRetry: false });
     writeRecord({ type: 'agent_settled', aborted: false });

@@ -513,9 +513,20 @@ try {
       await panel.click('.pi-image-card-preview-btn', 'right');
       await wait(() => panel.ui('!document.querySelector(".pi-context-menu")?.hidden'), '右键打开生成图上下文菜单');
     };
+    let proposeSeq = 0;
     const proposeGenerated = async (page, id, file) => {
-      await openCardMenu();
-      await panel.click(menuAction('插入当前页面'));
+      // Right-click menu intentionally hides 「插入当前页面」; keep 「复制图片」 & 「查看大图」 verified
+      // while exercising the underlying propose_generated_insert + trusted inline confirmation + SharedBuffer gate.
+      await panel.ui(`(() => {
+        const card = document.querySelector(".pi-image-card");
+        const imageId = Number(card?.dataset?.imageId || 0);
+        window.chrome.webview.postMessage(JSON.stringify({
+          channel: "pi-chat",
+          cmd: "propose_generated_insert",
+          requestId: "e2e-prop-${++proposeSeq}",
+          imageId,
+        }));
+      })()`);
       await wait(async () => {
         const label = await cardTargetText();
         const visible = await panel.ui('!document.querySelector(".pi-image-card-confirm")?.hidden');
@@ -549,6 +560,13 @@ try {
     await wait(async () => (await cardPreviewSize())?.[0] === 24 && (await cardPreviewSize())?.[1] === 18, '生成图卡片渲染 24x18 PNG 预览');
     assert.equal(await panel.ui('document.querySelectorAll(".pi-image-card").length'), 1, '应仅渲染 1 张生成图卡片');
     assert.equal(await panel.ui('!document.querySelector(".pi-image-card-actions") && !document.querySelector(".pi-image-card button[aria-label=\\"插入当前页面\\"]") && !document.querySelector(".pi-image-card button[aria-label=\\"复制图片\\"]")'), true, '生成图卡片正文不得常驻插入/复制按钮');
+    await openCardMenu();
+    assert.deepEqual(
+      await panel.ui('[...document.querySelectorAll(".pi-context-menu button[role=\\"menuitem\\"]")].map(b => b.getAttribute("aria-label"))'),
+      ['复制图片', '查看大图'],
+      '生成图右键菜单必须隐藏「插入当前页面」，仅保留「复制图片」与「查看大图」',
+    );
+    await panel.ui('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
     assert.equal(await panel.ui(`(() => {
       const card = document.querySelector(".pi-image-card");
       const msgs = [...document.querySelectorAll(".aui-assistant-message")];

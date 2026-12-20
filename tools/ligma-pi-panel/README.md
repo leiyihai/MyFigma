@@ -1,6 +1,6 @@
 # Windows 自用 Ligma Pi 面板
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)、[真实生成图预览与回贴](0013-pi-generated-image-insert.patch)及 [UI 精修、图片右键菜单、灯箱复制与原生拖入画布](0014-pi-panel-ui-polish-and-drag.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)、[真实生成图预览与回贴](0013-pi-generated-image-insert.patch)、[UI 精修、图片右键菜单、灯箱复制与原生拖入画布](0014-pi-panel-ui-polish-and-drag.patch)及 [会话历史恢复、顶栏重命名／切换与右键菜单精简](0015-pi-session-history-and-menu.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch 0014-pi-panel-ui-polish-and-drag.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch 0014-pi-panel-ui-polish-and-drag.patch 0015-pi-session-history-and-menu.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -236,3 +236,20 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 - **前端与真实无头 Edge 验证**：`test-draft.mjs`、`test-reading.mjs`（真实 Edge `308px` 与 `200px` 验证单行工具条／状态栏、单图标按钮、右键菜单视口钳制、灯箱 `Ctrl+C`、零横向溢出与零 CSP 违规）、`test-thread.mjs`、`test-image-card.mjs`、`test-lifecycle.mjs`、`test-status-models.mjs`、`test-usage.mjs` 全部通过。
 - **真实 Windows WebView2 端到端验证**：基于 `myfigma-ligma-pi-test.exe` 全部通过 `test-chat.mjs`、`test-editor.mjs --theme` 与 `test-editor.mjs --generated-insert`（真实右键菜单触发 `#101` 内联目标确认与 SharedBuffer 同步门全流程）。
 - **补丁与离线 Release 构建**：`0001`–`0014` 在干净 `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git show HEAD:... | git apply --check --whitespace=error-all -`；离线构建产出 `myfigma-ligma-pi-polish-0014.exe` 与 `myfigma-ligma-pi-test.exe`，扫描确认生产候选 `myfigma-ligma-pi-polish-0014.exe` 不含 `#95` 硬编码测试 PNG、`Pi 测试图` 或 `打开测试结果`。
+
+## `0015`：会话历史恢复、顶栏重命名／切换与右键菜单精简
+
+`0015-pi-session-history-and-menu.patch` 在不新增任何 Cargo 或 npm 依赖的前提下完成三项迭代：
+
+- **右键菜单隐藏「插入当前页面」（底层回贴引擎完整保留）**：生成图卡片右键菜单仅展示 `复制图片` 与 `查看大图`（与参考图菜单一致）；`pi_insert.rs`、`pi_chat.rs`、`image-card.js` 的提议／内联确认／`SharedBuffer` 同步门与 `#95` 验收特性全部保留且可测。
+- **隔离会话目录扫描、启动自动恢复与 Pi RPC 会话操作（`src-tauri/src/pi_rpc.rs` + `pi_chat.rs`）**：
+  - 仅扫描面板隔离 `--session-dir` 顶层 `*.jsonl`（逐行有界读取防大图内存尖峰，绝不遍历子目录或读取 `~/.pi/agent/sessions`／独立伴随窗口历史）；按 `last-session.txt`（单段安全文件名，防路径穿越）优先、其次最新非空会话自动通过 `--session <path>` 启动恢复（设 `MYFIGMA_PI_NO_RESUME=1` 可显式关闭恢复）。
+  - 新增 Pi RPC 封装 `set_session_name`、`switch_session`、`get_messages`，以及 `pi-chat` 通道命令 `list_sessions`、`rename_session`、`switch_session` 与 `session_hydrated` 事件；前端只接触安全文件名 `key`（不暴露本机路径），切换与重命名均受空闲态守卫保护，切换时清空旧生成图缓存并作废未完成回贴门控，回放消息时同步重建生成图卡片与 `GeneratedImageStore`（上限 32 张，延续参考图与产图前 `read` 排除规则）；启动回放受 `turn_id == 0 && !is_busy()` 守卫，绝不覆盖用户刚发出的新对话。
+- **Figma 风格顶栏会话条（`dist/pi-panel/session-bar.js` + `pi-draft.html` + `pi-draft.css` + `app.js`）**：左侧展示当前会话名（无名时回退首条用户消息预览，空会话显示 `新会话`），点击标题或编辑图标内联重命名（`Enter` 保存、`Esc` 取消、忙碌态锁定）；右侧放置紧凑纯图标按钮「历史会话」（下拉弹层支持搜索过滤、消息数／时间展示与当前指示点）与「新建会话」，在 `308px` 与 `200px` 侧栏宽度下保持单行零溢出。
+
+### 自动化与构建验证结果
+
+- **Rust 单元测试与实机 Pi 1.8.0 会话冒烟**：默认配置（95 通过 / 0 失败 / 6 忽略）与 `--features pi-insert-acceptance` 全部通过 `cargo test --locked --offline`；实时 Pi 1.8.0 冒烟 `real_pi_session_rename_switch_and_resume_smoke`（临时隔离目录内验证 `set_session_name`、`switch_session` 与 `--session` 重启恢复，且 `~/.pi/agent/settings.json` 零改动）通过。
+- **前端与无头 Edge 验证**：新增 `test-sessions.mjs`，与 `test-image-card.mjs`、`test-draft.mjs`、`test-thread.mjs`、`test-lifecycle.mjs`、`test-status-models.mjs`、`test-usage.mjs`、`test-reading.mjs`（真实 Edge `308px` 与 `200px` 顶栏单行零溢出及右键菜单验证）全部通过。
+- **真实 Windows WebView2 端到端验证**：基于 `myfigma-ligma-pi-test.exe` 全部通过 `test-chat.mjs`（含顶栏内联重命名、新建会话、历史弹层切回与关闭重启 Ligma 自动恢复原会话）、`test-editor.mjs --theme` 与 `test-editor.mjs --generated-insert`（验证右键菜单隐藏「插入当前页面」且底层 `#101` SharedBuffer 同步门全流程完好）。
+- **补丁与离线 Release 构建**：`0001`–`0015` 在干净 `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git show HEAD:... | git apply --check --whitespace=error-all -`；离线构建产出 `myfigma-ligma-pi-sessions-0015.exe`（扫描确认不含 `#95` 硬编码测试 PNG、`Pi 测试图` 或 `打开测试结果`）。

@@ -1,0 +1,3066 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index f3a0ae1..1905f58 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -76,7 +76,8 @@ body {
+ }
+ 
+ header, .pi-header {
+-  padding: 10px 12px;
++  position: relative;
++  padding: 7px 10px;
+   font-size: 12px;
+   font-weight: 600;
+   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+@@ -84,14 +85,109 @@ header, .pi-header {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+-  gap: 8px;
++  gap: 6px;
++  min-width: 0;
++  max-width: 100%;
++}
++
++.pi-header-main {
++  display: flex;
++  align-items: center;
++  gap: 2px;
++  min-width: 0;
++  flex: 1;
++  overflow: hidden;
++}
++
++.pi-header-actions {
++  display: flex;
++  align-items: center;
++  gap: 2px;
++  flex-shrink: 0;
+ }
+ 
+-.pi-header-title {
++.pi-session-title {
++  min-width: 0;
++  max-width: 100%;
++  flex: 0 1 auto;
++  padding: 3px 6px;
++  border: 1px solid transparent;
++  border-radius: 6px;
++  background: transparent;
++  color: var(--text);
++  font-size: 12px;
++  font-weight: 600;
++  line-height: 1.35;
+   letter-spacing: -0.01em;
++  text-align: left;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  cursor: pointer;
++}
++.pi-session-title:hover:not(:disabled) {
++  background: var(--hover);
++}
++.pi-session-title:disabled {
++  cursor: default;
+ }
+ 
+-.pi-new-session {
++.pi-session-rename-input {
++  flex: 1;
++  min-width: 0;
++  width: 100%;
++  height: 24px;
++  padding: 2px 7px;
++  font: inherit;
++  font-size: 12px;
++  font-weight: 500;
++  border: 1px solid var(--brand);
++  border-radius: 6px;
++  background: var(--bg-secondary);
++  color: var(--text);
++}
++.pi-session-rename-input:focus {
++  outline: none;
++}
++
++.pi-icon-btn {
++  width: 24px;
++  height: 24px;
++  padding: 0;
++  border: 1px solid transparent;
++  border-radius: 6px;
++  background: transparent;
++  color: var(--text-secondary);
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  flex-shrink: 0;
++  cursor: pointer;
++}
++.pi-icon-btn:hover:not(:disabled),
++.pi-icon-btn[data-open="true"] {
++  background: var(--hover);
++  color: var(--text);
++}
++.pi-icon-btn:disabled {
++  opacity: 0.4;
++  cursor: default;
++}
++
++.pi-session-rename-btn {
++  width: 22px;
++  height: 22px;
++  opacity: 0.65;
++}
++.pi-session-rename-btn:hover:not(:disabled) {
++  opacity: 1;
++}
++
++.pi-header-icon {
++  display: block;
++}
++
++.pi-new-session:not(.pi-icon-btn) {
+   padding: 3px 8px;
+   font-size: 11px;
+   font-weight: 500;
+@@ -101,12 +197,112 @@ header, .pi-header {
+   color: var(--text-secondary);
+   cursor: pointer;
+ }
+-.pi-new-session:hover:not(:disabled) {
++.pi-new-session:not(.pi-icon-btn):hover:not(:disabled) {
+   background: var(--hover);
+   color: var(--text);
+ }
+ .pi-new-session:disabled { opacity: 0.45; cursor: default; }
+ 
++.pi-session-popover {
++  position: absolute;
++  top: calc(100% + 4px);
++  left: 8px;
++  right: 8px;
++  z-index: 30;
++  border: 1px solid var(--border);
++  border-radius: 8px;
++  padding: 8px;
++  background: var(--bg);
++  color: var(--text);
++  box-shadow: var(--shadow);
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  max-height: 280px;
++  min-width: 0;
++  font-size: 11px;
++  font-weight: 450;
++}
++
++.pi-session-search {
++  width: 100%;
++  min-width: 0;
++  padding: 4px 6px;
++  font: inherit;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--bg-secondary);
++  color: var(--text);
++}
++
++.pi-session-list {
++  display: flex;
++  flex-direction: column;
++  gap: 3px;
++  max-height: 196px;
++  overflow-y: auto;
++  scrollbar-width: thin;
++  scrollbar-color: var(--border) transparent;
++}
++
++.pi-session-item {
++  width: 100%;
++  text-align: left;
++  padding: 5px 7px;
++  border-radius: 6px;
++  border: 1px solid transparent;
++  background: transparent;
++  color: var(--text);
++  cursor: pointer;
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  min-width: 0;
++}
++.pi-session-item:hover:not(:disabled) {
++  background: var(--hover);
++}
++.pi-session-item[data-current="true"] {
++  border-color: var(--border);
++  background: var(--bg-secondary);
++}
++.pi-session-item:disabled {
++  opacity: 0.45;
++  cursor: not-allowed;
++}
++
++.pi-session-item-top {
++  display: flex;
++  align-items: center;
++  gap: 5px;
++  min-width: 0;
++}
++
++.pi-session-item-dot {
++  color: var(--brand);
++  font-size: 9px;
++  line-height: 1;
++  flex-shrink: 0;
++}
++
++.pi-session-item-title {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  font-size: 11.5px;
++  font-weight: 550;
++  color: var(--text);
++}
++
++.pi-session-item-meta {
++  font-size: 10.5px;
++  color: var(--text-secondary);
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
+ main {
+   min-width: 0;
+   min-height: 0;
+diff --git a/dist/pi-draft.html b/dist/pi-draft.html
+index 0da7ca6..b65b88f 100644
+--- a/dist/pi-draft.html
++++ b/dist/pi-draft.html
+@@ -10,9 +10,17 @@
+   <script type="module" src="pi-panel/app.js"></script>
+ </head>
+ <body>
+-  <header class="pi-header">
+-    <span class="pi-header-title">Pi</span>
+-    <button type="button" class="pi-new-session" aria-label="新建会话" title="开启新会话">新建会话</button>
++  <header class="pi-header" data-role="session-bar">
++    <div class="pi-header-main">
++      <button type="button" class="pi-session-title" data-role="session-title" aria-label="当前会话名称" title="点击重命名会话">新会话</button>
++      <button type="button" class="pi-icon-btn pi-session-rename-btn" data-role="session-rename-btn" aria-label="重命名会话" title="重命名会话"></button>
++      <input type="text" class="pi-session-rename-input" data-role="session-rename-input" aria-label="会话名称" placeholder="输入会话名称…" maxlength="120" hidden>
++    </div>
++    <div class="pi-header-actions">
++      <button type="button" class="pi-icon-btn pi-history-btn" data-role="history-btn" aria-label="历史会话" title="切换历史会话" aria-expanded="false"></button>
++      <button type="button" class="pi-icon-btn pi-new-session" aria-label="新建会话" title="新建会话"></button>
++    </div>
++    <div class="pi-session-popover" data-role="session-popover" hidden></div>
+   </header>
+   <main>
+     <section class="aui-thread-root" aria-label="Pi 对话">
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+index 32c255b..7d8d080 100644
+--- a/dist/pi-panel/app.js
++++ b/dist/pi-panel/app.js
+@@ -2,6 +2,7 @@
+ // to the native WebView2 host bridge (`channel: "pi-chat"`).
+ 
+ import { ContextMenu, ImageCardController } from './image-card.js';
++import { SessionBar } from './session-bar.js';
+ import { StatusBar } from './status-bar.js';
+ import { ThreadViewport } from './thread.js';
+ import { applyTheme } from './theme.js';
+@@ -83,6 +84,7 @@ function fileToBase64(file) {
+ }
+ 
+ export function mountPiPanel({
++  headerRoot = null,
+   threadRoot,
+   sendButton,
+   stopButton = null,
+@@ -221,12 +223,6 @@ export function mountPiPanel({
+     onContextMenu: (event, info) => {
+       event?.preventDefault?.();
+       contextMenu.open(event?.clientX ?? 0, event?.clientY ?? 0, [
+-        {
+-          label: '插入当前页面',
+-          disabled: Boolean(info.busy),
+-          requireTrusted: true,
+-          onSelect: () => { imageCards.proposeInsert(info.imageId); },
+-        },
+         {
+           label: '复制图片',
+           requireTrusted: true,
+@@ -274,16 +270,18 @@ export function mountPiPanel({
+ 
+   const nextId = prefix => `${prefix}-${++nextRequestId}`;
+ 
++  let sessionBar = null;
+   let statusBar = null;
+   let lastActionMode = null;
+ 
+   const updateControls = () => {
+     const active = busy || sending || stopping;
++    const locked = active || resetting || switching;
+     const hasContent = draftApi.getDraftText().trim().length > 0 || draftApi.getAttachments().length > 0;
+     const useSeparateStop = Boolean(stopButton && stopButton !== sendButton);
+ 
+     if (useSeparateStop) {
+-      sendButton.disabled = active || resetting || switching || !hasContent;
++      sendButton.disabled = locked || !hasContent;
+       sendButton.dataset.mode = 'send';
+       sendButton.setAttribute('aria-label', '发送');
+       sendButton.setAttribute('title', '发送（Ctrl+Enter）');
+@@ -317,13 +315,72 @@ export function mountPiPanel({
+     }
+ 
+     statusBar?.setInteractionState({ busy: active || resetting, sending, switching });
++    sessionBar?.setDisabled(locked);
+ 
+     if (newSessionButton) {
+-      newSessionButton.disabled = active || resetting || switching;
+-      newSessionButton.textContent = resetting ? '新建中…' : '新建会话';
++      newSessionButton.disabled = locked;
++      const isIconBtn = newSessionButton.className.split(/\s+/).includes('pi-icon-btn');
++      if (isIconBtn) {
++        newSessionButton.setAttribute('title', resetting ? '正在新建会话…' : '新建会话');
++      } else {
++        newSessionButton.textContent = resetting ? '新建中…' : '新建会话';
++      }
+     }
+   };
+ 
++  if (headerRoot) {
++    sessionBar = new SessionBar(headerRoot, {
++      doc,
++      onOpenHistory: () => {
++        if (!host) return;
++        host.postMessage(JSON.stringify({
++          channel: CHANNEL,
++          cmd: 'list_sessions',
++          requestId: nextId('sessions'),
++        }));
++      },
++      onRenameSession: name => {
++        if (busy || sending || stopping || resetting || switching) {
++          draftApi.setStatus('任务运行中，暂时不能重命名会话。', true);
++          return;
++        }
++        if (!host) {
++          sessionBar.updateCurrentSession({ sessionName: name });
++          draftApi.setStatus(`已重命名会话：${name}`, false);
++          return;
++        }
++        const requestId = nextId('rename');
++        draftApi.setStatus('正在重命名会话…', false);
++        host.postMessage(JSON.stringify({
++          channel: CHANNEL,
++          cmd: 'rename_session',
++          requestId,
++          name,
++        }));
++      },
++      onInvalidRename: msg => {
++        draftApi.setStatus(msg || '会话名称不能为空。', true);
++      },
++      onSelectSession: key => {
++        if (busy || sending || stopping || resetting || switching) {
++          draftApi.setStatus('当前有任务正在运行，请先停止后再切换会话。', true);
++          return;
++        }
++        if (!host || !key) return;
++        const requestId = nextId('switch-sess');
++        switching = true;
++        updateControls();
++        draftApi.setStatus('正在切换历史会话…', false);
++        host.postMessage(JSON.stringify({
++          channel: CHANNEL,
++          cmd: 'switch_session',
++          requestId,
++          key,
++        }));
++      },
++    });
++  }
++
+   const completePendingSwitch = () => {
+     if (!pendingSwitch || !pendingSwitch.acked || !pendingSwitch.finalStateSeen) return false;
+     pendingSwitch = null;
+@@ -506,6 +563,8 @@ export function mountPiPanel({
+       if (event.key === 'Escape') {
+         statusBar?.closePicker();
+         statusBar?.closeDetails();
++        sessionBar?.closePopover();
++        sessionBar?.cancelRename();
+       }
+     });
+   }
+@@ -550,7 +609,101 @@ export function mountPiPanel({
+           break;
+         case 'session_status':
+           statusBar?.updateStatus(data.status);
++          sessionBar?.updateCurrentSession({
++            sessionId: data.status?.sessionId,
++            sessionName: data.status?.sessionName,
++          });
+           break;
++        case 'sessions_list':
++          if (data.ok) {
++            sessionBar?.updateSessions(data.sessions || []);
++          } else if (data.error) {
++            draftApi.setStatus(data.error, true);
++          }
++          break;
++        case 'rename_session_result':
++          if (data.ok) {
++            sessionBar?.updateCurrentSession({ sessionName: data.name });
++            draftApi.setStatus(`已重命名会话：${data.name}`, false);
++          } else {
++            draftApi.setStatus(data.error || '重命名会话失败。', true);
++          }
++          break;
++        case 'switch_session_result':
++          switching = false;
++          if (data.ok && !data.cancelled) {
++            draftApi.setStatus('已切换历史会话。', false);
++          } else {
++            draftApi.setStatus(data.error || '切换会话已取消，当前对话已保留。', !data.cancelled);
++          }
++          updateControls();
++          break;
++        case 'session_hydrated': {
++          clearConversationUi();
++          const messages = Array.isArray(data.messages) ? data.messages : [];
++          let firstUserPreview = null;
++          for (const msg of messages) {
++            if (!msg || typeof msg !== 'object') continue;
++            if (msg.role === 'user') {
++              const userText = typeof msg.text === 'string' ? msg.text : '';
++              const userImages = Array.isArray(msg.images) ? msg.images : [];
++              if (!firstUserPreview) {
++                firstUserPreview = userText.trim() || (userImages.length > 0 ? '[参考图]' : null);
++              }
++              thread.appendUserMessage({ text: userText, images: userImages });
++            } else if (msg.role === 'assistant') {
++              const msgId = msg.messageId;
++              thread.ensureAssistantMessage(msgId);
++              if (msg.turnId !== undefined && msg.turnId !== null) {
++                const key = turnKeyFor(msg.turnId, msgId);
++                const existingSlot = turnResultContainers.get(key);
++                if (existingSlot && existingSlot.messageId !== msgId) {
++                  existingSlot.messageId = msgId;
++                  thread.attachResultElement(msgId, existingSlot.container);
++                }
++              }
++              if (Array.isArray(msg.tools)) {
++                for (const tool of msg.tools) {
++                  thread.upsertToolEvent(msgId, {
++                    id: tool.id,
++                    name: tool.name,
++                    status: tool.status || (tool.isError ? '失败' : '完成'),
++                    args: tool.args,
++                    detail: tool.detail,
++                    isError: Boolean(tool.isError),
++                  });
++                }
++              }
++              thread.finishAssistantMessage(msgId, {
++                text: msg.text || '',
++                thinking: msg.thinking || '',
++                stopReason: msg.stopReason || 'stop',
++                errorMessage: msg.errorMessage || null,
++                images: [],
++              });
++              if (Array.isArray(msg.generatedImages) && msg.generatedImages.length > 0) {
++                const key = turnKeyFor(msg.turnId, msgId);
++                const slot = getOrCreateTurnContainer(key, msgId);
++                for (const img of msg.generatedImages) {
++                  imageCards.renderCard(slot.container, {
++                    imageId: img.imageId,
++                    width: img.width,
++                    height: img.height,
++                    mimeType: img.mimeType || 'image/png',
++                    data: img.data,
++                  });
++                }
++              }
++            }
++          }
++          sessionBar?.updateCurrentSession({
++            sessionId: data.sessionId ?? null,
++            sessionName: data.sessionName ?? null,
++            fallbackPreview: firstUserPreview,
++          });
++          thread.scrollToBottom(true);
++          break;
++        }
+         case 'switch_result':
+           if (!pendingSwitch || pendingSwitch.requestId !== data.requestId) {
+             break;
+@@ -582,6 +735,9 @@ export function mountPiPanel({
+           if (data.ok) {
+             if (current) {
+               thread.appendUserMessage({ text: current.text, images: current.images });
++              sessionBar?.setFallbackPreviewIfEmpty(
++                current.text?.trim() || (current.images?.length ? '[参考图]' : ''),
++              );
+             }
+             draftApi.clearDraft();
+             busy = data.disposition !== 'handled';
+@@ -608,6 +764,7 @@ export function mountPiPanel({
+           resetting = false;
+           if (data.ok && !data.cancelled) {
+             clearConversationUi();
++            sessionBar?.resetForNewSession();
+             draftApi.setStatus('已开启新会话，可继续对话。', false);
+           } else {
+             draftApi.setStatus(data.error || '新建会话已取消，当前对话已保留。', !data.cancelled);
+@@ -748,12 +905,13 @@ export function mountPiPanel({
+     }
+   }
+ 
+-  return { thread, statusBar, imageCards };
++  return { thread, statusBar, imageCards, sessionBar };
+ }
+ 
+ function init() {
+   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+   mountPiPanel({
++    headerRoot: document.querySelector('[data-role="session-bar"]') || document.querySelector('.pi-header'),
+     threadRoot: document.querySelector('.aui-thread-root'),
+     sendButton: document.querySelector('.pi-send') || document.querySelector('button[aria-label="发送"]'),
+     stopButton: document.querySelector('.pi-stop'),
+diff --git a/dist/pi-panel/session-bar.js b/dist/pi-panel/session-bar.js
+new file mode 100644
+index 0000000..b0f5058
+--- /dev/null
++++ b/dist/pi-panel/session-bar.js
+@@ -0,0 +1,451 @@
++// Top header session bar: current session name, inline rename, and isolated history session popover.
++// Uses pure DOM APIs and createElementNS SVG icons only (never innerHTML).
++
++const SVG_NS = 'http://www.w3.org/2000/svg';
++const DEFAULT_TITLE = '新会话';
++
++function svgEl(doc, tag, attrs = {}) {
++  const globalDoc = typeof document !== 'undefined' ? document : null;
++  const el = typeof doc?.createElementNS === 'function'
++    ? doc.createElementNS(SVG_NS, tag)
++    : typeof globalDoc?.createElementNS === 'function'
++      ? globalDoc.createElementNS(SVG_NS, tag)
++      : (typeof doc?.createElement === 'function' ? doc : globalDoc).createElement(tag);
++  for (const [k, v] of Object.entries(attrs)) {
++    el.setAttribute(k, String(v));
++  }
++  return el;
++}
++
++function createEditIcon(doc) {
++  const svg = svgEl(doc, 'svg', {
++    class: 'pi-header-icon',
++    width: 12,
++    height: 12,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(
++    svgEl(doc, 'path', {
++      d: 'M11.4 2.6a1.4 1.4 0 0 1 2 2L6 12l-2.8.8.8-2.8 7.4-7.4Z',
++      stroke: 'currentColor',
++      'stroke-width': '1.35',
++      'stroke-linecap': 'round',
++      'stroke-linejoin': 'round',
++    }),
++  );
++  return svg;
++}
++
++function createHistoryIcon(doc) {
++  const svg = svgEl(doc, 'svg', {
++    class: 'pi-header-icon',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(
++    svgEl(doc, 'path', {
++      d: 'M3.1 6.2A5.5 5.5 0 1 1 2.7 9.6',
++      stroke: 'currentColor',
++      'stroke-width': '1.35',
++      'stroke-linecap': 'round',
++    }),
++    svgEl(doc, 'path', {
++      d: 'M2.5 3.4v2.9h2.9',
++      stroke: 'currentColor',
++      'stroke-width': '1.35',
++      'stroke-linecap': 'round',
++      'stroke-linejoin': 'round',
++    }),
++    svgEl(doc, 'path', {
++      d: 'M8 5.2V8l2 1.2',
++      stroke: 'currentColor',
++      'stroke-width': '1.35',
++      'stroke-linecap': 'round',
++      'stroke-linejoin': 'round',
++    }),
++  );
++  return svg;
++}
++
++function createNewSessionIcon(doc) {
++  const svg = svgEl(doc, 'svg', {
++    class: 'pi-header-icon',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(
++    svgEl(doc, 'path', {
++      d: 'M8 3.2v9.6M3.2 8h9.6',
++      stroke: 'currentColor',
++      'stroke-width': '1.5',
++      'stroke-linecap': 'round',
++    }),
++  );
++  return svg;
++}
++
++function compactPreview(raw, maxChars = 48) {
++  const text = String(raw ?? '').replace(/\s+/g, ' ').trim();
++  if (!text) return '';
++  if (text.length <= maxChars) return text;
++  return `${text.slice(0, maxChars)}…`;
++}
++
++function formatSessionTime(updatedAtMs) {
++  if (typeof updatedAtMs !== 'number' || !Number.isFinite(updatedAtMs) || updatedAtMs <= 0) {
++    return '';
++  }
++  const d = new Date(updatedAtMs);
++  if (Number.isNaN(d.getTime())) return '';
++  const pad = n => String(n).padStart(2, '0');
++  const now = new Date();
++  const sameDay =
++    d.getFullYear() === now.getFullYear() &&
++    d.getMonth() === now.getMonth() &&
++    d.getDate() === now.getDate();
++  if (sameDay) {
++    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
++  }
++  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
++}
++
++export class SessionBar {
++  constructor(headerRoot, options = {}) {
++    this.root = headerRoot;
++    this.doc = options.doc || (typeof document !== 'undefined' ? document : null);
++    this.onOpenHistory = typeof options.onOpenHistory === 'function' ? options.onOpenHistory : null;
++    this.onRenameSession = typeof options.onRenameSession === 'function' ? options.onRenameSession : null;
++    this.onSelectSession = typeof options.onSelectSession === 'function' ? options.onSelectSession : null;
++    this.onInvalidRename = typeof options.onInvalidRename === 'function' ? options.onInvalidRename : null;
++
++    this.titleBtn = headerRoot.querySelector('[data-role="session-title"]') || headerRoot.querySelector('.pi-session-title');
++    this.renameBtn = headerRoot.querySelector('[data-role="session-rename-btn"]') || headerRoot.querySelector('.pi-session-rename-btn');
++    this.renameInput = headerRoot.querySelector('[data-role="session-rename-input"]') || headerRoot.querySelector('.pi-session-rename-input');
++    this.historyBtn = headerRoot.querySelector('[data-role="history-btn"]') || headerRoot.querySelector('.pi-history-btn');
++    this.newSessionBtn = headerRoot.querySelector('.pi-new-session');
++    this.popover = headerRoot.querySelector('[data-role="session-popover"]') || headerRoot.querySelector('.pi-session-popover');
++
++    this.sessionName = null;
++    this.sessionId = null;
++    this.fallbackPreview = null;
++    this.sessions = [];
++    this.searchQuery = '';
++    this.popoverOpen = false;
++    this.renaming = false;
++    this.cancellingRename = false;
++    this.disabled = false;
++    this.searchInput = null;
++    this.listEl = null;
++
++    this._initIcons();
++    this._buildPopover();
++    this._bindEvents();
++    this._renderTitle();
++    this._renderList();
++  }
++
++  _initIcons() {
++    if (!this.doc) return;
++    if (this.renameBtn && this.renameBtn.children.length === 0) {
++      this.renameBtn.replaceChildren(createEditIcon(this.doc));
++    }
++    if (this.historyBtn && this.historyBtn.children.length === 0) {
++      this.historyBtn.replaceChildren(createHistoryIcon(this.doc));
++    }
++    if (
++      this.newSessionBtn &&
++      this.newSessionBtn.className.split(/\s+/).includes('pi-icon-btn') &&
++      this.newSessionBtn.children.length === 0
++    ) {
++      this.newSessionBtn.replaceChildren(createNewSessionIcon(this.doc));
++    }
++  }
++
++  _buildPopover() {
++    if (!this.popover || !this.doc) return;
++    const doc = this.doc;
++
++    const header = doc.createElement('div');
++    header.className = 'pi-popover-header';
++    const title = doc.createElement('strong');
++    title.textContent = '历史会话';
++    const closeBtn = doc.createElement('button');
++    closeBtn.type = 'button';
++    closeBtn.className = 'pi-popover-close';
++    closeBtn.setAttribute('aria-label', '关闭历史会话');
++    closeBtn.textContent = '关闭';
++    closeBtn.addEventListener('click', () => this.closePopover());
++    header.append(title, closeBtn);
++
++    const search = doc.createElement('input');
++    search.type = 'search';
++    search.className = 'pi-session-search';
++    search.setAttribute('data-role', 'session-search');
++    search.setAttribute('aria-label', '搜索历史会话');
++    search.placeholder = '搜索会话名称或内容';
++    search.addEventListener('input', () => {
++      this.searchQuery = search.value;
++      this._renderList();
++    });
++    this.searchInput = search;
++
++    const list = doc.createElement('div');
++    list.className = 'pi-session-list';
++    list.setAttribute('role', 'listbox');
++    list.setAttribute('aria-label', '历史会话列表');
++    this.listEl = list;
++
++    this.popover.replaceChildren(header, search, list);
++  }
++
++  _bindEvents() {
++    this.titleBtn?.addEventListener('click', () => this.startRename());
++    this.renameBtn?.addEventListener('click', () => this.startRename());
++
++    this.renameInput?.addEventListener('keydown', event => {
++      if (event.key === 'Enter') {
++        event.preventDefault?.();
++        this.commitRename();
++      } else if (event.key === 'Escape') {
++        event.preventDefault?.();
++        event.stopPropagation?.();
++        this.cancelRename();
++      }
++    });
++
++    this.renameInput?.addEventListener('blur', () => {
++      if (!this.renaming || this.cancellingRename) return;
++      const trimmed = String(this.renameInput.value ?? '').replace(/[\r\n]+/g, ' ').trim();
++      const prev = this.sessionName || '';
++      if (trimmed && trimmed !== prev) {
++        this.commitRename();
++      } else {
++        this.cancelRename();
++      }
++    });
++
++    this.historyBtn?.addEventListener('click', () => {
++      if (this.popoverOpen) {
++        this.closePopover();
++      } else {
++        this.openPopover();
++      }
++    });
++
++    if (this.doc && typeof this.doc.addEventListener === 'function') {
++      this.doc.addEventListener('pointerdown', event => {
++        if (!this.popoverOpen) return;
++        if (!this.root.contains?.(event?.target)) {
++          this.closePopover();
++        }
++      });
++    }
++  }
++
++  getDisplayTitle() {
++    if (this.sessionName) return this.sessionName;
++    if (this.fallbackPreview) return this.fallbackPreview;
++    return DEFAULT_TITLE;
++  }
++
++  _renderTitle() {
++    if (!this.titleBtn) return;
++    const label = this.getDisplayTitle();
++    this.titleBtn.textContent = label;
++    this.titleBtn.setAttribute('title', this.disabled ? label : `${label}（点击重命名会话）`);
++  }
++
++  setDisabled(disabled) {
++    this.disabled = Boolean(disabled);
++    if (this.disabled && this.renaming) {
++      this.cancelRename();
++    }
++    if (this.titleBtn) this.titleBtn.disabled = this.disabled;
++    if (this.renameBtn) this.renameBtn.disabled = this.disabled;
++    this._renderTitle();
++    this._renderList();
++  }
++
++  updateCurrentSession({ sessionId, sessionName, fallbackPreview } = {}) {
++    if (sessionId !== undefined) {
++      this.sessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
++    }
++    if (sessionName !== undefined) {
++      this.sessionName = typeof sessionName === 'string' && sessionName.trim() ? sessionName.trim() : null;
++    }
++    if (fallbackPreview !== undefined) {
++      const cleaned = compactPreview(fallbackPreview);
++      this.fallbackPreview = cleaned || null;
++    }
++    this._renderTitle();
++  }
++
++  setFallbackPreviewIfEmpty(text) {
++    if (this.fallbackPreview) return;
++    const cleaned = compactPreview(text);
++    if (cleaned) {
++      this.fallbackPreview = cleaned;
++      this._renderTitle();
++    }
++  }
++
++  resetForNewSession() {
++    if (this.renaming) this.cancelRename();
++    this.closePopover();
++    this.sessionId = null;
++    this.sessionName = null;
++    this.fallbackPreview = null;
++    this._renderTitle();
++  }
++
++  startRename() {
++    if (this.disabled || !this.renameInput || this.renaming) return;
++    this.closePopover();
++    this.renaming = true;
++    this.cancellingRename = false;
++    if (this.titleBtn) this.titleBtn.hidden = true;
++    if (this.renameBtn) this.renameBtn.hidden = true;
++    this.renameInput.hidden = false;
++    this.renameInput.value = this.sessionName || '';
++    this.renameInput.focus?.();
++    this.renameInput.select?.();
++  }
++
++  cancelRename() {
++    if (!this.renaming) return;
++    this.cancellingRename = true;
++    this.renaming = false;
++    if (this.renameInput) this.renameInput.hidden = true;
++    if (this.titleBtn) this.titleBtn.hidden = false;
++    if (this.renameBtn) this.renameBtn.hidden = false;
++    this._renderTitle();
++    this.cancellingRename = false;
++  }
++
++  commitRename() {
++    if (!this.renaming || !this.renameInput) return;
++    if (this.disabled) {
++      this.cancelRename();
++      return;
++    }
++    const trimmed = String(this.renameInput.value ?? '').replace(/[\r\n]+/g, ' ').trim();
++    if (!trimmed) {
++      this.onInvalidRename?.('会话名称不能为空。');
++      this.cancelRename();
++      return;
++    }
++    if (trimmed === (this.sessionName || '')) {
++      this.cancelRename();
++      return;
++    }
++    this.cancelRename();
++    this.onRenameSession?.(trimmed);
++  }
++
++  openPopover() {
++    if (!this.popover) return;
++    if (this.renaming) this.cancelRename();
++    this.popoverOpen = true;
++    this.popover.hidden = false;
++    this.historyBtn?.setAttribute('aria-expanded', 'true');
++    if (this.historyBtn) this.historyBtn.dataset.open = 'true';
++    this.searchQuery = '';
++    if (this.searchInput) this.searchInput.value = '';
++    this._renderList();
++    this.onOpenHistory?.();
++  }
++
++  closePopover() {
++    if (!this.popover) return;
++    this.popoverOpen = false;
++    this.popover.hidden = true;
++    this.historyBtn?.setAttribute('aria-expanded', 'false');
++    if (this.historyBtn) this.historyBtn.dataset.open = 'false';
++  }
++
++  updateSessions(sessions) {
++    this.sessions = Array.isArray(sessions) ? sessions : [];
++    this._renderList();
++  }
++
++  _renderList() {
++    if (!this.listEl || !this.doc) return;
++    const doc = this.doc;
++    const q = this.searchQuery.trim().toLowerCase();
++    const filtered = q
++      ? this.sessions.filter(item => {
++          const name = String(item?.name ?? '').toLowerCase();
++          const preview = String(item?.preview ?? '').toLowerCase();
++          const id = String(item?.id ?? '').toLowerCase();
++          return name.includes(q) || preview.includes(q) || id.includes(q);
++        })
++      : this.sessions;
++
++    if (filtered.length === 0) {
++      const empty = doc.createElement('div');
++      empty.className = 'pi-picker-empty';
++      empty.textContent = q ? '未找到匹配会话' : '暂无历史会话';
++      this.listEl.replaceChildren(empty);
++      return;
++    }
++
++    const nodes = filtered.map(item => {
++      const btn = doc.createElement('button');
++      btn.type = 'button';
++      btn.className = 'pi-session-item';
++      btn.setAttribute('role', 'option');
++      btn.dataset.sessionKey = String(item.key ?? '');
++      btn.dataset.current = item.isCurrent ? 'true' : 'false';
++      btn.setAttribute('aria-selected', item.isCurrent ? 'true' : 'false');
++      btn.disabled = Boolean(this.disabled && !item.isCurrent);
++
++      const topRow = doc.createElement('div');
++      topRow.className = 'pi-session-item-top';
++      if (item.isCurrent) {
++        const dot = doc.createElement('span');
++        dot.className = 'pi-session-item-dot';
++        dot.setAttribute('aria-hidden', 'true');
++        dot.textContent = '●';
++        topRow.append(dot);
++      }
++      const label = doc.createElement('span');
++      label.className = 'pi-session-item-title';
++      const shortId = typeof item.id === 'string' && item.id.length > 8 ? item.id.slice(0, 8) : (item.id || '');
++      const titleText =
++        (typeof item.name === 'string' && item.name.trim()) ||
++        (typeof item.preview === 'string' && item.preview.trim()) ||
++        shortId ||
++        '未命名会话';
++      label.textContent = titleText;
++      topRow.append(label);
++
++      const meta = doc.createElement('div');
++      meta.className = 'pi-session-item-meta';
++      const count = Number.isFinite(item.messageCount) ? item.messageCount : 0;
++      const timeText = formatSessionTime(item.updatedAtMs);
++      meta.textContent = timeText ? `${count} 条消息 · ${timeText}` : `${count} 条消息`;
++
++      btn.append(topRow, meta);
++      btn.addEventListener('click', () => {
++        if (item.isCurrent) {
++          this.closePopover();
++          return;
++        }
++        if (this.disabled) return;
++        this.closePopover();
++        this.onSelectSession?.(item.key);
++      });
++      return btn;
++    });
++
++    this.listEl.replaceChildren(...nodes);
++  }
++}
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 8eea753..345de56 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -19,9 +19,10 @@ use webview2_com::{take_pwstr, CoTaskMemPWSTR, WebMessageReceivedEventHandler};
+ use windows_core::PWSTR;
+ 
+ use crate::pi_rpc::{
+-    parse_usage_extension_record, read_git_branch, resolve_workspace_root, ModelOption,
+-    NewSessionOutcome, PiEventHandler, PiLaunch, PiRpcClient, PromptDisposition, PromptImage,
+-    SessionStatsSnapshot, SubscriptionUsage,
++    is_safe_session_file_name, list_sessions_in_dir, parse_usage_extension_record, read_git_branch,
++    resolve_workspace_root, save_last_session, ModelOption, NewSessionOutcome, PiEventHandler,
++    PiLaunch, PiRpcClient, PromptDisposition, PromptImage, SessionStatsSnapshot, SubscriptionUsage,
++    SwitchSessionOutcome,
+ };
+ 
+ use super::insert::{self, GeneratedImagePayload, InsertOutcome, InsertProposal};
+@@ -102,6 +103,8 @@ struct Envelope {
+     image_id: Option<u64>,
+     ticket: Option<u32>,
+     data: Option<String>,
++    name: Option<String>,
++    key: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone, Default, Serialize)]
+@@ -140,6 +143,9 @@ impl SessionStatusPayload {
+ trait PanelTransport: Send + Sync + 'static {
+     fn post(&self, payload: Value);
+     fn resolve_launch(&self) -> Result<PiLaunch, String>;
++    fn session_dir(&self) -> Result<PathBuf, String> {
++        self.resolve_launch().map(|l| l.session_dir)
++    }
+     fn theme(&self) -> Value {
+         json!({ "font": null })
+     }
+@@ -182,6 +188,10 @@ impl PanelTransport for TauriPanelTransport {
+         PiLaunch::resolve(session_dir, None, None)
+     }
+ 
++    fn session_dir(&self) -> Result<PathBuf, String> {
++        resolve_session_dir(&self.app)
++    }
++
+     fn theme(&self) -> Value {
+         crate::tabs::theme(&self.app).unwrap_or_else(|| json!({ "font": null }))
+     }
+@@ -379,6 +389,8 @@ struct ChatState {
+     switching: bool,
+     status_initializing: bool,
+     status_loaded: bool,
++    hydrated_once: bool,
++    session_lookup: HashMap<String, PathBuf>,
+     workspace: Option<PathBuf>,
+     shutting_down: bool,
+     status: SessionStatusPayload,
+@@ -543,6 +555,8 @@ impl PiChatSession {
+             state.switching = false;
+             state.status_initializing = false;
+             state.status_loaded = false;
++            state.hydrated_once = false;
++            state.session_lookup.clear();
+             state.pending_model_target = None;
+             state.cancel_pending_send = false;
+             state.buffering_turn = false;
+@@ -584,13 +598,13 @@ impl PiChatSession {
+                 let theme = self.transport.theme();
+                 self.transport.post(build_theme_event(&theme));
+                 if should_init {
+-                    self.spawn_status_refresh(true, None, true);
++                    self.spawn_status_refresh(true, None, true, true, false);
+                 }
+             }
+             Some("refresh_status") => {
+                 let include_models = env.include_models.unwrap_or(false);
+                 let request_id = env.request_id;
+-                self.spawn_status_refresh(include_models, request_id, false);
++                self.spawn_status_refresh(include_models, request_id, false, false, false);
+             }
+             Some("set_model") => {
+                 let request_id = env.request_id.unwrap_or_default();
+@@ -617,6 +631,20 @@ impl PiChatSession {
+                 let request_id = env.request_id.unwrap_or_default();
+                 self.handle_new_session_command(request_id);
+             }
++            Some("list_sessions") => {
++                let request_id = env.request_id;
++                self.handle_list_sessions_command(request_id);
++            }
++            Some("rename_session") => {
++                let request_id = env.request_id.unwrap_or_default();
++                let name = env.name.unwrap_or_default();
++                self.handle_rename_session_command(request_id, name);
++            }
++            Some("switch_session") => {
++                let request_id = env.request_id.unwrap_or_default();
++                let key = env.key.unwrap_or_default();
++                self.handle_switch_session_command(request_id, key);
++            }
+             Some("copy_text") => {
+                 let request_id = env.request_id.unwrap_or_default();
+                 let text = env.text.unwrap_or_default();
+@@ -683,6 +711,8 @@ impl PiChatSession {
+         include_models: bool,
+         request_id: Option<String>,
+         silent: bool,
++        hydrate_if_needed: bool,
++        persist_last_session: bool,
+     ) {
+         let session = Arc::clone(self);
+         std::thread::spawn(move || {
+@@ -722,11 +752,28 @@ impl PiChatSession {
+                 }
+             };
+             let status = refresh_status_with_client(&session.state, &client, &workspace, include_models);
++            if persist_last_session {
++                session.persist_current_session_file(status.session_file.as_deref());
++            }
++            let should_hydrate = if hydrate_if_needed {
++                let mut s = session.state.lock().unwrap();
++                if !s.hydrated_once {
++                    s.hydrated_once = true;
++                    s.turn_id == 0 && !s.is_busy()
++                } else {
++                    false
++                }
++            } else {
++                false
++            };
+             {
+                 session.state.lock().unwrap().status_initializing = false;
+             }
+             session.post_state();
+             session.post_session_status(&status);
++            if should_hydrate {
++                session.hydrate_from_client(&client, false);
++            }
+             if let Some(req_id) = request_id {
+                 session.transport.post(json!({
+                         "channel": CHANNEL,
+@@ -739,6 +786,348 @@ impl PiChatSession {
+         });
+     }
+ 
++    fn persist_current_session_file(&self, session_file: Option<&str>) {
++        let Some(sf) = session_file.map(str::trim).filter(|s| !s.is_empty()) else {
++            return;
++        };
++        if let Ok(session_dir) = self.transport.session_dir() {
++            let _ = save_last_session(&session_dir, Path::new(sf));
++        }
++    }
++
++    fn post_sessions_list(&self, request_id: Option<&str>) {
++        let Ok(session_dir) = self.transport.session_dir() else {
++            self.transport.post(json!({
++                "channel": CHANNEL,
++                "event": "sessions_list",
++                "requestId": request_id,
++                "ok": false,
++                "error": "无法访问 Pi 会话目录。",
++                "sessions": [],
++            }));
++            return;
++        };
++        let items = list_sessions_in_dir(&session_dir);
++        let (current_file_name, current_session_id) = {
++            let mut state = self.state.lock().unwrap();
++            state.session_lookup.clear();
++            for item in &items {
++                state
++                    .session_lookup
++                    .insert(item.file_name.clone(), item.path.clone());
++            }
++            let file_name = state
++                .status
++                .session_file
++                .as_deref()
++                .and_then(|p| Path::new(p).file_name())
++                .and_then(|n| n.to_str())
++                .map(str::to_string);
++            (file_name, state.status.session_id.clone())
++        };
++        let sessions: Vec<Value> = items
++            .into_iter()
++            .map(|item| {
++                let is_current = match (&current_file_name, &current_session_id) {
++                    (Some(cur_file), _) => cur_file.eq_ignore_ascii_case(&item.file_name),
++                    (None, Some(cur_id)) => cur_id == &item.id,
++                    (None, None) => false,
++                };
++                json!({
++                    "key": item.file_name,
++                    "id": item.id,
++                    "name": item.name,
++                    "preview": item.preview,
++                    "messageCount": item.message_count,
++                    "updatedAtMs": item.updated_at_ms,
++                    "isCurrent": is_current,
++                })
++            })
++            .collect();
++        self.transport.post(json!({
++            "channel": CHANNEL,
++            "event": "sessions_list",
++            "requestId": request_id,
++            "ok": true,
++            "currentSessionFile": current_file_name,
++            "currentSessionId": current_session_id,
++            "sessions": sessions,
++        }));
++    }
++
++    fn handle_list_sessions_command(self: &Arc<Self>, request_id: Option<String>) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            session.post_sessions_list(request_id.as_deref());
++        });
++    }
++
++    fn handle_rename_session_command(self: &Arc<Self>, request_id: String, raw_name: String) {
++        let cleaned = raw_name
++            .replace(['\r', '\n'], " ")
++            .trim()
++            .to_string();
++        if cleaned.is_empty() {
++            self.transport.post(json!({
++                "channel": CHANNEL,
++                "event": "rename_session_result",
++                "requestId": request_id,
++                "ok": false,
++                "error": "会话名称不能为空。",
++            }));
++            return;
++        }
++        if cleaned.chars().count() > 120 {
++            self.transport.post(json!({
++                "channel": CHANNEL,
++                "event": "rename_session_result",
++                "requestId": request_id,
++                "ok": false,
++                "error": "会话名称不能超过 120 个字符。",
++            }));
++            return;
++        }
++        if self.state.lock().unwrap().is_busy() {
++            self.transport.post(json!({
++                "channel": CHANNEL,
++                "event": "rename_session_result",
++                "requestId": request_id,
++                "ok": false,
++                "error": "任务运行中，暂时不能重命名会话。",
++            }));
++            return;
++        }
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let client = match session.ensure_client() {
++                Ok(client) => client,
++                Err(err) => {
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "rename_session_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "error": format!("Pi 不可用：{err}"),
++                    }));
++                    return;
++                }
++            };
++            match client.set_session_name(&cleaned, STATUS_TIMEOUT) {
++                Ok(()) => {
++                    let status = {
++                        let mut state = session.state.lock().unwrap();
++                        state.status.session_name = Some(cleaned.clone());
++                        state.status.clone()
++                    };
++                    session.persist_current_session_file(status.session_file.as_deref());
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "rename_session_result",
++                        "requestId": request_id,
++                        "ok": true,
++                        "name": cleaned,
++                    }));
++                    session.post_session_status(&status);
++                    session.post_sessions_list(None);
++                }
++                Err(err) => {
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "rename_session_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "error": format!("重命名会话失败：{err}"),
++                    }));
++                }
++            }
++        });
++    }
++
++    fn resolve_session_key(&self, key: &str) -> Result<PathBuf, String> {
++        if !is_safe_session_file_name(key) {
++            return Err("无效的历史会话标识。".to_string());
++        }
++        if let Some(path) = self.state.lock().unwrap().session_lookup.get(key).cloned() {
++            return Ok(path);
++        }
++        let session_dir = self.transport.session_dir()?;
++        let items = list_sessions_in_dir(&session_dir);
++        let mut state = self.state.lock().unwrap();
++        state.session_lookup.clear();
++        for item in &items {
++            state
++                .session_lookup
++                .insert(item.file_name.clone(), item.path.clone());
++        }
++        state
++            .session_lookup
++            .get(key)
++            .cloned()
++            .ok_or_else(|| "未找到目标历史会话。".to_string())
++    }
++
++    fn handle_switch_session_command(self: &Arc<Self>, request_id: String, key: String) {
++        let key = key.trim().to_string();
++        if self.state.lock().unwrap().is_busy() {
++            self.transport.post(json!({
++                "channel": CHANNEL,
++                "event": "switch_session_result",
++                "requestId": request_id,
++                "ok": false,
++                "cancelled": false,
++                "error": "当前有任务正在运行，请先停止后再切换会话。",
++            }));
++            return;
++        }
++        let target_path = match self.resolve_session_key(&key) {
++            Ok(path) => path,
++            Err(err) => {
++                self.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "switch_session_result",
++                    "requestId": request_id,
++                    "ok": false,
++                    "cancelled": false,
++                    "error": err,
++                }));
++                return;
++            }
++        };
++        {
++            let mut state = self.state.lock().unwrap();
++            if state.is_busy() {
++                self.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "switch_session_result",
++                    "requestId": request_id,
++                    "ok": false,
++                    "cancelled": false,
++                    "error": "当前有任务正在运行，请先停止后再切换会话。",
++                }));
++                return;
++            }
++            state.switching = true;
++        }
++        self.post_state();
++
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let workspace = {
++                let mut s = session.state.lock().unwrap();
++                current_workspace(&mut s)
++            };
++            let client = match session.ensure_client() {
++                Ok(client) => client,
++                Err(err) => {
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.switching = false;
++                        state.state_event()
++                    };
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "switch_session_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "cancelled": false,
++                        "error": format!("Pi 不可用：{err}"),
++                    }));
++                    session.transport.post(state_ev);
++                    return;
++                }
++            };
++
++            match client.switch_session(&target_path, NEW_SESSION_TIMEOUT) {
++                Ok(SwitchSessionOutcome::Switched) => {
++                    {
++                        let mut state = session.state.lock().unwrap();
++                        state.current_assistant_id = None;
++                        state.last_assistant_id = None;
++                        state.buffering_turn = false;
++                        state.buffered_events.clear();
++                        state.pending_model_target = None;
++                        state.status.set_usage(SubscriptionUsage::unavailable());
++                        state.reset_turn_image_state();
++                        state.generated_images.clear();
++                        state.hydrated_once = true;
++                    }
++                    session.transport.invalidate_insert();
++                    if let Ok(session_dir) = session.transport.session_dir() {
++                        let _ = save_last_session(&session_dir, &target_path);
++                    }
++                    let status =
++                        refresh_status_with_client(&session.state, &client, &workspace, false);
++                    session.hydrate_from_client(&client, true);
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.switching = false;
++                        state.state_event()
++                    };
++                    session.post_session_status(&status);
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "switch_session_result",
++                        "requestId": request_id,
++                        "ok": true,
++                        "cancelled": false,
++                    }));
++                    session.transport.post(state_ev);
++                    session.post_sessions_list(None);
++                }
++                Ok(SwitchSessionOutcome::Cancelled) => {
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.switching = false;
++                        state.state_event()
++                    };
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "switch_session_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "cancelled": true,
++                        "error": "切换会话已取消，当前对话已保留。",
++                    }));
++                    session.transport.post(state_ev);
++                }
++                Err(err) => {
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.switching = false;
++                        state.state_event()
++                    };
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "switch_session_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "cancelled": false,
++                        "error": format!("切换会话失败：{err}"),
++                    }));
++                    session.transport.post(state_ev);
++                }
++            }
++        });
++    }
++
++    fn hydrate_from_client(&self, client: &PiRpcClient, emit_if_empty: bool) {
++        let Ok(raw_messages) = client.get_messages(STATUS_TIMEOUT) else {
++            return;
++        };
++        if raw_messages.is_empty() && !emit_if_empty {
++            return;
++        }
++        let payload = {
++            let mut state = self.state.lock().unwrap();
++            // For startup hydration (`!emit_if_empty`), never overwrite an active or already-started live turn.
++            if !emit_if_empty && (state.turn_id > 0 || state.is_busy()) {
++                return;
++            }
++            build_hydrated_event(&mut state, &raw_messages)
++        };
++        self.transport.post(payload);
++    }
++
+     fn handle_set_model_command(
+         self: &Arc<Self>,
+         request_id: String,
+@@ -1179,6 +1568,7 @@ impl PiChatSession {
+                         state.buffering_turn = false;
+                         state.buffered_events.clear();
+                         state.pending_model_target = None;
++                        state.status.session_name = None;
+                         state.status.set_usage(SubscriptionUsage::unavailable());
+                         state.reset_turn_image_state();
+                         state.generated_images.clear();
+@@ -1193,7 +1583,7 @@ impl PiChatSession {
+                         "cancelled": false,
+                     }));
+                     session.transport.post(state_ev);
+-                    session.spawn_status_refresh(false, None, true);
++                    session.spawn_status_refresh(false, None, true, false, false);
+                 }
+                 Ok(NewSessionOutcome::Cancelled) => {
+                     let state_ev = {
+@@ -1586,7 +1976,7 @@ impl PiChatSession {
+                     "event": "agent_settled",
+                     "aborted": aborted,
+                 }));
+-                self.spawn_status_refresh(false, None, true);
++                self.spawn_status_refresh(false, None, true, false, true);
+             }
+             "thinking_level_changed" => {
+                 if let Some(level) = record.get("level").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+@@ -1597,7 +1987,7 @@ impl PiChatSession {
+                     };
+                     self.post_session_status(&status);
+                 }
+-                self.spawn_status_refresh(false, None, true);
++                self.spawn_status_refresh(false, None, true, false, false);
+             }
+             "auto_retry_start" => {
+                 let attempt = record.get("attempt").and_then(Value::as_u64).unwrap_or(1);
+@@ -2549,6 +2939,424 @@ fn extract_content_blocks(content: Option<&Value>) -> (String, String, Vec<Value
+     (texts.join("\n"), thinkings.join("\n"), images)
+ }
+ 
++struct HydratedTool {
++    id: String,
++    name: String,
++    status: String,
++    args: String,
++    detail: String,
++    is_error: bool,
++}
++
++struct HydratedImageCandidate {
++    normalized: NormalizedImage,
++    source: ImageSource,
++    tool_name: Option<String>,
++}
++
++enum HydratedEntry {
++    User {
++        turn_id: u64,
++        text: String,
++        images: Vec<Value>,
++    },
++    Assistant {
++        turn_id: u64,
++        message_id: u64,
++        text: String,
++        thinking: String,
++        stop_reason: String,
++        error_message: Option<String>,
++        tools: Vec<HydratedTool>,
++        images: Vec<HydratedImageCandidate>,
++    },
++}
++
++fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value {
++    let mut entries: Vec<HydratedEntry> = Vec::new();
++    let mut turn_id = 0u64;
++    let mut next_msg_id = state.next_assistant_id;
++    let mut last_assistant_idx: Option<usize> = None;
++
++    let mut turn_input_hashes: HashSet<[u8; 32]> = HashSet::new();
++    let mut turn_excluded_hashes: HashSet<[u8; 32]> = HashSet::new();
++    let mut turn_emitted_hashes: HashSet<[u8; 32]> = HashSet::new();
++    let mut turn_had_production_tool = false;
++    let mut total_candidates = 0usize;
++
++    let collect_candidates = |raw_images: &[Value],
++                              source: ImageSource,
++                              tool_name: Option<&str>,
++                              input_hashes: &HashSet<[u8; 32]>,
++                              excluded_hashes: &HashSet<[u8; 32]>,
++                              emitted_hashes: &mut HashSet<[u8; 32]>|
++     -> Vec<HydratedImageCandidate> {
++        let check_excluded = source.checks_excluded_hashes();
++        let mut out = Vec::new();
++        for img in raw_images {
++            let Some(data) = img.get("data").and_then(Value::as_str) else {
++                continue;
++            };
++            let mime = img
++                .get("mimeType")
++                .and_then(Value::as_str)
++                .unwrap_or("image/png");
++            let Some(decoded) = decode_image_base64(data) else {
++                continue;
++            };
++            let raw_hash = sha256_bytes(&decoded);
++            if input_hashes.contains(&raw_hash)
++                || emitted_hashes.contains(&raw_hash)
++                || (check_excluded && excluded_hashes.contains(&raw_hash))
++            {
++                continue;
++            }
++            let Some(normalized) = validate_and_normalize_generated_image(decoded, mime) else {
++                continue;
++            };
++            if input_hashes.contains(&normalized.png_hash)
++                || emitted_hashes.contains(&normalized.png_hash)
++                || (check_excluded && excluded_hashes.contains(&normalized.png_hash))
++            {
++                continue;
++            }
++            emitted_hashes.insert(raw_hash);
++            emitted_hashes.insert(normalized.png_hash);
++            out.push(HydratedImageCandidate {
++                normalized,
++                source,
++                tool_name: tool_name.map(str::to_string),
++            });
++        }
++        out
++    };
++
++    for msg in raw_messages {
++        let Some(role) = msg.get("role").and_then(Value::as_str) else {
++            continue;
++        };
++        match role {
++            "user" => {
++                turn_id += 1;
++                turn_input_hashes.clear();
++                turn_excluded_hashes.clear();
++                turn_emitted_hashes.clear();
++                turn_had_production_tool = false;
++                last_assistant_idx = None;
++
++                let (text, raw_images) = match msg.get("content") {
++                    Some(Value::String(s)) => (s.clone(), Vec::new()),
++                    other => {
++                        let (t, _th, imgs) = extract_content_blocks(other);
++                        (t, imgs)
++                    }
++                };
++                let mut ui_images = Vec::new();
++                for img in &raw_images {
++                    if let Some(data) = img.get("data").and_then(Value::as_str) {
++                        if let Some(decoded) = decode_image_base64(data) {
++                            turn_input_hashes.insert(sha256_bytes(&decoded));
++                            let mime = img
++                                .get("mimeType")
++                                .and_then(Value::as_str)
++                                .unwrap_or("image/png");
++                            if let Some(norm) = validate_and_normalize_generated_image(decoded, mime)
++                            {
++                                turn_input_hashes.insert(norm.png_hash);
++                                ui_images.push(json!({
++                                    "data": norm.png_base64,
++                                    "mimeType": "image/png",
++                                }));
++                            }
++                        }
++                    }
++                }
++                entries.push(HydratedEntry::User {
++                    turn_id,
++                    text,
++                    images: ui_images,
++                });
++            }
++            "assistant" => {
++                if turn_id == 0 {
++                    turn_id = 1;
++                }
++                next_msg_id += 1;
++                let message_id = next_msg_id;
++                let (text, thinking, raw_images) = extract_content_blocks(msg.get("content"));
++                let stop_reason = msg
++                    .get("stopReason")
++                    .and_then(Value::as_str)
++                    .unwrap_or("stop")
++                    .to_string();
++                let error_message = msg
++                    .get("errorMessage")
++                    .and_then(Value::as_str)
++                    .map(str::to_string);
++
++                let mut tools = Vec::new();
++                if let Some(arr) = msg.get("content").and_then(Value::as_array) {
++                    for block in arr {
++                        if block.get("type").and_then(Value::as_str) == Some("toolCall") {
++                            let id = block
++                                .get("id")
++                                .and_then(Value::as_str)
++                                .unwrap_or("")
++                                .to_string();
++                            let name = block
++                                .get("name")
++                                .and_then(Value::as_str)
++                                .unwrap_or("工具")
++                                .to_string();
++                            let args = format_tool_args(block.get("arguments"));
++                            tools.push(HydratedTool {
++                                id,
++                                name,
++                                status: "完成".to_string(),
++                                args,
++                                detail: String::new(),
++                                is_error: false,
++                            });
++                        }
++                    }
++                }
++
++                let mut promoted = collect_candidates(
++                    &raw_images,
++                    ImageSource::Assistant,
++                    None,
++                    &turn_input_hashes,
++                    &turn_excluded_hashes,
++                    &mut turn_emitted_hashes,
++                );
++                total_candidates += promoted.len();
++
++                entries.push(HydratedEntry::Assistant {
++                    turn_id,
++                    message_id,
++                    text,
++                    thinking,
++                    stop_reason,
++                    error_message,
++                    tools,
++                    images: std::mem::take(&mut promoted),
++                });
++                last_assistant_idx = Some(entries.len() - 1);
++            }
++            "toolResult" => {
++                if turn_id == 0 {
++                    turn_id = 1;
++                }
++                let (raw_text, _thinking, raw_images) = extract_content_blocks(msg.get("content"));
++                let detail = truncate_chars(&raw_text, MAX_TOOL_TEXT_CHARS);
++                let tool_call_id = msg
++                    .get("toolCallId")
++                    .and_then(Value::as_str)
++                    .unwrap_or("")
++                    .to_string();
++                let tool_name = msg
++                    .get("toolName")
++                    .and_then(Value::as_str)
++                    .unwrap_or("工具")
++                    .to_string();
++                let is_error = msg.get("isError").and_then(Value::as_bool).unwrap_or(false);
++
++                if !is_error && is_production_tool(&tool_name) {
++                    turn_had_production_tool = true;
++                }
++
++                let target_idx = match last_assistant_idx {
++                    Some(idx) => idx,
++                    None => {
++                        next_msg_id += 1;
++                        entries.push(HydratedEntry::Assistant {
++                            turn_id,
++                            message_id: next_msg_id,
++                            text: String::new(),
++                            thinking: String::new(),
++                            stop_reason: "toolUse".to_string(),
++                            error_message: None,
++                            tools: Vec::new(),
++                            images: Vec::new(),
++                        });
++                        let idx = entries.len() - 1;
++                        last_assistant_idx = Some(idx);
++                        idx
++                    }
++                };
++
++                let mut promoted = Vec::new();
++                if !is_error && !raw_images.is_empty() {
++                    if is_read_tool(&tool_name) {
++                        if !turn_had_production_tool {
++                            for img in &raw_images {
++                                if let Some(data) = img.get("data").and_then(Value::as_str) {
++                                    if let Some(decoded) = decode_image_base64(data) {
++                                        turn_excluded_hashes.insert(sha256_bytes(&decoded));
++                                    }
++                                }
++                            }
++                        } else {
++                            promoted = collect_candidates(
++                                &raw_images,
++                                ImageSource::CodeRender,
++                                Some(&tool_name),
++                                &turn_input_hashes,
++                                &turn_excluded_hashes,
++                                &mut turn_emitted_hashes,
++                            );
++                        }
++                    } else {
++                        promoted = collect_candidates(
++                            &raw_images,
++                            ImageSource::Tool,
++                            Some(&tool_name),
++                            &turn_input_hashes,
++                            &turn_excluded_hashes,
++                            &mut turn_emitted_hashes,
++                        );
++                    }
++                }
++                total_candidates += promoted.len();
++
++                if let Some(HydratedEntry::Assistant { tools, images, .. }) =
++                    entries.get_mut(target_idx)
++                {
++                    if let Some(existing) = tools
++                        .iter_mut()
++                        .find(|t| !tool_call_id.is_empty() && t.id == tool_call_id)
++                    {
++                        existing.status = if is_error { "失败" } else { "完成" }.to_string();
++                        existing.is_error = is_error;
++                        if !detail.is_empty() {
++                            existing.detail = detail;
++                        }
++                    } else {
++                        tools.push(HydratedTool {
++                            id: tool_call_id,
++                            name: tool_name,
++                            status: if is_error { "失败" } else { "完成" }.to_string(),
++                            args: String::new(),
++                            detail,
++                            is_error,
++                        });
++                    }
++                    images.extend(promoted);
++                }
++            }
++            _ => {}
++        }
++    }
++
++    // Keep at most MAX_GENERATED_IMAGES newest generated images in GeneratedImageStore.
++    let skip_count = total_candidates.saturating_sub(MAX_GENERATED_IMAGES);
++    let mut seen_candidates = 0usize;
++    state.generated_images.clear();
++    state.reset_turn_image_state();
++    state.next_assistant_id = next_msg_id;
++    state.turn_id = state.turn_id.max(turn_id);
++    state.current_assistant_id = None;
++    state.last_assistant_id = entries.iter().rev().find_map(|e| match e {
++        HydratedEntry::Assistant { message_id, .. } => Some(*message_id),
++        _ => None,
++    });
++
++    let mut out_messages = Vec::with_capacity(entries.len());
++    for entry in entries {
++        match entry {
++            HydratedEntry::User {
++                turn_id,
++                text,
++                images,
++            } => {
++                out_messages.push(json!({
++                    "role": "user",
++                    "turnId": turn_id,
++                    "text": text,
++                    "images": images,
++                }));
++            }
++            HydratedEntry::Assistant {
++                turn_id,
++                message_id,
++                text,
++                thinking,
++                stop_reason,
++                error_message,
++                tools,
++                images,
++            } => {
++                let mut gen_cards = Vec::new();
++                for cand in images {
++                    let idx = seen_candidates;
++                    seen_candidates += 1;
++                    if idx < skip_count {
++                        continue;
++                    }
++                    let image_id = state.generated_images.insert(
++                        cand.normalized.png_bytes,
++                        cand.normalized.png_base64.clone(),
++                        cand.normalized.width,
++                        cand.normalized.height,
++                    );
++                    gen_cards.push(json!({
++                        "imageId": image_id,
++                        "turnId": turn_id,
++                        "messageId": message_id,
++                        "mimeType": "image/png",
++                        "width": cand.normalized.width,
++                        "height": cand.normalized.height,
++                        "data": cand.normalized.png_base64,
++                        "source": cand.source.as_str(),
++                        "toolName": cand.tool_name,
++                    }));
++                }
++                let tools_json: Vec<Value> = tools
++                    .into_iter()
++                    .map(|t| {
++                        json!({
++                            "id": t.id,
++                            "name": t.name,
++                            "status": t.status,
++                            "args": t.args,
++                            "detail": t.detail,
++                            "isError": t.is_error,
++                        })
++                    })
++                    .collect();
++                out_messages.push(json!({
++                    "role": "assistant",
++                    "turnId": turn_id,
++                    "messageId": message_id,
++                    "text": text,
++                    "thinking": thinking,
++                    "stopReason": stop_reason,
++                    "errorMessage": error_message,
++                    "tools": tools_json,
++                    "generatedImages": gen_cards,
++                }));
++            }
++        }
++    }
++
++    let session_file_name = state
++        .status
++        .session_file
++        .as_deref()
++        .and_then(|p| Path::new(p).file_name())
++        .and_then(|n| n.to_str())
++        .map(str::to_string);
++
++    json!({
++        "channel": CHANNEL,
++        "event": "session_hydrated",
++        "sessionId": state.status.session_id,
++        "sessionFile": session_file_name,
++        "sessionName": state.status.session_name,
++        "messages": out_messages,
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -4553,4 +5361,376 @@ process.stdin.on('end', () => process.exit(0));
+         session.shut_down();
+         assert!(transport.cleanup_count.load(AtomicOrdering::SeqCst) >= 1);
+     }
++
++    #[test]
++    fn session_history_auto_resumes_hydrates_renames_lists_and_switches_strictly_within_session_dir()
++    {
++        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
++
++        let temp = std::env::temp_dir().join(format!(
++            "myfigma-pi-chat-sessions-{}",
++            std::time::SystemTime::now()
++                .duration_since(UNIX_EPOCH)
++                .unwrap()
++                .as_nanos()
++        ));
++        let session_dir = temp.join("sessions");
++        std::fs::create_dir_all(&session_dir).unwrap();
++
++        let ref_png = make_solid_png_b64(10, 10, [20, 40, 200, 255]);
++        let pre_read_png = make_solid_png_b64(12, 12, [100, 100, 100, 255]);
++        let rendered_png = make_solid_png_b64(24, 18, [220, 110, 45, 255]);
++        let tool_gen_png = make_solid_png_b64(20, 16, [45, 175, 120, 255]);
++
++        let sess_cancel = session_dir.join("2026-01-00_cancel.jsonl");
++        std::fs::write(
++            &sess_cancel,
++            "{\"type\":\"session\",\"id\":\"sess-cancel\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"取消测试\"}}\n",
++        )
++        .unwrap();
++        std::thread::sleep(Duration::from_millis(30));
++        let sess_a = session_dir.join("2026-01-01_sess_a.jsonl");
++        std::fs::write(
++            &sess_a,
++            concat!(
++                "{\"type\":\"session\",\"id\":\"sess-a\",\"timestamp\":\"2026-01-01T00:00:00Z\"}\n",
++                "{\"type\":\"session_info\",\"name\":\"历史方案A\"}\n",
++                "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"先看方案 A\"}]}}\n",
++            ),
++        )
++        .unwrap();
++        std::thread::sleep(Duration::from_millis(30));
++        let sess_b = session_dir.join("2026-01-02_sess_b.jsonl");
++        std::fs::write(
++            &sess_b,
++            concat!(
++                "{\"type\":\"session\",\"id\":\"sess-b\",\"timestamp\":\"2026-01-02T00:00:00Z\"}\n",
++                "{\"type\":\"session_info\",\"name\":\"最近会话B\"}\n",
++                "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"帮我生成图标\"}]}}\n",
++            ),
++        )
++        .unwrap();
++
++        // Fake Pi script that reads --session arg, tracks active session/name/messages, and supports set_session_name, switch_session, get_messages
++        let fake_script = temp.join("fake-pi-sessions.mjs");
++        let fake_body = format!(
++            r#"
++const REF_PNG = {ref_png:?};
++const PRE_READ_PNG = {pre_read_png:?};
++const RENDERED_PNG = {rendered_png:?};
++const TOOL_GEN_PNG = {tool_gen_png:?};
++const argv = process.argv.slice(2);
++const sessIdx = argv.indexOf('--session');
++let sessionFile = sessIdx >= 0 ? argv[sessIdx + 1] : '';
++const db = {{
++  '2026-01-02_sess_b.jsonl': {{
++    id: 'sess-b',
++    name: '最近会话B',
++    messages: [
++      {{ role: 'user', content: [{{ type: 'text', text: '帮我生成图标' }}, {{ type: 'image', mimeType: 'image/png', data: REF_PNG }}] }},
++      {{ role: 'assistant', stopReason: 'toolUse', content: [{{ type: 'toolCall', id: 'tc-r0', name: 'read', arguments: {{ path: 'old.png' }} }}] }},
++      {{ role: 'toolResult', toolCallId: 'tc-r0', toolName: 'read', isError: false, content: [{{ type: 'text', text: 'Read old.png' }}, {{ type: 'image', mimeType: 'image/png', data: PRE_READ_PNG }}] }},
++      {{ role: 'assistant', stopReason: 'toolUse', content: [{{ type: 'toolCall', id: 'tc-w', name: 'write', arguments: {{ path: 'out.svg' }} }}, {{ type: 'toolCall', id: 'tc-b', name: 'bash', arguments: {{ command: 'render out.svg out.png' }} }}] }},
++      {{ role: 'toolResult', toolCallId: 'tc-w', toolName: 'write', isError: false, content: [{{ type: 'text', text: 'Wrote out.svg' }}] }},
++      {{ role: 'toolResult', toolCallId: 'tc-b', toolName: 'bash', isError: false, content: [{{ type: 'text', text: 'Rendered out.png' }}] }},
++      {{ role: 'assistant', stopReason: 'toolUse', content: [{{ type: 'toolCall', id: 'tc-r1', name: 'read', arguments: {{ path: 'out.png' }} }}] }},
++      {{ role: 'toolResult', toolCallId: 'tc-r1', toolName: 'read', isError: false, content: [{{ type: 'text', text: 'Read out.png' }}, {{ type: 'image', mimeType: 'image/png', data: RENDERED_PNG }}, {{ type: 'image', mimeType: 'image/png', data: REF_PNG }}, {{ type: 'image', mimeType: 'image/png', data: PRE_READ_PNG }}] }},
++      {{ role: 'assistant', stopReason: 'stop', content: [{{ type: 'thinking', thinking: '先分析参考图' }}, {{ type: 'text', text: '已完成代码绘制' }}] }},
++    ],
++  }},
++  '2026-01-01_sess_a.jsonl': {{
++    id: 'sess-a',
++    name: '历史方案A',
++    messages: [
++      {{ role: 'user', content: [{{ type: 'text', text: '先看方案 A' }}] }},
++      {{ role: 'assistant', stopReason: 'toolUse', content: [{{ type: 'toolCall', id: 'tc-g', name: 'generate_image', arguments: {{ prompt: 'icon' }} }}] }},
++      {{ role: 'toolResult', toolCallId: 'tc-g', toolName: 'generate_image', isError: false, content: [{{ type: 'text', text: 'ok' }}, {{ type: 'image', mimeType: 'image/png', data: TOOL_GEN_PNG }}] }},
++      {{ role: 'assistant', stopReason: 'stop', content: [{{ type: 'text', text: '方案 A 结果如下' }}] }},
++    ],
++  }},
++}};
++function baseName(p) {{ return String(p || '').split(/[\\/]/).pop() || ''; }}
++let activeKey = baseName(sessionFile) || '2026-01-02_sess_b.jsonl';
++let buf = '';
++const send = o => process.stdout.write(JSON.stringify(o) + '\n');
++process.stdin.setEncoding('utf8');
++process.stdin.on('data', chunk => {{
++  buf += chunk;
++  while (true) {{
++    const i = buf.indexOf('\n');
++    if (i === -1) break;
++    let line = buf.slice(0, i);
++    buf = buf.slice(i + 1);
++    if (line.endsWith('\r')) line = line.slice(0, -1);
++    if (!line) continue;
++    const rec = JSON.parse(line);
++    const id = String(rec.id ?? '');
++    const cur = db[activeKey] || {{ id: 'new', name: null, messages: [] }};
++    if (rec.type === 'get_state') {{
++      send({{ id, type: 'response', command: 'get_state', success: true, data: {{ sessionId: cur.id, sessionFile, sessionName: cur.name, isStreaming: false }} }});
++    }} else if (rec.type === 'get_available_models') {{
++      send({{ id, type: 'response', command: 'get_available_models', success: true, data: {{ models: [] }} }});
++    }} else if (rec.type === 'get_available_thinking_levels') {{
++      send({{ id, type: 'response', command: 'get_available_thinking_levels', success: true, data: {{ levels: ['off'] }} }});
++    }} else if (rec.type === 'get_session_stats') {{
++      send({{ id, type: 'response', command: 'get_session_stats', success: true, data: {{}} }});
++    }} else if (rec.type === 'get_messages') {{
++      send({{ id, type: 'response', command: 'get_messages', success: true, data: {{ messages: cur.messages }} }});
++    }} else if (rec.type === 'set_session_name') {{
++      const name = String(rec.name ?? '').trim();
++      if (!name) {{
++        send({{ id, type: 'response', command: 'set_session_name', success: false, error: 'empty' }});
++      }} else {{
++        cur.name = name;
++        send({{ id, type: 'response', command: 'set_session_name', success: true }});
++      }}
++    }} else if (rec.type === 'switch_session') {{
++      const nextBase = baseName(rec.sessionPath);
++      if (nextBase.includes('cancel')) {{
++        send({{ id, type: 'response', command: 'switch_session', success: true, data: {{ cancelled: true }} }});
++      }} else {{
++        sessionFile = String(rec.sessionPath || '');
++        activeKey = nextBase;
++        send({{ id, type: 'response', command: 'switch_session', success: true, data: {{ cancelled: false }} }});
++      }}
++    }} else {{
++      send({{ id, type: 'response', command: String(rec.type || ''), success: false, error: 'unsupported' }});
++    }}
++  }}
++}});
++"#
++        );
++        std::fs::write(&fake_script, fake_body).unwrap();
++
++        struct SessionTestTransport {
++            session_dir: PathBuf,
++            fake_script: PathBuf,
++            events: Mutex<Vec<Value>>,
++            copied_bytes: Mutex<Vec<Vec<u8>>>,
++            invalidate_count: AtomicUsize,
++        }
++        impl PanelTransport for SessionTestTransport {
++            fn post(&self, payload: Value) {
++                self.events.lock().unwrap().push(payload);
++            }
++            fn resolve_launch(&self) -> Result<PiLaunch, String> {
++                PiLaunch::resolve(
++                    self.session_dir.clone(),
++                    Some(self.fake_script.to_string_lossy().into_owned()),
++                    None,
++                )
++            }
++            fn session_dir(&self) -> Result<PathBuf, String> {
++                Ok(self.session_dir.clone())
++            }
++            fn copy_png(&self, png_bytes: &[u8]) -> bool {
++                self.copied_bytes.lock().unwrap().push(png_bytes.to_vec());
++                true
++            }
++            fn invalidate_insert(&self) {
++                self.invalidate_count.fetch_add(1, AtomicOrdering::SeqCst);
++            }
++        }
++
++        let transport = Arc::new(SessionTestTransport {
++            session_dir: session_dir.clone(),
++            fake_script: fake_script.clone(),
++            events: Mutex::new(Vec::new()),
++            copied_bytes: Mutex::new(Vec::new()),
++            invalidate_count: AtomicUsize::new(0),
++        });
++        let session = PiChatSession::new(transport.clone());
++
++        let wait_event = |pred: &dyn Fn(&Value) -> bool| -> Value {
++            let deadline = Instant::now() + Duration::from_secs(6);
++            while Instant::now() < deadline {
++                if let Some(found) = transport.events.lock().unwrap().iter().find(|e| pred(e)) {
++                    return found.clone();
++                }
++                std::thread::sleep(Duration::from_millis(15));
++            }
++            panic!(
++                "timed out waiting for event; events={:?}",
++                transport.events.lock().unwrap()
++            );
++        };
++
++        // 1. Initial `ready` auto-resumes newest session B and hydrates messages + 1 generated image (excluding ref & pre-read!)
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("ready".to_string()),
++            ..Envelope::default()
++        });
++        let hydrated = wait_event(&|e| e["event"] == "session_hydrated");
++        assert_eq!(hydrated["sessionId"], "sess-b");
++        assert_eq!(hydrated["sessionName"], "最近会话B");
++        let msgs = hydrated["messages"].as_array().unwrap();
++        assert!(msgs.iter().any(|m| m["role"] == "user" && m["text"] == "帮我生成图标"));
++        let all_gen_imgs: Vec<&Value> = msgs
++            .iter()
++            .filter_map(|m| m["generatedImages"].as_array())
++            .flatten()
++            .collect();
++        assert_eq!(
++            all_gen_imgs.len(),
++            1,
++            "hydration must promote only the 1 code-rendered PNG and exclude user ref + pre-production read PNG"
++        );
++        let first_img_id = all_gen_imgs[0]["imageId"].as_u64().unwrap();
++        assert_eq!(all_gen_imgs[0]["width"], 24);
++        assert_eq!(all_gen_imgs[0]["height"], 18);
++
++        // Copy hydrated generated image works via GeneratedImageStore
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("copy_generated_image".to_string()),
++            request_id: Some("copy-hydrated-1".to_string()),
++            image_id: Some(first_img_id),
++            ..Envelope::default()
++        });
++        let copy_ok = wait_event(&|e| e["event"] == "generated_copy_result" && e["requestId"] == "copy-hydrated-1");
++        assert_eq!(copy_ok["ok"], true);
++
++        // Duplicate `ready` must NOT re-emit session_hydrated
++        let hydrated_count_before = transport
++            .events
++            .lock()
++            .unwrap()
++            .iter()
++            .filter(|e| e["event"] == "session_hydrated")
++            .count();
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("ready".to_string()),
++            ..Envelope::default()
++        });
++        std::thread::sleep(Duration::from_millis(80));
++        let hydrated_count_after = transport
++            .events
++            .lock()
++            .unwrap()
++            .iter()
++            .filter(|e| e["event"] == "session_hydrated")
++            .count();
++        assert_eq!(hydrated_count_after, hydrated_count_before, "duplicate ready must not wipe/re-hydrate");
++
++        // 2. list_sessions returns isolated sessions without exposing raw paths
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("list_sessions".to_string()),
++            request_id: Some("list-1".to_string()),
++            ..Envelope::default()
++        });
++        let list_ev = wait_event(&|e| e["event"] == "sessions_list" && e["requestId"] == "list-1");
++        assert_eq!(list_ev["ok"], true);
++        let list_json = list_ev.to_string();
++        assert!(
++            !list_json.contains(&session_dir.to_string_lossy().as_ref()),
++            "sessions_list must NEVER expose raw filesystem paths"
++        );
++        let sessions_arr = list_ev["sessions"].as_array().unwrap();
++        assert_eq!(sessions_arr.len(), 3);
++        assert_eq!(sessions_arr[0]["key"], "2026-01-02_sess_b.jsonl");
++        assert_eq!(sessions_arr[0]["isCurrent"], true);
++
++        // 3. rename_session rejects empty, rejects busy, succeeds when idle
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("rename_session".to_string()),
++            request_id: Some("ren-empty".to_string()),
++            name: Some("   ".to_string()),
++            ..Envelope::default()
++        });
++        let ren_empty = wait_event(&|e| e["event"] == "rename_session_result" && e["requestId"] == "ren-empty");
++        assert_eq!(ren_empty["ok"], false);
++
++        session.state.lock().unwrap().busy = true;
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("rename_session".to_string()),
++            request_id: Some("ren-busy".to_string()),
++            name: Some("忙碌改名".to_string()),
++            ..Envelope::default()
++        });
++        let ren_busy = wait_event(&|e| e["event"] == "rename_session_result" && e["requestId"] == "ren-busy");
++        assert_eq!(ren_busy["ok"], false);
++        session.state.lock().unwrap().busy = false;
++
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("rename_session".to_string()),
++            request_id: Some("ren-ok".to_string()),
++            name: Some("重命名后的B".to_string()),
++            ..Envelope::default()
++        });
++        let ren_ok = wait_event(&|e| e["event"] == "rename_session_result" && e["requestId"] == "ren-ok");
++        assert_eq!(ren_ok["ok"], true);
++        assert_eq!(ren_ok["name"], "重命名后的B");
++
++        // 4. switch_session rejects path traversal & handles cancelled without clearing cards
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("switch_session".to_string()),
++            request_id: Some("sw-bad".to_string()),
++            key: Some("../outside.jsonl".to_string()),
++            ..Envelope::default()
++        });
++        let sw_bad = wait_event(&|e| e["event"] == "switch_session_result" && e["requestId"] == "sw-bad");
++        assert_eq!(sw_bad["ok"], false);
++
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("switch_session".to_string()),
++            request_id: Some("sw-cancel".to_string()),
++            key: Some("2026-01-00_cancel.jsonl".to_string()),
++            ..Envelope::default()
++        });
++        let sw_cancel = wait_event(&|e| e["event"] == "switch_session_result" && e["requestId"] == "sw-cancel");
++        assert_eq!(sw_cancel["ok"], false);
++        assert_eq!(sw_cancel["cancelled"], true);
++
++        // 5. switch_session to sess-a succeeds, invalidates insert, clears old store, saves last-session.txt, hydrates sess-a!
++        let inv_before = transport.invalidate_count.load(AtomicOrdering::SeqCst);
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("switch_session".to_string()),
++            request_id: Some("sw-a".to_string()),
++            key: Some("2026-01-01_sess_a.jsonl".to_string()),
++            ..Envelope::default()
++        });
++        let sw_ok = wait_event(&|e| e["event"] == "switch_session_result" && e["requestId"] == "sw-a");
++        assert_eq!(sw_ok["ok"], true);
++        assert_eq!(sw_ok["cancelled"], false);
++        assert!(transport.invalidate_count.load(AtomicOrdering::SeqCst) > inv_before);
++        assert_eq!(
++            std::fs::read_to_string(session_dir.join("last-session.txt")).unwrap().trim(),
++            "2026-01-01_sess_a.jsonl"
++        );
++        let hydrated_a = wait_event(&|e| e["event"] == "session_hydrated" && e["sessionId"] == "sess-a");
++        assert_eq!(hydrated_a["sessionName"], "历史方案A");
++        let gen_a: Vec<&Value> = hydrated_a["messages"]
++            .as_array()
++            .unwrap()
++            .iter()
++            .filter_map(|m| m["generatedImages"].as_array())
++            .flatten()
++            .collect();
++        assert_eq!(gen_a.len(), 1);
++        assert_eq!(gen_a[0]["width"], 20);
++        assert_eq!(gen_a[0]["height"], 16);
++
++        // Old imageId from sess-b is now evicted/invalid
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("copy_generated_image".to_string()),
++            request_id: Some("copy-old-gone".to_string()),
++            image_id: Some(first_img_id),
++            ..Envelope::default()
++        });
++        let copy_gone = wait_event(&|e| e["event"] == "generated_copy_result" && e["requestId"] == "copy-old-gone");
++        assert_eq!(copy_gone["ok"], false);
++
++        session.shut_down();
++        let _ = std::fs::remove_dir_all(&temp);
++    }
+ }
+diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
+index 9bc6bd2..136cf80 100644
+--- a/src-tauri/src/pi_rpc.rs
++++ b/src-tauri/src/pi_rpc.rs
+@@ -19,6 +19,9 @@ const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+ const USAGE_BRIDGE_JS: &str = include_str!("../../dist/pi-panel/usage-bridge.js");
+ pub const USAGE_STATUS_KEY: &str = "ligma-companion-usage";
+ const MAX_USAGE_STATUS_BYTES: usize = 256 * 1024;
++const LAST_SESSION_MARKER: &str = "last-session.txt";
++const MAX_SCAN_LINE_BYTES: usize = 2 * 1024 * 1024;
++const MAX_PREVIEW_CHARS: usize = 48;
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct PiLaunch {
+@@ -49,6 +52,27 @@ pub enum NewSessionOutcome {
+     Cancelled,
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum SwitchSessionOutcome {
++    Switched,
++    Cancelled,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct SessionListItem {
++    pub id: String,
++    #[serde(rename = "fileName")]
++    pub file_name: String,
++    #[serde(skip)]
++    pub path: PathBuf,
++    pub name: Option<String>,
++    pub preview: Option<String>,
++    #[serde(rename = "messageCount")]
++    pub message_count: u64,
++    #[serde(rename = "updatedAtMs")]
++    pub updated_at_ms: u64,
++}
++
+ #[derive(Debug, Clone)]
+ pub struct PiCommandResult {
+     pub success: bool,
+@@ -388,7 +412,12 @@ impl PiLaunch {
+         let working_dir = resolve_workspace_root(workspace_override);
+         // Quota is optional; a failed bridge setup must not block chat
+         let usage_bridge = ensure_usage_bridge(&session_dir).ok();
+-        let standard = standard_args(&session_dir, usage_bridge.as_deref());
++        let resume_session = resolve_startup_session(&session_dir);
++        let standard = standard_args(
++            &session_dir,
++            usage_bridge.as_deref(),
++            resume_session.as_deref(),
++        );
+ 
+         let override_cmd = command_override
+             .or_else(|| std::env::var("MYFIGMA_PI_COMMAND").ok())
+@@ -419,7 +448,11 @@ fn ensure_usage_bridge(session_dir: &Path) -> Result<PathBuf, String> {
+     Ok(path)
+ }
+ 
+-fn standard_args(session_dir: &Path, usage_bridge: Option<&Path>) -> Vec<String> {
++fn standard_args(
++    session_dir: &Path,
++    usage_bridge: Option<&Path>,
++    resume_session: Option<&Path>,
++) -> Vec<String> {
+     let mut args = vec![
+         "--mode".to_string(),
+         "rpc".to_string(),
+@@ -428,12 +461,307 @@ fn standard_args(session_dir: &Path, usage_bridge: Option<&Path>) -> Vec<String>
+         "--session-dir".to_string(),
+         session_dir.to_string_lossy().into_owned(),
+     ];
++    if let Some(session_path) = resume_session {
++        args.extend([
++            "--session".to_string(),
++            session_path.to_string_lossy().into_owned(),
++        ]);
++    }
+     if let Some(bridge) = usage_bridge {
+         args.extend(["-e".to_string(), bridge.to_string_lossy().into_owned()]);
+     }
+     args
+ }
+ 
++pub fn is_safe_session_file_name(name: &str) -> bool {
++    let trimmed = name.trim();
++    if trimmed.is_empty()
++        || trimmed != name
++        || trimmed.contains(['/', '\\', '\0', ':'])
++        || trimmed.contains("..")
++        || !trimmed.to_ascii_lowercase().ends_with(".jsonl")
++    {
++        return false;
++    }
++    let mut comps = Path::new(trimmed).components();
++    matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none()
++}
++
++fn read_bounded_jsonl_line<R: BufRead>(
++    reader: &mut R,
++    buf: &mut Vec<u8>,
++    max_bytes: usize,
++) -> std::io::Result<Option<(String, bool)>> {
++    buf.clear();
++    let mut total = 0usize;
++    let mut truncated = false;
++    loop {
++        let avail = reader.fill_buf()?;
++        if avail.is_empty() {
++            if total == 0 {
++                return Ok(None);
++            }
++            break;
++        }
++        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
++            let chunk = &avail[..pos];
++            if !truncated {
++                let remain = max_bytes.saturating_sub(buf.len());
++                if chunk.len() <= remain {
++                    buf.extend_from_slice(chunk);
++                } else {
++                    buf.extend_from_slice(&chunk[..remain]);
++                    truncated = true;
++                }
++            }
++            reader.consume(pos + 1);
++            break;
++        } else {
++            let len = avail.len();
++            if !truncated {
++                let remain = max_bytes.saturating_sub(buf.len());
++                if len <= remain {
++                    buf.extend_from_slice(avail);
++                } else {
++                    buf.extend_from_slice(&avail[..remain]);
++                    truncated = true;
++                }
++            }
++            total += len;
++            reader.consume(len);
++        }
++    }
++    if buf.last() == Some(&b'\r') {
++        buf.pop();
++    }
++    Ok(Some((String::from_utf8_lossy(buf).into_owned(), truncated)))
++}
++
++fn format_preview_snippet(raw: &str) -> Option<String> {
++    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
++    if collapsed.is_empty() {
++        return None;
++    }
++    let count = collapsed.chars().count();
++    if count <= MAX_PREVIEW_CHARS {
++        return Some(collapsed);
++    }
++    let head: String = collapsed.chars().take(MAX_PREVIEW_CHARS).collect();
++    Some(format!("{head}…"))
++}
++
++fn extract_user_preview_from_content(content: Option<&Value>) -> Option<String> {
++    let content = content?;
++    if let Some(text) = content.as_str() {
++        return format_preview_snippet(text);
++    }
++    let arr = content.as_array()?;
++    let mut saw_image = false;
++    for block in arr {
++        match block.get("type").and_then(Value::as_str) {
++            Some("text") => {
++                if let Some(snippet) = block
++                    .get("text")
++                    .and_then(Value::as_str)
++                    .and_then(format_preview_snippet)
++                {
++                    return Some(snippet);
++                }
++            }
++            Some("image") => {
++                saw_image = true;
++            }
++            _ => {}
++        }
++    }
++    saw_image.then(|| "[参考图]".to_string())
++}
++
++fn scan_session_file(path: &Path, file_name: String) -> Option<SessionListItem> {
++    let file = std::fs::File::open(path).ok()?;
++    let updated_at_ms = file
++        .metadata()
++        .ok()
++        .and_then(|m| m.modified().ok())
++        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
++        .map(|d| d.as_millis() as u64)
++        .unwrap_or(0);
++
++    let mut reader = BufReader::new(file);
++    let mut buf = Vec::new();
++    let mut id: Option<String> = None;
++    let mut name: Option<String> = None;
++    let mut preview: Option<String> = None;
++    let mut message_count = 0u64;
++    let mut saw_valid_record = false;
++
++    while let Ok(Some((line, truncated))) =
++        read_bounded_jsonl_line(&mut reader, &mut buf, MAX_SCAN_LINE_BYTES)
++    {
++        if line.trim().is_empty() {
++            continue;
++        }
++        if truncated {
++            let prefix = &line[..line.len().min(4096)];
++            if prefix.contains("\"type\":\"message\"") || prefix.contains("\"type\": \"message\"") {
++                saw_valid_record = true;
++                message_count = message_count.saturating_add(1);
++                if preview.is_none()
++                    && (prefix.contains("\"role\":\"user\"")
++                        || prefix.contains("\"role\": \"user\""))
++                {
++                    preview = Some("[参考图]".to_string());
++                }
++            }
++            continue;
++        }
++        let Ok(record) = serde_json::from_str::<Value>(&line) else {
++            continue;
++        };
++        let Some(rec_type) = record.get("type").and_then(Value::as_str) else {
++            continue;
++        };
++        match rec_type {
++            "session" => {
++                saw_valid_record = true;
++                if id.is_none() {
++                    id = record
++                        .get("id")
++                        .and_then(Value::as_str)
++                        .map(str::trim)
++                        .filter(|s| !s.is_empty())
++                        .map(str::to_string);
++                }
++            }
++            "session_info" => {
++                saw_valid_record = true;
++                if let Some(next_name) = record
++                    .get("name")
++                    .and_then(Value::as_str)
++                    .map(str::trim)
++                    .filter(|s| !s.is_empty())
++                {
++                    name = Some(next_name.to_string());
++                }
++            }
++            "message" => {
++                saw_valid_record = true;
++                message_count = message_count.saturating_add(1);
++                if preview.is_none() {
++                    if let Some(msg) = record.get("message") {
++                        if msg.get("role").and_then(Value::as_str) == Some("user") {
++                            preview = extract_user_preview_from_content(msg.get("content"));
++                        }
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++
++    if !saw_valid_record {
++        return None;
++    }
++
++    let fallback_id = Path::new(&file_name)
++        .file_stem()
++        .and_then(|s| s.to_str())
++        .unwrap_or(&file_name)
++        .to_string();
++
++    Some(SessionListItem {
++        id: id.unwrap_or(fallback_id),
++        file_name,
++        path: path.to_path_buf(),
++        name,
++        preview,
++        message_count,
++        updated_at_ms,
++    })
++}
++
++pub fn list_sessions_in_dir(session_dir: &Path) -> Vec<SessionListItem> {
++    let Ok(entries) = std::fs::read_dir(session_dir) else {
++        return Vec::new();
++    };
++    let mut items = Vec::new();
++    for entry in entries.flatten() {
++        let Ok(file_type) = entry.file_type() else {
++            continue;
++        };
++        if !file_type.is_file() {
++            continue;
++        }
++        let Some(file_name) = entry.file_name().to_str().map(str::to_string) else {
++            continue;
++        };
++        if !is_safe_session_file_name(&file_name) {
++            continue;
++        }
++        if let Some(item) = scan_session_file(&entry.path(), file_name) {
++            items.push(item);
++        }
++    }
++    items.sort_by(|a, b| {
++        b.updated_at_ms
++            .cmp(&a.updated_at_ms)
++            .then_with(|| b.file_name.cmp(&a.file_name))
++    });
++    items
++}
++
++pub fn save_last_session(session_dir: &Path, session_file: &Path) -> Result<(), String> {
++    let file_name = session_file
++        .file_name()
++        .and_then(|n| n.to_str())
++        .ok_or_else(|| "无效的会话文件路径。".to_string())?;
++    if !is_safe_session_file_name(file_name) {
++        return Err("会话文件名不合法。".to_string());
++    }
++    let candidate = session_dir.join(file_name);
++    let meta = std::fs::symlink_metadata(&candidate)
++        .map_err(|_| "目标会话文件不存在于隔离会话目录中。".to_string())?;
++    if !meta.file_type().is_file() {
++        return Err("目标会话路径不是常规文件。".to_string());
++    }
++    let canon_dir = std::fs::canonicalize(session_dir).ok();
++    let canon_file = std::fs::canonicalize(session_file).ok();
++    if let (Some(d), Some(f)) = (canon_dir, canon_file) {
++        if f.parent() != Some(d.as_path()) {
++            return Err("目标会话文件不在隔离会话目录内。".to_string());
++        }
++    } else if session_file.parent() != Some(session_dir) {
++        return Err("目标会话文件不在隔离会话目录内。".to_string());
++    }
++    std::fs::write(session_dir.join(LAST_SESSION_MARKER), file_name)
++        .map_err(|e| format!("无法保存最近会话记录：{e}"))
++}
++
++pub fn resolve_startup_session(session_dir: &Path) -> Option<PathBuf> {
++    if std::env::var("MYFIGMA_PI_NO_RESUME").ok().as_deref() == Some("1") {
++        return None;
++    }
++    if let Ok(raw) = std::fs::read_to_string(session_dir.join(LAST_SESSION_MARKER)) {
++        let name = raw.trim();
++        if is_safe_session_file_name(name) {
++            let candidate = session_dir.join(name);
++            if std::fs::symlink_metadata(&candidate)
++                .map(|m| m.file_type().is_file())
++                .unwrap_or(false)
++                && scan_session_file(&candidate, name.to_string()).is_some()
++            {
++                return Some(candidate);
++            }
++        }
++    }
++    let sessions = list_sessions_in_dir(session_dir);
++    sessions
++        .iter()
++        .find(|s| s.message_count > 0)
++        .or_else(|| sessions.first())
++        .map(|s| s.path.clone())
++}
++
+ fn resolve_explicit_command(cmd: &str) -> Result<PathBuf, String> {
+     let direct = PathBuf::from(cmd);
+     if direct.is_file() {
+@@ -1135,6 +1463,67 @@ impl PiRpcClient {
+         })
+     }
+ 
++    pub fn set_session_name(&self, name: &str, timeout: Duration) -> Result<(), String> {
++        let trimmed = name.trim();
++        if trimmed.is_empty() {
++            return Err("会话名称不能为空。".to_string());
++        }
++        let mut payload = Map::new();
++        payload.insert("name".to_string(), Value::String(trimmed.to_string()));
++        let result = self.request("set_session_name", payload, timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "重命名会话失败。".to_string()));
++        }
++        Ok(())
++    }
++
++    pub fn switch_session(
++        &self,
++        session_path: &Path,
++        timeout: Duration,
++    ) -> Result<SwitchSessionOutcome, String> {
++        let mut payload = Map::new();
++        payload.insert(
++            "sessionPath".to_string(),
++            Value::String(session_path.to_string_lossy().into_owned()),
++        );
++        let result = self.request("switch_session", payload, timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "切换历史会话失败。".to_string()));
++        }
++        let cancelled = result
++            .data
++            .as_ref()
++            .and_then(|d| d.get("cancelled"))
++            .and_then(Value::as_bool)
++            .unwrap_or(false);
++        Ok(if cancelled {
++            SwitchSessionOutcome::Cancelled
++        } else {
++            SwitchSessionOutcome::Switched
++        })
++    }
++
++    pub fn get_messages(&self, timeout: Duration) -> Result<Vec<Value>, String> {
++        let result = self.request("get_messages", Map::new(), timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "读取会话消息失败。".to_string()));
++        }
++        Ok(result
++            .data
++            .as_ref()
++            .and_then(|d| d.get("messages"))
++            .and_then(Value::as_array)
++            .cloned()
++            .unwrap_or_default())
++    }
++
+     pub fn shutdown(&self) {
+         self.inner.shutdown();
+     }
+@@ -1204,6 +1593,13 @@ let messageCount = 0;
+ let cancelNextNewSession = false;
+ let ignoreEof = false;
+ let keepAliveTimer = null;
++let sessionName = '测试会话';
++let sessionFile = '/tmp/sess-12345678abcd.jsonl';
++let messages = [
++  { role: 'user', content: [{ type: 'text', text: '初始问题' }] },
++  { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '初始回答' }] },
++];
++let cancelNextSwitchSession = false;
+ const commandHistory = [];
+ const send = o => process.stdout.write(JSON.stringify(o) + '\n');
+ process.stdin.setEncoding('utf8');
+@@ -1242,8 +1638,8 @@ async function handle(rec) {
+         model: currentModel,
+         thinkingLevel: currentThinking,
+         sessionId: stats.sessionId,
+-        sessionFile: '/tmp/sess-12345678abcd.jsonl',
+-        sessionName: '测试会话',
++        sessionFile,
++        sessionName,
+         isStreaming: Boolean(activeRun),
+         messageCount,
+         pendingMessageCount: 0,
+@@ -1345,6 +1741,36 @@ async function handle(rec) {
+     });
+     return;
+   }
++  if (rec.type === 'set_session_name') {
++    const nextName = String(rec.name ?? '').trim();
++    if (!nextName) {
++      send({ id, type: 'response', command: 'set_session_name', success: false, error: 'Session name cannot be empty' });
++      return;
++    }
++    sessionName = nextName;
++    send({ id, type: 'response', command: 'set_session_name', success: true });
++    return;
++  }
++  if (rec.type === 'switch_session') {
++    if (cancelNextSwitchSession || String(rec.sessionPath ?? '').includes('cancel')) {
++      cancelNextSwitchSession = false;
++      send({ id, type: 'response', command: 'switch_session', success: true, data: { cancelled: true } });
++      return;
++    }
++    sessionFile = String(rec.sessionPath ?? '');
++    stats.sessionId = 'switched-sess-9999';
++    sessionName = '已切换的历史会话';
++    messages = [
++      { role: 'user', content: [{ type: 'text', text: '历史问题 A' }] },
++      { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '历史回答 A' }] },
++    ];
++    send({ id, type: 'response', command: 'switch_session', success: true, data: { cancelled: false } });
++    return;
++  }
++  if (rec.type === 'get_messages') {
++    send({ id, type: 'response', command: 'get_messages', success: true, data: { messages } });
++    return;
++  }
+   if (rec.type === 'prompt') {
+     const msg = String(rec.message ?? '');
+     const imgs = Array.isArray(rec.images) ? rec.images : [];
+@@ -2330,4 +2756,236 @@ async function handle(rec) {
+         );
+         let _ = std::fs::remove_dir_all(&dir);
+     }
++
++    #[test]
++    fn list_sessions_in_dir_parses_headers_latest_name_preview_count_skips_corrupt_and_sorts_newest_first() {
++        let dir = temp_dir("list-sessions");
++        // Subdirectory and non-jsonl file must be ignored
++        std::fs::create_dir_all(dir.join("nested")).unwrap();
++        std::fs::write(
++            dir.join("nested").join("nested.jsonl"),
++            "{\"type\":\"session\",\"id\":\"nested-id\"}\n",
++        )
++        .unwrap();
++        std::fs::write(dir.join("notes.txt"), "not a session").unwrap();
++        std::fs::write(dir.join("corrupt.jsonl"), "not-json\n{bad\n").unwrap();
++
++        let older = dir.join("2026-01-01_older.jsonl");
++        std::fs::write(
++            &older,
++            concat!(
++                "{\"type\":\"session\",\"id\":\"sess-old\",\"timestamp\":\"2026-01-01T00:00:00Z\"}\n",
++                "{corrupt-line}\n",
++                "{\"type\":\"session_info\",\"name\":\"初版名称\"}\n",
++                "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"   第一条   问题\\n换行内容   \"}]}}\n",
++                "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"回答 1\"}]}}\n",
++                "{\"type\":\"session_info\",\"name\":\"最终名称\"}\n",
++            ),
++        )
++        .unwrap();
++
++        std::thread::sleep(Duration::from_millis(30));
++
++        let newer = dir.join("2026-01-02_newer.jsonl");
++        std::fs::write(
++            &newer,
++            concat!(
++                "{\"type\":\"session\",\"id\":\"sess-new\",\"timestamp\":\"2026-01-02T00:00:00Z\"}\n",
++                "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"第二会话用户首句\"}}\n",
++            ),
++        )
++        .unwrap();
++
++        let items = list_sessions_in_dir(&dir);
++        assert_eq!(items.len(), 2, "must ignore subdirs, non-jsonl, and fully corrupt files");
++        assert_eq!(items[0].id, "sess-new");
++        assert_eq!(items[0].file_name, "2026-01-02_newer.jsonl");
++        assert_eq!(items[0].name, None);
++        assert_eq!(items[0].preview.as_deref(), Some("第二会话用户首句"));
++        assert_eq!(items[0].message_count, 1);
++
++        assert_eq!(items[1].id, "sess-old");
++        assert_eq!(items[1].file_name, "2026-01-01_older.jsonl");
++        assert_eq!(items[1].name.as_deref(), Some("最终名称"));
++        assert_eq!(items[1].preview.as_deref(), Some("第一条 问题 换行内容"));
++        assert_eq!(items[1].message_count, 2);
++
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn resolve_startup_session_prefers_valid_last_session_rejects_traversal_and_falls_back_to_newest() {
++        let dir = temp_dir("startup-resume");
++        assert_eq!(resolve_startup_session(&dir), None, "empty dir has no startup session");
++
++        let s1 = dir.join("2026-01-01_s1.jsonl");
++        std::fs::write(
++            &s1,
++            "{\"type\":\"session\",\"id\":\"s1\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n",
++        )
++        .unwrap();
++        std::thread::sleep(Duration::from_millis(30));
++        let s2 = dir.join("2026-01-02_s2.jsonl");
++        std::fs::write(
++            &s2,
++            "{\"type\":\"session\",\"id\":\"s2\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"world\"}}\n",
++        )
++        .unwrap();
++
++        // Without marker -> picks newest non-empty session (s2)
++        assert_eq!(resolve_startup_session(&dir), Some(s2.clone()));
++
++        // Save s1 as last session -> prefers s1
++        save_last_session(&dir, &s1).unwrap();
++        assert_eq!(resolve_startup_session(&dir), Some(s1.clone()));
++
++        // Path traversal in last-session.txt -> rejected, falls back to newest (s2)
++        std::fs::write(dir.join("last-session.txt"), "../evil.jsonl").unwrap();
++        assert_eq!(resolve_startup_session(&dir), Some(s2.clone()));
++
++        // Save outside dir -> rejected
++        let outside = temp_dir("outside-dir").join("outside.jsonl");
++        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
++        std::fs::write(&outside, "{\"type\":\"session\",\"id\":\"ext\"}\n").unwrap();
++        assert!(save_last_session(&dir, &outside).is_err());
++
++        // Prefer newest non-empty over newer empty session
++        std::thread::sleep(Duration::from_millis(30));
++        let empty_newer = dir.join("2026-01-03_empty.jsonl");
++        std::fs::write(&empty_newer, "{\"type\":\"session\",\"id\":\"s3\"}\n").unwrap();
++        std::fs::remove_file(dir.join("last-session.txt")).unwrap();
++        assert_eq!(resolve_startup_session(&dir), Some(s2));
++
++        let _ = std::fs::remove_dir_all(outside.parent().unwrap());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn pi_launch_resolve_appends_session_arg_only_when_history_exists() {
++        let dir = temp_dir("launch-session-arg");
++        let fake = write_fake_pi(&dir);
++        let empty_launch = PiLaunch::resolve(dir.clone(), Some(fake.to_string_lossy().into_owned()), None).unwrap();
++        assert!(
++            !empty_launch.args.iter().any(|a| a == "--session"),
++            "empty session_dir must NOT pass --session"
++        );
++
++        let hist = dir.join("2026-01-01_hist.jsonl");
++        std::fs::write(
++            &hist,
++            "{\"type\":\"session\",\"id\":\"h1\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n",
++        )
++        .unwrap();
++        let resumed_launch = PiLaunch::resolve(dir.clone(), Some(fake.to_string_lossy().into_owned()), None).unwrap();
++        let pos = resumed_launch
++            .args
++            .iter()
++            .position(|a| a == "--session")
++            .expect("history session_dir must pass --session");
++        assert_eq!(resumed_launch.args[pos + 1], hist.to_string_lossy());
++
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn rpc_client_set_session_name_switch_session_and_get_messages_work_and_handle_cancel() {
++        let dir = temp_dir("rpc-session-apis");
++        let fake = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(dir.clone(), Some(fake.to_string_lossy().into_owned()), None).unwrap();
++        let (handler, _settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler).unwrap();
++
++        let initial_msgs = client.get_messages(Duration::from_secs(5)).unwrap();
++        assert_eq!(initial_msgs.len(), 2);
++
++        assert!(client.set_session_name("   ", Duration::from_secs(5)).is_err());
++        client.set_session_name("重构后会话", Duration::from_secs(5)).unwrap();
++        let st = client.get_state(Duration::from_secs(5)).unwrap();
++        assert_eq!(st.session_name.as_deref(), Some("重构后会话"));
++
++        let cancelled = client
++            .switch_session(Path::new("cancel-me.jsonl"), Duration::from_secs(5))
++            .unwrap();
++        assert_eq!(cancelled, SwitchSessionOutcome::Cancelled);
++
++        let target = dir.join("target.jsonl");
++        let switched = client.switch_session(&target, Duration::from_secs(5)).unwrap();
++        assert_eq!(switched, SwitchSessionOutcome::Switched);
++        let st2 = client.get_state(Duration::from_secs(5)).unwrap();
++        assert_eq!(st2.session_name.as_deref(), Some("已切换的历史会话"));
++        let msgs2 = client.get_messages(Duration::from_secs(5)).unwrap();
++        assert_eq!(msgs2.len(), 2);
++        assert!(msgs2[0].to_string().contains("历史问题 A"));
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    #[ignore = "live Pi 1.8.0 session rename, switch_session, and --session restart resume smoke"]
++    fn real_pi_session_rename_switch_and_resume_smoke() {
++        let home = std::env::var("USERPROFILE").ok().map(PathBuf::from);
++        let settings_path = home.as_ref().map(|p| p.join(".pi").join("agent").join("settings.json"));
++        let settings_before = settings_path.as_ref().and_then(|p| std::fs::read(p).ok());
++
++        let dir = temp_dir("real-pi-session-resume");
++        // Seed two valid Pi v3 session files in the isolated session_dir so no LLM call is needed
++        let sess_a = dir.join("2026-01-01T00-00-00-000Z_sess-a.jsonl");
++        std::fs::write(
++            &sess_a,
++            concat!(
++                "{\"type\":\"session\",\"version\":3,\"id\":\"sess-a\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"E:\\\\GitRay\\\\MyFigma\"}\n",
++                "{\"type\":\"message\",\"id\":\"m1\",\"parentId\":null,\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"会话 A 的历史消息\"}],\"timestamp\":1767225601000}}\n",
++            ),
++        )
++        .unwrap();
++        std::thread::sleep(Duration::from_millis(30));
++        let sess_b = dir.join("2026-01-02T00-00-00-000Z_sess-b.jsonl");
++        std::fs::write(
++            &sess_b,
++            concat!(
++                "{\"type\":\"session\",\"version\":3,\"id\":\"sess-b\",\"timestamp\":\"2026-01-02T00:00:00.000Z\",\"cwd\":\"E:\\\\GitRay\\\\MyFigma\"}\n",
++                "{\"type\":\"message\",\"id\":\"m2\",\"parentId\":null,\"timestamp\":\"2026-01-02T00:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"会话 B 的历史消息\"}],\"timestamp\":1767312001000}}\n",
++            ),
++        )
++        .unwrap();
++
++        // Launch 1: auto-resumes newest session B
++        let launch1 = PiLaunch::resolve(dir.clone(), None, None).unwrap();
++        let (h1, _, _) = RecordingHandler::new();
++        let c1 = PiRpcClient::start(&launch1, h1).unwrap();
++        let st1 = c1.get_state(Duration::from_secs(20)).unwrap();
++        assert_eq!(st1.session_id.as_deref(), Some("sess-b"));
++        let msgs1 = c1.get_messages(Duration::from_secs(20)).unwrap();
++        assert!(msgs1.iter().any(|m| m.to_string().contains("会话 B 的历史消息")));
++
++        // Rename B, then switch to A, rename A, persist last-session.txt
++        c1.set_session_name("实时Pi会话B", Duration::from_secs(20)).unwrap();
++        assert_eq!(
++            c1.switch_session(&sess_a, Duration::from_secs(20)).unwrap(),
++            SwitchSessionOutcome::Switched
++        );
++        c1.set_session_name("实时Pi会话A", Duration::from_secs(20)).unwrap();
++        save_last_session(&dir, &sess_a).unwrap();
++        c1.shutdown();
++
++        // Launch 2: auto-resumes A via --session and recovers exact name & message
++        let launch2 = PiLaunch::resolve(dir.clone(), None, None).unwrap();
++        let (h2, _, _) = RecordingHandler::new();
++        let c2 = PiRpcClient::start(&launch2, h2).unwrap();
++        let st2 = c2.get_state(Duration::from_secs(20)).unwrap();
++        assert_eq!(st2.session_id.as_deref(), Some("sess-a"));
++        assert_eq!(st2.session_name.as_deref(), Some("实时Pi会话A"));
++        let msgs2 = c2.get_messages(Duration::from_secs(20)).unwrap();
++        assert!(msgs2.iter().any(|m| m.to_string().contains("会话 A 的历史消息")));
++        c2.shutdown();
++
++        let listed = list_sessions_in_dir(&dir);
++        assert!(listed.iter().any(|s| s.id == "sess-a" && s.name.as_deref() == Some("实时Pi会话A")));
++        assert!(listed.iter().any(|s| s.id == "sess-b" && s.name.as_deref() == Some("实时Pi会话B")));
++
++        let settings_after = settings_path.as_ref().and_then(|p| std::fs::read(p).ok());
++        assert_eq!(settings_before, settings_after);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
+ }
