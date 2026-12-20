@@ -9,7 +9,9 @@ const exe = resolve(process.argv[2]);
 const useWindowsClipboard = process.argv.includes('--windows-clipboard');
 const testInsert = process.argv.includes('--insert');
 const noInsert = process.argv.includes('--insert-disabled');
+const testTheme = process.argv.includes('--theme');
 assert.ok(!(testInsert && noInsert), '选择一种回贴测试模式');
+assert.ok(!testTheme || (!testInsert && !noInsert), '主题验收使用普通聊天夹具');
 const fixtureName = noInsert ? 'myfigma-ligma-pi-insert-disabled' :
   testInsert ? 'myfigma-ligma-pi-insert-fixture' : 'myfigma-ligma-pi-test';
 assert.equal(basename(exe), `${fixtureName}.exe`, '只允许使用一次性构建');
@@ -454,6 +456,19 @@ try {
   const agentsHeight = await editor.ui('innerHeight - document.querySelector("#native-agents-heading").getBoundingClientRect().top');
   const agentsOpen = () => panel.ui(`Math.abs(innerWidth - 306) <= 2 && Math.abs(innerHeight - ${agentsHeight}) <= 2 && !document.hidden`);
   await wait(agentsOpen, 'Pi 在 Agents 内容区可见并为原生调整宽度保留边缘');
+  if (testTheme) {
+    // Only the synthetic Figma endpoint supplies colors; Ligma and the Pi sibling
+    // must carry them across the real native theme notification path
+    for (const [mode, color] of [['dark', '#21252b'], ['light', '#edf2f8']]) {
+      await editor.ui(`(() => {
+        document.body.setAttribute('data-preferred-theme', ${JSON.stringify(mode)});
+        document.body.style.setProperty('--color-bg', ${JSON.stringify(color)});
+      })()`);
+      await wait(() => panel.ui(`document.documentElement.classList.contains(${JSON.stringify(mode)}) &&
+        getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === ${JSON.stringify(color)}`),
+      `Pi 面板跟随 Ligma ${mode} 主题`);
+    }
+  }
   assert.equal(await panel.ui('document.querySelector("textarea").value'), 'Disposable draft #94');
   assert.deepEqual(await draftPreviewSize(), useWindowsClipboard ? [8, 6] : [1, 1]);
   await editor.click('#agents-heading');

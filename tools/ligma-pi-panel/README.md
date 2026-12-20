@@ -136,11 +136,12 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 
 ## #97：窄栏消息阅读
 
-在 308px 和 200px 的 Chromium/Edge 测试中验证主题跟随、长中文与宽表格／代码块不撑宽侧栏、代码复制、工具折叠与上滚不抢位置。合并后同时复跑了 #99 状态栏测试。真实 Windows Agents 侧栏里的登录验收仍待完成。
+在 308px 和 200px 的 Chromium/Edge 测试中验证长中文与宽表格／代码块不撑宽侧栏、代码复制、工具折叠与上滚不抢位置。`test-editor.mjs --theme` 只替换设计端点的主题颜色，验证真实 WebView2 中 Pi 随原生主题通知在深浅之间切换；#95 基线失败、#97 集成构建通过。合并后同时复跑了 #99 状态栏测试。真实 Windows Agents 侧栏里的登录验收仍待完成。
 
 ```bash
 node "$workflow/test-thread.mjs" "$scratch/dist"
 node "$workflow/test-reading.mjs" "$scratch/dist"
+node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe" --theme
 node "$workflow/test-status-models.mjs" "$scratch/dist"
 ```
 
