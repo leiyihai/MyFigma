@@ -84,7 +84,7 @@ node "$workflow/test-draft.mjs" "$scratch/dist"
   - 阻塞渲染器竞态（`#hold` 阻塞 Tab B → 点击确认 → 释放前切到 Tab A 再切回 Tab B）：共享内存令牌即时清零，释放后 `createImage` 与 `createRectangle` 调用数均为 0，状态提示「回贴目标已变化」。
   - 只读（`mode !== 'default'` 及 `default` 模式下 `createImage` 抛权限异常）、断连、缺少或不一致的 `fileKey` 均干净拒写（「无法确认可写」），保留预览和「复制图片」。
   - 超时（`#block` 超过 2 秒派发窗口）：返回「结果未知」前已清零共享内存，释放后无迟到 `createImage` / `createRectangle` 调用且无自动重试；`createRectangle` 后失败与回执不完整均报告「结果未知」且不自动重试。
-- **默认关闭与回归**：不带特性的 `--insert-disabled` 与默认 `#94` 构建看不到 `.pi-insert` UI 且二进制不含测试 PNG 与 `myfigma-pi-insert-gate`；`test-draft.mjs` 与 `#94` 编辑器回归均通过。
+- **默认关闭与回归**：不带特性的 `--insert-disabled` 与默认 `#94` 构建看不到 `.pi-insert` UI 且二进制不含测试 PNG 与 `myfigma-pi-insert-gate`；`test-draft.mjs` 与 `#94` 编辑器回归均通过。合入 #97 后，在普通用户权限下重跑 `--insert` 通过；夹具只断言对应卡片或输入区的预览，不会误选消息区的图片放大查看器。
 
 ### 真实 Windows 账号：待实机验收（不以替身代替）
 
@@ -128,7 +128,7 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 
 - **自动化通过（Fake Pi + 单元测试）**：`cargo test --locked --offline` 63 通过 / 0 失败（含 `pi_rpc` 5 项 + `pi_chat` 1 项）；`test-thread.mjs` 通过（安全 Markdown、代码块复制、表格横滚容器、工具折叠、上滚不抢位置、零 `innerHTML`）；`0001`–`0006` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`；`myfigma-ligma-pi.exe`、`myfigma-ligma-pi-test.exe`、`myfigma-ligma-pi-insert-fixture.exe` 均通过 `--locked --offline` release 构建。
 - **真实 Pi 1.8.0 RPC 冒烟通过**：`real_pi_receives_image_png_and_streams_reply` 使用本机已配置模型在独立临时 `--session-dir` 发送 16×16 PNG，真实 Pi `get_messages` 含精确非空 `image/png` 块并返回流式回复（「已收到，图中是左蓝右橙的渐变图。」），退出后 `~/.pi/agent/settings.json` 与 `~/.pi/agent/sessions` 均未变化。
-- **待普通用户权限（Medium Integrity）终端与实机复验**：当前自动化环境为 High Integrity 提权终端，WebView2 忽略 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 且 Edge 无头自动降权分离 stdout，因此 `test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-draft.mjs`、`test-editor.mjs` 回归及真实登录 Ligma 面板实机验收需在普通用户权限终端执行。
+- **普通权限 Windows 回归**：合入 #97 后，`test-chat.mjs`（Fake Pi）、`test-editor.mjs`（普通构建与 `--insert`）、`test-draft.mjs` 均通过。仍需复验 `test-chat.mjs --real-pi` 及真实登录 Ligma 面板；真实 Pi RPC 冒烟与合成文档通过，不代替登录后的面板验收。
 
 ## #97：窄栏消息阅读
 
