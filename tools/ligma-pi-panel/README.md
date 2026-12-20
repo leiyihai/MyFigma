@@ -88,7 +88,11 @@ node "$workflow/test-draft.mjs" "$scratch/dist"
 
 ### 真实 Windows 账号：待实机验收（不以替身代替）
 
-单独构建候选，不覆盖现有正式版 exe；使用独立验收身份（`io.github.leiyihai.myfigma.ligma-pi-insert-acceptance`）在可丢弃测试 Design 文件中完成同页、切页、同名跨文件及「复制图片」实机验收后，再关闭 #95。
+单独构建候选，不覆盖现有正式版 exe；仅使用独立验收身份（`io.github.leiyihai.myfigma.ligma-pi-insert-acceptance`）登录。不要在生产稿里测试。
+
+1. 在可丢弃 Design A 选中一层，在 Pi 打开测试结果；仅预览不应新增图层。点击「插入当前页面」，核对文件和页面，确认；仅新增一个 16×16「Pi 测试图」，原图层、选区不变。
+2. 再次打开确认，先切到 A 的另一页，再点「确认插入」；两页均不得新增。重新发起并确认后，只在新页新增一层。
+3. 在 A 打开确认后切到同名 Design B，再打开 Pi 并点「确认插入」；两份文件均不得新增。重新发起并确认后，只在 B 当前页新增一层。检查失败时仍有预览和「复制图片」。完成以上实机步骤后再关闭 #95。
 
 ```bash
 (
