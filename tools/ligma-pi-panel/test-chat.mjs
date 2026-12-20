@@ -2,20 +2,23 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { checkWorkspaceSlash } from './workspace-slash-check.mjs';
 import { canvasFixture, checkNativeCanvas } from './native-canvas-check.mjs';
+import { pigmaFixture, checkPigmaLocale, checkPigmaOriginal } from './pigma-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const exe = resolve(process.argv[2]);
 const realPi = process.argv.includes('--real-pi');
 const workspaceSlash = process.argv.includes('--workspace-slash');
 const nativeCanvas = process.argv.includes('--native-canvas');
-assert.ok(Number(realPi) + Number(workspaceSlash) + Number(nativeCanvas) <= 1, '一次只选择一种测试模式');
+const pigma = process.argv.includes('--pigma');
+assert.ok(Number(realPi) + Number(workspaceSlash) + Number(nativeCanvas) + Number(pigma) <= 1, '一次只选择一种测试模式');
 const fixtureName = 'myfigma-ligma-pi-test';
 assert.equal(basename(exe), `${fixtureName}.exe`, '只允许使用一次性构建 myfigma-ligma-pi-test.exe');
 assert.ok(statSync(exe).isFile(), '未找到测试构建');
@@ -33,7 +36,8 @@ const temp = mkdtempSync(join(tmpdir(), 'myfigma-pi-chat-'));
 const sessionDir = join(temp, 'sessions');
 const fakeLog = join(temp, 'fake-pi.jsonl');
 const fakeScript = join(__dirname, 'fake-pi-rpc.mjs');
-const workspace = workspaceSlash ? join(temp, 'Fixture Default') : resolve(__dirname, '..', '..');
+const workspace = workspaceSlash ? join(temp, 'Fixture Default') : pigma ? join(temp, 'Fixture Pigma') : resolve(__dirname, '..', '..');
+if (pigma) mkdirSync(workspace);
 const secondWorkspace = join(temp, '工作区 B');
 const missingWorkspace = join(temp, '失效工作区');
 if (workspaceSlash) {
@@ -81,7 +85,7 @@ const fixture = `<!doctype html><title>Disposable editor #96</title>
 </div></aside>
 <main id="canvas"><button value="0" onclick="this.textContent='Canvas ' + (++this.value)">Canvas</button></main>
 <aside id="properties"><button id="props" value="0" onclick="this.textContent='Properties ' + (++this.value)">Properties</button></aside>
-</div>${nativeCanvas ? canvasFixture : ''}`;
+</div>${nativeCanvas ? canvasFixture : ''}${pigma ? pigmaFixture : ''}`;
 
 const key = `MyFigmaPi96A${started}`;
 const design = `design/${key}/Disposable-96`;
@@ -100,7 +104,8 @@ if (realPi) {
   env.FAKE_PI_LOG = fakeLog;
 }
 
-const app = spawn(exe, [`figma://${design}`], { env, stdio: 'ignore' });
+let app = spawn(exe, [`figma://${design}`], { env, stdio: 'ignore' });
+let targetSince = started;
 const sockets = new Set();
 
 function readFakeLog() {
@@ -123,7 +128,7 @@ async function wait(check, description, maxTries = 80) {
 async function targets(dir = profile) {
   try {
     const file = join(dir, 'EBWebView', 'DevToolsActivePort');
-    if (statSync(file).mtimeMs < started) return [];
+    if (statSync(file).mtimeMs < targetSince) return [];
     const port = Number(readFileSync(file, 'utf8').split(/\r?\n/)[0]);
     return await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) })).json();
   } catch {
@@ -216,6 +221,25 @@ validation: try {
   const panel = await connect(panelTarget);
   await wait(() => panel.ui('!document.hidden && !!document.querySelector(\'button[aria-label="发送"]\') && !!document.querySelector(".aui-thread-viewport")'), 'Pi 聊天界面与发送按钮可见');
 
+  if (pigma) {
+    await checkPigmaLocale({ editor, wait });
+    await checkPigmaOriginal({ panel, wait, workspace, restart: async () => {
+      for (const ws of sockets) ws.close();
+      sockets.clear();
+      const old = app;
+      const closed = new Promise(resolve => old.once('exit', resolve));
+      execFileSync('taskkill.exe', ['/PID', String(old.pid), '/T', '/F'], { stdio: 'ignore' });
+      await closed;
+      await sleep(400);
+      targetSince = Date.now();
+      app = spawn(exe, [`figma://${design}`], { env, stdio: 'ignore' });
+      const restartedEditor = await openDesign(key, design, 'Disposable editor #96');
+      await restartedEditor.click('button[aria-label="Pi"]');
+      return connect(await wait(async () => (await targets(join(profile, 'PiDraftWebView')))
+        .find(t => t.url.endsWith('/pi-draft.html')), '重启后 Pi 面板'));
+    } });
+    break validation;
+  }
   if (nativeCanvas) {
     const otherKey = key + 'NativeB';
     const otherPath = `design/${otherKey}/Disposable-96-B`;
@@ -525,5 +549,14 @@ validation: try {
       // Already exited
     }
   }
-  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // WebView2 and its Fake Pi child may release the test workspace after taskkill returns.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(temp, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (attempt >= 20 || !['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error;
+      await sleep(250);
+    }
+  }
 }

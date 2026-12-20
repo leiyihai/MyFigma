@@ -638,6 +638,28 @@ async function handleRecord(record) {
   if (record.type === 'prompt') {
     const message = String(record.message ?? '');
     const images = Array.isArray(record.images) ? record.images : [];
+    if (message.includes('[pigma-original]')) {
+      recordSessionMessage({ role: 'user', content: [{ type: 'text', text: message }] });
+      writeRecord({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
+      const path = '4k-artifact.png';
+      writeFileSync(join(process.cwd(), path), Buffer.from(makeSolidPngBase64(3840, 2160, [30, 100, 160, 255]), 'base64'));
+      for (let i = 0; i < 2; i++) {
+        const uiId = `publish-${id}-${i}`;
+        const pending = new Promise(resolve => pendingUi.set(uiId, resolve));
+        writeRecord({ type: 'extension_ui_request', id: uiId, method: 'input', title: 'pigma:image:1', placeholder: path });
+        const response = await pending;
+        const value = JSON.parse(response.value || '{}');
+        const result = {
+          role: 'toolResult', toolCallId: uiId, toolName: 'publish_generated_image', isError: !value.ok,
+          details: value.ok ? { pigmaOriginal: value.token } : {},
+          content: [{ type: 'text', text: value.ok ? '已交付原件' : (value.error || '无法交付') }],
+        };
+        recordSessionMessage(result);
+        writeRecord({ type: 'message_end', message: result });
+      }
+      emitFinalReply('4K 图已生成');
+      return;
+    }
     if (/\[canvas-(read|write|hold|update|partial)\]/.test(message)) {
       writeRecord({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
       let callSeq = 0;
