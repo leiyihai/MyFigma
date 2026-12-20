@@ -1,0 +1,3653 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index b105431..49f2d29 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -75,13 +75,29 @@ body {
+   flex-direction: column;
+ }
+ 
+-header {
++header, .pi-header {
+   padding: 9px 12px;
+   font-size: 12px;
+   font-weight: 600;
+   border-bottom: 1px solid var(--border);
+   flex-shrink: 0;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.pi-new-session {
++  padding: 2px 8px;
++  font-size: 11px;
++  font-weight: 500;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: transparent;
++  color: var(--text);
++  cursor: pointer;
+ }
++.pi-new-session:disabled { opacity: 0.5; cursor: default; }
+ 
+ main {
+   min-width: 0;
+@@ -250,6 +266,10 @@ main {
+   line-height: 1.45;
+   overflow-wrap: anywhere;
+ }
++.aui-message-aborted {
++  font-size: 11px;
++  color: var(--text-secondary);
++}
+ 
+ /* Collapsible reasoning & tool process (default closed, single-line summary) */
+ .aui-reasoning-group,
+@@ -620,6 +640,16 @@ main {
+   gap: 6px;
+ }
+ 
++.pi-stop {
++  padding: 4px 10px;
++  border: 1px solid var(--error);
++  border-radius: 5px;
++  background: transparent;
++  color: var(--error);
++  cursor: pointer;
++}
++.pi-stop:disabled { opacity: 0.5; cursor: default; }
++
+ .pi-send {
+   padding: 4px 12px;
+   border: 1px solid transparent;
+diff --git a/dist/pi-draft.html b/dist/pi-draft.html
+index 69630a6..87abaa7 100644
+--- a/dist/pi-draft.html
++++ b/dist/pi-draft.html
+@@ -10,7 +10,10 @@
+   <script type="module" src="pi-panel/app.js"></script>
+ </head>
+ <body>
+-  <header>Pi</header>
++  <header class="pi-header">
++    <span>Pi</span>
++    <button type="button" class="pi-new-session" aria-label="新建会话">新建会话</button>
++  </header>
+   <main>
+     <section class="aui-thread-root" aria-label="Pi 对话">
+       <div class="aui-thread-viewport" role="log" aria-live="polite"></div>
+@@ -21,6 +24,7 @@
+       <p role="status">粘贴 PNG 作为参考图，显式点击发送</p>
+       <textarea aria-label="Pi 草稿" placeholder="输入内容或粘贴参考 PNG（Ctrl+Enter 发送）" autocomplete="off" spellcheck="false"></textarea>
+       <div class="pi-composer-actions">
++        <button type="button" class="pi-stop" aria-label="停止" hidden>停止</button>
+         <button type="button" class="pi-send" aria-label="发送">发送</button>
+       </div>
+     </section>
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+index ec6da07..3f1e325 100644
+--- a/dist/pi-panel/app.js
++++ b/dist/pi-panel/app.js
+@@ -31,6 +31,8 @@ function fileToBase64(file) {
+ export function mountPiPanel({
+   threadRoot,
+   sendButton,
++  stopButton = null,
++  newSessionButton = null,
+   draftInput,
+   statusRoot = null,
+   draftApi,
+@@ -42,6 +44,8 @@ export function mountPiPanel({
+   let busy = false;
+   let sending = false;
+   let switching = false;
++  let stopping = false;
++  let resetting = false;
+   let nextRequestId = 0;
+   let pendingSend = null;
+   const pendingCopies = new Map();
+@@ -82,11 +86,23 @@ export function mountPiPanel({
+ 
+   let statusBar = null;
+ 
+-  const updateSendState = () => {
++  const updateControls = () => {
++    const active = busy || sending || stopping;
+     const hasContent = draftApi.getDraftText().trim().length > 0 || draftApi.getAttachments().length > 0;
+-    sendButton.disabled = busy || sending || switching || !hasContent;
++    sendButton.disabled = active || resetting || switching || !hasContent;
+     sendButton.textContent = sending ? '发送中…' : busy ? '回复中…' : '发送';
+-    statusBar?.setInteractionState({ busy, sending, switching });
++
++    statusBar?.setInteractionState({ busy: active || resetting, sending, switching });
++
++    if (stopButton) {
++      stopButton.hidden = !active;
++      stopButton.disabled = !active || stopping;
++      stopButton.textContent = stopping ? '停止中…' : '停止';
++    }
++    if (newSessionButton) {
++      newSessionButton.disabled = active || resetting || switching;
++      newSessionButton.textContent = resetting ? '新建中…' : '新建会话';
++    }
+   };
+ 
+   if (statusRoot) {
+@@ -110,7 +126,7 @@ export function mountPiPanel({
+         }
+       },
+       onSelectModel: (provider, modelId) => {
+-        if (busy || sending || switching) {
++        if (busy || sending || stopping || resetting || switching) {
+           draftApi.setStatus('任务运行中，暂时不能切换模型。', true);
+           return;
+         }
+@@ -119,7 +135,7 @@ export function mountPiPanel({
+           return;
+         }
+         switching = true;
+-        updateSendState();
++        updateControls();
+         draftApi.setStatus(`正在切换模型：${modelId}…`, false);
+         host.postMessage(JSON.stringify({
+           channel: CHANNEL,
+@@ -130,7 +146,7 @@ export function mountPiPanel({
+         }));
+       },
+       onSelectThinkingLevel: level => {
+-        if (busy || sending || switching) {
++        if (busy || sending || stopping || resetting || switching) {
+           draftApi.setStatus('任务运行中，暂时不能切换推理档位。', true);
+           return;
+         }
+@@ -139,7 +155,7 @@ export function mountPiPanel({
+           return;
+         }
+         switching = true;
+-        updateSendState();
++        updateControls();
+         draftApi.setStatus(`正在切换推理档位：${level}…`, false);
+         host.postMessage(JSON.stringify({
+           channel: CHANNEL,
+@@ -151,11 +167,11 @@ export function mountPiPanel({
+     });
+   }
+ 
+-  draftApi.onChange(updateSendState);
+-  updateSendState();
++  draftApi.onChange(updateControls);
++  updateControls();
+ 
+   const submit = async () => {
+-    if (busy || sending || switching) return;
++    if (busy || sending || stopping || resetting || switching) return;
+     const text = draftApi.getDraftText();
+     const attachments = draftApi.getAttachments();
+     if (!text.trim() && attachments.length === 0) return;
+@@ -165,7 +181,7 @@ export function mountPiPanel({
+     }
+ 
+     sending = true;
+-    updateSendState();
++    updateControls();
+     draftApi.setStatus('正在发送给 Pi…', false);
+ 
+     let encodedImages;
+@@ -177,7 +193,7 @@ export function mountPiPanel({
+       }
+     } catch (error) {
+       sending = false;
+-      updateSendState();
++      updateControls();
+       draftApi.setStatus(error?.message || '读取参考图失败，草稿已保留。', true);
+       return;
+     }
+@@ -193,7 +209,41 @@ export function mountPiPanel({
+     }));
+   };
+ 
++  const requestAbort = () => {
++    if (!(busy || sending) || stopping) return;
++    if (!host) return;
++    stopping = true;
++    updateControls();
++    draftApi.setStatus('正在停止当前任务…', false);
++    const requestId = `abort-${++nextRequestId}`;
++    host.postMessage(JSON.stringify({
++      channel: CHANNEL,
++      cmd: 'abort',
++      requestId,
++    }));
++  };
++
++  const requestNewSession = () => {
++    if (busy || sending || stopping || resetting || switching) return;
++    if (!host) {
++      thread.clear();
++      draftApi.setStatus('已开启新会话，可继续对话。', false);
++      return;
++    }
++    resetting = true;
++    updateControls();
++    draftApi.setStatus('正在开启新会话…', false);
++    const requestId = `new-session-${++nextRequestId}`;
++    host.postMessage(JSON.stringify({
++      channel: CHANNEL,
++      cmd: 'new_session',
++      requestId,
++    }));
++  };
++
+   sendButton.addEventListener('click', () => { void submit(); });
++  stopButton?.addEventListener('click', requestAbort);
++  newSessionButton?.addEventListener('click', requestNewSession);
+   draftInput.addEventListener('keydown', event => {
+     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+       event.preventDefault();
+@@ -225,7 +275,9 @@ export function mountPiPanel({
+           if (typeof data.switching === 'boolean') {
+             switching = data.switching;
+           }
+-          updateSendState();
++          stopping = Boolean(data.stopping);
++          resetting = Boolean(data.resetting);
++          updateControls();
+           break;
+         case 'session_status':
+           statusBar?.updateStatus(data.status);
+@@ -243,7 +295,7 @@ export function mountPiPanel({
+             // Preserve previous model/thinking selection, conversation, draft text, and attachments.
+             draftApi.setStatus(data.error || '切换失败，当前选择保持不变。', true);
+           }
+-          updateSendState();
++          updateControls();
+           break;
+         case 'refresh_result':
+           if (!data.ok && data.error) {
+@@ -265,13 +317,34 @@ export function mountPiPanel({
+             // Preserve draft text and attachments on rejection or failure!
+             draftApi.setStatus(data.error || '发送失败，草稿和附件已保留。', true);
+           }
+-          updateSendState();
++          updateControls();
+           break;
+         }
++        case 'abort_result':
++          stopping = false;
++          if (!data.ok && data.error) {
++            draftApi.setStatus(data.error, true);
++          } else if (data.alreadyIdle) {
++            busy = false;
++            sending = false;
++            draftApi.setStatus('当前无运行中的任务。', false);
++          }
++          updateControls();
++          break;
++        case 'new_session_result':
++          resetting = false;
++          if (data.ok && !data.cancelled) {
++            thread.clear();
++            draftApi.setStatus('已开启新会话，可继续对话。', false);
++          } else {
++            draftApi.setStatus(data.error || '新建会话已取消，当前对话已保留。', !data.cancelled);
++          }
++          updateControls();
++          break;
+         case 'assistant_start':
+           busy = true;
+           thread.ensureAssistantMessage(data.messageId);
+-          updateSendState();
++          updateControls();
+           break;
+         case 'text_delta':
+           thread.appendAssistantTextDelta(data.messageId, data.delta || '');
+@@ -339,9 +412,10 @@ export function mountPiPanel({
+         case 'agent_settled':
+           busy = false;
+           sending = false;
+-          thread.settleAll();
+-          draftApi.setStatus(data.aborted ? '已停止生成。' : '就绪', false);
+-          updateSendState();
++          stopping = false;
++          thread.settleAll({ aborted: Boolean(data.aborted) });
++          draftApi.setStatus(data.aborted ? '已停止当前任务，可继续对话。' : '就绪', false);
++          updateControls();
+           break;
+         case 'status':
+           draftApi.setStatus(data.text || '', Boolean(data.isError));
+@@ -350,10 +424,12 @@ export function mountPiPanel({
+           busy = false;
+           sending = false;
+           switching = false;
++          stopping = false;
++          resetting = false;
+           pendingSend = null;
+           thread.settleAll();
+           draftApi.setStatus(data.error || 'Pi 进程已退出。', true);
+-          updateSendState();
++          updateControls();
+           break;
+       }
+     });
+@@ -376,6 +452,8 @@ function init() {
+   mountPiPanel({
+     threadRoot: document.querySelector('.aui-thread-root'),
+     sendButton: document.querySelector('button[aria-label="发送"]'),
++    stopButton: document.querySelector('button[aria-label="停止"]'),
++    newSessionButton: document.querySelector('button[aria-label="新建会话"]'),
+     draftInput: document.querySelector('textarea[aria-label="Pi 草稿"]'),
+     statusRoot: document.querySelector('.pi-status-bar'),
+     draftApi: typeof window !== 'undefined' ? window.MyFigmaPiDraft : null,
+diff --git a/dist/pi-panel/thread.js b/dist/pi-panel/thread.js
+index 3f281a9..be55823 100644
+--- a/dist/pi-panel/thread.js
++++ b/dist/pi-panel/thread.js
+@@ -255,7 +255,12 @@ export class ThreadViewport {
+     errorBox.className = 'aui-message-error';
+     errorBox.hidden = true;
+ 
+-    article.append(reasoningGroup, toolGroup, content, imagesWrap, streamingIndicator, errorBox);
++    const abortedNote = document.createElement('div');
++    abortedNote.className = 'aui-message-aborted';
++    abortedNote.textContent = '已停止';
++    abortedNote.hidden = true;
++
++    article.append(reasoningGroup, toolGroup, content, imagesWrap, streamingIndicator, abortedNote, errorBox);
+     this.viewport.append(article);
+ 
+     const entry = {
+@@ -268,6 +273,7 @@ export class ThreadViewport {
+       content,
+       imagesWrap,
+       streamingIndicator,
++      abortedNote,
+       errorBox,
+       text: '',
+       thinking: '',
+@@ -377,7 +383,10 @@ export class ThreadViewport {
+       }
+       entry.imagesWrap.hidden = false;
+     }
+-    if (stopReason === 'error' || errorMessage) {
++    if (stopReason === 'aborted') {
++      entry.article.dataset.aborted = 'true';
++      entry.abortedNote.hidden = false;
++    } else if (stopReason === 'error' || errorMessage) {
+       entry.errorBox.textContent = errorMessage || '模型返回错误。';
+       entry.errorBox.hidden = false;
+     }
+@@ -386,14 +395,31 @@ export class ThreadViewport {
+     this.scrollToBottom();
+   }
+ 
+-  settleAll() {
++  settleAll({ aborted = false } = {}) {
+     for (const entry of this.assistantEntries.values()) {
++      const wasStreaming = entry.article.dataset.streaming === 'true';
+       entry.article.dataset.streaming = 'false';
+       entry.streamingIndicator.hidden = true;
++      if (aborted && wasStreaming) {
++        entry.article.dataset.aborted = 'true';
++        entry.abortedNote.hidden = false;
++      }
+     }
+     this.updateScrollButton();
+   }
+ 
++  clear() {
++    for (const url of this.blobUrls) {
++      URL.revokeObjectURL?.(url);
++    }
++    this.blobUrls.clear();
++    this.assistantEntries.clear();
++    this.viewport.replaceChildren();
++    this.pinnedToBottom = true;
++    this.viewport.scrollTop = 0;
++    this.updateScrollButton();
++  }
++
+   lastAssistantId() {
+     let last = null;
+     for (const key of this.assistantEntries.keys()) last = key;
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index 0c7ddc2..ebb79d5 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -395,15 +395,50 @@ fn main() {
+                 // Ligma's other windows go with it: other windows' tabs, the
+                 // hidden tab menu, preview or emoji picker window, a prompt or settings
+                 // would keep the app running
+-                if let WindowEvent::Destroyed = event {
+-                    tabs::close_other_windows(&handle);
+-                    tab_menu::close(&handle);
+-                    preview::close(&handle);
+-                    launcher::close(&handle);
+-                    emoji_picker::close(&handle);
+-                    split::close(&handle);
+-                    prompt::close_all(&handle);
+-                    settings::close(&handle);
++                match event {
++                    #[cfg(windows)]
++                    WindowEvent::CloseRequested { api, .. } => {
++                        match pi_panel::on_main_close_requested(&handle) {
++                            pi_panel::CloseDecision::AllowClose => {}
++                            pi_panel::CloseDecision::PreventDuplicate => {
++                                api.prevent_close();
++                            }
++                            pi_panel::CloseDecision::PromptUser => {
++                                api.prevent_close();
++                                let app_cb = handle.clone();
++                                prompt::show(
++                                    &handle,
++                                    "停止正在运行的 Pi 任务并退出？",
++                                    "当前有正在运行的 Pi 任务，退出会停止该任务。",
++                                    &["取消", "停止并退出"],
++                                    move |choice| {
++                                        if pi_panel::on_exit_prompt_choice(&app_cb, choice) {
++                                            let app_shutdown = app_cb.clone();
++                                            std::thread::spawn(move || {
++                                                pi_panel::shut_down(&app_shutdown);
++                                                if let Some(main_window) = app_shutdown.get_window(tabs::MAIN) {
++                                                    let _ = main_window.destroy();
++                                                } else {
++                                                    app_shutdown.exit(0);
++                                                }
++                                            });
++                                        }
++                                    },
++                                );
++                            }
++                        }
++                    }
++                    WindowEvent::Destroyed => {
++                        tabs::close_other_windows(&handle);
++                        tab_menu::close(&handle);
++                        preview::close(&handle);
++                        launcher::close(&handle);
++                        emoji_picker::close(&handle);
++                        split::close(&handle);
++                        prompt::close_all(&handle);
++                        settings::close(&handle);
++                    }
++                    _ => {}
+                 }
+             });
+ 
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 64963ec..3c46c74 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -3,8 +3,8 @@
+ //! `ASSET_URL`. No Tauri IPC commands are registered; remote editor tabs have zero access.
+ 
+ use std::path::{Path, PathBuf};
+-use std::sync::{Arc, Mutex};
+-use std::time::{Duration, SystemTime, UNIX_EPOCH};
++use std::sync::{Arc, Condvar, Mutex};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+ 
+ use base64::Engine;
+ use serde::{Deserialize, Serialize};
+@@ -15,7 +15,7 @@ use webview2_com::{take_pwstr, CoTaskMemPWSTR, WebMessageReceivedEventHandler};
+ use windows_core::PWSTR;
+ 
+ use crate::pi_rpc::{
+-    read_git_branch, resolve_workspace_root, ModelOption, PiEventHandler, PiLaunch, PiRpcClient,
++    read_git_branch, resolve_workspace_root, ModelOption, NewSessionOutcome, PiEventHandler, PiLaunch, PiRpcClient,
+     PromptDisposition, PromptImage, SessionStatsSnapshot,
+ };
+ 
+@@ -34,6 +34,46 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
+ const MODEL_SWITCH_TIMEOUT: Duration = Duration::from_secs(30);
+ const THINKING_SWITCH_TIMEOUT: Duration = Duration::from_secs(15);
+ 
++const ABORT_TIMEOUT: Duration = Duration::from_secs(65);
++const ABORT_SETTLE_WAIT: Duration = Duration::from_millis(1500);
++const NEW_SESSION_TIMEOUT: Duration = Duration::from_secs(30);
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum CloseDecision {
++    AllowClose,
++    PromptUser,
++    PreventDuplicate,
++}
++
++#[derive(Debug, Default)]
++pub(super) struct ExitGate {
++    prompt_open: bool,
++    exit_confirmed: bool,
++}
++
++impl ExitGate {
++    pub(super) fn on_close_requested(&mut self, is_busy: bool) -> CloseDecision {
++        if self.exit_confirmed || !is_busy {
++            return CloseDecision::AllowClose;
++        }
++        if self.prompt_open {
++            return CloseDecision::PreventDuplicate;
++        }
++        self.prompt_open = true;
++        CloseDecision::PromptUser
++    }
++
++    pub(super) fn on_prompt_choice(&mut self, choice: Option<usize>) -> bool {
++        self.prompt_open = false;
++        if choice == Some(1) {
++            self.exit_confirmed = true;
++            true
++        } else {
++            false
++        }
++    }
++}
++
+ #[derive(Deserialize)]
+ struct Envelope {
+     channel: Option<String>,
+@@ -73,143 +113,40 @@ struct SessionStatusPayload {
+     model_changed_at_ms: Option<u64>,
+ }
+ 
+-#[derive(Default)]
+-struct ChatState {
+-    client: Option<Arc<PiRpcClient>>,
+-    workspace: Option<PathBuf>,
+-    sending: bool,
+-    busy: bool,
+-    switching: bool,
+-    status_initializing: bool,
+-    status_loaded: bool,
+-    status: SessionStatusPayload,
+-    buffering_turn: bool,
+-    buffered_events: Vec<Value>,
+-    next_assistant_id: u64,
+-    current_assistant_id: Option<u64>,
+-    last_assistant_id: Option<u64>,
+-}
+-
+-pub(super) struct PiChatRuntime {
+-    state: Mutex<ChatState>,
+-}
+-
+-impl Default for PiChatRuntime {
+-    fn default() -> Self {
+-        Self {
+-            state: Mutex::new(ChatState::default()),
+-        }
++trait PanelTransport: Send + Sync + 'static {
++    fn post(&self, payload: Value);
++    fn resolve_launch(&self) -> Result<PiLaunch, String>;
++    fn theme(&self) -> Value {
++        json!({ "font": null })
++    }
++    fn copy_text(&self, _text: &str) -> bool {
++        false
+     }
+ }
+ 
+-struct PanelEventSink {
++struct TauriPanelTransport {
+     app: AppHandle,
+ }
+ 
+-impl PiEventHandler for PanelEventSink {
+-    fn on_event(&self, record: Value) {
+-        handle_rpc_record(&self.app, record);
++impl PanelTransport for TauriPanelTransport {
++    fn post(&self, payload: Value) {
++        post_to_panel(&self.app, payload);
+     }
+ 
+-    fn on_exit(&self, message: String) {
+-        let Some(runtime) = self.app.try_state::<PiChatRuntime>() else {
+-            return;
+-        };
+-        {
+-            let mut state = runtime.state.lock().unwrap();
+-            state.client = None;
+-            state.busy = false;
+-            state.sending = false;
+-            state.switching = false;
+-            state.status_initializing = false;
+-            state.status_loaded = false;
+-            state.buffering_turn = false;
+-            state.buffered_events.clear();
+-            state.current_assistant_id = None;
+-        }
+-        post_to_panel(
+-            &self.app,
+-            json!({
+-                "channel": CHANNEL,
+-                "event": "process_exited",
+-                "error": message,
+-            }),
+-        );
++    fn resolve_launch(&self) -> Result<PiLaunch, String> {
++        let session_dir = resolve_session_dir(&self.app)?;
++        PiLaunch::resolve(session_dir, None, None)
+     }
+-}
+ 
+-pub(super) fn attach(panel: &Webview) {
+-    let app = panel.app_handle().clone();
+-    if panel.label() != LABEL || panel.window().label() != crate::tabs::MAIN {
+-        return;
++    fn theme(&self) -> Value {
++        crate::tabs::theme(&self.app).unwrap_or_else(|| json!({ "font": null }))
+     }
+-    if app.try_state::<PiChatRuntime>().is_none() {
+-        app.manage(PiChatRuntime::default());
+-    }
+-    let _ = panel.with_webview(move |platform| unsafe {
+-        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
+-            return;
+-        };
+-        let Ok(core) = platform.controller().CoreWebView2() else {
+-            return;
+-        };
+-        let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+-            let Some(args) = args else {
+-                return Ok(());
+-            };
+-            let mut source = PWSTR::null();
+-            args.Source(&mut source)?;
+-            if take_pwstr(source) != ASSET_URL {
+-                return Ok(());
+-            }
+-            let mut message = PWSTR::null();
+-            if args.TryGetWebMessageAsString(&mut message).is_ok() {
+-                let text = take_pwstr(message);
+-                if text.len() <= MAX_WEB_MESSAGE_BYTES {
+-                    if let Ok(env) = serde_json::from_str::<Envelope>(&text) {
+-                        if env.channel.as_deref() == Some(CHANNEL) {
+-                            dispatch_command(&app, env);
+-                        }
+-                    }
+-                }
+-            }
+-            Ok(())
+-        }));
+-        let mut token = 0;
+-        let _ = core.add_WebMessageReceived(&handler, &mut token);
+-    });
+-}
+-
+-#[allow(dead_code)]
+-pub fn is_busy(app: &AppHandle) -> bool {
+-    app.try_state::<PiChatRuntime>()
+-        .is_some_and(|rt| {
+-            let state = rt.state.lock().unwrap();
+-            state.busy || state.sending
+-        })
+-}
+ 
+-pub(super) fn shut_down(app: &AppHandle) {
+-    let client = app.try_state::<PiChatRuntime>().and_then(|rt| {
+-        let mut state = rt.state.lock().unwrap();
+-        state.busy = false;
+-        state.sending = false;
+-        state.switching = false;
+-        state.status_initializing = false;
+-        state.status_loaded = false;
+-        state.buffering_turn = false;
+-        state.buffered_events.clear();
+-        state.client.take()
+-    });
+-    if let Some(client) = client {
+-        client.shutdown();
++    fn copy_text(&self, text: &str) -> bool {
++        self.app.clipboard().write_text(text).is_ok()
+     }
+ }
+ 
+-pub(super) fn apply_theme(app: &AppHandle, theme: &Value) {
+-    post_to_panel(app, build_theme_event(theme));
+-}
+-
+ fn build_theme_event(theme: &Value) -> Value {
+     json!({
+         "channel": CHANNEL,
+@@ -282,237 +219,139 @@ fn build_tool_execution_event(rec_type: &str, message_id: Option<u64>, record: &
+     })
+ }
+ 
+-fn post_to_panel(app: &AppHandle, payload: Value) {
+-    let Some(panel) = app.get_webview(LABEL) else {
+-        return;
+-    };
+-    let Ok(json_text) = serde_json::to_string(&payload) else {
+-        return;
+-    };
+-    let _ = panel.with_webview(move |platform| unsafe {
+-        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
+-            return;
+-        };
+-        if let Ok(core) = platform.controller().CoreWebView2() {
+-            let message = CoTaskMemPWSTR::from(json_text.as_str());
+-            let _ = core.PostWebMessageAsJson(*message.as_ref().as_pcwstr());
+-        }
+-    });
++
++#[derive(Default)]
++struct ChatState {
++    client: Option<Arc<PiRpcClient>>,
++    sending: bool,
++    busy: bool,
++    stopping: bool,
++    resetting: bool,
++    switching: bool,
++    status_initializing: bool,
++    status_loaded: bool,
++    workspace: Option<PathBuf>,
++    shutting_down: bool,
++    status: SessionStatusPayload,
++    cancel_pending_send: bool,
++    turn_id: u64,
++    settled_turn_id: u64,
++    buffering_turn: bool,
++    buffered_events: Vec<Value>,
++    next_assistant_id: u64,
++    current_assistant_id: Option<u64>,
++    last_assistant_id: Option<u64>,
++    exit_gate: ExitGate,
+ }
+ 
+-fn post_state(app: &AppHandle) {
+-    let (busy, sending, switching) = app
+-        .try_state::<PiChatRuntime>()
+-        .map(|rt| {
+-            let s = rt.state.lock().unwrap();
+-            (s.busy, s.sending, s.switching)
+-        })
+-        .unwrap_or((false, false, false));
+-    post_to_panel(
+-        app,
++impl ChatState {
++    fn is_busy(&self) -> bool {
++        self.busy || self.sending || self.stopping || self.resetting || self.switching
++    }
++
++    fn state_event(&self) -> Value {
+         json!({
+             "channel": CHANNEL,
+             "event": "state",
+-            "busy": busy,
+-            "sending": sending,
+-            "switching": switching,
+-        }),
+-    );
++            "busy": self.busy,
++            "sending": self.sending,
++            "stopping": self.stopping,
++            "resetting": self.resetting,
++            "switching": self.switching,
++        })
++    }
+ }
+ 
+-fn post_session_status(app: &AppHandle, status: &SessionStatusPayload) {
+-    post_to_panel(
+-        app,
+-        json!({
+-            "channel": CHANNEL,
+-            "event": "session_status",
+-            "status": status,
+-        }),
+-    );
++struct PiChatSession {
++    state: Mutex<ChatState>,
++    settled_cv: Condvar,
++    launch_lock: Mutex<()>,
++    transport: Arc<dyn PanelTransport>,
+ }
+ 
+-fn now_unix_ms() -> u64 {
+-    SystemTime::now()
+-        .duration_since(UNIX_EPOCH)
+-        .map(|d| d.as_millis() as u64)
+-        .unwrap_or(0)
++struct SessionEventSink {
++    session: Arc<PiChatSession>,
+ }
+ 
+-fn current_workspace(state: &mut ChatState) -> PathBuf {
+-    if let Some(ws) = &state.workspace {
+-        return ws.clone();
++impl PiEventHandler for SessionEventSink {
++    fn on_event(&self, record: Value) {
++        self.session.handle_rpc_record(record);
+     }
+-    let resolved = resolve_workspace_root(None);
+-    state.workspace = Some(resolved.clone());
+-    resolved
+-}
+ 
+-fn apply_workspace_fields(status: &mut SessionStatusPayload, workspace: &Path) {
+-    let ws_str = workspace.to_string_lossy().trim().to_string();
+-    status.workspace = (!ws_str.is_empty()).then_some(ws_str);
+-    status.git_branch = read_git_branch(workspace);
++    fn on_exit(&self, message: String) {
++        self.session.handle_process_exit(message);
++    }
+ }
+ 
+-fn refresh_status_with_client(
+-    state: &Mutex<ChatState>,
+-    client: &PiRpcClient,
+-    workspace: &Path,
+-    include_models: bool,
+-) -> SessionStatusPayload {
+-    let state_res = client.get_state(STATUS_TIMEOUT).ok();
+-    let models_res = if include_models {
+-        client.get_available_models(STATUS_TIMEOUT).ok()
+-    } else {
+-        None
+-    };
+-    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
+-    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
+-
+-    let mut guard = state.lock().unwrap();
+-    apply_workspace_fields(&mut guard.status, workspace);
+-    if let Some(s) = state_res {
+-        guard.status.model = s.model;
+-        guard.status.thinking_level = s.thinking_level;
+-        guard.status.session_id = s.session_id;
+-        guard.status.session_file = s.session_file;
+-        guard.status.session_name = s.session_name;
+-        if s.is_streaming == Some(true) {
+-            guard.busy = true;
+-        }
+-    }
+-    if let Some(models) = models_res {
+-        guard.status.available_models = models;
++impl PiChatSession {
++    fn new(transport: Arc<dyn PanelTransport>) -> Arc<Self> {
++        Arc::new(Self {
++            state: Mutex::new(ChatState::default()),
++            settled_cv: Condvar::new(),
++            launch_lock: Mutex::new(()),
++            transport,
++        })
+     }
+-    if let Some(levels) = levels_res {
+-        guard.status.available_thinking_levels = levels;
++
++    fn is_busy(&self) -> bool {
++        self.state.lock().unwrap().is_busy()
+     }
+-    if let Some(stats) = stats_res {
+-        guard.status.stats = Some(stats);
++
++    #[cfg(test)]
++    fn child_pid(&self) -> Option<u32> {
++        self.state
++            .lock()
++            .unwrap()
++            .client
++            .as_ref()
++            .map(|c| c.pid())
+     }
+-    guard.status_loaded = true;
+-    guard.status.clone()
+-}
+ 
+-fn switch_model_with_client(
+-    state: &Mutex<ChatState>,
+-    client: &PiRpcClient,
+-    workspace: &Path,
+-    provider: &str,
+-    model_id: &str,
+-) -> Result<SessionStatusPayload, String> {
+-    if provider.trim().is_empty() || model_id.trim().is_empty() {
+-        return Err("请选择有效的模型。".to_string());
++    fn on_close_requested(&self) -> CloseDecision {
++        let mut state = self.state.lock().unwrap();
++        let busy = state.is_busy();
++        state.exit_gate.on_close_requested(busy)
+     }
+-    {
+-        let mut guard = state.lock().unwrap();
+-        if guard.busy || guard.sending || guard.switching {
+-            return Err("任务运行中，暂时不能切换模型。".to_string());
+-        }
+-        guard.switching = true;
++
++    fn on_exit_prompt_choice(&self, choice: Option<usize>) -> bool {
++        let mut state = self.state.lock().unwrap();
++        state.exit_gate.on_prompt_choice(choice)
+     }
+ 
+-    let switch_started_at_ms = now_unix_ms();
+-    let set_res = client.set_model(provider, model_id, MODEL_SWITCH_TIMEOUT);
+-    let switched_model = match set_res {
+-        Ok(model) => model,
+-        Err(err) => {
+-            state.lock().unwrap().switching = false;
+-            return Err(format!("切换模型失败：{err}。当前模型保持不变。"));
++    fn shut_down(&self) {
++        let _launch = self.launch_lock.lock().unwrap();
++        let client = {
++            let mut state = self.state.lock().unwrap();
++            state.shutting_down = true;
++            state.busy = false;
++            state.sending = false;
++            state.stopping = false;
++            state.resetting = false;
++            state.switching = false;
++            state.status_initializing = false;
++            state.status_loaded = false;
++            state.cancel_pending_send = false;
++            state.buffering_turn = false;
++            state.buffered_events.clear();
++            state.current_assistant_id = None;
++            state.client.take()
++        };
++        self.settled_cv.notify_all();
++        if let Some(client) = client {
++            client.shutdown();
+         }
+-    };
+-
+-    let state_res = client.get_state(STATUS_TIMEOUT).ok();
+-    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
+-    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
+-
+-    let mut guard = state.lock().unwrap();
+-    apply_workspace_fields(&mut guard.status, workspace);
+-    if let Some(s) = state_res {
+-        guard.status.model = s.model.or(Some(switched_model));
+-        guard.status.thinking_level = s.thinking_level;
+-        guard.status.session_id = s.session_id.or_else(|| guard.status.session_id.clone());
+-        guard.status.session_file = s.session_file.or_else(|| guard.status.session_file.clone());
+-        guard.status.session_name = s.session_name;
+-    } else {
+-        guard.status.model = Some(switched_model);
+     }
+-    if let Some(levels) = levels_res {
+-        guard.status.available_thinking_levels = levels;
++
++    fn post_state(&self) {
++        let event = self.state.lock().unwrap().state_event();
++        self.transport.post(event);
+     }
+-    if let Some(stats) = stats_res {
+-        guard.status.stats = Some(stats);
+-    }
+-    guard.status.model_changed_at_ms = Some(switch_started_at_ms);
+-    guard.switching = false;
+-    Ok(guard.status.clone())
+-}
+ 
+-fn switch_thinking_level_with_client(
+-    state: &Mutex<ChatState>,
+-    client: &PiRpcClient,
+-    workspace: &Path,
+-    level: &str,
+-) -> Result<SessionStatusPayload, String> {
+-    let trimmed = level.trim();
+-    if trimmed.is_empty() {
+-        return Err("请选择有效的推理档位。".to_string());
+-    }
+-    {
+-        let mut guard = state.lock().unwrap();
+-        if guard.busy || guard.sending || guard.switching {
+-            return Err("任务运行中，暂时不能切换推理档位。".to_string());
+-        }
+-        if !guard.status.available_thinking_levels.is_empty()
+-            && !guard
+-                .status
+-                .available_thinking_levels
+-                .iter()
+-                .any(|l| l == trimmed)
+-        {
+-            return Err(format!("当前模型不支持推理档位：{trimmed}。"));
+-        }
+-        guard.switching = true;
+-    }
+-
+-    if let Err(err) = client.set_thinking_level(trimmed, THINKING_SWITCH_TIMEOUT) {
+-        state.lock().unwrap().switching = false;
+-        return Err(format!("切换推理档位失败：{err}。当前档位保持不变。"));
+-    }
+-
+-    let state_res = client.get_state(STATUS_TIMEOUT).ok();
+-    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
+-    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
+-
+-    let mut guard = state.lock().unwrap();
+-    apply_workspace_fields(&mut guard.status, workspace);
+-    if let Some(s) = state_res {
+-        if s.model.is_some() {
+-            guard.status.model = s.model;
+-        }
+-        guard.status.thinking_level = s.thinking_level.or_else(|| Some(trimmed.to_string()));
+-        guard.status.session_id = s.session_id.or_else(|| guard.status.session_id.clone());
+-        guard.status.session_file = s.session_file.or_else(|| guard.status.session_file.clone());
+-        guard.status.session_name = s.session_name;
+-    } else {
+-        guard.status.thinking_level = Some(trimmed.to_string());
+-    }
+-    if let Some(levels) = levels_res {
+-        guard.status.available_thinking_levels = levels;
+-    }
+-    if let Some(stats) = stats_res {
+-        guard.status.stats = Some(stats);
+-    }
+-    guard.switching = false;
+-    Ok(guard.status.clone())
+-}
+-
+-fn dispatch_command(app: &AppHandle, env: Envelope) {
+-    match env.cmd.as_deref() {
+-        Some("ready") => {
+-            let (initial_status, should_init) = app
+-                .try_state::<PiChatRuntime>()
+-                .map(|rt| {
+-                    let mut s = rt.state.lock().unwrap();
++    fn dispatch_command(self: &Arc<Self>, env: Envelope) {
++        match env.cmd.as_deref() {
++            Some("ready") => {
++                let (initial_status, should_init) = {
++                    let mut s = self.state.lock().unwrap();
+                     let ws = current_workspace(&mut s);
+                     apply_workspace_fields(&mut s.status, &ws);
+                     let init = !s.status_loaded && !s.status_initializing;
+@@ -520,564 +359,781 @@ fn dispatch_command(app: &AppHandle, env: Envelope) {
+                         s.status_initializing = true;
+                     }
+                     (s.status.clone(), init)
+-                })
+-                .unwrap_or_default();
+-            post_state(app);
+-            post_session_status(app, &initial_status);
+-            let theme = crate::tabs::theme(app).unwrap_or_else(|| json!({ "font": null }));
+-            apply_theme(app, &theme);
+-            if should_init {
+-                spawn_status_refresh(app, true, None, true);
++                };
++                self.post_state();
++                self.post_session_status(&initial_status);
++                let theme = self.transport.theme();
++                self.transport.post(build_theme_event(&theme));
++                if should_init {
++                    self.spawn_status_refresh(true, None, true);
++                }
+             }
+-        }
+-        Some("refresh_status") => {
+-            let include_models = env.include_models.unwrap_or(false);
+-            let request_id = env.request_id;
+-            spawn_status_refresh(app, include_models, request_id, false);
+-        }
+-        Some("set_model") => {
+-            let request_id = env.request_id.unwrap_or_default();
+-            let provider = env.provider.unwrap_or_default();
+-            let model_id = env.model_id.unwrap_or_default();
+-            handle_set_model_command(app, request_id, provider, model_id);
+-        }
+-        Some("set_thinking_level") => {
+-            let request_id = env.request_id.unwrap_or_default();
+-            let level = env.level.unwrap_or_default();
+-            handle_set_thinking_command(app, request_id, level);
+-        }
+-        Some("send") => {
+-            let request_id = env.request_id.unwrap_or_default();
+-            let text = env.text.unwrap_or_default();
+-            let images = env.images.unwrap_or_default();
+-            handle_send_command(app, request_id, text, images);
+-        }
+-        Some("copy_text") => {
+-            let request_id = env.request_id.unwrap_or_default();
+-            let text = env.text.unwrap_or_default();
+-            let ok = !text.is_empty()
+-                && text.len() <= MAX_COPY_TEXT_BYTES
+-                && app.clipboard().write_text(text).is_ok();
+-            post_to_panel(
+-                app,
+-                json!({
++            Some("refresh_status") => {
++                let include_models = env.include_models.unwrap_or(false);
++                let request_id = env.request_id;
++                self.spawn_status_refresh(include_models, request_id, false);
++            }
++            Some("set_model") => {
++                let request_id = env.request_id.unwrap_or_default();
++                let provider = env.provider.unwrap_or_default();
++                let model_id = env.model_id.unwrap_or_default();
++                self.handle_set_model_command(request_id, provider, model_id);
++            }
++            Some("set_thinking_level") => {
++                let request_id = env.request_id.unwrap_or_default();
++                let level = env.level.unwrap_or_default();
++                self.handle_set_thinking_command(request_id, level);
++            }
++            Some("send") => {
++                let request_id = env.request_id.unwrap_or_default();
++                let text = env.text.unwrap_or_default();
++                let images = env.images.unwrap_or_default();
++                self.handle_send_command(request_id, text, images);
++            }
++            Some("abort") => {
++                let request_id = env.request_id.unwrap_or_default();
++                self.handle_abort_command(request_id);
++            }
++            Some("new_session") => {
++                let request_id = env.request_id.unwrap_or_default();
++                self.handle_new_session_command(request_id);
++            }
++            Some("copy_text") => {
++                let request_id = env.request_id.unwrap_or_default();
++                let text = env.text.unwrap_or_default();
++                let ok = !text.is_empty()
++                    && text.len() <= MAX_COPY_TEXT_BYTES
++                    && self.transport.copy_text(&text);
++                self.transport.post(json!({
+                     "channel": CHANNEL,
+                     "event": "copy_result",
+                     "requestId": request_id,
+                     "ok": ok,
+-                }),
+-            );
++                }));
++            }
++            _ => {}
+         }
+-        _ => {}
+     }
+-}
+ 
+-fn spawn_status_refresh(
+-    app: &AppHandle,
+-    include_models: bool,
+-    request_id: Option<String>,
+-    silent: bool,
+-) {
+-    let app_handle = app.clone();
+-    std::thread::spawn(move || {
+-        let Some(runtime) = app_handle.try_state::<PiChatRuntime>() else {
+-            return;
+-        };
+-        let workspace = {
+-            let mut s = runtime.state.lock().unwrap();
+-            current_workspace(&mut s)
+-        };
+-        let client = match ensure_client(&app_handle) {
+-            Ok(client) => client,
+-            Err(err) => {
+-                let status = {
+-                    let mut s = runtime.state.lock().unwrap();
+-                    s.status_initializing = false;
+-                    apply_workspace_fields(&mut s.status, &workspace);
+-                    s.status.clone()
+-                };
+-                post_session_status(&app_handle, &status);
+-                if let Some(req_id) = request_id {
+-                    post_to_panel(
+-                        &app_handle,
+-                        json!({
+-                            "channel": CHANNEL,
+-                            "event": "refresh_result",
+-                            "requestId": req_id,
+-                            "ok": false,
+-                            "error": format!("Pi 不可用：{err}"),
+-                        }),
++    fn post_session_status(&self, status: &SessionStatusPayload) {
++        self.transport.post(
++            json!({
++                "channel": CHANNEL,
++                "event": "session_status",
++                "status": status,
++            }),
++        );
++    }
++
++    fn spawn_status_refresh(
++        self: &Arc<Self>,
++        include_models: bool,
++        request_id: Option<String>,
++        silent: bool,
++    ) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let workspace = {
++                let mut s = session.state.lock().unwrap();
++                current_workspace(&mut s)
++            };
++            let client = match session.ensure_client() {
++                Ok(client) => client,
++                Err(err) => {
++                    let status = {
++                        let mut s = session.state.lock().unwrap();
++                        s.status_initializing = false;
++                        apply_workspace_fields(&mut s.status, &workspace);
++                        s.status.clone()
++                    };
++                    session.post_session_status(&status);
++                    if let Some(req_id) = request_id {
++                        session.transport.post(json!({
++                                "channel": CHANNEL,
++                                "event": "refresh_result",
++                                "requestId": req_id,
++                                "ok": false,
++                                "error": format!("Pi 不可用：{err}"),
++                            }),
++                        );
++                    } else if !silent {
++                        session.transport.post(json!({
++                                "channel": CHANNEL,
++                                "event": "status",
++                                "text": format!("Pi 不可用：{err}"),
++                                "isError": true,
++                            }),
++                        );
++                    }
++                    return;
++                }
++            };
++            let status = refresh_status_with_client(&session.state, &client, &workspace, include_models);
++            {
++                session.state.lock().unwrap().status_initializing = false;
++            }
++            session.post_state();
++            session.post_session_status(&status);
++            if let Some(req_id) = request_id {
++                session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "refresh_result",
++                        "requestId": req_id,
++                        "ok": true,
++                    }),
++                );
++            }
++        });
++    }
++
++    fn handle_set_model_command(
++        self: &Arc<Self>,
++        request_id: String,
++        provider: String,
++        model_id: String,
++    ) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            {
++                let guard = session.state.lock().unwrap();
++                if guard.is_busy() {
++                    session.post_switch_result(&request_id,
++                        "model",
++                        false,
++                        Some("任务运行中，暂时不能切换模型。"),
+                     );
+-                } else if !silent {
+-                    post_to_panel(
+-                        &app_handle,
+-                        json!({
+-                            "channel": CHANNEL,
+-                            "event": "status",
+-                            "text": format!("Pi 不可用：{err}"),
+-                            "isError": true,
+-                        }),
++                    return;
++                }
++            }
++            let workspace = {
++                let mut s = session.state.lock().unwrap();
++                current_workspace(&mut s)
++            };
++            let client = match session.ensure_client() {
++                Ok(client) => client,
++                Err(err) => {
++                    session.post_switch_result(&request_id,
++                        "model",
++                        false,
++                        Some(&format!("Pi 不可用：{err}")),
+                     );
++                    return;
++                }
++            };
++            session.post_state();
++            match switch_model_with_client(&session.state, &client, &workspace, &provider, &model_id) {
++                Ok(status) => {
++                    session.post_state();
++                    session.post_session_status(&status);
++                    session.post_switch_result(&request_id, "model", true, None);
++                }
++                Err(err) => {
++                    session.post_state();
++                    session.post_switch_result(&request_id, "model", false, Some(&err));
+                 }
+-                return;
+             }
+-        };
+-        let status = refresh_status_with_client(&runtime.state, &client, &workspace, include_models);
+-        {
+-            runtime.state.lock().unwrap().status_initializing = false;
++        });
++    }
++
++    fn handle_set_thinking_command(self: &Arc<Self>, request_id: String, level: String) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            {
++                let guard = session.state.lock().unwrap();
++                if guard.is_busy() {
++                    session.post_switch_result(&request_id,
++                        "thinking",
++                        false,
++                        Some("任务运行中，暂时不能切换推理档位。"),
++                    );
++                    return;
++                }
++            }
++            let workspace = {
++                let mut s = session.state.lock().unwrap();
++                current_workspace(&mut s)
++            };
++            let client = match session.ensure_client() {
++                Ok(client) => client,
++                Err(err) => {
++                    session.post_switch_result(&request_id,
++                        "thinking",
++                        false,
++                        Some(&format!("Pi 不可用：{err}")),
++                    );
++                    return;
++                }
++            };
++            session.post_state();
++            match switch_thinking_level_with_client(&session.state, &client, &workspace, &level) {
++                Ok(status) => {
++                    session.post_state();
++                    session.post_session_status(&status);
++                    session.post_switch_result(&request_id, "thinking", true, None);
++                }
++                Err(err) => {
++                    session.post_state();
++                    session.post_switch_result(&request_id, "thinking", false, Some(&err));
++                }
++            }
++        });
++    }
++
++    fn post_switch_result(
++        &self,
++        request_id: &str,
++        kind: &str,
++        ok: bool,
++        error: Option<&str>,
++    ) {
++        self.transport.post(
++            json!({
++                "channel": CHANNEL,
++                "event": "switch_result",
++                "requestId": request_id,
++                "kind": kind,
++                "ok": ok,
++                "error": error,
++            }),
++        );
++    }
++
++    fn handle_send_command(
++        self: &Arc<Self>,
++        request_id: String,
++        text: String,
++        images: Vec<PromptImage>,
++    ) {
++        if text.trim().is_empty() && images.is_empty() {
++            self.post_send_error(&request_id, "请输入内容或粘贴参考 PNG 后再发送。");
++            return;
+         }
+-        post_state(&app_handle);
+-        post_session_status(&app_handle, &status);
+-        if let Some(req_id) = request_id {
+-            post_to_panel(
+-                &app_handle,
+-                json!({
+-                    "channel": CHANNEL,
+-                    "event": "refresh_result",
+-                    "requestId": req_id,
+-                    "ok": true,
+-                }),
+-            );
++        if let Err(err) = validate_images(&images) {
++            self.post_send_error(&request_id, &err);
++            return;
+         }
+-    });
+-}
+ 
+-fn handle_set_model_command(
+-    app: &AppHandle,
+-    request_id: String,
+-    provider: String,
+-    model_id: String,
+-) {
+-    let app_handle = app.clone();
+-    std::thread::spawn(move || {
+-        let Some(runtime) = app_handle.try_state::<PiChatRuntime>() else {
+-            post_switch_result(&app_handle, &request_id, "model", false, Some("Pi 面板运行时未初始化。"));
+-            return;
+-        };
+-        {
+-            let guard = runtime.state.lock().unwrap();
+-            if guard.busy || guard.sending || guard.switching {
+-                post_switch_result(
+-                    &app_handle,
+-                    &request_id,
+-                    "model",
+-                    false,
+-                    Some("任务运行中，暂时不能切换模型。"),
+-                );
++        let current_turn_id = {
++            let mut state = self.state.lock().unwrap();
++            if state.is_busy() {
++                let msg = if state.resetting {
++                    "正在新建会话，请稍候再发送。"
++                } else {
++                    "Pi 正在回复，请等待当前回复完成或点击停止。"
++                };
++                self.post_send_error(&request_id, msg);
+                 return;
+             }
+-        }
+-        let workspace = {
+-            let mut s = runtime.state.lock().unwrap();
+-            current_workspace(&mut s)
++            state.sending = true;
++            state.cancel_pending_send = false;
++            state.turn_id += 1;
++            state.buffering_turn = true;
++            state.buffered_events.clear();
++            state.turn_id
+         };
+-        let client = match ensure_client(&app_handle) {
+-            Ok(client) => client,
+-            Err(err) => {
+-                post_switch_result(
+-                    &app_handle,
+-                    &request_id,
+-                    "model",
+-                    false,
+-                    Some(&format!("Pi 不可用：{err}")),
+-                );
++
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let client = match session.ensure_client() {
++                Ok(client) => client,
++                Err(err) => {
++                    session.finish_send_error(&request_id, &format!("Pi 不可用：{err}"));
++                    return;
++                }
++            };
++
++            let cancelled_before_send = {
++                let mut state = session.state.lock().unwrap();
++                if state.cancel_pending_send {
++                    state.cancel_pending_send = false;
++                    state.sending = false;
++                    state.stopping = false;
++                    state.buffering_turn = false;
++                    state.buffered_events.clear();
++                    true
++                } else {
++                    false
++                }
++            };
++            if cancelled_before_send {
++                session.settled_cv.notify_all();
++                session.post_send_error(&request_id, "已停止发送。");
++                session.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "agent_settled",
++                    "aborted": true,
++                }));
++                session.post_state();
+                 return;
+             }
+-        };
+-        post_state(&app_handle);
+-        match switch_model_with_client(&runtime.state, &client, &workspace, &provider, &model_id) {
+-            Ok(status) => {
+-                post_state(&app_handle);
+-                post_session_status(&app_handle, &status);
+-                post_switch_result(&app_handle, &request_id, "model", true, None);
+-            }
+-            Err(err) => {
+-                post_state(&app_handle);
+-                post_switch_result(&app_handle, &request_id, "model", false, Some(&err));
++
++            match client.send_prompt(&text, &images, PROMPT_TIMEOUT) {
++                Ok(disposition) => {
++                    let disp_str = match disposition {
++                        PromptDisposition::Started => "started",
++                        PromptDisposition::Queued => "queued",
++                        PromptDisposition::Handled => "handled",
++                    };
++                    let buffered = {
++                        let mut state = session.state.lock().unwrap();
++                        let already_settled = state.settled_turn_id >= current_turn_id;
++                        state.sending = false;
++                        state.busy = disposition != PromptDisposition::Handled && !already_settled;
++                        state.buffering_turn = false;
++                        std::mem::take(&mut state.buffered_events)
++                    };
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "send_result",
++                        "requestId": request_id,
++                        "ok": true,
++                        "disposition": disp_str,
++                    }));
++                    for event in buffered {
++                        session.transport.post(event);
++                    }
++                    session.post_state();
++                }
++                Err(err) => {
++                    session.finish_send_error(&request_id, &format!("发送失败：{err}"));
++                }
+             }
+-        }
+-    });
+-}
++        });
++    }
+ 
+-fn handle_set_thinking_command(app: &AppHandle, request_id: String, level: String) {
+-    let app_handle = app.clone();
+-    std::thread::spawn(move || {
+-        let Some(runtime) = app_handle.try_state::<PiChatRuntime>() else {
+-            post_switch_result(&app_handle, &request_id, "thinking", false, Some("Pi 面板运行时未初始化。"));
+-            return;
+-        };
+-        {
+-            let guard = runtime.state.lock().unwrap();
+-            if guard.busy || guard.sending || guard.switching {
+-                post_switch_result(
+-                    &app_handle,
+-                    &request_id,
+-                    "thinking",
+-                    false,
+-                    Some("任务运行中，暂时不能切换推理档位。"),
+-                );
++    fn handle_abort_command(self: &Arc<Self>, request_id: String) {
++        let (client, turn_id, pending_startup) = {
++            let mut state = self.state.lock().unwrap();
++            if !state.busy && !state.sending {
++                self.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "abort_result",
++                    "requestId": request_id,
++                    "ok": true,
++                    "alreadyIdle": true,
++                }));
++                self.transport.post(state.state_event());
+                 return;
+             }
+-        }
+-        let workspace = {
+-            let mut s = runtime.state.lock().unwrap();
+-            current_workspace(&mut s)
+-        };
+-        let client = match ensure_client(&app_handle) {
+-            Ok(client) => client,
+-            Err(err) => {
+-                post_switch_result(
+-                    &app_handle,
+-                    &request_id,
+-                    "thinking",
+-                    false,
+-                    Some(&format!("Pi 不可用：{err}")),
+-                );
++            if state.stopping {
++                self.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "abort_result",
++                    "requestId": request_id,
++                    "ok": false,
++                    "error": "正在停止当前任务…",
++                }));
+                 return;
+             }
+-        };
+-        post_state(&app_handle);
+-        match switch_thinking_level_with_client(&runtime.state, &client, &workspace, &level) {
+-            Ok(status) => {
+-                post_state(&app_handle);
+-                post_session_status(&app_handle, &status);
+-                post_switch_result(&app_handle, &request_id, "thinking", true, None);
+-            }
+-            Err(err) => {
+-                post_state(&app_handle);
+-                post_switch_result(&app_handle, &request_id, "thinking", false, Some(&err));
++            state.stopping = true;
++            let pending_startup = state.sending && state.client.is_none();
++            if pending_startup {
++                state.cancel_pending_send = true;
+             }
+-        }
+-    });
+-}
+-
+-fn post_switch_result(
+-    app: &AppHandle,
+-    request_id: &str,
+-    kind: &str,
+-    ok: bool,
+-    error: Option<&str>,
+-) {
+-    post_to_panel(
+-        app,
+-        json!({
+-            "channel": CHANNEL,
+-            "event": "switch_result",
+-            "requestId": request_id,
+-            "kind": kind,
+-            "ok": ok,
+-            "error": error,
+-        }),
+-    );
+-}
+-
+-fn validate_images(images: &[PromptImage]) -> Result<(), String> {
+-    if images.len() > MAX_IMAGES {
+-        return Err("最多保留 4 张参考图，每张不超过 16 MiB。".to_string());
+-    }
+-    for img in images {
+-        if img.mime_type != "image/png" {
+-            return Err("仅支持 PNG 参考图。".to_string());
+-        }
+-        let decoded = base64::engine::general_purpose::STANDARD
+-            .decode(img.data.as_bytes())
+-            .map_err(|_| "参考图编码无效，未发送。".to_string())?;
+-        if decoded.is_empty() || decoded.len() > MAX_IMAGE_BYTES {
+-            return Err("参考图大小超出限制（单张不超过 16 MiB）。".to_string());
+-        }
+-        if !decoded.starts_with(&PNG_SIGNATURE) {
+-            return Err("参考图不是有效的 PNG 文件。".to_string());
+-        }
+-    }
+-    Ok(())
+-}
++            (state.client.clone(), state.turn_id, pending_startup)
++        };
++        self.post_state();
+ 
+-fn resolve_session_dir(app: &AppHandle) -> Result<PathBuf, String> {
+-    if let Ok(override_dir) = std::env::var("MYFIGMA_PI_SESSION_DIR") {
+-        let trimmed = override_dir.trim();
+-        if !trimmed.is_empty() {
+-            return Ok(PathBuf::from(trimmed));
++        if pending_startup {
++            self.transport.post(json!({
++                "channel": CHANNEL,
++                "event": "abort_result",
++                "requestId": request_id,
++                "ok": true,
++            }));
++            return;
+         }
+-    }
+-    let data_dir = app
+-        .path()
+-        .app_local_data_dir()
+-        .map_err(|e| format!("无法获取本地数据目录：{e}"))?;
+-    Ok(data_dir.join("pi-sessions"))
+-}
+ 
+-fn handle_send_command(
+-    app: &AppHandle,
+-    request_id: String,
+-    text: String,
+-    images: Vec<PromptImage>,
+-) {
+-    if text.trim().is_empty() && images.is_empty() {
+-        post_send_error(app, &request_id, "请输入内容或粘贴参考 PNG 后再发送。");
+-        return;
+-    }
+-    if let Err(err) = validate_images(&images) {
+-        post_send_error(app, &request_id, &err);
+-        return;
+-    }
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let Some(client) = client.filter(|c| c.is_running()) else {
++                {
++                    let mut state = session.state.lock().unwrap();
++                    state.busy = false;
++                    state.sending = false;
++                    state.stopping = false;
++                    state.buffering_turn = false;
++                    state.buffered_events.clear();
++                    state.current_assistant_id = None;
++                }
++                session.settled_cv.notify_all();
++                session.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "abort_result",
++                    "requestId": request_id,
++                    "ok": true,
++                }));
++                session.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "agent_settled",
++                    "aborted": true,
++                }));
++                session.post_state();
++                return;
++            };
+ 
+-    let Some(runtime) = app.try_state::<PiChatRuntime>() else {
+-        post_send_error(app, &request_id, "Pi 面板运行时未初始化。");
+-        return;
+-    };
++            match client.abort(ABORT_TIMEOUT) {
++                Ok(()) => {
++                    let deadline = Instant::now() + ABORT_SETTLE_WAIT;
++                    let mut state = session.state.lock().unwrap();
++                    while state.busy && state.settled_turn_id < turn_id {
++                        let remaining = deadline.saturating_duration_since(Instant::now());
++                        if remaining.is_zero() {
++                            break;
++                        }
++                        let (next, result) =
++                            session.settled_cv.wait_timeout(state, remaining).unwrap();
++                        state = next;
++                        if result.timed_out() {
++                            break;
++                        }
++                    }
++                    state.stopping = false;
++                    let mut drained = Vec::new();
++                    let need_synthetic_settle = state.busy;
++                    if need_synthetic_settle {
++                        state.busy = false;
++                        state.sending = false;
++                        state.buffering_turn = false;
++                        state.current_assistant_id = None;
++                        state.settled_turn_id = state.settled_turn_id.max(turn_id);
++                        drained = std::mem::take(&mut state.buffered_events);
++                    }
++                    let state_ev = state.state_event();
++                    drop(state);
+ 
+-    {
+-        let mut state = runtime.state.lock().unwrap();
+-        if state.sending || state.busy || state.switching {
+-            post_send_error(app, &request_id, "Pi 正在忙碌，请等待当前操作完成。");
+-            return;
+-        }
+-        state.sending = true;
+-        state.buffering_turn = true;
+-        state.buffered_events.clear();
++                    for ev in drained {
++                        session.transport.post(ev);
++                    }
++                    if need_synthetic_settle {
++                        session.transport.post(json!({
++                            "channel": CHANNEL,
++                            "event": "agent_settled",
++                            "aborted": true,
++                        }));
++                    }
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "abort_result",
++                        "requestId": request_id,
++                        "ok": true,
++                    }));
++                    session.transport.post(state_ev);
++                }
++                Err(err) => {
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.stopping = false;
++                        if !client.is_running() {
++                            state.busy = false;
++                            state.sending = false;
++                            state.current_assistant_id = None;
++                        }
++                        state.state_event()
++                    };
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "abort_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "error": format!("停止失败：{err}"),
++                    }));
++                    session.transport.post(state_ev);
++                }
++            }
++        });
+     }
+ 
+-    let app_handle = app.clone();
+-    std::thread::spawn(move || {
+-        let client = match ensure_client(&app_handle) {
+-            Ok(client) => client,
+-            Err(err) => {
+-                finish_send_error(&app_handle, &request_id, &format!("Pi 不可用：{err}"));
++    fn handle_new_session_command(self: &Arc<Self>, request_id: String) {
++        let client = {
++            let mut state = self.state.lock().unwrap();
++            if state.is_busy() {
++                self.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "new_session_result",
++                    "requestId": request_id,
++                    "ok": false,
++                    "cancelled": false,
++                    "error": "当前有任务正在运行，请先停止后再新建会话。",
++                }));
+                 return;
+             }
++            state.resetting = true;
++            state.client.clone()
+         };
+-
+-        match client.send_prompt(&text, &images, PROMPT_TIMEOUT) {
+-            Ok(disposition) => {
+-                let disp_str = match disposition {
+-                    PromptDisposition::Started => "started",
+-                    PromptDisposition::Queued => "queued",
+-                    PromptDisposition::Handled => "handled",
+-                };
+-                let buffered = {
+-                    let runtime = app_handle.state::<PiChatRuntime>();
+-                    let mut state = runtime.state.lock().unwrap();
+-                    state.sending = false;
+-                    state.busy = disposition != PromptDisposition::Handled;
++        self.post_state();
++
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let Some(client) = client.filter(|c| c.is_running()) else {
++                let state_ev = {
++                    let mut state = session.state.lock().unwrap();
++                    state.resetting = false;
++                    state.current_assistant_id = None;
++                    state.last_assistant_id = None;
+                     state.buffering_turn = false;
+-                    std::mem::take(&mut state.buffered_events)
++                    state.buffered_events.clear();
++                    state.state_event()
+                 };
+-                post_to_panel(
+-                    &app_handle,
+-                    json!({
++                session.transport.post(json!({
++                    "channel": CHANNEL,
++                    "event": "new_session_result",
++                    "requestId": request_id,
++                    "ok": true,
++                    "cancelled": false,
++                }));
++                session.transport.post(state_ev);
++                return;
++            };
++
++            match client.new_session(NEW_SESSION_TIMEOUT) {
++                Ok(NewSessionOutcome::Reset) => {
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.resetting = false;
++                        state.current_assistant_id = None;
++                        state.last_assistant_id = None;
++                        state.buffering_turn = false;
++                        state.buffered_events.clear();
++                        state.state_event()
++                    };
++                    session.transport.post(json!({
+                         "channel": CHANNEL,
+-                        "event": "send_result",
++                        "event": "new_session_result",
+                         "requestId": request_id,
+                         "ok": true,
+-                        "disposition": disp_str,
+-                    }),
+-                );
+-                for event in buffered {
+-                    post_to_panel(&app_handle, event);
++                        "cancelled": false,
++                    }));
++                    session.transport.post(state_ev);
++                    session.spawn_status_refresh(false, None, true);
++                }
++                Ok(NewSessionOutcome::Cancelled) => {
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.resetting = false;
++                        state.state_event()
++                    };
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "new_session_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "cancelled": true,
++                        "error": "新建会话已取消，当前对话已保留。",
++                    }));
++                    session.transport.post(state_ev);
++                }
++                Err(err) => {
++                    let state_ev = {
++                        let mut state = session.state.lock().unwrap();
++                        state.resetting = false;
++                        state.state_event()
++                    };
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "new_session_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "cancelled": false,
++                        "error": format!("新建会话失败：{err}"),
++                    }));
++                    session.transport.post(state_ev);
+                 }
+             }
+-            Err(err) => {
+-                finish_send_error(&app_handle, &request_id, &format!("发送失败：{err}"));
+-            }
+-        }
+-    });
+-}
++        });
++    }
+ 
+-fn ensure_client(app: &AppHandle) -> Result<Arc<PiRpcClient>, String> {
+-    let runtime = app.state::<PiChatRuntime>();
+-    {
+-        let state = runtime.state.lock().unwrap();
+-        if let Some(client) = &state.client {
+-            if client.is_running() {
+-                return Ok(Arc::clone(client));
++    fn ensure_client(self: &Arc<Self>) -> Result<Arc<PiRpcClient>, String> {
++        let _launch = self.launch_lock.lock().unwrap();
++        {
++            let state = self.state.lock().unwrap();
++            if state.shutting_down {
++                return Err("Pi 面板正在退出。".to_string());
++            }
++            if let Some(client) = &state.client {
++                if client.is_running() {
++                    return Ok(Arc::clone(client));
++                }
+             }
+         }
+-    }
+ 
+-    let session_dir = resolve_session_dir(app)?;
+-    let launch = PiLaunch::resolve(session_dir, None, None)?;
+-    let working_dir = launch.working_dir.clone();
+-    let sink = Arc::new(PanelEventSink { app: app.clone() });
+-    let started = Arc::new(PiRpcClient::start(&launch, sink)?);
++        let launch = self.transport.resolve_launch()?;
++        let sink = Arc::new(SessionEventSink {
++            session: Arc::clone(self),
++        });
++        let started = Arc::new(PiRpcClient::start(&launch, sink)?);
+ 
+-    let mut state = runtime.state.lock().unwrap();
+-    if let Some(existing) = &state.client {
+-        if existing.is_running() {
+-            started.shutdown();
+-            return Ok(Arc::clone(existing));
+-        }
++        let mut state = self.state.lock().unwrap();
++        state.client = Some(Arc::clone(&started));
++        Ok(started)
+     }
+-    state.workspace = Some(working_dir);
+-    state.client = Some(Arc::clone(&started));
+-    Ok(started)
+-}
+ 
+-fn finish_send_error(app: &AppHandle, request_id: &str, error: &str) {
+-    if let Some(runtime) = app.try_state::<PiChatRuntime>() {
+-        let mut state = runtime.state.lock().unwrap();
+-        state.sending = false;
+-        state.buffering_turn = false;
+-        state.buffered_events.clear();
++    fn finish_send_error(&self, request_id: &str, error: &str) {
++        {
++            let mut state = self.state.lock().unwrap();
++            state.sending = false;
++            state.stopping = false;
++            state.cancel_pending_send = false;
++            state.buffering_turn = false;
++            state.buffered_events.clear();
++        }
++        self.settled_cv.notify_all();
++        self.post_send_error(request_id, error);
++        self.post_state();
+     }
+-    post_send_error(app, request_id, error);
+-}
+ 
+-fn post_send_error(app: &AppHandle, request_id: &str, error: &str) {
+-    post_to_panel(
+-        app,
+-        json!({
++    fn post_send_error(&self, request_id: &str, error: &str) {
++        self.transport.post(json!({
+             "channel": CHANNEL,
+             "event": "send_result",
+             "requestId": request_id,
+             "ok": false,
+             "error": error,
+-        }),
+-    );
+-}
++        }));
++    }
+ 
+-fn emit_or_buffer(app: &AppHandle, event: Value) {
+-    let Some(runtime) = app.try_state::<PiChatRuntime>() else {
+-        return;
+-    };
+-    let should_post = {
+-        let mut state = runtime.state.lock().unwrap();
+-        if state.buffering_turn {
+-            state.buffered_events.push(event.clone());
+-            false
+-        } else {
+-            true
++    fn emit_or_buffer(&self, event: Value) {
++        let should_post = {
++            let mut state = self.state.lock().unwrap();
++            if state.buffering_turn {
++                state.buffered_events.push(event.clone());
++                false
++            } else {
++                true
++            }
++        };
++        if should_post {
++            self.transport.post(event);
+         }
+-    };
+-    if should_post {
+-        post_to_panel(app, event);
+     }
+-}
+ 
+-fn handle_rpc_record(app: &AppHandle, record: Value) {
+-    let Some(rec_type) = record.get("type").and_then(Value::as_str) else {
+-        return;
+-    };
+-    match rec_type {
+-        "message_start" => {
+-            let role = record
+-                .get("message")
+-                .and_then(|m| m.get("role"))
+-                .and_then(Value::as_str);
+-            if role == Some("assistant") {
+-                let message_id = start_assistant_message(app);
+-                emit_or_buffer(
+-                    app,
+-                    json!({
++    fn handle_process_exit(&self, message: String) {
++        {
++            let mut state = self.state.lock().unwrap();
++            state.client = None;
++            state.status_loaded = false;
++            state.status_initializing = false;
++            state.switching = false;
++            state.busy = false;
++            state.sending = false;
++            state.stopping = false;
++            state.resetting = false;
++            state.cancel_pending_send = false;
++            state.buffering_turn = false;
++            state.buffered_events.clear();
++            state.current_assistant_id = None;
++        }
++        self.settled_cv.notify_all();
++        self.transport.post(json!({
++            "channel": CHANNEL,
++            "event": "process_exited",
++            "error": message,
++        }));
++    }
++
++    fn handle_rpc_record(self: &Arc<Self>, record: Value) {
++        let Some(rec_type) = record.get("type").and_then(Value::as_str) else {
++            return;
++        };
++        match rec_type {
++            "message_start" => {
++                let role = record
++                    .get("message")
++                    .and_then(|m| m.get("role"))
++                    .and_then(Value::as_str);
++                if role == Some("assistant") {
++                    let message_id = self.start_assistant_message();
++                    self.emit_or_buffer(json!({
+                         "channel": CHANNEL,
+                         "event": "assistant_start",
+                         "messageId": message_id,
+-                    }),
+-                );
++                    }));
++                }
+             }
+-        }
+-        "message_update" => {
+-            let Some(update) = record.get("assistantMessageEvent") else {
+-                return;
+-            };
+-            let Some(update_type) = update.get("type").and_then(Value::as_str) else {
+-                return;
+-            };
+-            let (message_id, synthesized) = ensure_assistant_message(app);
+-            if synthesized {
+-                emit_or_buffer(
+-                    app,
+-                    json!({
++            "message_update" => {
++                let Some(update) = record.get("assistantMessageEvent") else {
++                    return;
++                };
++                let Some(update_type) = update.get("type").and_then(Value::as_str) else {
++                    return;
++                };
++                let (message_id, synthesized) = self.ensure_assistant_message();
++                if synthesized {
++                    self.emit_or_buffer(json!({
+                         "channel": CHANNEL,
+                         "event": "assistant_start",
+                         "messageId": message_id,
+-                    }),
+-                );
+-            }
+-            match update_type {
+-                "text_delta" => {
+-                    if let Some(delta) = update.get("delta").and_then(Value::as_str) {
+-                        emit_or_buffer(
+-                            app,
+-                            json!({
++                    }));
++                }
++                match update_type {
++                    "text_delta" => {
++                        if let Some(delta) = update.get("delta").and_then(Value::as_str) {
++                            self.emit_or_buffer(json!({
+                                 "channel": CHANNEL,
+                                 "event": "text_delta",
+                                 "messageId": message_id,
+                                 "delta": delta,
+-                            }),
+-                        );
++                            }));
++                        }
+                     }
+-                }
+-                "thinking_delta" => {
+-                    if let Some(delta) = update.get("delta").and_then(Value::as_str) {
+-                        emit_or_buffer(
+-                            app,
+-                            json!({
++                    "thinking_delta" => {
++                        if let Some(delta) = update.get("delta").and_then(Value::as_str) {
++                            self.emit_or_buffer(json!({
+                                 "channel": CHANNEL,
+                                 "event": "thinking_delta",
+                                 "messageId": message_id,
+                                 "delta": delta,
+-                            }),
+-                        );
++                            }));
++                        }
+                     }
+-                }
+-                "toolcall_end" => {
+-                    if let Some(call) = update.get("toolCall") {
+-                        let id = call.get("id").and_then(Value::as_str).unwrap_or("");
+-                        let name = call.get("name").and_then(Value::as_str).unwrap_or("工具");
+-                        let arguments = format_tool_args(call.get("arguments"));
+-                        emit_or_buffer(
+-                            app,
+-                            json!({
++                    "toolcall_end" => {
++                        if let Some(call) = update.get("toolCall") {
++                            let id = call.get("id").and_then(Value::as_str).unwrap_or("");
++                            let name = call.get("name").and_then(Value::as_str).unwrap_or("工具");
++                            let arguments = format_tool_args(call.get("arguments"));
++                            self.emit_or_buffer(json!({
+                                 "channel": CHANNEL,
+                                 "event": "tool_call",
+                                 "messageId": message_id,
+                                 "id": id,
+                                 "name": name,
+                                 "arguments": arguments,
+-                            }),
+-                        );
++                            }));
++                        }
+                     }
++                    _ => {}
+                 }
+-                _ => {}
+             }
+-        }
+-        "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
+-            let message_id = current_or_last_assistant_id(app);
+-            emit_or_buffer(
+-                app,
+-                build_tool_execution_event(rec_type, message_id, &record),
+-            );
+-        }
+-        "message_end" => {
+-            let Some(message) = record.get("message") else {
+-                return;
+-            };
+-            match message.get("role").and_then(Value::as_str) {
+-                Some("assistant") => {
+-                    let (message_id, synthesized) = ensure_assistant_message(app);
+-                    if synthesized {
+-                        emit_or_buffer(
+-                            app,
+-                            json!({
++            "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
++                let message_id = self.current_or_last_assistant_id();
++                self.emit_or_buffer(build_tool_execution_event(rec_type, message_id, &record));
++            }
++            "message_end" => {
++                let Some(message) = record.get("message") else {
++                    return;
++                };
++                match message.get("role").and_then(Value::as_str) {
++                    Some("assistant") => {
++                        let (message_id, synthesized) = self.ensure_assistant_message();
++                        if synthesized {
++                            self.emit_or_buffer(json!({
+                                 "channel": CHANNEL,
+                                 "event": "assistant_start",
+                                 "messageId": message_id,
+-                            }),
+-                        );
+-                    }
+-                    let (text, thinking, images) = extract_content_blocks(message.get("content"));
+-                    let stop_reason = message
+-                        .get("stopReason")
+-                        .and_then(Value::as_str)
+-                        .unwrap_or("stop");
+-                    let error_message = message
+-                        .get("errorMessage")
+-                        .and_then(Value::as_str)
+-                        .map(str::to_string);
+-                    clear_current_assistant(app);
+-                    emit_or_buffer(
+-                        app,
+-                        json!({
++                            }));
++                        }
++                        let (text, thinking, images) =
++                            extract_content_blocks(message.get("content"));
++                        let stop_reason = message
++                            .get("stopReason")
++                            .and_then(Value::as_str)
++                            .unwrap_or("stop");
++                        let error_message = message
++                            .get("errorMessage")
++                            .and_then(Value::as_str)
++                            .map(str::to_string);
++                        self.clear_current_assistant();
++                        self.emit_or_buffer(json!({
+                             "channel": CHANNEL,
+                             "event": "assistant_end",
+                             "messageId": message_id,
+@@ -1086,176 +1142,450 @@ fn handle_rpc_record(app: &AppHandle, record: Value) {
+                             "stopReason": stop_reason,
+                             "errorMessage": error_message,
+                             "images": images,
+-                        }),
+-                    );
+-                }
+-                Some("toolResult") => {
+-                    let (raw_text, _thinking, images) = extract_content_blocks(message.get("content"));
+-                    let text = truncate_chars(&raw_text, MAX_TOOL_TEXT_CHARS);
+-                    let tool_call_id = message
+-                        .get("toolCallId")
+-                        .and_then(Value::as_str)
+-                        .unwrap_or("");
+-                    let tool_name = message
+-                        .get("toolName")
+-                        .and_then(Value::as_str)
+-                        .unwrap_or("工具");
+-                    let is_error = message
+-                        .get("isError")
+-                        .and_then(Value::as_bool)
+-                        .unwrap_or(false);
+-                    emit_or_buffer(
+-                        app,
+-                        json!({
++                        }));
++                    }
++                    Some("toolResult") => {
++                        let (raw_text, _thinking, images) =
++                            extract_content_blocks(message.get("content"));
++                        let text = truncate_chars(&raw_text, MAX_TOOL_TEXT_CHARS);
++                        let tool_call_id = message
++                            .get("toolCallId")
++                            .and_then(Value::as_str)
++                            .unwrap_or("");
++                        let tool_name = message
++                            .get("toolName")
++                            .and_then(Value::as_str)
++                            .unwrap_or("工具");
++                        let is_error = message
++                            .get("isError")
++                            .and_then(Value::as_bool)
++                            .unwrap_or(false);
++                        self.emit_or_buffer(json!({
+                             "channel": CHANNEL,
+                             "event": "tool_result",
+-                            "messageId": current_or_last_assistant_id(app),
++                            "messageId": self.current_or_last_assistant_id(),
+                             "toolCallId": tool_call_id,
+                             "toolName": tool_name,
+                             "isError": is_error,
+                             "text": text,
+                             "images": images,
+-                        }),
+-                    );
++                        }));
++                    }
++                    _ => {}
+                 }
+-                _ => {}
+             }
+-        }
+-        "agent_settled" => {
+-            let aborted = record
+-                .get("aborted")
+-                .and_then(Value::as_bool)
+-                .unwrap_or(false);
+-            if let Some(runtime) = app.try_state::<PiChatRuntime>() {
+-                let mut state = runtime.state.lock().unwrap();
+-                state.busy = false;
+-                state.current_assistant_id = None;
+-            }
+-            emit_or_buffer(
+-                app,
+-                json!({
++            "agent_settled" => {
++                let aborted = record
++                    .get("aborted")
++                    .and_then(Value::as_bool)
++                    .unwrap_or(false);
++                {
++                    let mut state = self.state.lock().unwrap();
++                    state.busy = false;
++                    state.stopping = false;
++                    state.current_assistant_id = None;
++                    state.settled_turn_id = state.turn_id;
++                }
++                self.settled_cv.notify_all();
++                self.emit_or_buffer(json!({
+                     "channel": CHANNEL,
+                     "event": "agent_settled",
+                     "aborted": aborted,
+-                }),
+-            );
+-            spawn_status_refresh(app, false, None, true);
+-        }
+-        "thinking_level_changed" => {
+-            if let Some(level) = record
+-                .get("level")
+-                .and_then(Value::as_str)
+-                .map(str::trim)
+-                .filter(|s| !s.is_empty())
+-            {
+-                if let Some(runtime) = app.try_state::<PiChatRuntime>() {
++                }));
++                self.spawn_status_refresh(false, None, true);
++            }
++            "thinking_level_changed" => {
++                if let Some(level) = record.get("level").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                     let status = {
+-                        let mut state = runtime.state.lock().unwrap();
++                        let mut state = self.state.lock().unwrap();
+                         state.status.thinking_level = Some(level.to_string());
+                         state.status.clone()
+                     };
+-                    emit_or_buffer(
+-                        app,
+-                        json!({
++                    self.post_session_status(&status);
++                }
++                self.spawn_status_refresh(false, None, true);
++            }
++            "auto_retry_start" => {
++                let attempt = record.get("attempt").and_then(Value::as_u64).unwrap_or(1);
++                let max = record
++                    .get("maxAttempts")
++                    .and_then(Value::as_u64)
++                    .unwrap_or(3);
++                self.emit_or_buffer(json!({
++                    "channel": CHANNEL,
++                    "event": "status",
++                    "text": format!("模型请求失败，正在重试（{attempt}/{max}）…"),
++                    "isError": false,
++                }));
++            }
++            "extension_error" => {
++                let error = record
++                    .get("error")
++                    .and_then(Value::as_str)
++                    .unwrap_or("未知错误");
++                self.emit_or_buffer(json!({
++                    "channel": CHANNEL,
++                    "event": "status",
++                    "text": format!("扩展错误：{error}"),
++                    "isError": true,
++                }));
++            }
++            "extension_ui_request" => {
++                if record.get("method").and_then(Value::as_str) == Some("notify") {
++                    if let Some(text) = record
++                        .get("message")
++                        .and_then(Value::as_str)
++                        .filter(|s| !s.trim().is_empty())
++                    {
++                        let is_error = matches!(
++                            record.get("notifyType").and_then(Value::as_str),
++                            Some("error" | "warning")
++                        );
++                        self.emit_or_buffer(json!({
+                             "channel": CHANNEL,
+-                            "event": "session_status",
+-                            "status": status,
+-                        }),
+-                    );
++                            "event": "status",
++                            "text": text,
++                            "isError": is_error,
++                        }));
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++
++    fn start_assistant_message(&self) -> u64 {
++        let mut state = self.state.lock().unwrap();
++        state.next_assistant_id += 1;
++        let id = state.next_assistant_id;
++        state.current_assistant_id = Some(id);
++        state.last_assistant_id = Some(id);
++        id
++    }
++
++    fn ensure_assistant_message(&self) -> (u64, bool) {
++        let mut state = self.state.lock().unwrap();
++        if let Some(id) = state.current_assistant_id {
++            (id, false)
++        } else {
++            state.next_assistant_id += 1;
++            let id = state.next_assistant_id;
++            state.current_assistant_id = Some(id);
++            state.last_assistant_id = Some(id);
++            (id, true)
++        }
++    }
++
++    fn clear_current_assistant(&self) {
++        self.state.lock().unwrap().current_assistant_id = None;
++    }
++
++    fn current_or_last_assistant_id(&self) -> Option<u64> {
++        let s = self.state.lock().unwrap();
++        s.current_assistant_id.or(s.last_assistant_id)
++    }
++}
++
++pub(super) struct PiChatRuntime {
++    session: Arc<PiChatSession>,
++}
++
++pub(super) fn attach(panel: &Webview) {
++    let app = panel.app_handle().clone();
++    if panel.label() != LABEL || panel.window().label() != crate::tabs::MAIN {
++        return;
++    }
++    if app.try_state::<PiChatRuntime>().is_none() {
++        let transport = Arc::new(TauriPanelTransport { app: app.clone() });
++        app.manage(PiChatRuntime {
++            session: PiChatSession::new(transport),
++        });
++    }
++    let _ = panel.with_webview(move |platform| unsafe {
++        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
++            return;
++        };
++        let Ok(core) = platform.controller().CoreWebView2() else {
++            return;
++        };
++        let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
++            let Some(args) = args else {
++                return Ok(());
++            };
++            let mut source = PWSTR::null();
++            args.Source(&mut source)?;
++            if take_pwstr(source) != ASSET_URL {
++                return Ok(());
++            }
++            let mut message = PWSTR::null();
++            if args.TryGetWebMessageAsString(&mut message).is_ok() {
++                let text = take_pwstr(message);
++                if text.len() <= MAX_WEB_MESSAGE_BYTES {
++                    if let Ok(env) = serde_json::from_str::<Envelope>(&text) {
++                        if env.channel.as_deref() == Some(CHANNEL) {
++                            if let Some(rt) = app.try_state::<PiChatRuntime>() {
++                                rt.session.dispatch_command(env);
++                            }
++                        }
++                    }
+                 }
+             }
+-            spawn_status_refresh(app, false, None, true);
++            Ok(())
++        }));
++        let mut token = 0;
++        let _ = core.add_WebMessageReceived(&handler, &mut token);
++    });
++}
++
++pub(super) fn is_busy(app: &AppHandle) -> bool {
++    app.try_state::<PiChatRuntime>()
++        .is_some_and(|rt| rt.session.is_busy())
++}
++
++pub(super) fn on_close_requested(app: &AppHandle) -> CloseDecision {
++    app.try_state::<PiChatRuntime>()
++        .map(|rt| rt.session.on_close_requested())
++        .unwrap_or(CloseDecision::AllowClose)
++}
++
++pub(super) fn on_exit_prompt_choice(app: &AppHandle, choice: Option<usize>) -> bool {
++    app.try_state::<PiChatRuntime>()
++        .is_some_and(|rt| rt.session.on_exit_prompt_choice(choice))
++}
++
++pub(super) fn shut_down(app: &AppHandle) {
++    if let Some(rt) = app.try_state::<PiChatRuntime>() {
++        rt.session.shut_down();
++    }
++}
++
++pub(super) fn apply_theme(app: &AppHandle, theme: &Value) {
++    post_to_panel(app, build_theme_event(theme));
++}
++
++fn post_to_panel(app: &AppHandle, payload: Value) {
++    let Some(panel) = app.get_webview(LABEL) else {
++        return;
++    };
++    let Ok(json_text) = serde_json::to_string(&payload) else {
++        return;
++    };
++    let _ = panel.with_webview(move |platform| unsafe {
++        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
++            return;
++        };
++        if let Ok(core) = platform.controller().CoreWebView2() {
++            let message = CoTaskMemPWSTR::from(json_text.as_str());
++            let _ = core.PostWebMessageAsJson(*message.as_ref().as_pcwstr());
++        }
++    });
++}
++
++fn now_unix_ms() -> u64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.as_millis() as u64)
++        .unwrap_or(0)
++}
++
++fn current_workspace(state: &mut ChatState) -> PathBuf {
++    if let Some(ws) = &state.workspace {
++        return ws.clone();
++    }
++    let resolved = resolve_workspace_root(None);
++    state.workspace = Some(resolved.clone());
++    resolved
++}
++
++fn apply_workspace_fields(status: &mut SessionStatusPayload, workspace: &Path) {
++    let ws_str = workspace.to_string_lossy().trim().to_string();
++    status.workspace = (!ws_str.is_empty()).then_some(ws_str);
++    status.git_branch = read_git_branch(workspace);
++}
++
++fn refresh_status_with_client(
++    state: &Mutex<ChatState>,
++    client: &PiRpcClient,
++    workspace: &Path,
++    include_models: bool,
++) -> SessionStatusPayload {
++    let state_res = client.get_state(STATUS_TIMEOUT).ok();
++    let models_res = if include_models {
++        client.get_available_models(STATUS_TIMEOUT).ok()
++    } else {
++        None
++    };
++    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
++    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
++
++    let mut guard = state.lock().unwrap();
++    apply_workspace_fields(&mut guard.status, workspace);
++    if let Some(s) = state_res {
++        guard.status.model = s.model;
++        guard.status.thinking_level = s.thinking_level;
++        guard.status.session_id = s.session_id;
++        guard.status.session_file = s.session_file;
++        guard.status.session_name = s.session_name;
++    }
++    if let Some(models) = models_res {
++        guard.status.available_models = models;
++    }
++    if let Some(levels) = levels_res {
++        guard.status.available_thinking_levels = levels;
++    }
++    if let Some(stats) = stats_res {
++        guard.status.stats = Some(stats);
++    }
++    guard.status_loaded = true;
++    guard.status.clone()
++}
++
++fn switch_model_with_client(
++    state: &Mutex<ChatState>,
++    client: &PiRpcClient,
++    workspace: &Path,
++    provider: &str,
++    model_id: &str,
++) -> Result<SessionStatusPayload, String> {
++    if provider.trim().is_empty() || model_id.trim().is_empty() {
++        return Err("请选择有效的模型。".to_string());
++    }
++    {
++        let mut guard = state.lock().unwrap();
++        if guard.is_busy() {
++            return Err("任务运行中，暂时不能切换模型。".to_string());
+         }
+-        "auto_retry_start" => {
+-            let attempt = record.get("attempt").and_then(Value::as_u64).unwrap_or(1);
+-            let max = record.get("maxAttempts").and_then(Value::as_u64).unwrap_or(3);
+-            emit_or_buffer(
+-                app,
+-                json!({
+-                    "channel": CHANNEL,
+-                    "event": "status",
+-                    "text": format!("模型请求失败，正在重试（{attempt}/{max}）…"),
+-                    "isError": false,
+-                }),
+-            );
++        guard.switching = true;
++    }
++
++    let switch_started_at_ms = now_unix_ms();
++    let set_res = client.set_model(provider, model_id, MODEL_SWITCH_TIMEOUT);
++    let switched_model = match set_res {
++        Ok(model) => model,
++        Err(err) => {
++            state.lock().unwrap().switching = false;
++            return Err(format!("切换模型失败：{err}。当前模型保持不变。"));
+         }
+-        "extension_error" => {
+-            let error = record
+-                .get("error")
+-                .and_then(Value::as_str)
+-                .unwrap_or("未知错误");
+-            emit_or_buffer(
+-                app,
+-                json!({
+-                    "channel": CHANNEL,
+-                    "event": "status",
+-                    "text": format!("扩展错误：{error}"),
+-                    "isError": true,
+-                }),
+-            );
++    };
++
++    let state_res = client.get_state(STATUS_TIMEOUT).ok();
++    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
++    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
++
++    let mut guard = state.lock().unwrap();
++    apply_workspace_fields(&mut guard.status, workspace);
++    if let Some(s) = state_res {
++        guard.status.model = s.model.or(Some(switched_model));
++        guard.status.thinking_level = s.thinking_level;
++        guard.status.session_id = s.session_id.or_else(|| guard.status.session_id.clone());
++        guard.status.session_file = s.session_file.or_else(|| guard.status.session_file.clone());
++        guard.status.session_name = s.session_name;
++    } else {
++        guard.status.model = Some(switched_model);
++    }
++    if let Some(levels) = levels_res {
++        guard.status.available_thinking_levels = levels;
++    }
++    if let Some(stats) = stats_res {
++        guard.status.stats = Some(stats);
++    }
++    guard.status.model_changed_at_ms = Some(switch_started_at_ms);
++    guard.switching = false;
++    Ok(guard.status.clone())
++}
++
++fn switch_thinking_level_with_client(
++    state: &Mutex<ChatState>,
++    client: &PiRpcClient,
++    workspace: &Path,
++    level: &str,
++) -> Result<SessionStatusPayload, String> {
++    let trimmed = level.trim();
++    if trimmed.is_empty() {
++        return Err("请选择有效的推理档位。".to_string());
++    }
++    {
++        let mut guard = state.lock().unwrap();
++        if guard.is_busy() {
++            return Err("任务运行中，暂时不能切换推理档位。".to_string());
+         }
+-        "extension_ui_request" => {
+-            if record.get("method").and_then(Value::as_str) == Some("notify") {
+-                if let Some(text) = record
+-                    .get("message")
+-                    .and_then(Value::as_str)
+-                    .filter(|s| !s.trim().is_empty())
+-                {
+-                    let is_error = matches!(
+-                        record.get("notifyType").and_then(Value::as_str),
+-                        Some("error" | "warning")
+-                    );
+-                    emit_or_buffer(
+-                        app,
+-                        json!({
+-                            "channel": CHANNEL,
+-                            "event": "status",
+-                            "text": text,
+-                            "isError": is_error,
+-                        }),
+-                    );
+-                }
+-            }
++        if !guard.status.available_thinking_levels.is_empty()
++            && !guard
++                .status
++                .available_thinking_levels
++                .iter()
++                .any(|l| l == trimmed)
++        {
++            return Err(format!("当前模型不支持推理档位：{trimmed}。"));
+         }
+-        _ => {}
++        guard.switching = true;
+     }
+-}
+ 
+-fn start_assistant_message(app: &AppHandle) -> u64 {
+-    let runtime = app.state::<PiChatRuntime>();
+-    let mut state = runtime.state.lock().unwrap();
+-    state.next_assistant_id += 1;
+-    let id = state.next_assistant_id;
+-    state.current_assistant_id = Some(id);
+-    state.last_assistant_id = Some(id);
+-    id
+-}
++    if let Err(err) = client.set_thinking_level(trimmed, THINKING_SWITCH_TIMEOUT) {
++        state.lock().unwrap().switching = false;
++        return Err(format!("切换推理档位失败：{err}。当前档位保持不变。"));
++    }
++
++    let state_res = client.get_state(STATUS_TIMEOUT).ok();
++    let levels_res = client.get_available_thinking_levels(STATUS_TIMEOUT).ok();
++    let stats_res = client.get_session_stats(STATUS_TIMEOUT).ok();
+ 
+-fn ensure_assistant_message(app: &AppHandle) -> (u64, bool) {
+-    let runtime = app.state::<PiChatRuntime>();
+-    let mut state = runtime.state.lock().unwrap();
+-    if let Some(id) = state.current_assistant_id {
+-        (id, false)
++    let mut guard = state.lock().unwrap();
++    apply_workspace_fields(&mut guard.status, workspace);
++    if let Some(s) = state_res {
++        if s.model.is_some() {
++            guard.status.model = s.model;
++        }
++        guard.status.thinking_level = s.thinking_level.or_else(|| Some(trimmed.to_string()));
++        guard.status.session_id = s.session_id.or_else(|| guard.status.session_id.clone());
++        guard.status.session_file = s.session_file.or_else(|| guard.status.session_file.clone());
++        guard.status.session_name = s.session_name;
+     } else {
+-        state.next_assistant_id += 1;
+-        let id = state.next_assistant_id;
+-        state.current_assistant_id = Some(id);
+-        state.last_assistant_id = Some(id);
+-        (id, true)
++        guard.status.thinking_level = Some(trimmed.to_string());
++    }
++    if let Some(levels) = levels_res {
++        guard.status.available_thinking_levels = levels;
++    }
++    if let Some(stats) = stats_res {
++        guard.status.stats = Some(stats);
+     }
++    guard.switching = false;
++    Ok(guard.status.clone())
+ }
+ 
+-fn clear_current_assistant(app: &AppHandle) {
+-    if let Some(runtime) = app.try_state::<PiChatRuntime>() {
+-        runtime.state.lock().unwrap().current_assistant_id = None;
++fn validate_images(images: &[PromptImage]) -> Result<(), String> {
++    if images.len() > MAX_IMAGES {
++        return Err("最多保留 4 张参考图，每张不超过 16 MiB。".to_string());
++    }
++    for img in images {
++        if img.mime_type != "image/png" {
++            return Err("仅支持 PNG 参考图。".to_string());
++        }
++        let decoded = base64::engine::general_purpose::STANDARD
++            .decode(img.data.as_bytes())
++            .map_err(|_| "参考图编码无效，未发送。".to_string())?;
++        if decoded.is_empty() || decoded.len() > MAX_IMAGE_BYTES {
++            return Err("参考图大小超出限制（单张不超过 16 MiB）。".to_string());
++        }
++        if !decoded.starts_with(&PNG_SIGNATURE) {
++            return Err("参考图不是有效的 PNG 文件。".to_string());
++        }
+     }
++    Ok(())
+ }
+ 
+-fn current_or_last_assistant_id(app: &AppHandle) -> Option<u64> {
+-    app.try_state::<PiChatRuntime>().and_then(|rt| {
+-        let s = rt.state.lock().unwrap();
+-        s.current_assistant_id.or(s.last_assistant_id)
+-    })
++fn resolve_session_dir(app: &AppHandle) -> Result<PathBuf, String> {
++    if let Ok(override_dir) = std::env::var("MYFIGMA_PI_SESSION_DIR") {
++        let trimmed = override_dir.trim();
++        if !trimmed.is_empty() {
++            return Ok(PathBuf::from(trimmed));
++        }
++    }
++    let data_dir = app
++        .path()
++        .app_local_data_dir()
++        .map_err(|e| format!("无法获取本地数据目录：{e}"))?;
++    Ok(data_dir.join("pi-sessions"))
+ }
+ 
+ fn extract_result_text(result: Option<&Value>) -> String {
+@@ -1350,6 +1680,313 @@ mod tests {
+         assert!(validate_images(&[bad_b64]).is_err());
+     }
+ 
++    #[test]
++    fn exit_gate_blocks_busy_close_cancels_cleanly_and_confirms_shutdown() {
++        let mut gate = ExitGate::default();
++        // Idle allows immediate close
++        assert_eq!(gate.on_close_requested(false), CloseDecision::AllowClose);
++
++        // Busy opens prompt once and deduplicates while open
++        assert_eq!(gate.on_close_requested(true), CloseDecision::PromptUser);
++        assert_eq!(
++            gate.on_close_requested(true),
++            CloseDecision::PreventDuplicate
++        );
++
++        // Cancel via button 0 keeps running and allows re-prompting later
++        assert!(!gate.on_prompt_choice(Some(0)));
++        assert_eq!(gate.on_close_requested(true), CloseDecision::PromptUser);
++
++        // Dismiss via Esc / None also cancels cleanly
++        assert!(!gate.on_prompt_choice(None));
++        assert_eq!(gate.on_close_requested(true), CloseDecision::PromptUser);
++
++        // Confirm via button 1 allows exit
++        assert!(gate.on_prompt_choice(Some(1)));
++        assert_eq!(gate.on_close_requested(true), CloseDecision::AllowClose);
++    }
++
++    #[test]
++    fn chat_session_keeps_busy_across_ready_aborts_cleanly_handles_new_session_and_kills_pid_on_shutdown()
++    {
++        use std::path::Path;
++        use std::time::Instant;
++
++        fn is_pid_running(pid: u32) -> bool {
++            use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
++            use windows::Win32::System::Threading::{
++                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
++            };
++            unsafe {
++                let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
++                    return false;
++                };
++                let mut code = 0u32;
++                let ok = GetExitCodeProcess(handle, &mut code).is_ok();
++                let _ = CloseHandle(handle);
++                ok && code == STILL_ACTIVE.0 as u32
++            }
++        }
++
++        const FAKE_PI_LIFECYCLE: &str = r#"
++let buf = '';
++let activeRun = null;
++let cancelNextNewSession = false;
++const send = o => process.stdout.write(JSON.stringify(o) + '\n');
++process.stdin.setEncoding('utf8');
++process.stdin.on('data', chunk => {
++  buf += chunk;
++  while (true) {
++    const i = buf.indexOf('\n');
++    if (i === -1) break;
++    let line = buf.slice(0, i);
++    buf = buf.slice(i + 1);
++    if (line.endsWith('\r')) line = line.slice(0, -1);
++    if (!line) continue;
++    let rec;
++    try { rec = JSON.parse(line); } catch { continue; }
++    void handle(rec);
++  }
++});
++process.stdin.on('end', () => process.exit(0));
++async function handle(rec) {
++  const id = String(rec.id ?? '');
++  if (rec.type === 'clear_queue') {
++    send({ id, type: 'response', command: 'clear_queue', success: true, data: { steering: [], followUp: [] } });
++    return;
++  }
++  if (rec.type === 'abort') {
++    if (activeRun) { const r = activeRun; activeRun = null; r(); }
++    send({ id, type: 'response', command: 'abort', success: true });
++    return;
++  }
++  if (rec.type === 'new_session') {
++    const cancelled = cancelNextNewSession;
++    cancelNextNewSession = false;
++    send({ id, type: 'response', command: 'new_session', success: true, data: { cancelled } });
++    return;
++  }
++  if (rec.type === 'prompt') {
++    const msg = String(rec.message ?? '');
++    if (msg.includes('[cancel-new-session]')) cancelNextNewSession = true;
++    send({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
++    send({ type: 'message_start', message: { role: 'assistant' } });
++    if (msg.includes('[slow]')) {
++      send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: '慢速首段' } });
++      await new Promise(resolve => {
++        let done = false;
++        const finish = aborted => {
++          if (done) return;
++          done = true;
++          clearTimeout(t);
++          activeRun = null;
++          send({ type: 'message_end', message: { role: 'assistant', stopReason: aborted ? 'aborted' : 'stop', content: [{ type: 'text', text: '慢速首段' }] } });
++          send({ type: 'agent_end', messages: [], willRetry: false });
++          send({ type: 'agent_settled', aborted });
++          resolve();
++        };
++        const t = setTimeout(() => finish(false), 15000);
++        activeRun = () => finish(true);
++      });
++      return;
++    }
++    send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: '完成:' + msg } });
++    send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '完成:' + msg }] } });
++    send({ type: 'agent_end', messages: [], willRetry: false });
++    send({ type: 'agent_settled', aborted: false });
++  }
++}
++"#;
++
++        struct TestTransport {
++            events: Mutex<Vec<Value>>,
++            launch: PiLaunch,
++        }
++        impl PanelTransport for TestTransport {
++            fn post(&self, payload: Value) {
++                self.events.lock().unwrap().push(payload);
++            }
++            fn resolve_launch(&self) -> Result<PiLaunch, String> {
++                Ok(self.launch.clone())
++            }
++        }
++
++        let dir = std::env::temp_dir().join(format!(
++            "myfigma-pi-chat-lifecycle-{}",
++            std::process::id()
++        ));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        let script = Path::new(&dir).join("fake-pi-chat.mjs");
++        std::fs::write(&script, FAKE_PI_LIFECYCLE).unwrap();
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        let transport = Arc::new(TestTransport {
++            events: Mutex::new(Vec::new()),
++            launch,
++        });
++        let session = PiChatSession::new(transport.clone());
++
++        let wait_event = |pred: &dyn Fn(&Value) -> bool| -> Value {
++            let deadline = Instant::now() + Duration::from_secs(10);
++            while Instant::now() < deadline {
++                if let Some(found) = transport.events.lock().unwrap().iter().find(|e| pred(e)) {
++                    return found.clone();
++                }
++                std::thread::sleep(Duration::from_millis(20));
++            }
++            panic!(
++                "timed out waiting for event; seen={:?}",
++                transport.events.lock().unwrap()
++            );
++        };
++
++        // 1. Start slow run; stays busy across simulated hide/show ("ready")
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("send".to_string()),
++            request_id: Some("r1".to_string()),
++            text: Some("slow task [slow]".to_string()),
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        wait_event(&|e| e["event"] == "text_delta");
++        assert!(session.is_busy(), "slow run must be busy");
++        assert_eq!(session.on_close_requested(), CloseDecision::PromptUser);
++        assert!(!session.on_exit_prompt_choice(Some(0)), "cancel keeps running");
++        assert!(session.is_busy(), "cancel exit must keep Pi task busy");
++
++        // Re-opening panel sends "ready" -> reports busy=true without aborting
++        transport.events.lock().unwrap().clear();
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("ready".to_string()),
++            request_id: None,
++            text: None,
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        let state_ev = wait_event(&|e| e["event"] == "state");
++        assert_eq!(state_ev["busy"], true);
++
++        // new_session while busy is rejected cleanly
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("new_session".to_string()),
++            request_id: Some("ns-busy".to_string()),
++            text: None,
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        let ns_busy = wait_event(&|e| e["event"] == "new_session_result" && e["requestId"] == "ns-busy");
++        assert_eq!(ns_busy["ok"], false);
++
++        // 2. Abort transitions cleanly back to idle and allows next prompt
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("abort".to_string()),
++            request_id: Some("ab1".to_string()),
++            text: None,
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        let settled = wait_event(&|e| e["event"] == "agent_settled" && e["aborted"] == true);
++        assert_eq!(settled["aborted"], true);
++        let ab_res = wait_event(&|e| e["event"] == "abort_result" && e["requestId"] == "ab1");
++        assert_eq!(ab_res["ok"], true);
++        assert!(!session.is_busy(), "after abort, session must be idle");
++
++        // Next prompt in same session succeeds
++        transport.events.lock().unwrap().clear();
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("send".to_string()),
++            request_id: Some("r2".to_string()),
++            text: Some("follow up [cancel-new-session]".to_string()),
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        let settled2 = wait_event(&|e| e["event"] == "agent_settled" && e["aborted"] == false);
++        assert_eq!(settled2["aborted"], false);
++        assert!(!session.is_busy());
++
++        // 3. new_session cancelled=true reports cancelled without wiping state
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("new_session".to_string()),
++            request_id: Some("ns-cancel".to_string()),
++            text: None,
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        let ns_cancel = wait_event(&|e| e["event"] == "new_session_result" && e["requestId"] == "ns-cancel");
++        assert_eq!(ns_cancel["ok"], false);
++        assert_eq!(ns_cancel["cancelled"], true);
++
++        // 4. Subsequent new_session succeeds cleanly
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("new_session".to_string()),
++            request_id: Some("ns-ok".to_string()),
++            text: None,
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        let ns_ok = wait_event(&|e| e["event"] == "new_session_result" && e["requestId"] == "ns-ok");
++        assert_eq!(ns_ok["ok"], true);
++        assert_eq!(ns_ok["cancelled"], false);
++
++        // 5. Busy close confirm + shut_down terminates Pi child PID cleanly
++        transport.events.lock().unwrap().clear();
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("send".to_string()),
++            request_id: Some("r3".to_string()),
++            text: Some("busy before quit [slow]".to_string()),
++            images: None,
++            provider: None,
++            model_id: None,
++            level: None,
++            include_models: None,
++        });
++        wait_event(&|e| e["event"] == "text_delta");
++        let pid = session.child_pid().expect("running Pi child PID");
++        assert!(is_pid_running(pid));
++        assert_eq!(session.on_close_requested(), CloseDecision::PromptUser);
++        assert!(session.on_exit_prompt_choice(Some(1)));
++        session.shut_down();
++        assert!(!session.is_busy());
++        assert!(!is_pid_running(pid), "confirmed exit shut_down must kill Pi child PID {pid}");
++
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     struct NoopHandler;
+     impl PiEventHandler for NoopHandler {
+         fn on_event(&self, _record: Value) {}
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+index 3ea2d54..d85463f 100644
+--- a/src-tauri/src/pi_panel.rs
++++ b/src-tauri/src/pi_panel.rs
+@@ -10,6 +10,7 @@ const ASSET_URL: &str = "http://tauri.localhost/pi-draft.html";
+ 
+ #[path = "pi_chat.rs"]
+ mod chat;
++pub use chat::CloseDecision;
+ #[cfg(feature = "pi-insert-acceptance")]
+ #[path = "pi_insert.rs"]
+ mod insert;
+@@ -82,6 +83,19 @@ pub fn init(window: &Window) -> tauri::Result<()> {
+     panel.hide()
+ }
+ 
++#[allow(dead_code)]
++pub fn is_busy(app: &AppHandle) -> bool {
++    chat::is_busy(app)
++}
++
++pub fn on_main_close_requested(app: &AppHandle) -> CloseDecision {
++    chat::on_close_requested(app)
++}
++
++pub fn on_exit_prompt_choice(app: &AppHandle, choice: Option<usize>) -> bool {
++    chat::on_exit_prompt_choice(app, choice)
++}
++
+ pub fn shut_down(app: &AppHandle) {
+     chat::shut_down(app);
+ }
+diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
+index c332253..45a1d61 100644
+--- a/src-tauri/src/pi_rpc.rs
++++ b/src-tauri/src/pi_rpc.rs
+@@ -40,6 +40,12 @@ pub enum PromptDisposition {
+     Handled,
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum NewSessionOutcome {
++    Reset,
++    Cancelled,
++}
++
+ #[derive(Debug, Clone)]
+ pub struct PiCommandResult {
+     pub success: bool,
+@@ -532,7 +538,14 @@ impl RpcInner {
+ 
+     fn shutdown(&self) {
+         self.stopping.store(true, Ordering::SeqCst);
+-        // Close stdin first so Pi detects EOF and cleans up its tracked children.
++        // Best-effort abort before closing stdin so an active run winds down promptly.
++        if self.running.load(Ordering::SeqCst) {
++            let _ = self.write_json_line(&json!({
++                "id": "shutdown-abort",
++                "type": "abort",
++            }));
++        }
++        // Close stdin so Pi detects EOF and cleans up its tracked children.
+         let _ = self.stdin.lock().unwrap().take();
+         self.fail_pending("Pi 会话已关闭。");
+ 
+@@ -710,6 +723,11 @@ impl PiRpcClient {
+         self.inner.running.load(Ordering::SeqCst)
+     }
+ 
++    #[allow(dead_code)]
++    pub fn pid(&self) -> u32 {
++        self.inner.child_pid
++    }
++
+     pub fn request(
+         &self,
+         cmd_type: &str,
+@@ -892,6 +910,42 @@ impl PiRpcClient {
+         Ok(())
+     }
+ 
++    pub fn clear_queue(&self, timeout: Duration) -> Result<PiCommandResult, String> {
++        self.request("clear_queue", Map::new(), timeout)
++    }
++
++    pub fn abort(&self, timeout: Duration) -> Result<(), String> {
++        let clear_timeout = timeout.min(Duration::from_secs(5));
++        let _ = self.clear_queue(clear_timeout);
++        let result = self.request("abort", Map::new(), timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "停止 Pi 任务失败。".to_string()));
++        }
++        Ok(())
++    }
++
++    pub fn new_session(&self, timeout: Duration) -> Result<NewSessionOutcome, String> {
++        let result = self.request("new_session", Map::new(), timeout)?;
++        if !result.success {
++            return Err(result
++                .error
++                .unwrap_or_else(|| "新建会话失败。".to_string()));
++        }
++        let cancelled = result
++            .data
++            .as_ref()
++            .and_then(|d| d.get("cancelled"))
++            .and_then(Value::as_bool)
++            .unwrap_or(false);
++        Ok(if cancelled {
++            NewSessionOutcome::Cancelled
++        } else {
++            NewSessionOutcome::Reset
++        })
++    }
++
+     pub fn shutdown(&self) {
+         self.inner.shutdown();
+     }
+@@ -956,6 +1010,12 @@ let stats = {
+   cost: 0.0125,
+   contextUsage: { tokens: 120000, contextWindow: 1000000, percent: 12 },
+ };
++let activeRun = null;
++let messageCount = 0;
++let cancelNextNewSession = false;
++let ignoreEof = false;
++let keepAliveTimer = null;
++const commandHistory = [];
+ const send = o => process.stdout.write(JSON.stringify(o) + '\n');
+ process.stdin.setEncoding('utf8');
+ process.stdin.on('data', chunk => {
+@@ -972,7 +1032,9 @@ process.stdin.on('data', chunk => {
+     void handle(rec);
+   }
+ });
+-process.stdin.on('end', () => process.exit(0));
++process.stdin.on('end', () => {
++  if (!ignoreEof) process.exit(0);
++});
+ async function handle(rec) {
+   if (rec.type === 'extension_ui_response' && typeof rec.id === 'string') {
+     const fn = pendingUi.get(rec.id);
+@@ -980,6 +1042,7 @@ async function handle(rec) {
+     return;
+   }
+   const id = String(rec.id ?? '');
++  if (rec.type) commandHistory.push(rec.type);
+   if (rec.type === 'get_state') {
+     send({
+       id,
+@@ -989,10 +1052,13 @@ async function handle(rec) {
+       data: {
+         model: currentModel,
+         thinkingLevel: currentThinking,
+-        isStreaming: false,
+         sessionId: stats.sessionId,
+         sessionFile: '/tmp/sess-12345678abcd.jsonl',
+         sessionName: '测试会话',
++        isStreaming: Boolean(activeRun),
++        messageCount,
++        pendingMessageCount: 0,
++        commandHistory: commandHistory.slice(),
+       },
+     });
+     return;
+@@ -1049,9 +1115,55 @@ async function handle(rec) {
+     send({ id, type: 'response', command: 'set_thinking_level', success: true });
+     return;
+   }
++  if (rec.type === 'clear_queue') {
++    send({
++      id,
++      type: 'response',
++      command: 'clear_queue',
++      success: true,
++      data: { steering: [], followUp: [] },
++    });
++    return;
++  }
++  if (rec.type === 'abort') {
++    if (activeRun) {
++      const run = activeRun;
++      activeRun = null;
++      run.abort();
++    }
++    send({ id, type: 'response', command: 'abort', success: true });
++    return;
++  }
++  if (rec.type === 'new_session') {
++    if (cancelNextNewSession) {
++      cancelNextNewSession = false;
++      send({
++        id,
++        type: 'response',
++        command: 'new_session',
++        success: true,
++        data: { cancelled: true },
++      });
++      return;
++    }
++    messageCount = 0;
++    send({
++      id,
++      type: 'response',
++      command: 'new_session',
++      success: true,
++      data: { cancelled: false },
++    });
++    return;
++  }
+   if (rec.type === 'prompt') {
+     const msg = String(rec.message ?? '');
+     const imgs = Array.isArray(rec.images) ? rec.images : [];
++    if (msg.includes('[cancel-new-session]')) cancelNextNewSession = true;
++    if (msg.includes('[ignore-eof]')) {
++      ignoreEof = true;
++      if (!keepAliveTimer) keepAliveTimer = setInterval(() => {}, 1000);
++    }
+     if (msg.includes('[reject]')) {
+       send({ id, type: 'response', command: 'prompt', success: false, error: '模拟拒绝：当前无法接收该请求' });
+       return;
+@@ -1061,8 +1173,37 @@ async function handle(rec) {
+       process.exit(42);
+       return;
+     }
++    messageCount += 1;
+     send({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
+     send({ type: 'message_start', message: { role: 'assistant' } });
++    if (msg.includes('[slow]')) {
++      const d1 = `慢速首段：${msg}`;
++      send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: d1 } });
++      await new Promise(resolve => {
++        let done = false;
++        const finish = aborted => {
++          if (done) return;
++          done = true;
++          clearTimeout(timer);
++          activeRun = null;
++          if (aborted) {
++            send({ type: 'message_end', message: { role: 'assistant', stopReason: 'aborted', content: [{ type: 'text', text: d1 }] } });
++            send({ type: 'agent_end', messages: [], willRetry: false });
++            send({ type: 'agent_settled', aborted: true });
++          } else {
++            const d2 = ' · 慢速完成';
++            send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: d2 } });
++            send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: d1 + d2 }] } });
++            send({ type: 'agent_end', messages: [], willRetry: false });
++            send({ type: 'agent_settled', aborted: false });
++          }
++          resolve();
++        };
++        const timer = setTimeout(() => finish(false), 15000);
++        activeRun = { abort: () => finish(true) };
++      });
++      return;
++    }
+     let cancelled = false;
+     if (msg.includes('[ui-confirm]')) {
+       const uiId = 'ui-' + id;
+@@ -1492,6 +1633,185 @@ async function handle(rec) {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    #[test]
++    fn rpc_client_abort_calls_clear_queue_and_allows_next_prompt() {
++        let dir = temp_dir("abort");
++        let script = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        let (handler, settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler.clone()).unwrap();
++
++        let disp = client
++            .send_prompt("run [slow]", &[], Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(disp, PromptDisposition::Started);
++
++        // Wait until first delta is observed to ensure the slow run is active
++        let deadline = Instant::now() + Duration::from_secs(5);
++        while Instant::now() < deadline {
++            let has_delta = handler
++                .events
++                .lock()
++                .unwrap()
++                .iter()
++                .any(|e| e.get("type").and_then(Value::as_str) == Some("message_update"));
++            if has_delta {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(20));
++        }
++
++        client.abort(Duration::from_secs(10)).unwrap();
++        let aborted = settled_rx.recv_timeout(Duration::from_secs(10)).unwrap();
++        assert!(aborted, "abort should settle with aborted=true");
++
++        let state = client
++            .request("get_state", Map::new(), Duration::from_secs(10))
++            .unwrap();
++        let history: Vec<String> = state
++            .data
++            .unwrap()
++            .get("commandHistory")
++            .and_then(Value::as_array)
++            .unwrap()
++            .iter()
++            .filter_map(Value::as_str)
++            .map(str::to_string)
++            .collect();
++        let clear_pos = history.iter().position(|c| c == "clear_queue").unwrap();
++        let abort_pos = history.iter().position(|c| c == "abort").unwrap();
++        assert!(
++            clear_pos < abort_pos,
++            "clear_queue must be sent before abort: {history:?}"
++        );
++
++        // Subsequent prompt in the same session should succeed immediately
++        let disp2 = client
++            .send_prompt("after abort", &[], Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(disp2, PromptDisposition::Started);
++        let aborted2 = settled_rx.recv_timeout(Duration::from_secs(10)).unwrap();
++        assert!(!aborted2, "subsequent prompt should complete without abort");
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn rpc_client_new_session_resets_and_handles_cancelled() {
++        let dir = temp_dir("new-session");
++        let script = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        let (handler, settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler).unwrap();
++
++        // Turn 1: sends a prompt so server messageCount becomes 1
++        client
++            .send_prompt("turn 1", &[], Duration::from_secs(10))
++            .unwrap();
++        assert!(!settled_rx.recv_timeout(Duration::from_secs(10)).unwrap());
++
++        let before = client
++            .request("get_state", Map::new(), Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(before.data.unwrap()["messageCount"], 1);
++
++        // Explicit new_session resets messageCount to 0
++        assert_eq!(
++            client.new_session(Duration::from_secs(10)).unwrap(),
++            NewSessionOutcome::Reset
++        );
++        let after_reset = client
++            .request("get_state", Map::new(), Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(after_reset.data.unwrap()["messageCount"], 0);
++
++        // Turn 2 marks the next new_session as cancelled=true
++        client
++            .send_prompt("turn 2 [cancel-new-session]", &[], Duration::from_secs(10))
++            .unwrap();
++        assert!(!settled_rx.recv_timeout(Duration::from_secs(10)).unwrap());
++
++        assert_eq!(
++            client.new_session(Duration::from_secs(10)).unwrap(),
++            NewSessionOutcome::Cancelled
++        );
++        // Cancelled new_session must NOT wipe server state
++        let after_cancel = client
++            .request("get_state", Map::new(), Duration::from_secs(10))
++            .unwrap();
++        assert_eq!(after_cancel.data.unwrap()["messageCount"], 1);
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    fn is_pid_running(pid: u32) -> bool {
++        use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
++        use windows::Win32::System::Threading::{
++            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
++        };
++        unsafe {
++            let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
++                return false;
++            };
++            let mut code = 0u32;
++            let ok = GetExitCodeProcess(handle, &mut code).is_ok();
++            let _ = CloseHandle(handle);
++            ok && code == STILL_ACTIVE.0 as u32
++        }
++    }
++
++    #[test]
++    fn rpc_client_shutdown_terminates_idle_and_stubborn_busy_process_tree() {
++        let dir = temp_dir("shutdown-pid");
++        let script = write_fake_pi(&dir);
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++
++        // Case 1: idle process shuts down cleanly on stdin EOF
++        let (handler1, _settled_rx1, _exit_rx1) = RecordingHandler::new();
++        let client1 = PiRpcClient::start(&launch, handler1).unwrap();
++        let pid1 = client1.pid();
++        assert!(is_pid_running(pid1), "idle fake Pi PID {pid1} should be running");
++        client1.shutdown();
++        assert!(!client1.is_running());
++        assert!(!is_pid_running(pid1), "idle fake Pi PID {pid1} must exit after shutdown");
++
++        // Case 2: busy process ignoring stdin EOF is forcefully terminated with tree kill
++        let (handler2, _settled_rx2, _exit_rx2) = RecordingHandler::new();
++        let client2 = PiRpcClient::start(&launch, handler2).unwrap();
++        let pid2 = client2.pid();
++        client2
++            .send_prompt("stuck [slow][ignore-eof]", &[], Duration::from_secs(10))
++            .unwrap();
++        assert!(is_pid_running(pid2), "busy fake Pi PID {pid2} should be running");
++        client2.shutdown();
++        assert!(!client2.is_running());
++        assert!(
++            !is_pid_running(pid2),
++            "busy stubborn fake Pi PID {pid2} must be terminated after shutdown"
++        );
++
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     #[test]
+     #[ignore = "invokes local real Pi 1.8.0 against configured model on a disposable session-dir"]
+     fn real_pi_receives_image_png_and_streams_reply() {
