@@ -7,11 +7,17 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const exe = resolve(process.argv[2]);
 const useWindowsClipboard = process.argv.includes('--windows-clipboard');
-assert.equal(basename(exe), 'myfigma-ligma-pi-test.exe', '只允许使用 test-config.json 的一次性构建');
+const testInsert = process.argv.includes('--insert');
+const noInsert = process.argv.includes('--insert-disabled');
+assert.ok(!(testInsert && noInsert), '选择一种回贴测试模式');
+const fixtureName = noInsert ? 'myfigma-ligma-pi-insert-disabled' :
+  testInsert ? 'myfigma-ligma-pi-insert-fixture' : 'myfigma-ligma-pi-test';
+assert.equal(basename(exe), `${fixtureName}.exe`, '只允许使用一次性构建');
+assert.ok(!(testInsert || noInsert) || !useWindowsClipboard, '#95 测试不得覆盖系统剪贴板');
 assert.ok(statSync(exe).isFile(), '未找到测试构建');
 assert.doesNotMatch(execFileSync('tasklist.exe', ['/FI', `IMAGENAME eq ${basename(exe)}`, '/NH'], { encoding: 'utf8' }),
-  /myfigma-ligma-pi-test\.exe/i, '先退出正在运行的一次性测试构建');
-const profile = join(process.env.LOCALAPPDATA, 'io.github.leiyihai.myfigma.ligma-pi-test');
+  new RegExp(fixtureName, 'i'), '先退出正在运行的一次性测试构建');
+const profile = join(process.env.LOCALAPPDATA, `io.github.leiyihai.myfigma.${noInsert ? 'ligma-pi-insert-fixture' : fixtureName.slice('myfigma-'.length)}`);
 const started = Date.now();
 const fixture = `<!doctype html><title>Disposable editor #94</title>
 <style>
@@ -71,12 +77,85 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
     document.getElementById(agents ? 'agents-inner' : 'sidebar-row').append(region);
   }
   switchPanel(false);
+  ${testInsert ? `
+    const fileKey = location.pathname.split('/')[2];
+    function makePage(id, name) {
+      return { id, name, selection: [{ id: 'keep' }], children: [{ id: 'keep', name: 'Original' }] };
+    }
+    const pages = [makePage('1:1', 'Page One'), makePage('1:2', 'Page Two')];
+    let page = pages[0];
+    let images = 0;
+    let writes = 0;
+    let writable = true;
+    let fail = false;
+    let ambiguous = false;
+    function renderLayers() {
+      const { dataset } = document.getElementById('canvas');
+      dataset.pages = JSON.stringify(pages.map(p => ({ layers: p.children, selection: p.selection })));
+      dataset.images = images;
+      dataset.writes = writes;
+    }
+    const api = window.figma = {
+      editorType: 'figma', mode: 'default', fileKey, root: { name: 'Same Name' }, currentPage: page,
+      viewport: { center: { x: 10, y: 20 } },
+      createImage(bytes) {
+        images++;
+        renderLayers();
+        if (!writable) throw new Error('permission denied');
+        return { hash: btoa(String.fromCharCode(...bytes)) };
+      },
+      createRectangle() {
+        writes++;
+        renderLayers();
+        if (fail) throw new Error('simulated write response failure');
+        const id = 'new:' + page.children.length;
+        const layer = { get id() { return ambiguous && this.png ? undefined : id; }, parent: page, resize(w, h) { this.w = w; this.h = h; }, remove() {
+          page.children.splice(page.children.indexOf(this), 1);
+          renderLayers();
+        }, set fills(value) {
+          this.png = value[0].imageHash;
+          renderLayers();
+        }, toJSON() { return { id, name: this.name, w: this.w, h: this.h, x: this.x, y: this.y, png: this.png }; } };
+        page.children.push(layer);
+        renderLayers();
+        return layer;
+      },
+    };
+    function control(id, text, fn) {
+      const button = document.createElement('button');
+      button.id = id;
+      button.textContent = text;
+      button.onclick = fn;
+      document.getElementById('properties').append(button);
+    }
+    control('page-one', 'Page One', () => { api.currentPage = page = pages[0]; });
+    control('page-two', 'Page Two', () => { api.currentPage = page = pages[1]; });
+    control('readonly-mode', 'Read only mode', () => { api.mode = 'inspect'; });
+    control('readonly-throw', 'Read only default mode', () => { api.mode = 'default'; writable = false; });
+    control('edit', 'Edit', () => { window.figma = api; api.mode = 'default'; api.fileKey = fileKey; writable = true; fail = false; ambiguous = false; });
+    control('disconnect', 'Disconnect', () => { delete window.figma; });
+    control('no-key', 'No document identity', () => { delete api.fileKey; });
+    control('wrong-key', 'Mismatching document identity', () => { api.fileKey = 'Mismatch'; });
+    control('fail', 'Fail write', () => { fail = true; });
+    control('ambiguous', 'Ambiguous response', () => { fail = false; ambiguous = true; });
+    function block(ms) {
+      setTimeout(() => {
+        console.log('Fixture renderer blocked');
+        const until = performance.now() + ms;
+        while (performance.now() < until) { /* hold queued evaluation */ }
+        console.log('Fixture renderer released');
+      }, 25);
+    }
+    control('hold', 'Hold editor briefly', () => block(1450));
+    control('block', 'Hold editor past timeout', () => block(3600));
+    renderLayers();
+  ` : ''}
 </script>`;
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X2sAAAAASUVORK5CYII=';
 const key = file => `MyFigmaPi94${file}${started}`;
 const design = file => `design/${key(file)}/Disposable-${file}`;
 const app = spawn(exe, [`figma://${design('A')}`], {
-  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --no-proxy-server "--host-resolver-rules=MAP figma.com ~NOTFOUND,MAP *.figma.com ~NOTFOUND"' },
+  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --no-proxy-server --disable-background-networking "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"' },
   stdio: 'ignore',
 });
 const sockets = new Set();
@@ -159,6 +238,180 @@ try {
   const panelTarget = await wait(async () => (await targets(join(profile, 'PiDraftWebView'))).find(t => t.url.endsWith('/pi-draft.html')), '本地 Pi WebView');
   const panel = await connect(panelTarget);
   await wait(() => panel.ui('Math.abs(innerWidth - 260) <= 2 && !document.hidden'), 'Pi 在 260px 左侧内容区可见');
+  if (testInsert) {
+    const pages = view => view.ui('JSON.parse(document.getElementById("canvas").dataset.pages)');
+    const images = view => view.ui('Number(document.getElementById("canvas").dataset.images)');
+    const writes = view => view.ui('Number(document.getElementById("canvas").dataset.writes)');
+    const original = { layers: [{ id: 'keep', name: 'Original' }], selection: [{ id: 'keep' }] };
+    const inserted = { ...original, layers: [...original.layers, { id: 'new:1', name: 'Pi 测试图', w: 16, h: 16, x: 2, y: 12,
+      png: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHklEQVR4nGPQCn/2Hx/+UGuBFzOMGjBqwKgBw8UAAMslhR/S6iDKAAAAAElFTkSuQmCC' }] };
+    const action = text => `button[aria-label="${text}"]`;
+    const panelText = text => panel.ui(`document.body.innerText.includes(${JSON.stringify(text)})`);
+    const statusText = () => panel.ui('document.querySelector(".pi-insert [role=status]").textContent');
+    const propose = async (page, id, file) => {
+      await panel.click(action('插入当前页面'));
+      await wait(async () => await panelText('Same Name') && await panelText(page) &&
+        await panelText(`页面 ID ${id}`) && await panelText(`文件键 ${key(file)}`), '显示可区分的回贴目标');
+    };
+    const confirm = async text => {
+      await panel.click(action('确认插入'));
+      await wait(() => panelText(text), text);
+      assert.equal(await panel.ui('document.querySelector("img")?.naturalWidth'), 16);
+      assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(action('复制图片'))}).disabled`), true);
+    };
+
+    await wait(() => panel.ui('!!document.querySelector(\'button[aria-label="打开测试结果"]\')'), '验收构建的测试结果入口');
+    await panel.click('button[aria-label="打开测试结果"]');
+    await wait(() => panel.ui('document.querySelector("img")?.naturalWidth === 16'), '内置 PNG 预览');
+    assert.deepEqual(await pages(editor), [original, original], '打开结果不写画布');
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+
+    await propose('Page One', '1:1', 'A');
+    await panel.ui(`document.querySelector(${JSON.stringify(action('确认插入'))}).click()`);
+    await editor.ui(`window.chrome.webview.postMessage(JSON.stringify({action:'confirm',ticket:1}))`);
+    assert.deepEqual(await pages(editor), [original, original], '展示目标、非用户点击或远程页面提交回贴消息均不写入');
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+
+    await panel.click(action('取消'));
+    await wait(() => panelText('已取消'), '取消确认');
+    assert.deepEqual(await pages(editor), [original, original], '取消不写画布');
+
+    await propose('Page One', '1:1', 'A');
+    await editor.click('#page-two');
+    await confirm('回贴目标已变化');
+    assert.deepEqual(await pages(editor), [original, original], '切页后不写旧页或新页');
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+
+    await propose('Page Two', '1:2', 'A');
+    await confirm('已插入');
+    assert.deepEqual(await pages(editor), [original, inserted]);
+    assert.equal(await images(editor), 1);
+    assert.equal(await writes(editor), 1);
+
+    await editor.click('#page-one');
+    await propose('Page One', '1:1', 'A');
+    execFileSync(exe, [`figma://${design('B')}`], { timeout: 10000 });
+    const other = await openFixture('B');
+    await wait(() => panel.ui('document.hidden'), '切同名文件隐藏 Pi');
+    await other.click('button[aria-label="Pi"]');
+    await wait(() => panel.ui('!document.hidden'), '在同名文件 B 重新打开 Pi');
+    await confirm('回贴目标已变化');
+    assert.deepEqual(await pages(editor), [original, inserted]);
+    assert.deepEqual(await pages(other), [original, original]);
+    assert.equal(await images(other), 0);
+    assert.equal(await writes(other), 0);
+
+    await propose('Page One', '1:1', 'B');
+    await confirm('已插入');
+    assert.deepEqual(await pages(editor), [original, inserted]);
+    assert.deepEqual(await pages(other), [inserted, original]);
+    assert.equal(await images(other), 1);
+    assert.equal(await writes(other), 1);
+
+    // Blocked-renderer away-and-back tab switch race:
+    // SharedBuffer token must be zeroed immediately on tab switch, so when the
+    // blocked renderer releases it performs ZERO createImage and ZERO createRectangle calls.
+    const chromeTarget = await wait(async () => (await targets()).find(t => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(t.url)), '本地页签栏');
+    const chrome = await connect(chromeTarget);
+    await propose('Page One', '1:1', 'B');
+    const imagesBeforeHold = await images(other);
+    const writesBeforeHold = await writes(other);
+    await other.send('Runtime.enable');
+    let blocked = false, released = false;
+    other.events.set('Runtime.consoleAPICalled', ({ args }) => {
+      if (args[0]?.value === 'Fixture renderer blocked') blocked = true;
+      if (args[0]?.value === 'Fixture renderer released') released = true;
+    });
+    await other.click('#hold');
+    await wait(() => blocked && !released, '源编辑器任务正在阻塞');
+    await panel.click(action('确认插入'));
+    await wait(() => panelText('正在插入'), '确认已提交，源编辑器仍暂停');
+    await sleep(100);
+    await chrome.click('.tab[title="Disposable A #94"]');
+    await wait(() => panel.ui('document.hidden'), '派发等待时切离 B');
+    await chrome.click('.tab[title="Disposable B #94"]');
+    await wait(() => editor.ui('document.hidden'), '派发等待时已切回 B');
+    assert.equal(released, false, '切回时源编辑器仍未执行排队的写入');
+    await wait(() => released, '源编辑器恢复处理排队任务');
+    await other.click('button[aria-label="Pi"]');
+    await wait(() => panel.ui('!document.hidden'), '切回 B 后重新打开 Pi');
+    await wait(async () => (await statusText()) !== '正在插入…', '确认结果已返回');
+    assert.match(await statusText(), /回贴目标已变化/, '离开并切回后共享内存令牌已清零，拒绝写入');
+    assert.equal(await images(other), imagesBeforeHold, '阻塞切走再切回不得调用 createImage');
+    assert.equal(await writes(other), writesBeforeHold, '阻塞切走再切回不得调用 createRectangle');
+    assert.deepEqual(await pages(other), [inserted, original]);
+    assert.equal(await panel.ui('document.querySelector("img")?.naturalWidth'), 16);
+    assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(action('复制图片'))}).disabled`), true);
+
+    // Read-only (inspect mode AND default-mode createImage throw), disconnect, missing/wrong fileKey
+    for (const endpoint of ['#readonly-mode', '#disconnect', '#no-key', '#wrong-key']) {
+      await other.click(endpoint);
+      const imagesBefore = await images(other);
+      const writesBefore = await writes(other);
+      await panel.click(action('插入当前页面'));
+      await wait(() => panelText('无法确认可写'), `${endpoint} 提议阶段拒绝`);
+      assert.equal(await images(other), imagesBefore, `${endpoint} 提议不得调用 createImage`);
+      assert.equal(await writes(other), writesBefore, `${endpoint} 提议不得调用 createRectangle`);
+      await other.click('#edit');
+    }
+    for (const endpoint of ['#readonly-mode', '#readonly-throw', '#disconnect', '#no-key', '#wrong-key']) {
+      await propose('Page One', '1:1', 'B');
+      await other.click(endpoint);
+      if (endpoint === '#readonly-throw') {
+        assert.equal(await other.ui("figma.mode === 'default' && typeof figma.createImage === 'function' && typeof figma.createRectangle === 'function'"), true);
+      }
+      const writesBefore = await writes(other);
+      await confirm('无法确认可写');
+      assert.deepEqual(await pages(other), [inserted, original]);
+      assert.equal(await writes(other), writesBefore, `${endpoint} 不得调用 createRectangle`);
+      await other.click('#edit');
+    }
+
+    // Timeout past dispatch: reports unknown, zeroes SharedBuffer before returning,
+    // so late-waking renderer makes ZERO createImage and ZERO createRectangle calls and NO retry.
+    await propose('Page One', '1:1', 'B');
+    const imagesBeforeTimeout = await images(other);
+    const writesBeforeTimeout = await writes(other);
+    blocked = released = false;
+    await other.click('#block');
+    await wait(() => blocked, '源编辑器任务阻塞至超时');
+    await confirm('结果未知');
+    await wait(() => released, '模拟超时结束');
+    await sleep(2500);
+    assert.deepEqual(await pages(other), [inserted, original], '超时后过期的请求不能迟到写入');
+    assert.equal(await images(other), imagesBeforeTimeout, '超时清零共享内存后不得迟到调用 createImage');
+    assert.equal(await writes(other), writesBeforeTimeout, '超时清零共享内存后不得迟到调用 createRectangle');
+
+    // Failure after createRectangle starts -> unknown (with best-effort rollback), NO automatic retry
+    await propose('Page One', '1:1', 'B');
+    const writesBeforeFail = await writes(other);
+    await other.click('#fail');
+    await confirm('结果未知');
+    await sleep(2500);
+    assert.equal(await writes(other), writesBeforeFail + 1, '结果未知后不自动重试');
+    assert.deepEqual(await pages(other), [inserted, original]);
+
+    // Ambiguous/incomplete acknowledgement after write -> unknown, canvas kept, NO automatic retry
+    await other.click('#page-two');
+    await other.click('#ambiguous');
+    const writesBeforeAmbiguous = await writes(other);
+    await propose('Page Two', '1:2', 'B');
+    await confirm('结果未知');
+    assert.deepEqual(await pages(other), [inserted, inserted], '响应不完整时不能假定没写入');
+    await sleep(2500);
+    assert.equal(await writes(other), writesBeforeAmbiguous + 1, '响应不完整时不自动重试');
+    assert.deepEqual(await pages(editor), [original, inserted]);
+
+    for (const file of ['B', 'A']) {
+      const selector = `.tab[title="Disposable ${file} #94"]`;
+      await chrome.ui(`document.querySelector(${JSON.stringify(selector + ' .close')})?.click()`);
+      await wait(() => chrome.ui(`!document.querySelector(${JSON.stringify(selector)})`), `关闭合成页签 ${file}`);
+    }
+    console.log('PASS #95: Windows WebView2 + SharedBuffer 同步门 + 合成 Figma 文档与编辑器 API');
+  } else {
   await panel.click('textarea');
   await panel.send('Input.insertText', { text: 'Disposable draft #94' });
   if (useWindowsClipboard) {
@@ -235,12 +488,17 @@ try {
   assert.equal(await panel.ui('document.querySelector("img").naturalHeight'), useWindowsClipboard ? 6 : 1);
   await panel.click('button[aria-label="移除参考 PNG"]');
   assert.equal(await panel.ui('!!document.querySelector("img")'), false);
+  if (noInsert) {
+    assert.equal(await panel.ui('!document.querySelector(".pi-insert")'), true, '不带验收特性即使使用夹具身份也不能显示回贴入口');
+    console.log('PASS #95: 默认构建未显示测试结果入口');
+  }
   for (const file of ['B', 'A']) {
     const selector = `.tab[title="Disposable ${file} #94"]`;
     await chrome.ui(`document.querySelector(${JSON.stringify(selector + ' .close')})?.click()`);
     await wait(() => chrome.ui(`!document.querySelector(${JSON.stringify(selector)})`), `关闭合成页签 ${file}`);
   }
   console.log(`PASS: Windows 自用构建 + 合成 Figma 响应 + ${useWindowsClipboard ? '真实 Windows 剪贴板' : '合成粘贴事件'}`);
+  }
 } finally {
   for (const ws of sockets) ws.close();
   if (app.pid && app.exitCode === null) {

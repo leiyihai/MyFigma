@@ -1,0 +1,1070 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index 521deb6..717e5f2 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -9,3 +9,6 @@ ul { padding: 0; margin: 0; list-style: none; overflow: auto; }
+ li { display: flex; align-items: start; gap: 8px; margin-bottom: 8px; }
+ img { max-width: 70%; max-height: 128px; object-fit: contain; }
+ button { font: inherit; }
++.pi-insert { overflow: auto; overflow-wrap: anywhere; }
++.pi-insert button { margin: 2px; }
++.pi-insert img { vertical-align: middle; }
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index b09da75..411a682 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -6,6 +6,9 @@ edition = "2021"
+ license = "MIT"
+ publish = false
+ 
++[features]
++pi-insert-acceptance = []
++
+ [build-dependencies]
+ tauri-build = { version = "=3.0.0-alpha.5", features = [] }
+ 
+diff --git a/src-tauri/src/pi_insert.rs b/src-tauri/src/pi_insert.rs
+new file mode 100644
+index 0000000..a7ad64a
+--- /dev/null
++++ b/src-tauri/src/pi_insert.rs
+@@ -0,0 +1,603 @@
++//! Acceptance-only bridge. No socket, Tauri command, editor message handler,
++//! caller-provided bytes, URLs, or script. The editor only answers native evals
++//! gated by a WebView2 read-only SharedBuffer invalidated on native transitions.
++
++use std::cell::RefCell;
++use std::collections::HashMap;
++use std::hash::{BuildHasher, RandomState};
++use std::sync::atomic::{fence, Ordering};
++use std::sync::{mpsc, Mutex};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++use serde::{Deserialize, Serialize};
++use tauri::{AppHandle, Manager, Webview};
++use tauri_plugin_clipboard_manager::ClipboardExt;
++use webview2_com::Microsoft::Web::WebView2::Win32::{
++    ICoreWebView2Environment12, ICoreWebView2SharedBuffer, ICoreWebView2_17, ICoreWebView2_2,
++    COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
++};
++use webview2_com::{take_pwstr, CoTaskMemPWSTR, WebMessageReceivedEventHandler};
++use windows_core::{Interface, PWSTR};
++
++use super::{Owner, ASSET_URL, LABEL};
++
++pub(super) const PANEL_JS: &str = include_str!("pi_insert_panel.js");
++pub(super) const EDITOR_INIT_JS: &str = include_str!("pi_insert_editor_init.js");
++const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHklEQVR4nGPQCn/2Hx/+UGuBFzOMGjBqwKgBw8UAAMslhR/S6iDKAAAAAElFTkSuQmCC";
++const EDITOR: &str = include_str!("pi_insert_editor.js");
++const EXPIRES: Duration = Duration::from_secs(60);
++const DISPATCH: Duration = Duration::from_secs(2);
++const UNAVAILABLE: &str = "无法确认可写的回贴目标，未执行写入。";
++const STALE: &str = "回贴目标已变化或确认已过期，未执行写入。请重新确认。";
++const UNKNOWN: &str = "写入结果未知。请检查目标页面；不会自动重试。";
++
++thread_local! {
++    // Owned exclusively on the WebView2 UI thread. Entries are closed and
++    // removed only after their mapped pointer is removed from `GateState::tabs`.
++    static BUFFERS: RefCell<HashMap<u64, ICoreWebView2SharedBuffer>> = RefCell::new(HashMap::new());
++}
++
++#[derive(Deserialize)]
++#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
++enum Action {
++    Ready,
++    Preview,
++    Propose,
++    Confirm { ticket: u32 },
++    Cancel { ticket: u32 },
++    Copy,
++}
++
++#[derive(Debug, Deserialize, Serialize, PartialEq)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct Target {
++    file_key: String,
++    file_name: String,
++    page_id: String,
++    page_name: String,
++    document_epoch: f64,
++}
++
++#[derive(Deserialize)]
++#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
++enum EditorReply {
++    Target {
++        target: Target,
++    },
++    NeedGate,
++    Unavailable,
++    Stale,
++    Written {
++        target: Target,
++        #[serde(rename = "nodeId")]
++        node_id: String,
++    },
++    Unknown,
++}
++
++#[derive(Serialize)]
++#[serde(tag = "kind", rename_all = "camelCase")]
++enum PanelReply<'a> {
++    Enabled,
++    Preview {
++        png: &'static str,
++    },
++    Confirm {
++        ticket: u32,
++        tab: u32,
++        target: &'a Target,
++    },
++    Status {
++        text: &'a str,
++    },
++}
++
++#[derive(Clone, PartialEq)]
++struct Source {
++    tab: u32,
++    generation: u64,
++    key: String,
++}
++
++struct Confirmation {
++    ticket: u32,
++    source: Source,
++    target: Target,
++    gate_id: u64,
++    expires: Instant,
++}
++
++#[derive(Default)]
++struct State {
++    pending: Option<Confirmation>,
++    next: u32,
++    busy: bool,
++}
++
++struct TabGate {
++    gate_id: u64,
++    ptr: usize,
++}
++
++#[derive(Default)]
++struct GateState {
++    epoch: u64,
++    seq: u64,
++    tabs: HashMap<u32, TabGate>,
++}
++
++struct GateClearGuard<'a>(&'a AppHandle);
++
++impl Drop for GateClearGuard<'_> {
++    fn drop(&mut self) {
++        clear_gates(self.0);
++    }
++}
++
++unsafe fn write_slot(ptr: usize, value: u64) {
++    std::ptr::write_volatile(ptr as *mut u64, value);
++    fence(Ordering::SeqCst);
++}
++
++fn next_token(seq: &mut u64) -> u64 {
++    loop {
++        *seq = seq.wrapping_add(1);
++        let lo = RandomState::new().hash_one((*seq, 1u8)) as u32;
++        let hi = RandomState::new().hash_one((*seq, 2u8)) as u32;
++        if lo != 0 && hi != 0 {
++            return (u64::from(hi) << 32) | u64::from(lo);
++        }
++    }
++}
++
++fn close_buffer_later(app: &AppHandle, gate_id: u64) {
++    let _ = app.run_on_main_thread(move || {
++        BUFFERS.with(|buffers| {
++            if let Some(buffer) = buffers.borrow_mut().remove(&gate_id) {
++                unsafe {
++                    let _ = buffer.Close();
++                }
++            }
++        });
++    });
++}
++
++fn clear_gates(app: &AppHandle) {
++    if let Some(gate) = app.try_state::<Mutex<GateState>>() {
++        let mut gate = gate.lock().unwrap();
++        gate.epoch = gate.epoch.wrapping_add(1);
++        for tab in gate.tabs.values() {
++            unsafe { write_slot(tab.ptr, 0) };
++        }
++    }
++}
++
++pub(super) fn invalidate(app: &AppHandle) {
++    clear_gates(app);
++    if let Some(state) = app.try_state::<Mutex<State>>() {
++        state.lock().unwrap().pending = None;
++    }
++}
++
++pub(super) fn on_tab_closed(app: &AppHandle, id: u32) {
++    let removed = app.try_state::<Mutex<GateState>>().and_then(|gate| {
++        let mut gate = gate.lock().unwrap();
++        gate.epoch = gate.epoch.wrapping_add(1);
++        let removed = gate.tabs.remove(&id)?;
++        unsafe { write_slot(removed.ptr, 0) };
++        Some(removed.gate_id)
++    });
++    if let Some(gate_id) = removed {
++        close_buffer_later(app, gate_id);
++    }
++}
++
++pub(super) fn enabled(app: &AppHandle) -> bool {
++    matches!(
++        app.config().identifier.as_str(),
++        "io.github.leiyihai.myfigma.ligma-pi-insert-fixture"
++            | "io.github.leiyihai.myfigma.ligma-pi-insert-acceptance"
++    )
++}
++
++pub(super) fn attach(panel: &Webview) {
++    let app = panel.app_handle().clone();
++    if !enabled(&app) || panel.label() != LABEL || panel.window().label() != crate::tabs::MAIN {
++        return;
++    }
++    app.manage(Mutex::new(State::default()));
++    app.manage(Mutex::new(GateState::default()));
++    let _ = panel.with_webview(move |platform| unsafe {
++        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
++            return;
++        };
++        let Ok(core) = platform.controller().CoreWebView2() else {
++            return;
++        };
++        let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
++            let Some(args) = args else { return Ok(()) };
++            let mut source = PWSTR::null();
++            args.Source(&mut source)?;
++            if take_pwstr(source) != ASSET_URL {
++                return Ok(());
++            }
++            let mut message = PWSTR::null();
++            if args.TryGetWebMessageAsString(&mut message).is_ok() {
++                let text = take_pwstr(message);
++                if text.len() <= 128 {
++                    if let Ok(action) = serde_json::from_str(&text) {
++                        dispatch(&app, action);
++                    }
++                }
++            }
++            Ok(())
++        }));
++        let mut token = 0;
++        let _ = core.add_WebMessageReceived(&handler, &mut token);
++    });
++}
++
++fn reply(app: &AppHandle, reply: PanelReply<'_>) {
++    let Some(panel) = app.get_webview(LABEL) else {
++        return;
++    };
++    let Ok(json) = serde_json::to_string(&reply) else {
++        return;
++    };
++    let _ = panel.with_webview(move |platform| unsafe {
++        let Some(platform) = platform.downcast_ref::<tauri_runtime_wry::Webview>() else {
++            return;
++        };
++        if let Ok(core) = platform.controller().CoreWebView2() {
++            let message = CoTaskMemPWSTR::from(json.as_str());
++            let _ = core.PostWebMessageAsJson(*message.as_ref().as_pcwstr());
++        }
++    });
++}
++
++fn status(app: &AppHandle, text: &str) {
++    reply(app, PanelReply::Status { text });
++}
++
++fn source(app: &AppHandle) -> Option<Source> {
++    let (tab, generation) = {
++        let state = app.state::<Owner>();
++        let owner = state.0.lock().unwrap();
++        (owner.tab?, owner.generation)
++    };
++    if !crate::tabs::pi_panel_source(app, tab) {
++        return None;
++    }
++    let key = crate::tabs::file_key_of(app, tab)?;
++    if key.is_empty() || key.len() > 128 || !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
++        return None;
++    }
++    Some(Source {
++        tab,
++        generation,
++        key,
++    })
++}
++
++fn dispatch(app: &AppHandle, action: Action) {
++    match action {
++        Action::Ready => reply(app, PanelReply::Enabled),
++        Action::Preview if source(app).is_some() => reply(app, PanelReply::Preview { png: PNG }),
++        Action::Copy if source(app).is_some() => {
++            use base64::Engine;
++            let copied = base64::engine::general_purpose::STANDARD
++                .decode(PNG)
++                .ok()
++                .and_then(|bytes| {
++                    tauri::image::Image::from_bytes(&bytes)
++                        .ok()
++                        .map(|image| image.to_owned())
++                })
++                .is_some_and(|image| app.clipboard().write_image(&image).is_ok());
++            status(
++                app,
++                if copied {
++                    "已复制图片，可手动粘贴。"
++                } else {
++                    "复制图片失败。"
++                },
++            );
++        }
++        Action::Cancel { ticket } => {
++            clear_gates(app);
++            let state = app.state::<Mutex<State>>();
++            let mut state = state.lock().unwrap();
++            if state.pending.as_ref().is_some_and(|p| p.ticket == ticket) {
++                state.pending = None;
++            }
++        }
++        Action::Propose | Action::Confirm { .. } => {
++            let pending = {
++                let state = app.state::<Mutex<State>>();
++                let mut state = state.lock().unwrap();
++                if state.busy {
++                    return;
++                }
++                let pending = if let Action::Confirm { ticket } = action {
++                    let pending = state.pending.take();
++                    let Some(pending) =
++                        pending.filter(|p| p.ticket == ticket && Instant::now() < p.expires)
++                    else {
++                        drop(state);
++                        return status(app, STALE);
++                    };
++                    Some(pending)
++                } else {
++                    clear_gates(app);
++                    state.pending = None;
++                    None
++                };
++                state.busy = true;
++                pending
++            };
++            let origin = source(app);
++            let app = app.clone();
++            std::thread::spawn(move || {
++                if let Some(pending) = pending {
++                    commit(&app, pending);
++                } else {
++                    propose(&app, origin);
++                }
++            });
++        }
++        _ => {}
++    }
++}
++
++fn ensure_gate(app: &AppHandle, webview: &Webview, tab_id: u32, force_post: bool) -> Option<u64> {
++    let existing = {
++        let gate = app.try_state::<Mutex<GateState>>()?;
++        let gate = gate.lock().unwrap();
++        gate.tabs.get(&tab_id).map(|tab| tab.gate_id)
++    };
++    if let Some(gate_id) = existing {
++        if !force_post {
++            return Some(gate_id);
++        }
++        let (tx, rx) = mpsc::sync_channel(1);
++        webview
++            .with_webview(move |platform| unsafe {
++                let posted = (|| -> Option<()> {
++                    let platform = platform.downcast_ref::<tauri_runtime_wry::Webview>()?;
++                    let core17 = platform
++                        .controller()
++                        .CoreWebView2()
++                        .ok()?
++                        .cast::<ICoreWebView2_17>()
++                        .ok()?;
++                    let buffer = BUFFERS.with(|b| b.borrow().get(&gate_id).cloned())?;
++                    let meta = format!(r#"{{"kind":"myfigma-pi-insert-gate","id":"{gate_id}"}}"#);
++                    let meta_w = CoTaskMemPWSTR::from(meta.as_str());
++                    core17
++                        .PostSharedBufferToScript(
++                            &buffer,
++                            COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
++                            *meta_w.as_ref().as_pcwstr(),
++                        )
++                        .ok()?;
++                    Some(())
++                })()
++                .is_some();
++                let _ = tx.send(posted);
++            })
++            .ok()?;
++        return rx.recv_timeout(DISPATCH).ok().filter(|&ok| ok).map(|_| gate_id);
++    }
++
++    let gate_id = {
++        let gate = app.try_state::<Mutex<GateState>>()?;
++        let mut gate = gate.lock().unwrap();
++        gate.seq = gate.seq.wrapping_add(1).max(1);
++        gate.seq
++    };
++    let (tx, rx) = mpsc::sync_channel(1);
++    webview
++        .with_webview(move |platform| unsafe {
++            let ptr = (|| -> Option<usize> {
++                let platform = platform.downcast_ref::<tauri_runtime_wry::Webview>()?;
++                let core = platform.controller().CoreWebView2().ok()?;
++                let env12 = core
++                    .cast::<ICoreWebView2_2>()
++                    .ok()?
++                    .Environment()
++                    .ok()?
++                    .cast::<ICoreWebView2Environment12>()
++                    .ok()?;
++                let buffer = env12.CreateSharedBuffer(8).ok()?;
++                let mut ptr = std::ptr::null_mut();
++                buffer.Buffer(&mut ptr).ok()?;
++                if ptr.is_null() || !(ptr as usize).is_multiple_of(8) {
++                    let _ = buffer.Close();
++                    return None;
++                }
++                write_slot(ptr as usize, 0);
++                let core17 = core.cast::<ICoreWebView2_17>().ok()?;
++                let meta = format!(r#"{{"kind":"myfigma-pi-insert-gate","id":"{gate_id}"}}"#);
++                let meta_w = CoTaskMemPWSTR::from(meta.as_str());
++                if core17
++                    .PostSharedBufferToScript(
++                        &buffer,
++                        COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
++                        *meta_w.as_ref().as_pcwstr(),
++                    )
++                    .is_err()
++                {
++                    let _ = buffer.Close();
++                    return None;
++                }
++                BUFFERS.with(|buffers| {
++                    buffers.borrow_mut().insert(gate_id, buffer);
++                });
++                Some(ptr as usize)
++            })();
++            let _ = tx.send(ptr);
++        })
++        .ok()?;
++    let ptr = rx.recv_timeout(DISPATCH).ok()??;
++    let replaced = {
++        let gate = app.try_state::<Mutex<GateState>>()?;
++        let mut gate = gate.lock().unwrap();
++        let old = gate.tabs.insert(tab_id, TabGate { gate_id, ptr });
++        if let Some(old) = old {
++            unsafe { write_slot(old.ptr, 0) };
++            Some(old.gate_id)
++        } else {
++            None
++        }
++    };
++    if let Some(old_id) = replaced {
++        close_buffer_later(app, old_id);
++    }
++    Some(gate_id)
++}
++
++fn arm_gate(app: &AppHandle, tab_id: u32, expected_gate_id: u64, epoch_before: u64) -> Option<u64> {
++    let gate = app.try_state::<Mutex<GateState>>()?;
++    let mut gate = gate.lock().unwrap();
++    if gate.epoch != epoch_before {
++        return None;
++    }
++    let ptr = gate
++        .tabs
++        .get(&tab_id)
++        .filter(|tab| tab.gate_id == expected_gate_id)?
++        .ptr;
++    let token = next_token(&mut gate.seq);
++    unsafe { write_slot(ptr, token) };
++    Some(token)
++}
++
++fn eval(
++    app: &AppHandle,
++    origin: &Source,
++    gate_id: u64,
++    expected: Option<&Target>,
++    token: Option<u64>,
++) -> Option<EditorReply> {
++    let webview = crate::tabs::scriptable(app, origin.tab)?;
++    let deadline = (SystemTime::now().duration_since(UNIX_EPOCH).ok()? + DISPATCH).as_millis();
++    let args = serde_json::json!({
++        "fileKey": origin.key,
++        "deadline": deadline as u64,
++        "expected": expected,
++        "png": expected.map(|_| PNG),
++        "gateId": gate_id.to_string(),
++        "tokenLo": token.map(|t| t as u32),
++        "tokenHi": token.map(|t| (t >> 32) as u32),
++    });
++    let (tx, rx) = mpsc::sync_channel(1);
++    webview
++        .eval_with_callback(format!("({EDITOR})({args})"), move |json| {
++            drop(tx.send(json))
++        })
++        .ok()?;
++    let json = rx
++        .recv_timeout(DISPATCH + Duration::from_millis(300))
++        .ok()?;
++    if json.len() > 8192 {
++        return None;
++    }
++    serde_json::from_str(&json).ok()
++}
++
++fn finish(app: &AppHandle) {
++    app.state::<Mutex<State>>().lock().unwrap().busy = false;
++}
++
++fn propose(app: &AppHandle, origin: Option<Source>) {
++    let result = origin.and_then(|origin| {
++        let webview = crate::tabs::scriptable(app, origin.tab)?;
++        let mut gate_id = ensure_gate(app, &webview, origin.tab, false)?;
++        for attempt in 0..4 {
++            match eval(app, &origin, gate_id, None, None)? {
++                EditorReply::Target { target }
++                    if target.file_key == origin.key
++                        && source(app).as_ref() == Some(&origin) =>
++                {
++                    return Some((origin, target, gate_id));
++                }
++                EditorReply::NeedGate if attempt < 3 => {
++                    if attempt == 0 {
++                        gate_id = ensure_gate(app, &webview, origin.tab, true)?;
++                    }
++                    std::thread::sleep(Duration::from_millis(25));
++                }
++                _ => return None,
++            }
++        }
++        None
++    });
++    let Some((source, target, gate_id)) = result else {
++        finish(app);
++        return status(app, UNAVAILABLE);
++    };
++    let state = app.state::<Mutex<State>>();
++    let mut state = state.lock().unwrap();
++    let Some(ticket) = state.next.checked_add(1) else {
++        state.busy = false;
++        return status(app, UNAVAILABLE);
++    };
++    state.next = ticket;
++    reply(
++        app,
++        PanelReply::Confirm {
++            ticket,
++            tab: source.tab,
++            target: &target,
++        },
++    );
++    state.pending = Some(Confirmation {
++        ticket,
++        source,
++        target,
++        gate_id,
++        expires: Instant::now() + EXPIRES,
++    });
++    state.busy = false;
++}
++
++fn commit(app: &AppHandle, pending: Confirmation) {
++    let message = 'run: {
++        let epoch_before = {
++            let gate = app.state::<Mutex<GateState>>();
++            let epoch = gate.lock().unwrap().epoch;
++            epoch
++        };
++        if source(app).as_ref() != Some(&pending.source) || Instant::now() >= pending.expires {
++            break 'run STALE;
++        }
++        let Some(token) = arm_gate(app, pending.source.tab, pending.gate_id, epoch_before) else {
++            break 'run STALE;
++        };
++        // Always zero the SharedBuffer before returning (including on timeout).
++        let _guard = GateClearGuard(app);
++        if source(app).as_ref() != Some(&pending.source) || Instant::now() >= pending.expires {
++            break 'run STALE;
++        }
++        match eval(
++            app,
++            &pending.source,
++            pending.gate_id,
++            Some(&pending.target),
++            Some(token),
++        ) {
++            Some(EditorReply::Written { target, node_id })
++                if target == pending.target
++                    && !node_id.trim().is_empty()
++                    && node_id.len() <= 128 =>
++            {
++                "已插入测试图片。"
++            }
++            Some(EditorReply::Stale) => STALE,
++            Some(EditorReply::Unavailable) => UNAVAILABLE,
++            _ => UNKNOWN,
++        }
++    };
++    finish(app);
++    status(app, message);
++}
+diff --git a/src-tauri/src/pi_insert_editor.js b/src-tauri/src/pi_insert_editor.js
+new file mode 100644
+index 0000000..725ced2
+--- /dev/null
++++ b/src-tauri/src/pi_insert_editor.js
+@@ -0,0 +1,95 @@
++// One native evaluation per operation; nothing callable is installed in Figma.
++// Uses the same live console plugin API as Ligma's Figwright adapter, not its
++// generic runner or websocket. Fixed 16x16 PNG avoids async image-size lookup,
++// and the read-only WebView2 SharedBuffer token is checked synchronously right
++// before createImage and right before createRectangle.
++({ fileKey, expected, png, deadline, gateId, tokenLo, tokenHi }) => {
++  const unavailable = { kind: 'unavailable' };
++  const stale = { kind: 'stale' };
++  const unknown = { kind: 'unknown' };
++  const needGate = { kind: 'needGate' };
++  const gate = window.__myfigmaPiGate;
++  const gateOk = () =>
++    !!gate &&
++    typeof tokenLo === 'number' && typeof tokenHi === 'number' &&
++    (tokenLo !== 0 || tokenHi !== 0) &&
++    gate.matches(gateId, tokenLo, tokenHi);
++
++  if (expected) {
++    if (!gateOk() || document.hidden || Date.now() >= deadline) return stale;
++  } else {
++    if (!gate || gate.id() !== gateId) return needGate;
++  }
++
++  function inspect() {
++    const [kind, key] = location.pathname.split('/').slice(1);
++    if (!['https://www.figma.com', 'https://figma.com'].includes(location.origin) ||
++        !['design', 'file'].includes(kind) || key !== fileKey || document.hidden || Date.now() >= deadline) return null;
++    const api = window.figma;
++    if (window.__ligmaClosePlugin || api?.fileKey !== fileKey || api.editorType !== 'figma' || api.mode !== 'default' ||
++        typeof api.createImage !== 'function' || typeof api.createRectangle !== 'function') return null;
++    const page = api.currentPage;
++    const center = api.viewport?.center;
++    if (!Number.isFinite(center?.x) || !Number.isFinite(center?.y)) return null;
++    const target = { fileKey, fileName: api.root?.name, pageId: page?.id, pageName: page?.name, documentEpoch: performance.timeOrigin };
++    if (![target.fileName, target.pageId, target.pageName].every(value =>
++      typeof value === 'string' && value.trim().length && value.length <= 512)) return null;
++    return { api, page, target, center };
++  }
++  const sameTarget = (a, b) => a.fileKey === b.fileKey && a.pageId === b.pageId && a.documentEpoch === b.documentEpoch;
++
++  let live;
++  try { live = inspect(); } catch { return unavailable; }
++  if (!live) return unavailable;
++  const { api, page, target, center } = live;
++  if (!expected) return { kind: 'target', target };
++  if (!sameTarget(expected, target)) return stale;
++
++  let bytes;
++  try {
++    bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
++  } catch {
++    return unavailable;
++  }
++
++  // Synchronous last-use gate (a): right before api.createImage(bytes).
++  let last;
++  try { last = inspect(); } catch { return unavailable; }
++  if (!gateOk()) return stale;
++  if (!last || last.api !== api || !sameTarget(last.target, expected)) return stale;
++
++  // createImage does not mutate any page layers; a throwing call (e.g., a
++  // read-only file rejecting writes in default mode) is cleanly unavailable.
++  let hash;
++  try {
++    const image = api.createImage(bytes);
++    hash = image?.hash;
++    if (typeof hash !== 'string' || !hash) return unavailable;
++  } catch {
++    return unavailable;
++  }
++
++  // Synchronous last-use gate (b): right after api.createImage(bytes) and
++  // right before api.createRectangle().
++  let bound;
++  try { bound = inspect(); } catch { return unavailable; }
++  if (!gateOk()) return stale;
++  if (!bound || bound.api !== api || !sameTarget(bound.target, expected)) return stale;
++
++  let node;
++  try {
++    node = api.createRectangle();
++    if (node.parent?.id !== page.id || typeof node.id !== 'string' || !node.id) throw new Error();
++    node.name = 'Pi 测试图';
++    node.resize(16, 16);
++    node.x = center.x - 8;
++    node.y = center.y - 8;
++    node.fills = [{ type: 'IMAGE', imageHash: hash, scaleMode: 'FILL' }];
++    return { kind: 'written', target: expected, nodeId: node.id };
++  } catch {
++    // A throwing mutation after createRectangle starts may have modified the
++    // canvas; try best-effort cleanup while still reporting unknown.
++    try { node?.remove(); } catch {}
++    return unknown;
++  }
++}
+diff --git a/src-tauri/src/pi_insert_editor_init.js b/src-tauri/src/pi_insert_editor_init.js
+new file mode 100644
+index 0000000..bcf2479
+--- /dev/null
++++ b/src-tauri/src/pi_insert_editor_init.js
+@@ -0,0 +1,27 @@
++(() => {
++  const wv = window.chrome?.webview;
++  if (!wv || window !== window.top) return;
++  let buf = null, view = null, id = null;
++  wv.addEventListener('sharedbufferreceived', (event) => {
++    const data = event.additionalData;
++    if (!data || data.kind !== 'myfigma-pi-insert-gate' || typeof data.id !== 'string') return;
++    const next = event.getBuffer();
++    if (!next || next.byteLength < 8) return;
++    if (buf && buf !== next) {
++      try { wv.releaseBuffer(buf); } catch {}
++    }
++    buf = next;
++    view = new DataView(buf);
++    id = data.id;
++  });
++  Object.defineProperty(window, '__myfigmaPiGate', {
++    value: Object.freeze({
++      id: () => id,
++      matches: (expectedId, lo, hi) =>
++        !!view && id === expectedId &&
++        view.getBigUint64(0, true) === ((BigInt(hi >>> 0) << 32n) | BigInt(lo >>> 0)),
++    }),
++    configurable: false,
++    writable: false,
++  });
++})();
+diff --git a/src-tauri/src/pi_insert_panel.js b/src-tauri/src/pi_insert_panel.js
+new file mode 100644
+index 0000000..c9be583
+--- /dev/null
++++ b/src-tauri/src/pi_insert_panel.js
+@@ -0,0 +1,73 @@
++(() => {
++  // Injected only in the acceptance sibling. No fetch, remote frame, or
++  // Tauri IPC is used, and the controls need a native enable response.
++  const host = window.chrome?.webview;
++  if (!host || window !== window.top || location.href !== 'http://tauri.localhost/pi-draft.html') return;
++  const send = (action, fields) => host.postMessage(JSON.stringify({ action, ...fields }));
++  let card, open, preview, insert, copy, prompt, label, confirm, cancel, status;
++  let ticket = null;
++  const button = (text, action) => {
++    const element = document.createElement('button');
++    element.type = 'button';
++    element.textContent = text;
++    element.setAttribute('aria-label', text);
++    element.addEventListener('click', event => { if (event.isTrusted && !document.hidden) action(); });
++    return element;
++  };
++  const clear = () => { ticket = null; prompt.hidden = true; };
++  const busy = (text) => { insert.disabled = true; copy.disabled = true; status.textContent = text; };
++  host.addEventListener('message', ({ data }) => {
++    if (data?.kind === 'enabled' && !card) {
++      card = document.createElement('section');
++      card.className = 'pi-insert';
++      card.setAttribute('aria-label', '验收测试结果');
++      open = button('打开测试结果', () => send('preview'));
++      preview = document.createElement('img');
++      preview.alt = '内置验收 PNG';
++      preview.width = 24;
++      preview.height = 24;
++      preview.hidden = true;
++      insert = button('插入当前页面', () => { clear(); busy('正在确认目标…'); send('propose'); });
++      copy = button('复制图片', () => send('copy'));
++      insert.hidden = copy.hidden = true;
++      prompt = document.createElement('div');
++      prompt.hidden = true;
++      label = document.createElement('p');
++      confirm = button('确认插入', () => {
++        if (ticket === null) return;
++        const current = ticket;
++        clear();
++        busy('正在插入…');
++        send('confirm', { ticket: current });
++      });
++      cancel = button('取消', () => {
++        if (ticket === null) return;
++        const current = ticket;
++        send('cancel', { ticket: current });
++        clear();
++        status.textContent = '已取消。';
++      });
++      prompt.append(label, confirm, cancel);
++      status = document.createElement('p');
++      status.setAttribute('role', 'status');
++      card.append(open, preview, insert, copy, prompt, status);
++      document.querySelector('main').append(card);
++    } else if (card && data?.kind === 'preview' && !preview.src) {
++      preview.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(data.png), c => c.charCodeAt(0))], { type: 'image/png' }));
++      open.hidden = true;
++      preview.hidden = insert.hidden = copy.hidden = false;
++    } else if (card && data?.kind === 'confirm') {
++      insert.disabled = copy.disabled = false;
++      status.textContent = '';
++      ticket = data.ticket;
++      label.textContent = `文件「${data.target.fileName}」 / 页面「${data.target.pageName}」 · 页签 ${data.tab} · 文件键 ${data.target.fileKey} · 页面 ID ${data.target.pageId}`;
++      prompt.hidden = false;
++    } else if (card && data?.kind === 'status') {
++      insert.disabled = copy.disabled = false;
++      status.textContent = data.text;
++    }
++  });
++  const ready = () => { if (!card && !document.hidden && document.querySelector('main')) send('ready'); };
++  document.addEventListener('DOMContentLoaded', ready, { once: true });
++  document.addEventListener('visibilitychange', ready);
++})();
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+index 4a67c08..2842b13 100644
+--- a/src-tauri/src/pi_panel.rs
++++ b/src-tauri/src/pi_panel.rs
+@@ -6,39 +6,89 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview
+ 
+ pub const LABEL: &str = "myfigma-pi-draft";
+ const ASSET: &str = "pi-draft.html";
++const ASSET_URL: &str = "http://tauri.localhost/pi-draft.html";
++
++#[cfg(feature = "pi-insert-acceptance")]
++#[path = "pi_insert.rs"]
++mod insert;
+ pub const SIGNAL_HOST: &str = "pi-panel.ligma.invalid";
+ pub const PAGE_JS: &str = include_str!("pi_panel.js");
++#[cfg(feature = "pi-insert-acceptance")]
++pub const INSERT_EDITOR_INIT_JS: &str = insert::EDITOR_INIT_JS;
++
++#[cfg(feature = "pi-insert-acceptance")]
++pub fn insert_enabled(app: &AppHandle) -> bool {
++    insert::enabled(app)
++}
++
++#[cfg(feature = "pi-insert-acceptance")]
++pub fn invalidate_insert(app: &AppHandle) {
++    insert::invalidate(app);
++}
++
++#[cfg(feature = "pi-insert-acceptance")]
++pub fn on_tab_closed(app: &AppHandle, id: u32) {
++    insert::on_tab_closed(app, id);
++}
+ 
+ #[derive(Default)]
+-struct Owner(Mutex<Option<u32>>);
++struct Owner(Mutex<Placement>);
++
++#[derive(Default)]
++struct Placement {
++    tab: Option<u32>,
++    #[cfg(feature = "pi-insert-acceptance")]
++    generation: u64,
++}
++
++impl Placement {
++    fn set(&mut self, tab: Option<u32>) {
++        #[cfg(feature = "pi-insert-acceptance")]
++        if self.tab != tab {
++            self.generation += 1;
++        }
++        self.tab = tab;
++    }
++}
+ 
+ pub fn init(window: &Window) -> tauri::Result<()> {
+     let app = window.app_handle();
+     app.manage(Owner::default());
+     let profile = app.path().app_local_data_dir()?.join("PiDraftWebView");
+-    let panel = window.add_child(
+-        WebviewBuilder::new(LABEL, WebviewUrl::App(ASSET.into()))
+-            .data_directory(profile)
+-            .devtools(false)
+-            .on_navigation(|url| url.as_str() == "http://tauri.localhost/pi-draft.html")
+-            .on_new_window(|_, _| NewWindowResponse::Deny)
+-            .on_download(|_, _| false)
+-            .bounds(Rect {
+-                position: LogicalPosition::new(-1, -1).into(),
+-                size: LogicalSize::new(1, 1).into(),
+-            }),
+-    )?;
++    let builder = WebviewBuilder::new(LABEL, WebviewUrl::App(ASSET.into()))
++        .data_directory(profile)
++        .devtools(false)
++        .on_navigation(|url| url.as_str() == ASSET_URL)
++        .on_new_window(|_, _| NewWindowResponse::Deny)
++        .on_download(|_, _| false)
++        .bounds(Rect {
++            position: LogicalPosition::new(-1, -1).into(),
++            size: LogicalSize::new(1, 1).into(),
++        });
++    #[cfg(feature = "pi-insert-acceptance")]
++    let builder = if insert::enabled(app) {
++        builder.initialization_script(insert::PANEL_JS)
++    } else {
++        builder
++    };
++    let panel = window.add_child(builder)?;
++    #[cfg(feature = "pi-insert-acceptance")]
++    if insert::enabled(app) {
++        insert::attach(&panel);
++    }
+     panel.hide()
+ }
+ 
+ /// Hide without unloading, so returning to Pi does not recreate the draft
+ pub fn hide(app: &AppHandle, id: u32) {
++    #[cfg(feature = "pi-insert-acceptance")]
++    insert::invalidate(app);
+     let Some(state) = app.try_state::<Owner>() else {
+         return;
+     };
+     let mut owner = state.0.lock().unwrap();
+-    if *owner == Some(id) {
+-        *owner = None;
++    if owner.tab == Some(id) {
++        owner.set(None);
+         if let Some(panel) = app.get_webview(LABEL) {
+             let _ = panel.hide();
+         }
+@@ -49,7 +99,7 @@ pub fn check_owner(app: &AppHandle) {
+     let Some(state) = app.try_state::<Owner>() else {
+         return;
+     };
+-    let id = *state.0.lock().unwrap();
++    let id = state.0.lock().unwrap().tab;
+     if let Some(id) = id.filter(|&id| !crate::tabs::pi_panel_source(app, id)) {
+         hide(app, id);
+     }
+@@ -106,7 +156,7 @@ pub fn signal(app: &AppHandle, id: u32, url: &Url) {
+         return;
+     }
+     let mut owner = state.0.lock().unwrap();
+-    if !open && *owner != Some(id) {
++    if !open && owner.tab != Some(id) {
+         return;
+     }
+     let bounds = Rect {
+@@ -145,7 +195,7 @@ pub fn signal(app: &AppHandle, id: u32, url: &Url) {
+             }
+         });
+         if panel.show().is_ok() {
+-            *owner = Some(id);
++            owner.set(Some(id));
+         }
+     }
+ }
+diff --git a/src-tauri/src/tabs.rs b/src-tauri/src/tabs.rs
+index a26786c..2057a50 100644
+--- a/src-tauri/src/tabs.rs
++++ b/src-tauri/src/tabs.rs
+@@ -894,6 +894,11 @@ fn create_webview(app: &AppHandle, id: u32, url: Url) -> tauri::Result<()> {
+     #[cfg(windows)]
+     {
+         builder = builder.initialization_script(crate::pi_panel::PAGE_JS);
++        #[cfg(feature = "pi-insert-acceptance")]
++        if crate::pi_panel::insert_enabled(app) {
++            crate::pi_panel::on_tab_closed(app, id);
++            builder = builder.initialization_script(crate::pi_panel::INSERT_EDITOR_INIT_JS);
++        }
+     }
+     if home_page {
+         builder = builder.initialization_script(crate::new_home::page_js());
+@@ -1220,7 +1225,13 @@ pub fn select(app: &AppHandle, id: u32) -> tauri::Result<()> {
+         (window, hiding, wake, resume, snapshot, split, unsplit)
+     };
+     #[cfg(windows)]
+-    crate::pi_panel::check_owner(app);
++    {
++        crate::pi_panel::check_owner(app);
++        #[cfg(feature = "pi-insert-acceptance")]
++        if !previous.is_empty() || split.is_some() || unsplit.is_some() || wake.is_some() {
++            crate::pi_panel::invalidate_insert(app);
++        }
++    }
+     if let Some(pair) = unsplit {
+         for tab in pair {
+             if let Some(webview) = app.get_webview(&label(tab)) {
+@@ -1317,6 +1328,8 @@ fn split_pair(app: &AppHandle, window: &str, first: u32, second: u32, focus: u32
+     }
+     end_split(app, window);
+     app.state::<Tabs>().inner().0.lock().unwrap().splits.insert(window.to_owned(), [first, second]);
++    #[cfg(all(windows, feature = "pi-insert-acceptance"))]
++    crate::pi_panel::invalidate_insert(app);
+     fit_tab_bar(app, window);
+     // Each selected in turn, so both are awake and shown
+     select(app, if focus == first { second } else { first })?;
+@@ -1696,6 +1709,8 @@ fn close_tabs(app: &AppHandle, ids: &[u32]) -> tauri::Result<()> {
+         select(app, next)?;
+     }
+     for id in ids {
++        #[cfg(all(windows, feature = "pi-insert-acceptance"))]
++        crate::pi_panel::on_tab_closed(app, id);
+         if let Some(webview) = app.get_webview(&label(id)) {
+             webview.close()?;
+         }
+@@ -2107,10 +2122,14 @@ fn reload(app: &AppHandle, id: u32) {
+     });
+     match frozen {
+         Some(true) => {
++            #[cfg(all(windows, feature = "pi-insert-acceptance"))]
++            crate::pi_panel::on_tab_closed(app, id);
+             let _ = webview.close();
+             push_state(app);
+         }
+         Some(false) => {
++            #[cfg(all(windows, feature = "pi-insert-acceptance"))]
++            crate::pi_panel::invalidate_insert(app);
+             let _ = webview.reload();
+             push_state(app);
+         }
+@@ -2172,9 +2191,13 @@ pub fn navigate(app: &AppHandle, id: u32, url: Url) {
+             return;
+         }
+         (Some(true), Some(webview)) => {
++            #[cfg(all(windows, feature = "pi-insert-acceptance"))]
++            crate::pi_panel::invalidate_insert(app);
+             let _ = webview.navigate(url);
+         }
+         (Some(false), Some(webview)) => {
++            #[cfg(all(windows, feature = "pi-insert-acceptance"))]
++            crate::pi_panel::on_tab_closed(app, id);
+             let _ = webview.close();
+         }
+         _ => {}
+@@ -2739,6 +2762,8 @@ fn sleep_now(app: &AppHandle, id: u32, since: Option<Instant>) {
+         true
+     });
+     if slept == Some(true) {
++        #[cfg(all(windows, feature = "pi-insert-acceptance"))]
++        crate::pi_panel::on_tab_closed(app, id);
+         let _ = webview.close();
+         push_state(app);
+     }
