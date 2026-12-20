@@ -61,9 +61,12 @@ const readyEvent = {
   ],
 };
 // Event before session_start is remembered and republished once UI is available.
+const modelA = { provider: 'opencode-go', id: 'deepseek-v4.1-flash' };
+const modelB = { provider: 'opencode-go', id: 'deepseek-v4.1-lite' };
+const bridgeStart = Date.now();
 events.get('subscription-usage/status/v1')(readyEvent);
 assert.equal(forwarded.length, 0);
-lifecycle.get('session_start')({}, { ui });
+lifecycle.get('session_start')({}, { ui, model: modelA });
 assert.equal(forwarded.length, 1);
 assert.equal(forwarded[0].key, 'ligma-companion-usage');
 const payload = forwarded[0].payload;
@@ -72,6 +75,8 @@ assert.equal(payload.status, 'ready');
 assert.equal(payload.providerId, 'openai-codex');
 assert.equal(payload.capturedAt, 1700000000000);
 assert.equal(payload.windows.length, 2);
+assert.equal(payload.model, 'opencode-go/deepseek-v4.1-flash', 'bridge must tag actual Pi context model identity');
+assert.ok(Number.isFinite(payload.publishedAtMs) && payload.publishedAtMs >= bridgeStart && payload.publishedAtMs <= Date.now(), 'bridge must record publication time');
 assert.deepEqual(Object.keys(payload.windows[0]).sort(), [
   'kind',
   'label',
@@ -104,6 +109,22 @@ events.get('subscription-usage/status/v1')({
   })),
 });
 assert.equal(forwarded.at(-1).payload.windows.length, 32, 'bridge caps forwarded windows to 32');
+
+// A same-provider model switch re-publishes the cached account report for the new model:
+// publication time advances, real capturedAt stays intact, and the tagged model follows Pi context.
+const switchAt = Date.now();
+lifecycle.get('model_select')({ model: modelB }, { ui, model: modelB });
+const republishedAt = Date.now();
+events.get('subscription-usage/status/v1')({
+  ...readyEvent,
+  providerId: 'opencode-go',
+  windows: [{ ...readyEvent.windows[0], remainingPercent: 55, usedPercent: 45 }],
+});
+const republished = forwarded.at(-1).payload;
+assert.equal(republished.status, 'ready');
+assert.equal(republished.model, 'opencode-go/deepseek-v4.1-lite');
+assert.equal(republished.capturedAt, 1700000000000, 'must retain real capturedAt for display');
+assert.ok(republished.publishedAtMs >= switchAt && republished.publishedAtMs >= republishedAt, 'republished cached observation gets fresh publication time');
 
 // session_shutdown drops the UI handle; next event is retained and republished on reload.
 lifecycle.get('session_shutdown')();
@@ -283,6 +304,43 @@ bar.updateStatus({
 });
 assert.equal(summaryEl.textContent, '5 小时剩 55% · 7 天剩 22%');
 assert.ok(detailsEl.textContent.includes('5 小时：剩 55%（已用 45%）'));
+
+// Genuinely republished cached observation for the targeted current model is accepted:
+// old capturedAt stays for display, fresh publishedAtMs clears the model-switch barrier.
+const cachedCapturedAt = switchTime - 5000;
+const cachedUsage = {
+  ...readyUsage,
+  providerId: 'opencode-go',
+  model: 'opencode-go/deepseek-v4.1-lite',
+  capturedAt: cachedCapturedAt,
+  publishedAtMs: switchTime + 50,
+  windows: [
+    { kind: 'hourly', label: '5h', remainingPercent: 66, usedPercent: 34, windowMinutes: 300 },
+    { kind: 'weekly', label: '1w', remainingPercent: 33, usedPercent: 67, windowMinutes: 10080 },
+  ],
+};
+bar.updateStatus({ usage: cachedUsage });
+assert.equal(summaryEl.textContent, '5 小时剩 66% · 7 天剩 33%', '同一供应商切模型后应接受针对当前模型重新发布的缓存额度');
+assert.ok(detailsEl.textContent.includes('5 小时：剩 66%（已用 34%）'));
+const cachedDate = new Date(cachedCapturedAt);
+const cachedClock = `${String(cachedDate.getHours()).padStart(2, '0')}:${String(cachedDate.getMinutes()).padStart(2, '0')}`;
+assert.ok(detailsEl.textContent.includes(`额度更新时间：${cachedClock}`), '详情必须保留真实 capturedAt 显示');
+
+// Late event from the previous model (even same provider and newer publication time) is ignored.
+bar.updateStatus({
+  usage: {
+    ...cachedUsage,
+    model: 'opencode-go/deepseek-v4.1-flash',
+    publishedAtMs: switchTime + 100,
+    windows: [{ kind: 'hourly', label: '5h', remainingPercent: 84, usedPercent: 16, windowMinutes: 300 }],
+  },
+});
+assert.equal(summaryEl.textContent, '额度不可用', '同供应商旧模型迟到事件不得显示');
+assert.equal(detailsEl.textContent.includes('84%'), false);
+
+// Same target model but stale publication time also stays rejected.
+bar.updateStatus({ usage: { ...cachedUsage, publishedAtMs: switchTime - 1 } });
+assert.equal(summaryEl.textContent, '额度不可用', '目标模型但早于切换的发布仍不得显示');
 
 bar.updateStatus({ usage: { available: false, providerId: null, capturedAt: 0, windows: [] } });
 assert.equal(summaryEl.textContent, '额度不可用');

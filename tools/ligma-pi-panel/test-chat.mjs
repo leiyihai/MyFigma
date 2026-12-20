@@ -224,7 +224,7 @@ try {
     await panel.click('button[data-role="details-toggle"]');
     await wait(() => panel.ui(`(() => {
       const t = document.querySelector('[data-role="usage-details"]').textContent;
-      return t.includes('5 小时：剩 55%（已用 45%）') && !t.includes('99%') && !t.includes('84%');
+      return t.includes('5 小时：剩 55%（已用 45%）') && t.includes('额度更新时间：') && !t.includes('99%') && !t.includes('84%');
     })()`), '详情清除旧额度且不显示迟到事件');
     await panel.click('button[data-role="details-toggle"]');
   }

@@ -1,6 +1,6 @@
 # Windows 自用 Ligma Pi 面板
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)及 [集成复核修正](0011-pi-panel-review-fixes.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)及 [切模型后的缓存额度](0012-pi-usage-switch-cache.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -190,7 +190,8 @@ node "$workflow/test-thread.mjs" "$scratch/dist"
 复用本机 `pi-subscription-usage` 的结构化事件，底部显示短／周额度，详情显示所有可用窗口和重置时间。不解析终端、不读取扩展凭据、不重置额度。切模型先清旧值，拒绝过期事件；状态刷新也不能用旧快照覆盖新额度。扩展不可用或桥接初始化失败时显示「额度不可用」，不阻止聊天。
 
 - `node "$workflow/test-usage.mjs" "$scratch/dist"` 和 Rust RPC 测试覆盖字段过滤、摘要及详情、切换与乱序、额度桥接不可写时仍能聊天。Windows `test-chat.mjs` 的 Pi 替身流程同时验证额度界面、模型切换与无额度聊天。
-- 真实 Pi 1.8.0 只读对照使用独立临时会话，收到本机扩展的 5 小时、周、月三个窗口及重置时间；CLI 配置和默认会话未变。实际采样值保存在本机验收日志，不作为自动化预期值。
+- 真实 Pi 1.8.0 只读对照使用独立临时会话，收到本机扩展的短、周、月额度窗口及重置时间；CLI 配置和默认会话未变。实际采样值不作为自动化预期值。
+- **实机报告与修正**：之前切回 GPT 或 DeepSeek 时，扩展为新选中的模型重发有效缓存，但面板把较早的额度采样时间当成迟到事件。`0012` 以本次发布时间和模型身份判定是否接收，仍显示原始采样时间；不同模型的迟到结果继续拒绝。重复选择当前模型不清空额度。
 
 ## #101：真实生成图回贴未验收
 
