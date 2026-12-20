@@ -16,6 +16,12 @@ log({
 });
 
 const pendingUi = new Map();
+let activeRun = null;
+let messageCount = 0;
+let cancelNextNewSession = false;
+let ignoreEof = false;
+let keepAliveTimer = null;
+const commandHistory = [];
 let buffer = '';
 let currentModel = {
   provider: 'opencode-go',
@@ -68,8 +74,8 @@ process.stdin.on('data', chunk => {
 });
 
 process.stdin.on('end', () => {
-  log({ event: 'stdin_eof' });
-  process.exit(0);
+  log({ event: 'stdin_eof', ignoreEof });
+  if (!ignoreEof) process.exit(0);
 });
 
 async function handleRecord(record) {
@@ -83,6 +89,7 @@ async function handleRecord(record) {
     return;
   }
   const id = String(record.id ?? '');
+  if (record.type) commandHistory.push(record.type);
   if (record.type === 'get_state') {
     writeRecord({
       id,
@@ -92,11 +99,12 @@ async function handleRecord(record) {
       data: {
         model: currentModel,
         thinkingLevel: currentThinking,
-        isStreaming: false,
         sessionId: fakeStats.sessionId,
         sessionName: '模拟会话',
-        messageCount: 0,
+        isStreaming: Boolean(activeRun),
+        messageCount,
         pendingMessageCount: 0,
+        commandHistory: commandHistory.slice(),
       },
     });
     return;
@@ -196,9 +204,60 @@ async function handleRecord(record) {
     });
     return;
   }
+  if (record.type === 'clear_queue') {
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'clear_queue',
+      success: true,
+      data: { steering: [], followUp: [] },
+    });
+    return;
+  }
+  if (record.type === 'abort') {
+    if (activeRun) {
+      const run = activeRun;
+      activeRun = null;
+      run.abort();
+    }
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'abort',
+      success: true,
+    });
+    return;
+  }
+  if (record.type === 'new_session') {
+    if (cancelNextNewSession) {
+      cancelNextNewSession = false;
+      writeRecord({
+        id,
+        type: 'response',
+        command: 'new_session',
+        success: true,
+        data: { cancelled: true },
+      });
+      return;
+    }
+    messageCount = 0;
+    writeRecord({
+      id,
+      type: 'response',
+      command: 'new_session',
+      success: true,
+      data: { cancelled: false },
+    });
+    return;
+  }
   if (record.type === 'prompt') {
     const message = String(record.message ?? '');
     const images = Array.isArray(record.images) ? record.images : [];
+    if (message.includes('[cancel-new-session]')) cancelNextNewSession = true;
+    if (message.includes('[ignore-eof]')) {
+      ignoreEof = true;
+      if (!keepAliveTimer) keepAliveTimer = setInterval(() => {}, 1000);
+    }
     if (message.includes('[reject]')) {
       writeRecord({
         id,
@@ -214,6 +273,7 @@ async function handleRecord(record) {
       process.exit(42);
       return;
     }
+    messageCount += 1;
     writeRecord({
       id,
       type: 'response',
@@ -222,6 +282,55 @@ async function handleRecord(record) {
       data: { disposition: 'started' },
     });
     writeRecord({ type: 'message_start', message: { role: 'assistant' } });
+
+    if (message.includes('[slow]')) {
+      const d1 = `慢速首段：${message}`;
+      writeRecord({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', delta: d1 },
+      });
+      await new Promise(resolve => {
+        let done = false;
+        const finish = aborted => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          activeRun = null;
+          if (aborted) {
+            writeRecord({
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                stopReason: 'aborted',
+                content: [{ type: 'text', text: d1 }],
+              },
+            });
+            writeRecord({ type: 'agent_end', messages: [], willRetry: false });
+            writeRecord({ type: 'agent_settled', aborted: true });
+          } else {
+            const d2 = ' · 慢速完成';
+            writeRecord({
+              type: 'message_update',
+              assistantMessageEvent: { type: 'text_delta', delta: d2 },
+            });
+            writeRecord({
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                stopReason: 'stop',
+                content: [{ type: 'text', text: d1 + d2 }],
+              },
+            });
+            writeRecord({ type: 'agent_end', messages: [], willRetry: false });
+            writeRecord({ type: 'agent_settled', aborted: false });
+          }
+          resolve();
+        };
+        const timer = setTimeout(() => finish(false), 15000);
+        activeRun = { abort: () => finish(true) };
+      });
+      return;
+    }
 
     let uiCancelled = false;
     if (message.includes('[ui-confirm]')) {
