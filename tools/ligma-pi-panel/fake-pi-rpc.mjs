@@ -638,6 +638,48 @@ async function handleRecord(record) {
   if (record.type === 'prompt') {
     const message = String(record.message ?? '');
     const images = Array.isArray(record.images) ? record.images : [];
+    if (/\[canvas-(read|write|hold|update|partial)\]/.test(message)) {
+      writeRecord({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
+      let callSeq = 0;
+      const canvas = async input => {
+        const uiId = `canvas-${id}-${++callSeq}`;
+        const pending = new Promise(resolve => pendingUi.set(uiId, resolve));
+        writeRecord({ type: 'extension_ui_request', id: uiId, method: 'input',
+          title: 'myfigma:canvas:1', placeholder: JSON.stringify(input) });
+        const result = await pending;
+        return JSON.parse(result.value || '{}');
+      };
+      const snapshot = await canvas({ operation: 'inspect' });
+      if (message.includes('[canvas-read]')) {
+        emitFinalReply(snapshot.currentPage?.name ? '已读取当前页面：' + snapshot.currentPage.name : '原生画布未接入');
+        return;
+      }
+      if (message.includes('[canvas-hold]')) {
+        writeRecord({ type: 'message_start', message: { role: 'assistant' } });
+        writeRecord({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: '画布目标已记录' } });
+        await new Promise(resolve => setTimeout(resolve, 1600));
+      }
+      const operations = message.includes('[canvas-update]')
+        ? [{ kind: 'update', nodeId: '1:2', text: '修改后的标题' }]
+        : [
+          { kind: 'frame', ref: 'layout', name: '最小测试界面', width: 360, height: 200 },
+          { kind: 'text', parentRef: 'layout', name: '测试标题', text: '测试标题', fontSize: 20 },
+        ];
+      const write = await canvas({ operation: 'apply', operations });
+      if (message.includes('[canvas-partial]')) {
+        // Even a model that requests a retry after an uncertain result must be refused
+        const retry = await canvas({ operation: 'apply', operations });
+        const confirmed = (write.confirmed || []).map(item => item.name).join('、');
+        emitFinalReply(`已确认：${confirmed}；${write.unknown ? '结果未知' : '明确结果'}；${retry.ok ? '重试成功' : '拒绝重试'}`);
+      } else if (write.ok) {
+        const result = await canvas({ operation: 'read' });
+        const page = result.ok ? result.page.name : '无法读回';
+        emitFinalReply(`写入页面：${page}（${write.confirmed.length} 项）`);
+      } else {
+        emitFinalReply(write.error || '原生画布未接入');
+      }
+      return;
+    }
     if (message.trim() === '/terminal-test') {
       const uiId = 'terminal-test-confirm';
       const answer = new Promise(resolve => pendingUi.set(uiId, resolve));

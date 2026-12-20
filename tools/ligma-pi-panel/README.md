@@ -1,6 +1,6 @@
 # Windows 自用 Ligma Pi 面板
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)、[真实生成图预览与回贴](0013-pi-generated-image-insert.patch)、[UI 精修、图片右键菜单、灯箱复制与原生拖入画布](0014-pi-panel-ui-polish-and-drag.patch)、[会话历史恢复、顶栏重命名／切换与右键菜单精简](0015-pi-session-history-and-menu.patch)及 [项目工作区与斜杠指令](0016-pi-workspaces-and-slash-commands.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)、[真实生成图预览与回贴](0013-pi-generated-image-insert.patch)、[UI 精修、图片右键菜单、灯箱复制与原生拖入画布](0014-pi-panel-ui-polish-and-drag.patch)、[会话历史恢复、顶栏重命名／切换与右键菜单精简](0015-pi-session-history-and-menu.patch)、[项目工作区与斜杠指令](0016-pi-workspaces-and-slash-commands.patch)及 [原生 Figwright 画布接入](0017-pi-native-figwright-canvas.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch 0014-pi-panel-ui-polish-and-drag.patch 0015-pi-session-history-and-menu.patch 0016-pi-workspaces-and-slash-commands.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch 0014-pi-panel-ui-polish-and-drag.patch 0015-pi-session-history-and-menu.patch 0016-pi-workspaces-and-slash-commands.patch 0017-pi-native-figwright-canvas.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -24,7 +24,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
 )
 ```
 
-直接运行 `$scratch/src-tauri/target/release/myfigma-ligma-pi.exe`。不打包安装程序，不注册或借用系统 `figma://`，不启用 updater 或 Ligma MCP 后端，不提供修改外部 MCP 配置的命令。Tauri 标识为 `io.github.leiyihai.myfigma.ligma-pi`，设置和浏览数据分别使用 `%APPDATA%`、`%LOCALAPPDATA%` 下该标识对应的目录；不导入官方客户端会话。依赖系统 `figma://` 回调的 Google 登录不可用；不为此改动系统关联。[默认构建](0001-pi-draft.patch)不打开调试端口。若候选版共用构建缓存，用 `npm run tauri -- build --no-bundle --config '{"mainBinaryName":"myfigma-ligma-pi-sidebar"}' -- --locked --offline` 单独命名（使用已有依赖），避免覆盖现有 exe；候选版正式身份不变，不要与当前人工作业会话同时启动。
+直接运行 `$scratch/src-tauri/target/release/myfigma-ligma-pi.exe`。不打包安装程序，不注册或借用系统 `figma://`，不启用 updater 或对外 Ligma MCP 后端，不提供修改外部 MCP 配置的命令。自 `0017` 起，内嵌 Pi 使用专用 Figwright 接入。Tauri 标识为 `io.github.leiyihai.myfigma.ligma-pi`，设置和浏览数据分别使用 `%APPDATA%`、`%LOCALAPPDATA%` 下该标识对应的目录；不导入官方客户端会话。依赖系统 `figma://` 回调的 Google 登录不可用；不为此改动系统关联。[默认构建](0001-pi-draft.patch)不打开调试端口。若候选版共用构建缓存，用 `npm run tauri -- build --no-bundle --config '{"mainBinaryName":"myfigma-ligma-pi-sidebar"}' -- --locked --offline` 单独命名（使用已有依赖），避免覆盖现有 exe；候选版正式身份不变，不要与当前人工作业会话同时启动。
 
 ## 边界与已知限制
 
@@ -269,3 +269,16 @@ node "$workflow/test-chat.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-
 **已验证**：`0001`–`0016` 在干净 `v0.48.0` 严格应用；默认与回贴验收配置的 Rust 测试各 96 项通过、6 项忽略，离线 Release 构建通过。Windows WebView2 + Fake Pi 验证工作区隔离、失效目录、忙碌锁定、保留草稿与附件、命令排序／模糊补全、内置指令路由及终端弹窗取消，另复跑图文、历史重启恢复、主题和回贴回归。真实 Pi 1.8.0 的只读 `get_commands` 在临时目录中确认项目与全局技能来源字段，不发送模型请求。
 
 **待人工复验**：退出当前自用版后启动独立 `myfigma-ligma-pi-workspace-0016.exe`，在已登录的 Ligma 测试稿走一遍「选择已有目录 → 新建空项目 → 切回 MyFigma → 退出并重启」。确认原历史未变化、最近工作区恢复、项目技能随目录变化。自动化没有操作实际 Windows 文件夹对话框或登录态 Design。
+
+## `0017`：内嵌 Pi 原生 Figwright 画布编辑
+
+- 打开可编辑的 Design 文件后，内嵌 Pi 自带 `figwright_canvas`，无需安装或启动插件，也不需要运行独立 Figwright 服务。发消息时绑定当时所在页签／文件，通过 Ligma 原生执行端探测随构建捆绑的 Figwright `0.7.0`。Pi 仍以 `--no-mcp` 启动，专用工具通过进程的本机 RPC 与宿主通信；不使用 `3055`、不读取或改写任意用户／项目 MCP 配置，不覆盖独立的 Figwright `0.8.1`。
+- 首版提供页面目录和结构读取，以及分区、框架、矩形、文字的创建与已有图层的基础属性修改。用「在 A 页搭建一个简单界面」或「在当前页创建一个矩形」授权一页。只读、同名歧义、多个目标或无法明确解析的请求不写；不自动切换你正在看的页面。每项写入复核绑定的文件、文档代次、页面及图层归属，结果不完整时停止并带回已确认项，不自动重试。没有通用脚本、跨文件写入或删除工具；图片回贴与 Agents 不变。
+
+```bash
+node "$workflow/test-chat.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe" --native-canvas
+```
+
+使用隔离的 Windows WebView2 ＋ 合成 Design ＋ Fake Pi 验证同文件非当前页写入、切文件和切页不改投、只读及同名拒绝、原目标失效、部分写入与禁止重试。另用真实 Pi 1.8.0 在临时目录验证 `--no-mcp` 下专用工具注册和请求／响应，未调用模型。默认与回贴验收配置的 Rust 测试各 96 项通过、6 项忽略；前端及图文、会话、工作区、主题和图片回贴回归通过；`0001`–`0017` 在干净 `v0.48.0` 严格应用并通过离线 Release 构建。
+
+**登录态仍待复验**：退出旧自用版后启动 `myfigma-ligma-pi-native-canvas-0017.exe`，在可丢弃的测试文件打开左下角 π，不启动 Figwright 插件。先发「只读当前文件有哪些页面」，再发「在 A 页搭建一个简单界面」，检查写入只出现在 A 页。

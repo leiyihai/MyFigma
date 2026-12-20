@@ -8,12 +8,14 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { checkWorkspaceSlash } from './workspace-slash-check.mjs';
+import { canvasFixture, checkNativeCanvas } from './native-canvas-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const exe = resolve(process.argv[2]);
 const realPi = process.argv.includes('--real-pi');
 const workspaceSlash = process.argv.includes('--workspace-slash');
-assert.ok(!realPi || !workspaceSlash, '工作区端到端测试仅使用 Fake Pi');
+const nativeCanvas = process.argv.includes('--native-canvas');
+assert.ok(Number(realPi) + Number(workspaceSlash) + Number(nativeCanvas) <= 1, '一次只选择一种测试模式');
 const fixtureName = 'myfigma-ligma-pi-test';
 assert.equal(basename(exe), `${fixtureName}.exe`, '只允许使用一次性构建 myfigma-ligma-pi-test.exe');
 assert.ok(statSync(exe).isFile(), '未找到测试构建');
@@ -79,7 +81,7 @@ const fixture = `<!doctype html><title>Disposable editor #96</title>
 </div></aside>
 <main id="canvas"><button value="0" onclick="this.textContent='Canvas ' + (++this.value)">Canvas</button></main>
 <aside id="properties"><button id="props" value="0" onclick="this.textContent='Properties ' + (++this.value)">Properties</button></aside>
-</div>`;
+</div>${nativeCanvas ? canvasFixture : ''}`;
 
 const key = `MyFigmaPi96A${started}`;
 const design = `design/${key}/Disposable-96`;
@@ -189,26 +191,51 @@ async function pastePng(panel, b64 = PNG_TEST_B64) {
   })()`), '粘贴参考 PNG 解码预览');
 }
 
-validation: try {
-  const editorTarget = await wait(async () => (await targets()).find(t => t.url.includes(key)), '一次性 Design 页签');
+async function openDesign(testKey, designPath, documentTitle) {
+  const editorTarget = await wait(async () => (await targets()).find(t => t.url.includes(testKey)), '一次性 Design 页签');
   const editor = await connect(editorTarget);
   editor.events.set('Fetch.requestPaused', ({ requestId }) => {
     void editor.send('Fetch.fulfillRequest', {
       requestId,
       responseCode: 200,
       responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
-      body: Buffer.from(fixture).toString('base64'),
+      body: Buffer.from(fixture.replace('<title>Disposable editor #96</title>', `<title>${documentTitle}</title>`)).toString('base64'),
     });
   });
-  await editor.send('Fetch.enable', { patterns: [{ urlPattern: `https://www.figma.com/${design}`, resourceType: 'Document' }] });
-  await editor.send('Page.navigate', { url: `https://www.figma.com/${design}` });
-  await wait(() => editor.ui(`document.title === 'Disposable editor #96'`), '合成编辑器加载');
+  await editor.send('Fetch.enable', { patterns: [{ urlPattern: `https://www.figma.com/${designPath}`, resourceType: 'Document' }] });
+  await editor.send('Page.navigate', { url: `https://www.figma.com/${designPath}` });
+  await wait(() => editor.ui(`document.title === ${JSON.stringify(documentTitle)}`), '合成编辑器加载');
+  await wait(() => editor.ui(`!!document.querySelector('button[aria-label="Pi"]')`), 'Pi 入口可用');
+  return editor;
+}
 
+validation: try {
+  const editor = await openDesign(key, design, 'Disposable editor #96');
   await editor.click('button[aria-label="Pi"]');
   const panelTarget = await wait(async () => (await targets(join(profile, 'PiDraftWebView'))).find(t => t.url.endsWith('/pi-draft.html')), '本地 Pi WebView');
   const panel = await connect(panelTarget);
   await wait(() => panel.ui('!document.hidden && !!document.querySelector(\'button[aria-label="发送"]\') && !!document.querySelector(".aui-thread-viewport")'), 'Pi 聊天界面与发送按钮可见');
 
+  if (nativeCanvas) {
+    const otherKey = key + 'NativeB';
+    const otherPath = `design/${otherKey}/Disposable-96-B`;
+    execFileSync(exe, [`figma://${otherPath}`], { env, timeout: 10000, stdio: 'ignore' });
+    const other = await openDesign(otherKey, otherPath, 'Disposable native canvas B');
+    const chrome = await connect(await wait(async () => (await targets()).find(t => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(t.url)), '本地页签栏'));
+    const activate = async (title, tab) => {
+      await chrome.click(`.tab[title="${title}"]`);
+      await wait(() => panel.ui('document.hidden'), '切换文件后原 Pi 面板已隐藏');
+      await tab.click('button[aria-label="Pi"]');
+      await wait(() => panel.ui('!document.hidden'), '切换文件后打开 Pi');
+    };
+    const back = () => activate('Disposable editor #96', editor);
+    await back();
+    await checkNativeCanvas({
+      panel, editor, wait, back, other,
+      switchAway: () => activate('Disposable native canvas B', other),
+    });
+    break validation;
+  }
   if (workspaceSlash) {
     await checkWorkspaceSlash({ panel, pastePng, readFakeLog, wait, workspace, secondWorkspace, missingWorkspace });
     break validation;
