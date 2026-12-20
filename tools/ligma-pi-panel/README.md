@@ -179,3 +179,7 @@ node "$workflow/test-thread.mjs" "$scratch/dist"
 - **自动化通过（Fake Pi 切换 + 单元测试）**：`cargo test --locked --offline` 67 通过 / 0 失败（新增 `.git/HEAD` 多形态读取、未知字段绝不伪造零、`set_model`/`set_thinking_level` 后下一次 `prompt` 生效、忙碌／不支持档位拒绝、失败保留原选择及 `modelChangedAtMs` 钩子）；`test-status-models.mjs` 与 `test-thread.mjs` 全部通过；`0001`–`0007` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`，离线 release 构建通过。
 - **真实 Pi 1.8.0 只读 RPC 对照通过**：`real_pi_status_and_models_rpc_cross_check` 在独立临时 `--session-dir` 实测返回本机真实模型（`opencode-go/deepseek-v4.1-flash`，上下文 `1M`）、推理档位 `high`、45 个已配置模型、支持档位 `["low", "high", "max"]`、会话 ID、统计与工作区 Git 分支 `agent/pi-panel-99-status-models`，退出后 `~/.pi/agent/settings.json` 字节完全不变。
 - **待真实账号实机切换验收**：在普通用户权限 Ligma 自用构建中登录真实账号，打开 Pi 面板在空闲时搜索并切换已配置模型／推理档位，确认下一条真实消息生效、草稿／附件／对话不丢、忙碌时禁用切换，且不改动 `~/.pi/agent/settings.json`。
+
+## #101：真实生成图回贴未验收
+
+候选 `b2f0474` 未纳入默认构建：它会把普通 Pi 工具内联的图片也标记为生成图；当前尚未确认已配置的 Pi 生图方式会通过 RPC 提供可识别的生成结果。未安装生图服务、未用测试 PNG 冒充真实结果。需确认现有生图工具的输出约定，并完成 #95 在可丢弃 Design 的真实写入验收，再验证参考图送达、真实预览和显式确认回贴。独立伴随窗口 #93 不受影响。
