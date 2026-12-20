@@ -197,6 +197,38 @@ try {
   const panel = await connect(panelTarget);
   await wait(() => panel.ui('!document.hidden && !!document.querySelector(\'button[aria-label="发送"]\') && !!document.querySelector(".aui-thread-viewport")'), 'Pi 聊天界面与发送按钮可见');
 
+  if (!realPi) {
+    // 0. Subscription usage renders via structured Pi event, summary short/weekly and details all windows.
+    await wait(() => panel.ui(`document.querySelector('[data-role="usage-summary"]')?.textContent === '5 小时剩 84% · 7 天剩 37%'`), '底部简显订阅额度短/周窗口');
+    assert.equal(await panel.ui(`document.querySelector('[data-role="usage-summary"]').textContent.includes('30 天')`), false, '底部摘要只简显实际短/周窗口');
+    await panel.click('button[data-role="details-toggle"]');
+    await wait(() => panel.ui(`(() => {
+      const d = document.querySelector('[data-role="usage-details"]');
+      return !!d && d.textContent.includes('订阅额度：opencode-go')
+        && d.textContent.includes('5 小时：剩 84%（已用 16%）')
+        && d.textContent.includes('7 天：剩 37%（已用 63%）')
+        && d.textContent.includes('30 天：剩 80%（已用 20%）')
+        && d.textContent.includes('重置 ');
+    })()`), '详情显示实际可用窗口及重置时间');
+    assert.equal(await panel.ui(`(() => {
+      const t = document.querySelector('[data-role="usage-details"]').textContent;
+      return t.includes('private@example.com') || t.includes('must-not-leak');
+    })()`), false, '凭据与邮箱等非展示字段不得进入面板');
+    await panel.click('button[data-role="details-toggle"]');
+
+    // Switch to another model served by the same provider; stale late event is ignored.
+    await panel.click('button[data-role="model-trigger"]');
+    await wait(() => panel.ui(`!!document.querySelector('button[data-role="model-option"][data-model-id="deepseek-v4.1-lite"]')`), '模型选择器显示同供应商模型');
+    await panel.click('button[data-role="model-option"][data-model-id="deepseek-v4.1-lite"]');
+    await wait(() => panel.ui(`document.querySelector('[data-role="usage-summary"]')?.textContent === '5 小时剩 55% · 7 天剩 22%'`), '切模型后显示新额度并忽略同供应商迟到事件');
+    await panel.click('button[data-role="details-toggle"]');
+    await wait(() => panel.ui(`(() => {
+      const t = document.querySelector('[data-role="usage-details"]').textContent;
+      return t.includes('5 小时：剩 55%（已用 45%）') && !t.includes('99%') && !t.includes('84%');
+    })()`), '详情清除旧额度且不显示迟到事件');
+    await panel.click('button[data-role="details-toggle"]');
+  }
+
   // 1. Paste PNG -> preview only, zero prompts sent
   await pastePng(panel);
   await sleep(300);
@@ -278,6 +310,18 @@ try {
     const uiResp = entries.find(e => e.event === 'received' && e.record?.type === 'extension_ui_response');
     assert.ok(uiResp && uiResp.record.cancelled === true, '应自动取消 extension_ui_request 弹窗');
 
+    // 2b. Usage unavailable clears quota display but chat continues normally.
+    await panel.click('textarea[aria-label="Pi 草稿"]');
+    await panel.send('Input.insertText', { text: '无额度也能聊天 [usage-unavailable]' });
+    await panel.click('button[aria-label="发送"]');
+    await wait(() => panel.ui(`document.querySelector('[data-role="usage-summary"]')?.textContent === '额度不可用'`), '额度不可用时底部显示额度不可用');
+    await wait(() => panel.ui('document.querySelectorAll(".aui-user-message").length === 2'), '额度不可用仍可发送消息');
+    await wait(() => panel.ui(`(() => {
+      const msgs = document.querySelectorAll('.aui-assistant-message');
+      const last = msgs[msgs.length - 1];
+      return !!last && last.dataset.streaming === 'false' && last.textContent.includes('无额度也能聊天');
+    })()`), '额度不可用仍可收到流式回复');
+
     // 3. Rejected prompt preserves draft text AND pasted PNG attachment + readable error
     await pastePng(panel);
     await panel.click('textarea[aria-label="Pi 草稿"]');
@@ -287,7 +331,7 @@ try {
     await wait(() => panel.ui('document.querySelector("[role=status]").textContent.includes("模拟拒绝：当前无法接收该请求")'), '显示可读的发送拒绝错误');
     assert.equal(await panel.ui('document.querySelector("textarea[aria-label=\\"Pi 草稿\\"]").value'), '保留草稿测试 [reject]', '发送被拒必须保留草稿');
     assert.equal(await panel.ui('document.querySelector("ul[aria-label=\\"参考图附件\\"] img[alt=\\"参考 PNG 预览\\"]")?.naturalWidth'), 16, '发送被拒必须保留附件');
-    assert.equal(await panel.ui('document.querySelectorAll(".aui-user-message").length'), 1, '发送被拒不得新增用户消息');
+    assert.equal(await panel.ui('document.querySelectorAll(".aui-user-message").length'), 2, '发送被拒不得新增用户消息');
 
     // 4. Remote Figma tab isolation & Tauri IPC guard
     await editor.ui(`window.chrome?.webview?.postMessage(JSON.stringify({ channel: 'pi-chat', cmd: 'send', requestId: 'evil-1', text: 'hijack', images: [] }))`);

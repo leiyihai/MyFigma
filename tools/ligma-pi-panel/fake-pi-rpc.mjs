@@ -39,6 +39,13 @@ const fakeModels = [
     levels: ['low', 'high', 'max'],
   },
   {
+    provider: 'opencode-go',
+    id: 'deepseek-v4.1-lite',
+    name: 'DeepSeek V4.1 Lite',
+    contextWindow: 500000,
+    levels: ['low', 'high', 'max'],
+  },
+  {
     provider: 'openai-codex',
     id: 'gpt-5.4',
     name: 'GPT-5.4',
@@ -52,6 +59,85 @@ let fakeStats = {
   cost: 0.0085,
   contextUsage: { tokens: 120000, contextWindow: 1000000, percent: 12 },
 };
+const fakeUsageByModel = {
+  'opencode-go/deepseek-v4.1-flash': {
+    short: 84,
+    weekly: 37,
+    monthly: 80,
+  },
+  'opencode-go/deepseek-v4.1-lite': {
+    short: 55,
+    weekly: 22,
+    monthly: 70,
+  },
+  'openai-codex/gpt-5.4': {
+    short: 42,
+    weekly: 28,
+    monthly: 60,
+  },
+};
+let usageSeq = 0;
+let initialUsageSent = false;
+function buildFakeUsage(model, capturedAt, overrides = {}) {
+  const usage = fakeUsageByModel[`${model.provider}/${model.id}`] || { short: 50, weekly: 25, monthly: 40 };
+  const short = overrides.short ?? usage.short;
+  const weekly = overrides.weekly ?? usage.weekly;
+  const monthly = overrides.monthly ?? usage.monthly;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  return {
+    v: 1,
+    status: 'ready',
+    providerId: model.provider,
+    capturedAt,
+    accountEmail: 'private@example.com',
+    accessToken: 'must-not-leak',
+    windows: [
+      {
+        kind: 'hourly',
+        label: '5h',
+        remainingPercent: short,
+        usedPercent: 100 - short,
+        displayPercent: short,
+        windowMinutes: 300,
+        resetsAt: nowSeconds + 3 * 3600,
+        resetCountdown: '3h',
+      },
+      {
+        kind: 'weekly',
+        label: '1w',
+        remainingPercent: weekly,
+        usedPercent: 100 - weekly,
+        displayPercent: weekly,
+        windowMinutes: 10080,
+        resetsAt: nowSeconds + 2 * 86400,
+        resetCountdown: '2d',
+      },
+      {
+        kind: 'monthly',
+        label: '1m',
+        remainingPercent: monthly,
+        usedPercent: 100 - monthly,
+        displayPercent: monthly,
+        windowMinutes: 43200,
+      },
+    ],
+  };
+}
+function emitUsageStatus(statusText) {
+  writeRecord({
+    type: 'extension_ui_request',
+    id: `usage-${++usageSeq}`,
+    method: 'setStatus',
+    statusKey: 'ligma-companion-usage',
+    statusText: typeof statusText === 'string' ? statusText : JSON.stringify(statusText),
+  });
+}
+function emitReadyUsage(model, capturedAt, overrides = {}) {
+  emitUsageStatus(buildFakeUsage(model, capturedAt, overrides));
+}
+function emitUnavailableUsage() {
+  emitUsageStatus({ v: 1, status: 'unavailable' });
+}
 
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
@@ -145,6 +231,10 @@ async function handleRecord(record) {
       success: true,
       data: fakeStats,
     });
+    if (!initialUsageSent) {
+      initialUsageSent = true;
+      emitReadyUsage(currentModel, Date.now() - 1000);
+    }
     return;
   }
   if (record.type === 'set_model') {
@@ -159,6 +249,7 @@ async function handleRecord(record) {
       });
       return;
     }
+    const receivedAt = Date.now();
     currentModel = {
       provider: found.provider,
       id: found.id,
@@ -181,6 +272,12 @@ async function handleRecord(record) {
       success: true,
       data: currentModel,
     });
+    // Emulate pi-subscription-usage model_select: unavailable first, then fresh
+    // quota, then a late stale event from the same provider (as in a same-provider
+    // model switch) that the panel must ignore.
+    emitUnavailableUsage();
+    emitReadyUsage(currentModel, Math.max(Date.now(), receivedAt) + 50);
+    emitReadyUsage(currentModel, receivedAt - 1000, { short: 99, weekly: 98, monthly: 97 });
     return;
   }
   if (record.type === 'set_thinking_level') {
@@ -281,6 +378,9 @@ async function handleRecord(record) {
       success: true,
       data: { disposition: 'started' },
     });
+    if (message.includes('[usage-unavailable]')) {
+      emitUnavailableUsage();
+    }
     writeRecord({ type: 'message_start', message: { role: 'assistant' } });
 
     if (message.includes('[slow]')) {
