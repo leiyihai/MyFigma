@@ -248,6 +248,7 @@ try {
     const action = text => `button[aria-label="${text}"]`;
     const panelText = text => panel.ui(`document.body.innerText.includes(${JSON.stringify(text)})`);
     const statusText = () => panel.ui('document.querySelector(".pi-insert [role=status]").textContent');
+    const insertPreviewWidth = () => panel.ui('document.querySelector(".pi-insert img")?.naturalWidth');
     const propose = async (page, id, file) => {
       await panel.click(action('插入当前页面'));
       await wait(async () => await panelText('Same Name') && await panelText(page) &&
@@ -256,13 +257,13 @@ try {
     const confirm = async text => {
       await panel.click(action('确认插入'));
       await wait(() => panelText(text), text);
-      assert.equal(await panel.ui('document.querySelector("img")?.naturalWidth'), 16);
+      assert.equal(await insertPreviewWidth(), 16);
       assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(action('复制图片'))}).disabled`), true);
     };
 
     await wait(() => panel.ui('!!document.querySelector(\'button[aria-label="打开测试结果"]\')'), '验收构建的测试结果入口');
     await panel.click('button[aria-label="打开测试结果"]');
-    await wait(() => panel.ui('document.querySelector("img")?.naturalWidth === 16'), '内置 PNG 预览');
+    await wait(async () => await insertPreviewWidth() === 16, '内置 PNG 预览');
     assert.deepEqual(await pages(editor), [original, original], '打开结果不写画布');
     assert.equal(await images(editor), 0);
     assert.equal(await writes(editor), 0);
@@ -343,7 +344,7 @@ try {
     assert.equal(await images(other), imagesBeforeHold, '阻塞切走再切回不得调用 createImage');
     assert.equal(await writes(other), writesBeforeHold, '阻塞切走再切回不得调用 createRectangle');
     assert.deepEqual(await pages(other), [inserted, original]);
-    assert.equal(await panel.ui('document.querySelector("img")?.naturalWidth'), 16);
+    assert.equal(await insertPreviewWidth(), 16);
     assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(action('复制图片'))}).disabled`), true);
 
     // Read-only (inspect mode AND default-mode createImage throw), disconnect, missing/wrong fileKey
@@ -434,7 +435,12 @@ try {
       document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}));
     })()`);
   }
-  await wait(() => panel.ui(`document.querySelector('img')?.naturalWidth === ${useWindowsClipboard ? 8 : 1}`), '已解码参考图');
+  const draftPreview = 'img[alt="参考 PNG 预览"]';
+  const draftPreviewSize = () => panel.ui(`(() => {
+    const img = document.querySelector(${JSON.stringify(draftPreview)});
+    return img ? [img.naturalWidth, img.naturalHeight] : null;
+  })()`);
+  await wait(async () => (await draftPreviewSize())?.[0] === (useWindowsClipboard ? 8 : 1), '已解码参考图');
   assert.equal(await editor.ui(`document.body.innerText.includes('Disposable draft #94') || !!document.querySelector('img[src^="blob:"]')`), false);
   await editor.click('#canvas button');
   assert.equal(await editor.ui('document.querySelector("#canvas button").textContent'), 'Canvas 1');
@@ -449,7 +455,7 @@ try {
   const agentsOpen = () => panel.ui(`Math.abs(innerWidth - 306) <= 2 && Math.abs(innerHeight - ${agentsHeight}) <= 2 && !document.hidden`);
   await wait(agentsOpen, 'Pi 在 Agents 内容区可见并为原生调整宽度保留边缘');
   assert.equal(await panel.ui('document.querySelector("textarea").value'), 'Disposable draft #94');
-  assert.equal(await panel.ui('!!document.querySelector("img")'), true);
+  assert.deepEqual(await draftPreviewSize(), useWindowsClipboard ? [8, 6] : [1, 1]);
   await editor.click('#agents-heading');
   assert.equal(await editor.ui('document.querySelector("#agents-heading").textContent'), 'Heading clicked');
   await editor.click('#canvas button');
@@ -485,9 +491,9 @@ try {
   await editor.click('button[aria-label="Pi"]');
   await wait(() => panel.ui('!document.hidden'), '文件 A 中重新打开 Pi');
   assert.equal(await panel.ui('document.querySelector("textarea").value'), 'Disposable draft #94');
-  assert.equal(await panel.ui('document.querySelector("img").naturalHeight'), useWindowsClipboard ? 6 : 1);
+  assert.deepEqual(await draftPreviewSize(), useWindowsClipboard ? [8, 6] : [1, 1]);
   await panel.click('button[aria-label="移除参考 PNG"]');
-  assert.equal(await panel.ui('!!document.querySelector("img")'), false);
+  assert.equal(await draftPreviewSize(), null);
   if (noInsert) {
     assert.equal(await panel.ui('!document.querySelector(".pi-insert")'), true, '不带验收特性即使使用夹具身份也不能显示回贴入口');
     console.log('PASS #95: 默认构建未显示测试结果入口');
