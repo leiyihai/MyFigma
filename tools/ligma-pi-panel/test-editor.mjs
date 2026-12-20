@@ -1,7 +1,8 @@
-// Windows WebView2; substitute only the Figma network response and (by default) clipboard input.
+// Windows WebView2; substitute the Figma endpoint, Pi RPC and (by default) clipboard input.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -156,10 +157,16 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X2sAAAAASUVORK5CYII=';
 const key = file => `MyFigmaPi94${file}${started}`;
 const design = file => `design/${key(file)}/Disposable-${file}`;
-const app = spawn(exe, [`figma://${design('A')}`], {
-  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --no-proxy-server --disable-background-networking "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"' },
-  stdio: 'ignore',
-});
+const temp = mkdtempSync(join(tmpdir(), 'myfigma-pi-editor-'));
+const env = {
+  ...process.env,
+  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --no-proxy-server --disable-background-networking "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"',
+  MYFIGMA_WORKSPACE: resolve(import.meta.dirname, '..', '..'),
+  MYFIGMA_PI_COMMAND: join(import.meta.dirname, 'fake-pi-rpc.mjs'),
+  MYFIGMA_PI_SESSION_DIR: join(temp, 'sessions'),
+  FAKE_PI_LOG: join(temp, 'fake-pi.jsonl'),
+};
+const app = spawn(exe, [`figma://${design('A')}`], { env, stdio: 'ignore' });
 const sockets = new Set();
 
 async function wait(check, description) {
@@ -230,7 +237,8 @@ async function openFixture(file) {
   });
   await editor.send('Fetch.enable', { patterns: [{ urlPattern: `https://www.figma.com/${design(file)}`, resourceType: 'Document' }] });
   await editor.send('Page.navigate', { url: `https://www.figma.com/${design(file)}` });
-  await wait(() => editor.ui(`document.title === 'Disposable ${file} #94'`), `合成编辑器 ${file}`);
+  await wait(() => editor.ui(`document.title === 'Disposable ${file} #94' && !!document.querySelector('button[aria-label="Pi"]')`),
+    `合成编辑器 ${file} 的 Pi 入口`);
   return editor;
 }
 
@@ -296,7 +304,7 @@ try {
 
     await editor.click('#page-one');
     await propose('Page One', '1:1', 'A');
-    execFileSync(exe, [`figma://${design('B')}`], { timeout: 10000 });
+    execFileSync(exe, [`figma://${design('B')}`], { env, timeout: 10000 });
     const other = await openFixture('B');
     await wait(() => panel.ui('document.hidden'), '切同名文件隐藏 Pi');
     await other.click('button[aria-label="Pi"]');
@@ -493,7 +501,7 @@ try {
   await editor.click('button[aria-label="Pi"]');
   await wait(() => panel.ui('Math.abs(innerWidth - 260) <= 2 && !document.hidden'), 'Pi 回到 260px File 内容区');
 
-  execFileSync(exe, [`figma://${design('B')}`], { timeout: 10000 });
+  execFileSync(exe, [`figma://${design('B')}`], { env, timeout: 10000 });
   const other = await openFixture('B');
   await wait(() => panel.ui('document.hidden'), '切文件时 Pi 隐藏');
   await other.click('button[aria-label="Pi"]');
@@ -522,7 +530,11 @@ try {
   }
 } finally {
   for (const ws of sockets) ws.close();
-  if (app.pid && app.exitCode === null) {
-    execFileSync('taskkill.exe', ['/PID', String(app.pid), '/T', '/F']);
+  try {
+    if (app.pid && app.exitCode === null) {
+      execFileSync('taskkill.exe', ['/PID', String(app.pid), '/T', '/F']);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
   }
 }

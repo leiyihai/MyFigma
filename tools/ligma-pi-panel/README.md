@@ -44,7 +44,7 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe" --windows-clipboard
 ```
 
-- **自动化通过**：Edge 无头测试验证 PNG 粘贴、预览、移除不改文字草稿。Windows 测试用独立身份运行 Ligma/WebView2，只替换 Figma 文档和粘贴输入。加入真实 Agents 的 1px 外层装饰、原生工具栏与拖拽边缘后，旧版再次复现等待面板超时，`0004` 恢复显示并验证边缘未覆盖。折叠或重叠时不打开；切侧栏和 Design 仍保留草稿与附件。
+- **自动化通过**：Edge 无头测试验证 PNG 粘贴、预览、移除不改文字草稿。Windows 编辑器测试用独立身份运行 Ligma/WebView2，替换 Figma 文档和 Pi RPC；默认模拟粘贴输入，也可显式使用 Windows 剪贴板。加入真实 Agents 的 1px 外层装饰、原生工具栏与拖拽边缘后，旧版再次复现等待面板超时，`0004` 恢复显示并验证边缘未覆盖。折叠或重叠时不打开；切侧栏和 Design 仍保留草稿与附件。
 - **自用构建通过**：未修改上游先通过 `npm ci --ignore-scripts`、`npm run tauri -- build --no-bundle`，只构建未运行。补丁正式版和测试版均通过带 `--locked` 的 release 构建，无 installer；上游被停用的功能保留部分未使用代码，Rust 有 `dead_code` 警告。环境为 Windows 11 23H2 x64、Node 24.15.0、npm 11.12.1、Cargo 1.100.1、WebView2 Runtime 159 已安装，已有 VS/MSVC 与 Windows SDK 10.0.26100.0。
 - **真实 Windows 剪贴板通过（合成文档）**：由 PowerShell STA 把合成位图写入系统剪贴板，再用 CDP 向真实 WebView2 输入 `Ctrl+V`。面板解码显示 8×6 的 PNG 预览；切页签、切文件后仍可移除。没有读取旧剪贴板、用户文件或使用 Figma 的「复制为 PNG」。脚本只接受一次性测试产物名称，在该进程内临时启用 loopback CDP，结束后关闭测试页签并清理测试进程。不要用测试身份登录实际账户。
 - **与官方版同启通过**：正式自用版和已运行的官方版同时存在，各有独立进程和主窗口；这不代表已登录编辑器的验收通过。
@@ -132,7 +132,7 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 
 - **自动化通过（Fake Pi + 单元测试）**：`cargo test --locked --offline` 63 通过 / 0 失败（含 `pi_rpc` 5 项 + `pi_chat` 1 项）；`test-thread.mjs` 通过（安全 Markdown、代码块复制、表格横滚容器、工具折叠、上滚不抢位置、零 `innerHTML`）；`0001`–`0006` 对干净 Ligma `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git apply --check --whitespace=error-all`；`myfigma-ligma-pi.exe`、`myfigma-ligma-pi-test.exe`、`myfigma-ligma-pi-insert-fixture.exe` 均通过 `--locked --offline` release 构建。
 - **真实 Pi 1.8.0 RPC 冒烟通过**：`real_pi_receives_image_png_and_streams_reply` 使用本机已配置模型在独立临时 `--session-dir` 发送 16×16 PNG，真实 Pi `get_messages` 含精确非空 `image/png` 块并返回流式回复（「已收到，图中是左蓝右橙的渐变图。」），退出后 `~/.pi/agent/settings.json` 与 `~/.pi/agent/sessions` 均未变化。
-- **普通权限 Windows 回归**：合入 #97 后，`test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-editor.mjs`（普通构建与 `--insert`）、`test-draft.mjs` 均通过。真实 Pi 从独立会话收到非空 image/png，并通过 WebView2 面板回复「左半边蓝色，右半边橙色的图片。」测试仍使用合成设计文档，不代替登录后的面板验收。
+- **普通权限 Windows 回归**：合入 `0011` 后，`test-chat.mjs`（Fake Pi 与 `--real-pi`）、`test-editor.mjs`（`--theme` 和 `--insert`）、`test-draft.mjs` 均通过。真实 Pi 从独立会话收到非空 `image/png` 并通过 WebView2 面板正确描述蓝橙参考图；CLI 默认会话和配置未改。测试使用合成设计文档，不代替登录后的面板验收。
 
 ## #97：窄栏消息阅读
 
