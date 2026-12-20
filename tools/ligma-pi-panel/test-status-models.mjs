@@ -99,6 +99,7 @@ class FakeNode {
 
 globalThis.document = {
   createElement: tag => new FakeNode(tag.toUpperCase()),
+  createElementNS: (_ns, tag) => new FakeNode(tag.toUpperCase()),
   createTextNode: text => {
     const n = new FakeNode('#text');
     n._text = String(text);
@@ -176,14 +177,31 @@ const detailsPopover = root.querySelector('div[data-role="details-popover"]');
 const pickerPopover = root.querySelector('div[data-role="model-picker"]');
 
 assert.equal(modelBtn.textContent, '—');
-assert.equal(thinkingBtn.textContent, '推理 —');
-assert.equal(ctxSummary.textContent, '上下文 —');
+assert.equal(thinkingBtn.textContent, '—', '推理按钮不得带「推理 」前缀');
+assert.equal(thinkingBtn.getAttribute('aria-label'), '切换推理档位');
+assert.equal(thinkingBtn.getAttribute('title'), '推理档位：—');
+assert.ok(ctxSummary.querySelector('svg'), '上下文摘要必须包含环形进度 SVG');
+assert.equal(ctxSummary.textContent, '—', '未知上下文摘要应紧凑显示 —');
+assert.equal(ctxSummary.getAttribute('aria-label'), '上下文 —');
+assert.equal(ctxSummary.getAttribute('title'), '上下文：—');
+assert.ok(detailsToggle.querySelector('svg'), '详情按钮必须使用纯图标 SVG');
+assert.equal(detailsToggle.textContent, '', '详情按钮不得包含「详情」文字杂乱文案');
+assert.equal(detailsToggle.getAttribute('aria-label'), '详情');
+assert.equal(detailsToggle.getAttribute('title'), '会话与额度详情');
+assert.equal(detailsToggle.getAttribute('aria-expanded'), 'false');
 assert.equal(detailsPopover.hidden, true);
 assert.equal(pickerPopover.hidden, true);
 
 // Open details popover when everything is unknown -> verify "—" and no fake "0"
 detailsToggle.click();
 assert.equal(detailsPopover.hidden, false);
+assert.equal(detailsToggle.getAttribute('aria-expanded'), 'true');
+assert.equal(detailsToggle.textContent, '', '展开详情后仍保持纯图标按钮');
+// Clicking context summary also toggles details popover cleanly
+ctxSummary.click();
+assert.equal(detailsPopover.hidden, true, '点击上下文摘要应可收起详情');
+ctxSummary.click();
+assert.equal(detailsPopover.hidden, false, '点击上下文摘要应可展开详情');
 for (const field of ['workspace', 'gitBranch', 'session', 'tokens', 'cacheHit', 'cost', 'contextWindow']) {
   const el = detailsPopover.querySelector(`[data-field="${field}"]`);
   assert.ok(el, `详情应包含字段 ${field}`);
@@ -209,8 +227,16 @@ bar.updateStatus({
 });
 
 assert.equal(modelBtn.textContent, 'deepseek-v4.1-flash');
-assert.equal(thinkingBtn.textContent, '推理 high');
-assert.equal(ctxSummary.textContent, '上下文 12% / 1M');
+assert.equal(thinkingBtn.textContent, 'high', '推理按钮只显示档位文本，不含「推理 」前缀');
+assert.equal(thinkingBtn.getAttribute('title'), '推理档位：high');
+assert.equal(ctxSummary.textContent, '12%', '上下文摘要应紧凑显示百分比');
+assert.equal(ctxSummary.getAttribute('title'), '上下文：12% / 1M');
+assert.equal(ctxSummary.getAttribute('aria-label'), '上下文 12% / 1M');
+const ctxCircles = ctxSummary.querySelectorAll('circle');
+assert.equal(ctxCircles.length, 2, '上下文环形图标应含背景轨与进度弧两个 circle');
+const dashArray = Number(ctxCircles[1].getAttribute('stroke-dasharray'));
+const dashOffset = Number(ctxCircles[1].getAttribute('stroke-dashoffset'));
+assert.ok(dashArray > 0 && dashOffset < dashArray && dashOffset > 0, '12% 上下文应对应部分填充弧线');
 assert.equal(detailsPopover.querySelector('[data-field="workspace"]').textContent, 'E:\\GitRay\\MyFigma');
 assert.equal(detailsPopover.querySelector('[data-field="gitBranch"]').textContent, 'agent/pi-panel-99-status-models');
 assert.ok(detailsPopover.querySelector('[data-field="session"]').textContent.includes('设计对齐会话'));
@@ -237,7 +263,8 @@ assert.equal(detailsPopover.querySelector('[data-field="gitBranch"]').textConten
 assert.ok(detailsPopover.querySelector('[data-field="tokens"]').textContent.includes('输出 —'));
 assert.equal(detailsPopover.querySelector('[data-field="cacheHit"]').textContent, '—');
 assert.equal(detailsPopover.querySelector('[data-field="cost"]').textContent, '—');
-assert.equal(ctxSummary.textContent, '上下文 —');
+assert.equal(ctxSummary.textContent, '—');
+assert.equal(ctxSummary.getAttribute('aria-label'), '上下文 —');
 
 // 4. Open searchable model picker, filter, and switch model / thinking level (while idle)
 modelBtn.click();

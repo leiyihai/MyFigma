@@ -1,6 +1,6 @@
 # Windows 自用 Ligma Pi 面板
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)及 [真实生成图预览与回贴](0013-pi-generated-image-insert.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)、[真实生成图预览与回贴](0013-pi-generated-image-insert.patch)及 [UI 精修、图片右键菜单、灯箱复制与原生拖入画布](0014-pi-panel-ui-polish-and-drag.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch 0014-pi-panel-ui-polish-and-drag.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -218,3 +218,21 @@ node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligm
 
 - **自动化通过**：Rust 全量单测 86 通过 / 0 失败（5 忽略；`--features pi-insert-acceptance pi_` 29 通过 / 0 失败，3 忽略），覆盖 `invalidate()` 提议-提交竞态拒绝、`bash("git status")` + 既有磁盘旧图拒绝、`write` + `bash` + 新建磁盘 PNG 升格、`process_exited` 作废门控但保留已生成图、普通 `read` 拒绝、参考图排除、专用工具图与助手内联图升格、JPEG 重编码、错误／SVG／损坏拒绝、32 张上限淘汰、服务端字节查表确认／取消／陈旧／不可用／未知结果不重试／复制图片及新建会话清理；`test-image-card.mjs`（含 `process_exited` 重置确认态/保留卡片复制与 `new_session` 关闭灯箱）与既有前端回归（`test-thread.mjs`、`test-reading.mjs`、`test-lifecycle.mjs`、`test-status-models.mjs`、`test-usage.mjs`）全部通过；`test-editor.mjs --generated-insert` 与 `fake-pi-rpc.mjs` 通过 `node --check` 校验（当前提权终端为 High Integrity，WebView2 忽略调试参数，需在普通用户权限终端执行 `--generated-insert` 端到端跑通）；`0001`–`0013` 在干净 `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git show HEAD:... | git apply --check --whitespace=error-all -`；默认候选构建 `myfigma-ligma-pi-101.exe`、`myfigma-ligma-pi-test.exe` 与 `--features pi-insert-acceptance` 回归构建 `myfigma-ligma-pi-101-acceptance.exe` 均通过 `--locked --offline` release 编译，且默认构建二进制已验证不含 `#95` 硬编码测试 PNG、`Pi 测试图` 与 `打开测试结果` 字符串。
 - **待实机验收（尚未在真实 Design 中验证）**：需先在普通用户权限（Medium Integrity）终端运行 `test-editor.mjs <path>/myfigma-ligma-pi-test.exe --generated-insert`，随后退出旧自用版并启动 `myfigma-ligma-pi-101.exe`，在可丢弃的真实 Design 中用代码绘图（如 GPT-6.2 Sol 输出 SVG → PNG）复验「发送参考 PNG → 面板在回复下方直接显示结果卡片（点击可放大）→ 点击『插入当前页面』核对目标 → 确认后仅在目标页新增对应尺寸的『Pi 生成图』且原图层与选区不变 → 切页／同名跨文件拒写且保留『复制图片』→ 新建会话清卡片与灯箱」。未完成实机复验前不关闭 `#101`；独立伴随窗口 `#93` 不受影响。
+
+## `0014`：UI 精修、图片右键菜单、灯箱 `Ctrl+C` 复制与原生拖入画布
+
+`0014-pi-panel-ui-polish-and-drag.patch` 在不新增任何 Cargo 或 npm 依赖的前提下，围绕 Figma 原生 Agents 侧栏视觉与图片操作体验完成五项升级：
+
+- **统一圆角输入卡片与单一纯图标发送／停止按钮（`dist/pi-draft.html` + `pi-draft.css` + `pi-draft.js` + `app.js`）**：输入区整合为 `.pi-composer-box`（`border-radius: 12px`、无边框 `<textarea>`、底部工具条左侧放置弱对比模型与推理触发器、右侧仅保留一个 `28×28` 圆形纯图标按钮）；空闲时显示向上箭头 SVG（`data-mode="send"`），发送／流式／停止中原地切换为方块停止 SVG（`data-mode="stop"`）；空闲态默认状态文案（`data-idle="true"`）在视觉上隐藏，仅在活动、反馈或报错时展示；顶栏保持轻盈克制。
+- **推理档位去「推理」前缀与图标化状态栏（`dist/pi-panel/status-bar.js`）**：推理档位触发器仅展示档位本身（如 `high` / `medium` / `—`，悬停 `title` 与 `aria-label` 保留完整中文语义）；上下文占用改用 14×14 纯 DOM SVG 环形进度条 + 百分比，订阅额度改用时钟／日历／不可用 SVG 图标 + 剩余百分比（不伪造缺失窗口，点击可展开详情弹层），详情开关改为纯图标信息按钮（`aria-expanded`），全部条目在 `306px` Agents 侧栏单行排布不换行。
+- **生成图卡片精简与图片右键菜单（`dist/pi-panel/image-card.js` + `app.js`）**：移除卡片正文中常驻的「插入当前页面」「复制图片」按钮行，卡片仅保留可点击／可拖拽缩略图、紧凑尺寸说明及按需展开的内联目标确认框；右键生成图卡片弹出受视口裁切保护的自定义 Ligma 风格菜单（`插入当前页面` / `复制图片` / `查看大图`，敏感操作仍强制 `event.isTrusted && !document.hidden`），右键用户已发参考图弹出 `复制图片` / `查看大图`，支持外部点击、`Esc`、滚动、失焦与新建会话自动收起。
+- **灯箱 `Ctrl+C` 真剪贴板复制与原生 Windows Shell 拖入画布（`src-tauri/src/pi_drag.rs` + `pi_chat.rs` + `thread.js` + `image-card.js`）**：
+  - 灯箱打开时展示静默提示（`Ctrl+C 复制图片 · Esc 关闭`），按 `Ctrl+C` 或触发 `copy`（无文本选区时）通过 Rust 写入真实 Windows 剪贴板（生成图按 `imageId` 查服务端存储，参考图通过 `copy_image_png` 校验 PNG 头与 `<= 16 MiB`），并在灯箱内展示反馈提示。
+  - 新增 `src-tauri/src/pi_drag.rs`（纯 `shell32.dll` FFI + RAII `ComPtr` 释放）：将校验后的 PNG 落盘至 `<app_local_data_dir>/pi-drag/`（最多保留 16 个文件，退出时清理），在主 STA 线程经 `webview2::left_button_down()` 防卡死检查后调用 `SHCreateItemFromParsingName` → `IShellItem::BindToHandler(BHID_DataObject)` → `SHDoDragDrop(DROPEFFECT_COPY)` 发起原生文件拖拽；前端禁用图片原生 HTML5 拖拽（`draggable = false`），左键拖动 `>= 6px` 触发 `start_generated_image_drag` / `start_image_drag` 并抑制紧随 `click` 误开灯箱。
+
+### 自动化与构建验证结果
+
+- **Rust 单元测试**：默认配置与 `--features pi-insert-acceptance` 均通过 `cargo test --locked --offline`（90 通过 / 0 失败 / 5 忽略），含 `pi_drag` PNG 校验、安全文件名、16 文件上限淘汰、退出清理、真实 Windows 11 COM `IShellItem -> IDataObject` 冒烟，以及 `pi_chat` `copy_image_png` / `start_generated_image_drag`（服务端字节优先）/ `start_image_drag` 验证。
+- **前端与真实无头 Edge 验证**：`test-draft.mjs`、`test-reading.mjs`（真实 Edge `308px` 与 `200px` 验证单行工具条／状态栏、单图标按钮、右键菜单视口钳制、灯箱 `Ctrl+C`、零横向溢出与零 CSP 违规）、`test-thread.mjs`、`test-image-card.mjs`、`test-lifecycle.mjs`、`test-status-models.mjs`、`test-usage.mjs` 全部通过。
+- **真实 Windows WebView2 端到端验证**：基于 `myfigma-ligma-pi-test.exe` 全部通过 `test-chat.mjs`、`test-editor.mjs --theme` 与 `test-editor.mjs --generated-insert`（真实右键菜单触发 `#101` 内联目标确认与 SharedBuffer 同步门全流程）。
+- **补丁与离线 Release 构建**：`0001`–`0014` 在干净 `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git show HEAD:... | git apply --check --whitespace=error-all -`；离线构建产出 `myfigma-ligma-pi-polish-0014.exe` 与 `myfigma-ligma-pi-test.exe`，扫描确认生产候选 `myfigma-ligma-pi-polish-0014.exe` 不含 `#95` 硬编码测试 PNG、`Pi 测试图` 或 `打开测试结果`。

@@ -222,6 +222,7 @@ class FakeNode {
 }
 globalThis.document = {
   createElement: tag => new FakeNode(tag.toUpperCase()),
+  createElementNS: (_ns, tag) => new FakeNode(tag.toUpperCase()),
   createTextNode: text => {
     const n = new FakeNode('#text');
     n._text = String(text);
@@ -247,8 +248,18 @@ const root = document.createElement('section');
 const bar = new StatusBar(root, {});
 const summaryEl = root.querySelector('span[data-role="usage-summary"]');
 const detailsEl = root.querySelector('div[data-role="usage-details"]');
-assert.equal(summaryEl.textContent, '额度不可用', '无额度事件时摘要显示额度不可用');
+const detailsPopover = root.querySelector('div[data-role="details-popover"]');
+assert.ok(summaryEl.querySelector('svg'), '无额度时摘要应显示不可用状态图标 SVG');
+assert.equal(summaryEl.textContent, '—', '无额度事件时摘要应紧凑显示 —');
+assert.equal(summaryEl.getAttribute('title'), '额度不可用');
+assert.equal(summaryEl.getAttribute('aria-label'), '额度不可用');
 assert.ok(detailsEl.textContent.includes('订阅额度：额度不可用'));
+// Clicking usage summary toggles details popover
+assert.equal(detailsPopover.hidden, true);
+summaryEl.click();
+assert.equal(detailsPopover.hidden, false, '点击额度摘要应可打开详情弹层');
+summaryEl.click();
+assert.equal(detailsPopover.hidden, true, '再次点击额度摘要应可收起详情弹层');
 
 const resetsAt = Math.floor(Date.now() / 1000) + 3600;
 const readyUsage = {
@@ -275,7 +286,12 @@ assert.equal(detailText.includes('private@example.com') || detailText.includes('
 
 const model = { provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000 };
 bar.updateStatus({ model, usage: readyUsage, modelChangedAtMs: null });
-assert.equal(summaryEl.textContent, '5 小时剩 84% · 7 天剩 37%');
+assert.equal(summaryEl.getAttribute('aria-label'), '5 小时剩 84% · 7 天剩 37%');
+assert.equal(summaryEl.querySelectorAll('svg').length, 2, '短窗口和周窗口应各自显示图标 SVG');
+const usageChips = summaryEl.querySelectorAll('.pi-usage-chip');
+assert.deepEqual(usageChips.map(c => c.textContent), ['84%', '37%'], '底部额度应紧凑显示各窗口剩余百分比');
+assert.ok(usageChips[0].getAttribute('title').includes('5 小时剩 84%'));
+assert.ok(usageChips[1].getAttribute('title').includes('7 天剩 37%'));
 assert.ok(detailsEl.textContent.includes('30 天：剩 80%（已用 20%）'));
 assert.ok(detailsEl.textContent.includes('重置 '));
 assert.equal(detailsEl.textContent.includes('private@example.com') || detailsEl.textContent.includes('must-not-leak'), false);
@@ -287,7 +303,8 @@ bar.updateStatus({
   usage: { ...readyUsage, providerId: 'opencode-go' },
   modelChangedAtMs: switchTime,
 });
-assert.equal(summaryEl.textContent, '额度不可用', '切换模型时旧额度不得显示（含同供应商）');
+assert.equal(summaryEl.textContent, '—', '切换模型时旧额度不得显示（含同供应商）');
+assert.equal(summaryEl.getAttribute('aria-label'), '额度不可用');
 assert.ok(detailsEl.textContent.includes('订阅额度：额度不可用'));
 assert.equal(detailsEl.textContent.includes('84%') || detailsEl.textContent.includes('37%'), false);
 
@@ -302,7 +319,8 @@ bar.updateStatus({
     ],
   },
 });
-assert.equal(summaryEl.textContent, '5 小时剩 55% · 7 天剩 22%');
+assert.equal(summaryEl.getAttribute('aria-label'), '5 小时剩 55% · 7 天剩 22%');
+assert.deepEqual(summaryEl.querySelectorAll('.pi-usage-chip').map(c => c.textContent), ['55%', '22%']);
 assert.ok(detailsEl.textContent.includes('5 小时：剩 55%（已用 45%）'));
 
 // Genuinely republished cached observation for the targeted current model is accepted:
@@ -320,7 +338,8 @@ const cachedUsage = {
   ],
 };
 bar.updateStatus({ usage: cachedUsage });
-assert.equal(summaryEl.textContent, '5 小时剩 66% · 7 天剩 33%', '同一供应商切模型后应接受针对当前模型重新发布的缓存额度');
+assert.equal(summaryEl.getAttribute('aria-label'), '5 小时剩 66% · 7 天剩 33%', '同一供应商切模型后应接受针对当前模型重新发布的缓存额度');
+assert.deepEqual(summaryEl.querySelectorAll('.pi-usage-chip').map(c => c.textContent), ['66%', '33%']);
 assert.ok(detailsEl.textContent.includes('5 小时：剩 66%（已用 34%）'));
 const cachedDate = new Date(cachedCapturedAt);
 const cachedClock = `${String(cachedDate.getHours()).padStart(2, '0')}:${String(cachedDate.getMinutes()).padStart(2, '0')}`;
@@ -335,23 +354,27 @@ bar.updateStatus({
     windows: [{ kind: 'hourly', label: '5h', remainingPercent: 84, usedPercent: 16, windowMinutes: 300 }],
   },
 });
-assert.equal(summaryEl.textContent, '额度不可用', '同供应商旧模型迟到事件不得显示');
+assert.equal(summaryEl.textContent, '—', '同供应商旧模型迟到事件不得显示');
+assert.equal(summaryEl.getAttribute('aria-label'), '额度不可用');
 assert.equal(detailsEl.textContent.includes('84%'), false);
 
 // Same target model but stale publication time also stays rejected.
 bar.updateStatus({ usage: { ...cachedUsage, publishedAtMs: switchTime - 1 } });
-assert.equal(summaryEl.textContent, '额度不可用', '目标模型但早于切换的发布仍不得显示');
+assert.equal(summaryEl.textContent, '—', '目标模型但早于切换的发布仍不得显示');
+assert.equal(summaryEl.getAttribute('aria-label'), '额度不可用');
 
 bar.updateStatus({ usage: { available: false, providerId: null, capturedAt: 0, windows: [] } });
-assert.equal(summaryEl.textContent, '额度不可用');
+assert.equal(summaryEl.textContent, '—');
+assert.equal(summaryEl.getAttribute('aria-label'), '额度不可用');
 assert.ok(detailsEl.textContent.includes('订阅额度：额度不可用'));
 
 // RPC refresh and extension events can be delivered by different native threads
 bar.updateStatus({ usage: readyUsage, modelChangedAtMs: null, usageRevision: 2 });
 bar.updateStatus({ usage: null, modelChangedAtMs: null, usageRevision: 1, model });
-assert.equal(summaryEl.textContent, '5 小时剩 84% · 7 天剩 37%', '晚到的状态查询不得覆盖更新的额度');
+assert.equal(summaryEl.getAttribute('aria-label'), '5 小时剩 84% · 7 天剩 37%', '晚到的状态查询不得覆盖更新的额度');
 bar.updateStatus({ usage: null, modelChangedAtMs: switchTime, usageRevision: 3 });
 bar.updateStatus({ usage: readyUsage, modelChangedAtMs: null, usageRevision: 2 });
-assert.equal(summaryEl.textContent, '额度不可用', '晚到的查询不得恢复已清除的旧额度');
+assert.equal(summaryEl.textContent, '—', '晚到的查询不得恢复已清除的旧额度');
+assert.equal(summaryEl.getAttribute('aria-label'), '额度不可用');
 
 console.log('PASS: #100 订阅额度桥接字段过滤、摘要短/周窗口、详情窗口与重置时间、切换清除与迟到事件守卫');

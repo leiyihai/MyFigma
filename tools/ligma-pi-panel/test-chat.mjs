@@ -198,9 +198,17 @@ try {
   await wait(() => panel.ui('!document.hidden && !!document.querySelector(\'button[aria-label="发送"]\') && !!document.querySelector(".aui-thread-viewport")'), 'Pi 聊天界面与发送按钮可见');
 
   if (!realPi) {
-    // 0. Subscription usage renders via structured Pi event, summary short/weekly and details all windows.
-    await wait(() => panel.ui(`document.querySelector('[data-role="usage-summary"]')?.textContent === '5 小时剩 84% · 7 天剩 37%'`), '底部简显订阅额度短/周窗口');
-    assert.equal(await panel.ui(`document.querySelector('[data-role="usage-summary"]').textContent.includes('30 天')`), false, '底部摘要只简显实际短/周窗口');
+    // 0. Subscription usage renders via structured Pi event as glanceable SVG icons + summary aria-label,
+    //    thinking trigger has no "推理" prefix, and details popover shows all windows.
+    await wait(() => panel.ui(`(() => {
+      const el = document.querySelector('[data-role="usage-summary"]');
+      return el?.getAttribute('aria-label') === '5 小时剩 84% · 7 天剩 37%'
+        && el.querySelectorAll('svg').length === 2
+        && el.textContent === '84%37%';
+    })()`), '底部图标简显订阅额度短/周窗口');
+    assert.equal(await panel.ui(`document.querySelector('[data-role="usage-summary"]').getAttribute('aria-label').includes('30 天')`), false, '底部摘要只简显实际短/周窗口');
+    assert.equal(await panel.ui(`!document.querySelector('[data-role="thinking-trigger"]')?.textContent.includes('推理')`), true, '推理档位按钮不得含「推理」前缀');
+    assert.equal(await panel.ui(`!document.querySelector('.pi-stop') && document.querySelector('.pi-send')?.dataset.mode === 'send'`), true, '发送/停止应共用单一纯图标按钮');
     await panel.click('button[data-role="details-toggle"]');
     await wait(() => panel.ui(`(() => {
       const d = document.querySelector('[data-role="usage-details"]');
@@ -220,7 +228,10 @@ try {
     await panel.click('button[data-role="model-trigger"]');
     await wait(() => panel.ui(`!!document.querySelector('button[data-role="model-option"][data-model-id="deepseek-v4.1-lite"]')`), '模型选择器显示同供应商模型');
     await panel.click('button[data-role="model-option"][data-model-id="deepseek-v4.1-lite"]');
-    await wait(() => panel.ui(`document.querySelector('[data-role="usage-summary"]')?.textContent === '5 小时剩 55% · 7 天剩 22%'`), '切模型后显示新额度并忽略同供应商迟到事件');
+    await wait(() => panel.ui(`(() => {
+      const el = document.querySelector('[data-role="usage-summary"]');
+      return el?.getAttribute('aria-label') === '5 小时剩 55% · 7 天剩 22%' && el.textContent === '55%22%';
+    })()`), '切模型后显示新额度并忽略同供应商迟到事件');
     await panel.click('button[data-role="details-toggle"]');
     await wait(() => panel.ui(`(() => {
       const t = document.querySelector('[data-role="usage-details"]').textContent;
@@ -314,7 +325,10 @@ try {
     await panel.click('textarea[aria-label="Pi 草稿"]');
     await panel.send('Input.insertText', { text: '无额度也能聊天 [usage-unavailable]' });
     await panel.click('button[aria-label="发送"]');
-    await wait(() => panel.ui(`document.querySelector('[data-role="usage-summary"]')?.textContent === '额度不可用'`), '额度不可用时底部显示额度不可用');
+    await wait(() => panel.ui(`(() => {
+      const el = document.querySelector('[data-role="usage-summary"]');
+      return el?.getAttribute('aria-label') === '额度不可用' && el.textContent === '—' && !!el.querySelector('svg');
+    })()`), '额度不可用时底部显示不可用图标与 —');
     await wait(() => panel.ui('document.querySelectorAll(".aui-user-message").length === 2'), '额度不可用仍可发送消息');
     await wait(() => panel.ui(`(() => {
       const msgs = document.querySelectorAll('.aui-assistant-message');

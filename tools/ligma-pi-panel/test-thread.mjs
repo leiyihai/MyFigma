@@ -237,8 +237,20 @@ scrollBtn.hidden = true;
 root.append(viewport, scrollBtn);
 
 const threadCopied = [];
+const copiedImages = [];
+const draggedImages = [];
+const contextMenus = [];
 const thread = new ThreadViewport(root, {
   onCopy: async text => { threadCopied.push(text); return true; },
+  onCopyImage: async meta => {
+    copiedImages.push(meta);
+    return { ok: true, text: '已复制图片，可在画布按 Ctrl+V 粘贴' };
+  },
+  onImageDragStart: meta => { draggedImages.push(meta); },
+  onImageContextMenu: (event, meta) => {
+    event.preventDefault?.();
+    contextMenus.push(meta);
+  },
 });
 const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHklEQVR4nGPQCn/2Hx/+UGuBFzOMGjBqwKgBw8UAAMslhR/S6iDKAAAAAElFTkSuQmCC';
 thread.appendUserMessage({ text: '看看这张图', images: [{ data: pngB64, mimeType: 'image/png' }] });
@@ -246,13 +258,43 @@ assert.equal(viewport.children.length, 1);
 assert.equal(viewport.children[0].className, 'aui-user-message');
 assert.equal(createdUrls[0], 'blob:test-1-image/png');
 
-// Reference image click-to-zoom preview
+// Reference image: draggable=false, drag >= 6px fires onImageDragStart and suppresses click, right-click fires onImageContextMenu
 const userImgBtn = viewport.children[0].querySelector('.aui-message-image-btn');
 assert.ok(userImgBtn, '参考图应支持点击放大预览按钮');
-userImgBtn.dispatch('click');
+assert.equal(userImgBtn.querySelector('img').draggable, false, '参考图应关闭原生 HTML5 拖拽');
+
+userImgBtn.dispatch('pointerdown', { isTrusted: true, button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+userImgBtn.dispatch('pointermove', { isTrusted: true, buttons: 1, pointerId: 1, clientX: 18, clientY: 12 });
+assert.equal(draggedImages.length, 1, '拖拽超过 6px 应回调 onImageDragStart');
+assert.equal(draggedImages[0].base64, pngB64);
 const lightbox = root.querySelector('.aui-image-lightbox');
+userImgBtn.dispatch('click');
+assert.equal(lightbox.hidden, true, '拖拽后紧随 click 不应打开灯箱');
+
+userImgBtn.dispatch('contextmenu', { isTrusted: true, preventDefault() {} });
+assert.equal(contextMenus.length, 1, '右键参考图应回调 onImageContextMenu');
+assert.equal(contextMenus[0].base64, pngB64);
+
+// Short click opens lightbox, hint visible, Ctrl+C copies image and displays toast
+userImgBtn.dispatch('click');
 assert.ok(lightbox && lightbox.hidden === false, '点击参考图应打开预览弹层');
 assert.equal(lightbox.querySelector('img')?.src, createdUrls[0], '预览弹层应展示被点击图片');
+assert.ok(lightbox.querySelector('.aui-image-lightbox-hint')?.textContent.includes('Ctrl+C'), '灯箱应展示 Ctrl+C 提示');
+let copyPrevented = false;
+document.dispatch('keydown', {
+  key: 'c',
+  ctrlKey: true,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  preventDefault() { copyPrevented = true; },
+});
+await Promise.resolve();
+await Promise.resolve();
+assert.equal(copyPrevented, true, '灯箱 Ctrl+C 应阻止默认事件');
+assert.equal(copiedImages.length, 1);
+assert.equal(copiedImages[0].base64, pngB64);
+assert.equal(lightbox.querySelector('.aui-image-lightbox-toast')?.hidden, false, '复制成功应显示灯箱 toast');
 document.dispatch('keydown', { key: 'Escape', preventDefault() {} });
 assert.equal(lightbox.hidden, true, '按 Esc 应关闭图片预览');
 

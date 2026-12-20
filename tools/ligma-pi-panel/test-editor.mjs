@@ -265,14 +265,14 @@ async function connect(target) {
     const result = await send('Runtime.evaluate', { expression, returnByValue: true });
     return result.result.value;
   }
-  async function click(selector) {
+  async function click(selector, button = 'left') {
     const point = await ui(`(() => {
       const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
       return r && {x: r.x + r.width / 2, y: r.y + r.height / 2};
     })()`);
     assert.ok(point, `未找到 ${selector}`);
     for (const type of ['mousePressed', 'mouseReleased']) {
-      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type, ...point, button, clickCount: 1 });
     }
   }
   return { events, send, ui, click };
@@ -486,6 +486,7 @@ try {
       ],
     };
     const cardAction = text => `.pi-image-card button[aria-label="${text}"]`;
+    const menuAction = text => `.pi-context-menu button[role="menuitem"][aria-label="${text}"]`;
     const cardStatus = () => panel.ui('document.querySelector(".pi-image-card-status")?.textContent ?? ""');
     const cardTargetText = () => panel.ui('document.querySelector(".pi-image-card-target")?.textContent ?? ""');
     const cardPreviewSize = () => panel.ui(`(() => {
@@ -495,21 +496,26 @@ try {
     const sendPrompt = async (text, expectReply) => {
       await panel.click('textarea[aria-label="Pi 草稿"]');
       await panel.send('Input.insertText', { text });
-      await wait(() => panel.ui('!document.querySelector(\'button[aria-label="发送"]\').disabled'), '发送按钮启用');
-      await panel.click('button[aria-label="发送"]');
+      await wait(() => panel.ui('!document.querySelector(\'button.pi-send[data-mode="send"]\')?.disabled'), '发送按钮启用');
+      await panel.click('button.pi-send[data-mode="send"]');
       await wait(
         () => panel.ui(`(() => {
           const vp = document.querySelector(".aui-thread-viewport");
-          const stop = document.querySelector('button[aria-label="停止"]');
+          const actionBtn = document.querySelector("button.pi-send");
           const streaming = document.querySelectorAll('.aui-assistant-message[data-streaming="true"]').length;
-          return !!vp && vp.innerText.includes(${JSON.stringify(expectReply)}) && (!stop || stop.hidden) && streaming === 0;
+          return !!vp && vp.innerText.includes(${JSON.stringify(expectReply)}) && actionBtn?.dataset.mode === "send" && streaming === 0;
         })()`),
         `等待回复完成：${expectReply}`,
       );
     };
-    const proposeGenerated = async (page, id, file) => {
+    const openCardMenu = async () => {
       await panel.ui('document.querySelector(".pi-image-card")?.scrollIntoView({ block: "nearest" })');
-      await panel.click(cardAction('插入当前页面'));
+      await panel.click('.pi-image-card-preview-btn', 'right');
+      await wait(() => panel.ui('!document.querySelector(".pi-context-menu")?.hidden'), '右键打开生成图上下文菜单');
+    };
+    const proposeGenerated = async (page, id, file) => {
+      await openCardMenu();
+      await panel.click(menuAction('插入当前页面'));
       await wait(async () => {
         const label = await cardTargetText();
         const visible = await panel.ui('!document.querySelector(".pi-image-card-confirm")?.hidden');
@@ -522,7 +528,9 @@ try {
       await panel.click(cardAction('确认插入'));
       await wait(async () => (await cardStatus()).includes(expectedStatus), `等待回贴状态：${expectedStatus}`);
       assert.deepEqual(await cardPreviewSize(), [24, 18], '回贴后必须保留 24x18 预览');
-      assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(cardAction('复制图片'))}).disabled`), true, '回贴后必须保持「复制图片」可用');
+      await openCardMenu();
+      assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(menuAction('复制图片'))})?.disabled`), true, '回贴后右键菜单「复制图片」必须保持可用');
+      await panel.ui('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
     };
 
     await wait(() => panel.ui('!!document.querySelector(\'textarea[aria-label="Pi 草稿"]\') && !!document.querySelector(".aui-thread-viewport")'), '默认构建 Pi 对话界面可见');
@@ -540,6 +548,7 @@ try {
     await sendPrompt('[code-render-image]', '已完成代码绘制');
     await wait(async () => (await cardPreviewSize())?.[0] === 24 && (await cardPreviewSize())?.[1] === 18, '生成图卡片渲染 24x18 PNG 预览');
     assert.equal(await panel.ui('document.querySelectorAll(".pi-image-card").length'), 1, '应仅渲染 1 张生成图卡片');
+    assert.equal(await panel.ui('!document.querySelector(".pi-image-card-actions") && !document.querySelector(".pi-image-card button[aria-label=\\"插入当前页面\\"]") && !document.querySelector(".pi-image-card button[aria-label=\\"复制图片\\"]")'), true, '生成图卡片正文不得常驻插入/复制按钮');
     assert.equal(await panel.ui(`(() => {
       const card = document.querySelector(".pi-image-card");
       const msgs = [...document.querySelectorAll(".aui-assistant-message")];
@@ -626,7 +635,9 @@ try {
     assert.equal(await writes(other), writesBeforeHold, '阻塞切走再切回不得调用 createRectangle');
     assert.deepEqual(await pages(other), [insertedGenerated, original]);
     assert.deepEqual(await cardPreviewSize(), [24, 18]);
-    assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(cardAction('复制图片'))}).disabled`), true);
+    await openCardMenu();
+    assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(menuAction('复制图片'))})?.disabled`), true);
+    await panel.ui('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
 
     // 9. Read-only (createImage throw in default mode) & disconnect -> rejected cleanly, preview & copy preserved
     for (const endpoint of ['#readonly-throw', '#disconnect']) {

@@ -6,10 +6,13 @@ import { pathToFileURL } from 'node:url';
 
 const dist = resolve(process.argv[2]);
 
-// 0. Verify HTML declares both 「新建会话」 and 「停止」 controls
+// 0. Verify HTML declares 「新建会话」, unified composer card, and single shared Send/Stop icon button
 const html = readFileSync(resolve(dist, 'pi-draft.html'), 'utf8');
 assert.match(html, /aria-label="新建会话"/, 'pi-draft.html 必须包含「新建会话」按钮');
-assert.match(html, /aria-label="停止"/, 'pi-draft.html 必须包含「停止」按钮');
+assert.match(html, /class="pi-composer-box"/, 'pi-draft.html 必须使用统一输入卡片 .pi-composer-box');
+assert.match(html, /class="pi-send"[^>]*data-mode="send"/, 'pi-draft.html 必须包含单一发送/停止图标按钮');
+assert.doesNotMatch(html, /class="pi-stop"/, 'pi-draft.html 不得保留独立的 .pi-stop 按钮');
+assert.match(html, /<p role="status"[^>]*data-idle="true"/, '默认空闲状态提示应标记 data-idle="true"');
 
 // Minimal DOM shim (explicitly forbids innerHTML writes)
 class FakeNode {
@@ -71,6 +74,9 @@ class FakeNode {
       if (tag && this.tagName !== tag.toUpperCase()) return false;
       return this.getAttribute('aria-label') === label;
     }
+    if (/^[a-z]+$/i.test(sel)) {
+      return this.tagName === sel.toUpperCase();
+    }
     return false;
   }
   querySelector(sel) {
@@ -102,22 +108,18 @@ threadRoot.append(viewport, scrollBtn);
 
 const draftInput = new FakeNode('TEXTAREA');
 draftInput.setAttribute('aria-label', 'Pi 草稿');
-const stopBtn = new FakeNode('BUTTON');
-stopBtn.className = 'pi-stop';
-stopBtn.setAttribute('aria-label', '停止');
-stopBtn.textContent = '停止';
-stopBtn.hidden = true;
-const sendBtn = new FakeNode('BUTTON');
-sendBtn.className = 'pi-send';
-sendBtn.setAttribute('aria-label', '发送');
-sendBtn.textContent = '发送';
-body.append(header, threadRoot, draftInput, stopBtn, sendBtn);
+const actionBtn = new FakeNode('BUTTON');
+actionBtn.className = 'pi-send';
+actionBtn.dataset.mode = 'send';
+actionBtn.setAttribute('aria-label', '发送');
+body.append(header, threadRoot, draftInput, actionBtn);
 
 const docListeners = new Map();
 globalThis.document = {
   readyState: 'complete',
   hidden: false,
   createElement: tag => new FakeNode(tag.toUpperCase()),
+  createElementNS: (_ns, tag) => new FakeNode(tag.toUpperCase()),
   createTextNode: text => {
     const n = new FakeNode('#text');
     n._text = String(text);
@@ -204,25 +206,32 @@ globalThis.window = {
 
 await import(pathToFileURL(resolve(dist, 'pi-panel', 'app.js')).href);
 
-// Initial idle state
-assert.equal(stopBtn.hidden, true, '空闲时停止按钮应隐藏');
+// Initial idle state: single pure-icon Send button
+assert.equal(actionBtn.dataset.mode, 'send', '空闲时单按钮应为发送模式');
+assert.equal(actionBtn.getAttribute('aria-label'), '发送');
+assert.equal(actionBtn.textContent, '', '发送/停止按钮应为纯图标，不含文字');
+assert.ok(actionBtn.querySelector('svg') && actionBtn.querySelector('path'), '发送态应渲染向上箭头 SVG');
 assert.equal(newSessionBtn.disabled, false, '空闲时新建会话按钮应可用');
-assert.equal(sendBtn.disabled, true, '草稿为空时发送按钮应禁用');
+assert.equal(actionBtn.disabled, true, '草稿为空时发送按钮应禁用');
 assert.equal(posted.filter(m => m.cmd === 'ready').length, 1, '初始化应发送 ready 同步状态');
 
 // 1. Enter text + attachment and send
 draftText = '帮我检查版式';
 draftAttachments = [{ file: { _bytes: pngBytes }, url: 'blob:att-1' }];
 notifyDraftChange();
-assert.equal(sendBtn.disabled, false);
+assert.equal(actionBtn.disabled, false);
 
-sendBtn.dispatch('click');
+actionBtn.dispatch('click');
 await Promise.resolve();
 await Promise.resolve();
 
 const sendMsg = posted.find(m => m.cmd === 'send');
 assert.ok(sendMsg, '点击发送应发出 send 命令');
-assert.equal(stopBtn.hidden, false, '发送中应显示停止按钮');
+assert.equal(actionBtn.dataset.mode, 'stop', '发送中按钮应原地切换为停止模式');
+assert.equal(actionBtn.getAttribute('aria-label'), '停止');
+assert.equal(actionBtn.textContent, '', '停止态仍为纯图标');
+assert.ok(actionBtn.querySelector('svg') && actionBtn.querySelector('rect'), '停止态应渲染方块停止 SVG');
+assert.equal(actionBtn.disabled, false, '发送中停止按钮应可点击');
 assert.equal(newSessionBtn.disabled, true, '任务运行中应禁用新建会话按钮');
 
 // Host confirms started + streams first delta
@@ -238,8 +247,8 @@ host.emit({ channel: 'pi-chat', event: 'text_delta', messageId: 1, delta: '第�
 
 assert.equal(draftText, '', '发送成功后草稿应清空');
 assert.equal(draftAttachments.length, 0, '发送成功后附件应清空');
-assert.equal(stopBtn.hidden, false, '流式回复中停止按钮保持可见');
-assert.equal(stopBtn.disabled, false, '流式回复中停止按钮可点击');
+assert.equal(actionBtn.dataset.mode, 'stop', '流式回复中保持停止模式');
+assert.equal(actionBtn.disabled, false, '流式回复中停止按钮可点击');
 assert.equal(newSessionBtn.disabled, true, '流式回复中新建会话保持禁用');
 
 // 2. User drafts next prompt + attachment, then switches away (panel hidden) and returns
@@ -271,12 +280,13 @@ assert.ok(
   '重新打开面板应立即看到运行中持续流式输出的内容',
 );
 
-// 3. Click 「停止」 -> sends abort -> settles cleanly -> next send works
-stopBtn.dispatch('click');
+// 3. Click shared button in stop mode -> sends abort -> settles cleanly -> returns to send mode
+actionBtn.dispatch('click');
 const abortMsg = posted.find(m => m.cmd === 'abort');
 assert.ok(abortMsg, '点击停止应发出 abort 命令');
-assert.equal(stopBtn.disabled, true, '停止处理中应禁用按钮防重入');
-assert.equal(stopBtn.textContent, '停止中…');
+assert.equal(actionBtn.dataset.mode, 'stop');
+assert.equal(actionBtn.disabled, true, '停止处理中应禁用按钮防重入');
+assert.equal(actionBtn.textContent, '', '停止处理中仍为纯图标');
 
 host.emit({
   channel: 'pi-chat',
@@ -301,9 +311,11 @@ host.emit({
   resetting: false,
 });
 
-assert.equal(stopBtn.hidden, true, '停止完成后停止按钮应隐藏');
+assert.equal(actionBtn.dataset.mode, 'send', '停止完成后应切回发送模式');
+assert.equal(actionBtn.getAttribute('aria-label'), '发送');
+assert.ok(actionBtn.querySelector('path'), '切回发送模式后应恢复向上箭头 SVG');
 assert.equal(newSessionBtn.disabled, false, '停止完成后新建会话应恢复可用');
-assert.equal(sendBtn.disabled, false, '停止完成后保留草稿即可继续发送');
+assert.equal(actionBtn.disabled, false, '停止完成后保留草稿即可继续发送');
 const abortedArticle = viewport.children[1];
 assert.equal(abortedArticle.dataset.aborted, 'true', '中止的回复应标记 data-aborted=true');
 assert.ok(abortedArticle.textContent.includes('已停止'), '中止的回复应显示清晰停止标记');
@@ -360,7 +372,7 @@ assert.equal(draftText, '切页后保留的草稿', '新建会话只清历史，
 assert.ok(lastStatus.text.includes('新会话'), `应提示已开启新会话，实际=${lastStatus.text}`);
 
 // Subsequent prompt immediately after new_session succeeds
-sendBtn.dispatch('click');
+actionBtn.dispatch('click');
 await Promise.resolve();
 await Promise.resolve();
 assert.equal(posted.filter(m => m.cmd === 'send').length, 2, '新建会话后应可立即发送下一轮消息');

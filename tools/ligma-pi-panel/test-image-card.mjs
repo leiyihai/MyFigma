@@ -11,7 +11,7 @@ const dist = resolve(process.argv[2]);
 const threadSource = readFileSync(resolve(dist, 'pi-panel', 'thread.js'), 'utf8');
 assert.doesNotMatch(
   threadSource,
-  /propose_generated_insert|confirm_generated_insert|cancel_generated_insert|copy_generated_image|postMessage/,
+  /propose_generated_insert|confirm_generated_insert|cancel_generated_insert|copy_generated_image|copy_image_png|start_generated_image_drag|start_image_drag|postMessage/,
   'thread.js 不得包含画布写入或宿主回贴消息调用',
 );
 const markdownSource = readFileSync(resolve(dist, 'pi-panel', 'markdown.js'), 'utf8');
@@ -31,16 +31,29 @@ class FakeNode {
     this.className = '';
     this.hidden = false;
     this.disabled = false;
+    this.draggable = true;
     this.open = false;
     this.value = '';
     this.src = '';
     this.alt = '';
+    this.style = {};
     this.scrollTop = 0;
     this.scrollHeight = 100;
     this.clientHeight = 100;
     this._text = '';
     this._listeners = new Map();
     this.parentNode = null;
+  }
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 140, height: 96, right: 140, bottom: 96 };
+  }
+  contains(node) {
+    let cur = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
   }
   get parentElement() {
     return this.parentNode;
@@ -107,11 +120,11 @@ class FakeNode {
     if (sel.startsWith('.')) {
       return this.className.split(/\s+/).includes(sel.slice(1));
     }
-    const attrMatch = sel.match(/^([a-z]+)?\[aria-label="([^"]+)"\]$/);
+    const attrMatch = sel.match(/^([a-z]+)?\[([^\]=]+)="([^"]+)"\]$/);
     if (attrMatch) {
-      const [, tag, label] = attrMatch;
+      const [, tag, attr, val] = attrMatch;
       if (tag && this.tagName !== tag.toUpperCase()) return false;
-      return this.getAttribute('aria-label') === label;
+      return this.getAttribute(attr) === val;
     }
     if (/^[a-z]+$/i.test(sel)) {
       return this.tagName === sel.toUpperCase();
@@ -148,21 +161,21 @@ threadRoot.append(viewport, scrollBtn);
 
 const draftInput = new FakeNode('TEXTAREA');
 draftInput.setAttribute('aria-label', 'Pi 草稿');
-const stopBtn = new FakeNode('BUTTON');
-stopBtn.className = 'pi-stop';
-stopBtn.setAttribute('aria-label', '停止');
-stopBtn.hidden = true;
 const sendBtn = new FakeNode('BUTTON');
 sendBtn.className = 'pi-send';
+sendBtn.dataset.mode = 'send';
 sendBtn.setAttribute('aria-label', '发送');
-body.append(newSessionBtn, threadRoot, draftInput, stopBtn, sendBtn);
+body.append(newSessionBtn, threadRoot, draftInput, sendBtn);
 
 const docListeners = new Map();
+const winListeners = new Map();
 const doc = {
   readyState: 'complete',
   hidden: false,
+  body,
   documentElement: new FakeNode('HTML'),
   createElement: tag => new FakeNode(tag.toUpperCase()),
+  createElementNS: (_ns, tag) => new FakeNode(tag.toUpperCase()),
   createTextNode: text => {
     const n = new FakeNode('#text');
     n._text = String(text);
@@ -174,10 +187,22 @@ const doc = {
     list.push(fn);
     docListeners.set(type, list);
   },
+  dispatch: (type, event = {}) => {
+    for (const fn of [...(docListeners.get(type) ?? [])]) fn(event);
+  },
 };
 globalThis.document = doc;
 globalThis.window = {
-  addEventListener: () => {},
+  innerWidth: 306,
+  innerHeight: 640,
+  addEventListener: (type, fn) => {
+    const list = winListeners.get(type) ?? [];
+    list.push(fn);
+    winListeners.set(type, list);
+  },
+  dispatch: (type, event = {}) => {
+    for (const fn of [...(winListeners.get(type) ?? [])]) fn(event);
+  },
 };
 globalThis.fetch = () => {
   throw new Error('FORBIDDEN: fetch must never be called');
@@ -225,7 +250,6 @@ try {
   const mounted = mountPiPanel({
     threadRoot,
     sendButton: sendBtn,
-    stopButton: stopBtn,
     newSessionButton: newSessionBtn,
     draftInput,
     draftApi,
@@ -291,8 +315,32 @@ try {
 
   const card1 = msg3.querySelector('.pi-image-card');
   assert.match(card1.textContent, /24\s*×\s*18/, '卡片必须显示真实像素尺寸');
+  assert.equal(card1.querySelector('.pi-image-card-actions'), null, '卡片正文中不得常驻插入/复制按钮行');
+  assert.equal(card1.querySelector('button[aria-label="插入当前页面"]'), null, '卡片正文中不得显示「插入当前页面」按钮');
+  assert.equal(card1.querySelector('button[aria-label="复制图片"]'), null, '卡片正文中不得显示「复制图片」按钮');
   const previewImg = card1.querySelector('img');
   assert.ok(previewImg && previewImg.src.startsWith('blob:'), '预览必须使用 blob: URL');
+  assert.equal(previewImg.draggable, false, '图片必须禁用 HTML5 原生拖拽以免拦截指针');
+
+  // Helper to open context menu on an element and return menu + item getter
+  const openContextMenuOn = (target, x = 80, y = 120) => {
+    let prevented = false;
+    target.dispatch('contextmenu', {
+      isTrusted: true,
+      clientX: x,
+      clientY: y,
+      preventDefault() { prevented = true; },
+    });
+    assert.equal(prevented, true, '右键图片必须阻止默认浏览器菜单');
+    const menu = body.querySelector('.pi-context-menu');
+    assert.ok(menu && menu.hidden === false, '右键图片应显示自定义上下文菜单');
+    assert.equal(menu.getAttribute('role'), 'menu');
+    return {
+      menu,
+      item: label => menu.querySelector(`button[aria-label="${label}"]`),
+      labels: () => menu.querySelectorAll('button[role="menuitem"]').map(b => b.getAttribute('aria-label')),
+    };
+  };
 
   // Clicking preview thumbnail opens existing ThreadViewport lightbox
   const previewBtn = card1.querySelector('.pi-image-card-preview-btn');
@@ -301,22 +349,83 @@ try {
   const lightbox = threadRoot.querySelector('.aui-image-lightbox');
   assert.equal(lightbox.hidden, false, '点击缩略图应打开现有灯箱预览');
   assert.equal(lightbox.querySelector('img').src, previewImg.src);
-  mounted.thread.closeImagePreview();
 
-  // 2. isTrusted and !document.hidden guards
-  const insertBtn1 = card1.querySelector('button[aria-label="插入当前页面"]');
-  const copyBtn1 = card1.querySelector('button[aria-label="复制图片"]');
-  assert.ok(insertBtn1 && copyBtn1);
-  insertBtn1.dispatch('click', { isTrusted: false });
-  copyBtn1.dispatch('click', { isTrusted: false });
+  // Lightbox Ctrl+C copies viewed generated image via copy_generated_image and shows toast
+  let ctrlCPrevented = false;
+  doc.dispatch('keydown', {
+    key: 'c',
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    preventDefault() { ctrlCPrevented = true; },
+  });
+  assert.equal(ctrlCPrevented, true, '灯箱内按 Ctrl+C 应拦截默认行为');
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].cmd, 'copy_generated_image');
+  assert.equal(posted[0].imageId, 101);
+  fakeHost.emit({
+    channel: 'pi-chat',
+    event: 'generated_copy_result',
+    requestId: posted[0].requestId,
+    imageId: 101,
+    ok: true,
+    text: '已复制图片，可手动粘贴。',
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  const lbToast = lightbox.querySelector('.aui-image-lightbox-toast');
+  assert.ok(lbToast && lbToast.hidden === false && lbToast.textContent.includes('Ctrl+V'), '灯箱复制成功后应展示粘贴提示');
+  mounted.thread.closeImagePreview();
+  posted.length = 0;
+
+  // Pointer drag (>= 6px) starts native shell drag and suppresses click-to-lightbox
+  previewBtn.dispatch('pointerdown', { isTrusted: true, button: 0, pointerId: 1, clientX: 20, clientY: 20 });
+  previewBtn.dispatch('pointermove', { isTrusted: true, buttons: 1, pointerId: 1, clientX: 30, clientY: 22 });
+  assert.equal(posted.length, 1, '拖拽超过 6px 应发送 start_generated_image_drag');
+  assert.equal(posted[0].cmd, 'start_generated_image_drag');
+  assert.equal(posted[0].imageId, 101);
+  previewBtn.dispatch('click', { isTrusted: true });
+  assert.equal(lightbox.hidden, true, '触发拖拽后的紧随 click 不得误打开灯箱');
+  posted.length = 0;
+
+  // 2. Context menu on generated image card: isTrusted and !document.hidden guards
+  let cm = openContextMenuOn(card1);
+  assert.deepEqual(cm.labels(), ['插入当前页面', '复制图片', '查看大图']);
+  const insertItemUntrusted = cm.item('插入当前页面');
+  const copyItemUntrusted = cm.item('复制图片');
+  insertItemUntrusted.dispatch('click', { isTrusted: false });
+  copyItemUntrusted.dispatch('click', { isTrusted: false });
   doc.hidden = true;
-  insertBtn1.dispatch('click', { isTrusted: true });
-  copyBtn1.dispatch('click', { isTrusted: true });
+  insertItemUntrusted.dispatch('click', { isTrusted: true });
+  copyItemUntrusted.dispatch('click', { isTrusted: true });
   doc.hidden = false;
   assert.equal(posted.length, 0, '伪点击或隐藏态点击不得发送任何回贴或复制消息');
 
-  // 3. Trusted propose -> inline target confirmation -> confirm -> written
-  insertBtn1.dispatch('click', { isTrusted: true });
+  // Context menu dismisses on Escape, scroll, blur, outside click
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(cm.menu.hidden, true, '按 Esc 应关闭右键菜单');
+  cm = openContextMenuOn(card1);
+  viewport.dispatch('scroll');
+  assert.equal(cm.menu.hidden, true, '滚动对话区应关闭右键菜单');
+  cm = openContextMenuOn(card1);
+  window.dispatch('blur');
+  assert.equal(cm.menu.hidden, true, '窗口失焦应关闭右键菜单');
+  cm = openContextMenuOn(card1);
+  doc.dispatch('pointerdown', { target: draftInput });
+  assert.equal(cm.menu.hidden, true, '点击外部应关闭右键菜单');
+
+  // Context menu 「查看大图」 opens lightbox
+  cm = openContextMenuOn(card1);
+  cm.item('查看大图').dispatch('click', { isTrusted: true });
+  assert.equal(cm.menu.hidden, true);
+  assert.equal(lightbox.hidden, false, '点击右键菜单「查看大图」应打开灯箱');
+  mounted.thread.closeImagePreview();
+
+  // 3. Trusted propose via context menu -> inline target confirmation -> confirm -> cancel
+  cm = openContextMenuOn(card1);
+  cm.item('插入当前页面').dispatch('click', { isTrusted: true });
+  assert.equal(cm.menu.hidden, true, '点击菜单项后应关闭右键菜单');
   assert.equal(posted.length, 1);
   assert.equal(posted[0].cmd, 'propose_generated_insert');
   assert.equal(posted[0].imageId, 101);
@@ -381,7 +490,7 @@ try {
   assert.ok(card2);
 
   // Single active prompt: propose on card 1, then propose on card 2 -> clears card 1's prompt
-  insertBtn1.dispatch('click', { isTrusted: true });
+  openContextMenuOn(card1).item('插入当前页面').dispatch('click', { isTrusted: true });
   const req1 = posted.at(-1).requestId;
   fakeHost.emit({
     channel: 'pi-chat',
@@ -394,8 +503,7 @@ try {
   });
   assert.equal(confirmBox1.hidden, false);
 
-  const insertBtn2 = card2.querySelector('button[aria-label="插入当前页面"]');
-  insertBtn2.dispatch('click', { isTrusted: true });
+  openContextMenuOn(card2).item('插入当前页面').dispatch('click', { isTrusted: true });
   assert.equal(confirmBox1.hidden, true, '另一张卡片发起回贴时必须清除旧确认框');
   const req2 = posted.at(-1).requestId;
   assert.equal(posted.at(-1).cmd, 'propose_generated_insert');
@@ -411,9 +519,8 @@ try {
     target: { fileKey: 'KeyB456', fileName: 'Design B', pageId: '2:1', pageName: 'Page 2', documentEpoch: 1000 },
   });
 
-  // 5. Confirm -> stale / unavailable / unknown errors preserve preview, keep Copy enabled, zero retry
+  // 5. Confirm -> stale / unavailable / unknown errors preserve preview, keep Copy enabled via context menu, zero retry
   const confirmBtn2 = card2.querySelector('button[aria-label="确认插入"]');
-  const copyBtn2 = card2.querySelector('button[aria-label="复制图片"]');
   const sentBeforeConfirm = posted.length;
   confirmBtn2.dispatch('click', { isTrusted: true });
   assert.equal(posted.length, sentBeforeConfirm + 1);
@@ -437,12 +544,11 @@ try {
     });
     assert.equal(card2.querySelector('.pi-image-card-status').textContent, msg);
     assert.equal(card2.querySelector('img').src.startsWith('blob:'), true, `${outcome} 必须保留预览`);
-    assert.equal(copyBtn2.disabled, false, `${outcome} 必须保持「复制图片」可用`);
     assert.equal(posted.length, sentBeforeConfirm + 1, `${outcome} 不得自动重试`);
   }
 
-  // Copy image works as fallback
-  copyBtn2.dispatch('click', { isTrusted: true });
+  // Copy image via context menu works as fallback
+  openContextMenuOn(card2).item('复制图片').dispatch('click', { isTrusted: true });
   assert.equal(posted.at(-1).cmd, 'copy_generated_image');
   assert.equal(posted.at(-1).imageId, 102);
   fakeHost.emit({
@@ -457,9 +563,9 @@ try {
 
   // 5b. process_exited closes open confirmation prompts & resets busy without destroying cards or breaking Copy
   const confirmBox2 = card2.querySelector('.pi-image-card-confirm');
-  insertBtn2.dispatch('click', { isTrusted: true });
-  assert.equal(insertBtn1.disabled, true);
-  assert.equal(insertBtn2.disabled, true);
+  openContextMenuOn(card2).item('插入当前页面').dispatch('click', { isTrusted: true });
+  assert.equal(openContextMenuOn(card1).item('插入当前页面').disabled, true, '回贴进行中右键菜单插入项应禁用');
+  doc.dispatch('keydown', { key: 'Escape' });
   fakeHost.emit({
     channel: 'pi-chat',
     event: 'generated_insert_confirm',
@@ -476,17 +582,17 @@ try {
   assert.equal(revokedBlobs.size, 0, 'process_exited 不得回收已有卡片的 blob URL');
 
   // Also test process_exited while insert request is in-flight (busy === true)
-  insertBtn1.dispatch('click', { isTrusted: true });
-  assert.equal(insertBtn1.disabled, true, '请求进行中插入按钮应禁用');
-  assert.equal(insertBtn2.disabled, true);
+  openContextMenuOn(card1).item('插入当前页面').dispatch('click', { isTrusted: true });
+  assert.equal(openContextMenuOn(card1).item('插入当前页面').disabled, true, '请求进行中插入项应禁用');
   fakeHost.emit({ channel: 'pi-chat', event: 'process_exited', error: 'Pi 进程再次退出' });
-  assert.equal(insertBtn1.disabled, false, 'process_exited 必须重置 busy 状态');
-  assert.equal(insertBtn2.disabled, false, 'process_exited 必须重新启用所有卡片的插入按钮');
+  assert.equal(openContextMenuOn(card1).item('插入当前页面').disabled, false, 'process_exited 必须重置 busy 状态');
+  assert.equal(openContextMenuOn(card2).item('插入当前页面').disabled, false, 'process_exited 必须重新启用所有卡片的插入项');
+  doc.dispatch('keydown', { key: 'Escape' });
   assert.equal(viewport.querySelectorAll('.pi-image-card').length, 2);
 
-  // Copy image still works after process_exited
+  // Copy image via context menu still works after process_exited
   const postedBeforeCopyAfterExit = posted.length;
-  copyBtn2.dispatch('click', { isTrusted: true });
+  openContextMenuOn(card2).item('复制图片').dispatch('click', { isTrusted: true });
   assert.equal(posted.length, postedBeforeCopyAfterExit + 1);
   assert.equal(posted.at(-1).cmd, 'copy_generated_image');
   assert.equal(posted.at(-1).imageId, 102);
@@ -500,8 +606,67 @@ try {
   });
   assert.match(card2.querySelector('.pi-image-card-status').textContent, /已复制图片/);
 
-  // 6. new_session closes any open lightbox, clears all cards, and revokes all their blob: URLs
+  // 5c. User-sent reference image: right-click context menu (复制图片 / 查看大图), lightbox Ctrl+C, and drag-to-canvas
+  mounted.thread.appendUserMessage({ text: '参考图', images: [{ data: PNG_16X16, mimeType: 'image/png' }] });
+  const userMsg = viewport.querySelector('.aui-user-message');
+  const refBtn = userMsg?.querySelector('.aui-message-image-btn');
+  assert.ok(refBtn);
+  assert.equal(refBtn.querySelector('img').draggable, false);
+  const refMenu = openContextMenuOn(refBtn);
+  assert.deepEqual(refMenu.labels(), ['复制图片', '查看大图'], '参考图右键菜单只含「复制图片」与「查看大图」');
+  const beforeRefCopy = posted.length;
+  refMenu.item('复制图片').dispatch('click', { isTrusted: true });
+  assert.equal(posted.length, beforeRefCopy + 1);
+  assert.equal(posted.at(-1).cmd, 'copy_image_png');
+  assert.equal(posted.at(-1).data, PNG_16X16);
+  fakeHost.emit({
+    channel: 'pi-chat',
+    event: 'copy_image_result',
+    requestId: posted.at(-1).requestId,
+    ok: true,
+    text: '已复制图片，可在画布按 Ctrl+V 粘贴。',
+  });
+
+  // Reference image pointer drag -> start_image_drag, suppresses click-to-lightbox
+  const beforeRefDrag = posted.length;
+  refBtn.dispatch('pointerdown', { isTrusted: true, button: 0, pointerId: 2, clientX: 10, clientY: 10 });
+  refBtn.dispatch('pointermove', { isTrusted: true, buttons: 1, pointerId: 2, clientX: 20, clientY: 12 });
+  assert.equal(posted.length, beforeRefDrag + 1);
+  assert.equal(posted.at(-1).cmd, 'start_image_drag');
+  assert.equal(posted.at(-1).data, PNG_16X16);
+  refBtn.dispatch('click', { isTrusted: true });
+  assert.equal(lightbox.hidden, true, '参考图拖拽后紧随 click 不得误打开灯箱');
+
+  // Reference image lightbox Ctrl+C -> copy_image_png + toast
+  refBtn.dispatch('click', { isTrusted: true });
+  assert.equal(lightbox.hidden, false);
+  const beforeLbRefCopy = posted.length;
+  doc.dispatch('keydown', {
+    key: 'c',
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    preventDefault() {},
+  });
+  assert.equal(posted.length, beforeLbRefCopy + 1);
+  assert.equal(posted.at(-1).cmd, 'copy_image_png');
+  assert.equal(posted.at(-1).data, PNG_16X16);
+  fakeHost.emit({
+    channel: 'pi-chat',
+    event: 'copy_image_result',
+    requestId: posted.at(-1).requestId,
+    ok: true,
+    text: '已复制图片，可在画布按 Ctrl+V 粘贴。',
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(lightbox.querySelector('.aui-image-lightbox-toast').hidden, false);
+  mounted.thread.closeImagePreview();
+
+  // 6. new_session closes any open lightbox AND context menu, clears all cards, and revokes all their blob: URLs
   const cardBlobUrls = [card1.querySelector('img').src, card2.querySelector('img').src];
+  openContextMenuOn(card1);
   card1.querySelector('.pi-image-card-preview-btn').dispatch('click', { isTrusted: true });
   assert.equal(lightbox.hidden, false, '新建会话前预览灯箱应处于打开状态');
   assert.equal(lightbox.querySelector('img').src, cardBlobUrls[0]);
@@ -512,6 +677,7 @@ try {
     ok: true,
     cancelled: false,
   });
+  assert.equal(body.querySelector('.pi-context-menu').hidden, true, '新建会话后必须关闭右键菜单');
   assert.equal(lightbox.hidden, true, '新建会话后必须关闭已打开的图片预览灯箱');
   assert.equal(lightbox.querySelector('img').src, '', '新建会话后灯箱不得残留已回收的 blob URL');
   assert.equal(viewport.querySelectorAll('.pi-image-card').length, 0, '新建会话后必须清除所有图片卡片');

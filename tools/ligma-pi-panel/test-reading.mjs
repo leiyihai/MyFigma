@@ -177,6 +177,14 @@ try {
               queueMicrotask(() => {
                 emit({ channel: 'pi-chat', event: 'copy_result', requestId: msg.requestId, ok: true });
               });
+            } else if (msg.cmd === 'copy_image_png') {
+              queueMicrotask(() => {
+                emit({ channel: 'pi-chat', event: 'copy_image_result', requestId: msg.requestId, ok: true, text: '已复制图片，可在画布按 Ctrl+V 粘贴。' });
+              });
+            } else if (msg.cmd === 'copy_generated_image') {
+              queueMicrotask(() => {
+                emit({ channel: 'pi-chat', event: 'generated_copy_result', requestId: msg.requestId, imageId: msg.imageId, ok: true, text: '已复制图片，可手动粘贴。' });
+              });
             }
           },
         },
@@ -192,17 +200,105 @@ try {
   await send('Page.navigate', { url: pageUrl });
   await sleep(300);
 
-  // Wait for app init + initial dark theme sync
-  const darkThemeCheck = await ui(`(() => ({
-    dark: document.documentElement.classList.contains('dark'),
-    light: document.documentElement.classList.contains('light'),
-    bg: getComputedStyle(document.body).backgroundColor,
-    readySent: window.__mockHost.outgoing.some(m => m.cmd === 'ready'),
-  }))()`);
+  // Wait for app init + initial dark theme sync + idle composer polish check
+  const darkThemeCheck = await ui(`(() => {
+    const statusEl = document.querySelector('p[role="status"]');
+    const sendBtn = document.querySelector('.pi-send');
+    const box = document.querySelector('.pi-composer-box');
+    const sr = statusEl.getBoundingClientRect();
+    const br = sendBtn.getBoundingClientRect();
+    return {
+      dark: document.documentElement.classList.contains('dark'),
+      light: document.documentElement.classList.contains('light'),
+      bg: getComputedStyle(document.body).backgroundColor,
+      readySent: window.__mockHost.outgoing.some(m => m.cmd === 'ready'),
+      hasBox: Boolean(box),
+      boxRadius: box ? parseFloat(getComputedStyle(box).borderRadius) : 0,
+      hasSeparateStop: Boolean(document.querySelector('.pi-stop')),
+      sendWidth: Math.round(br.width),
+      sendHeight: Math.round(br.height),
+      sendMode: sendBtn.dataset.mode,
+      sendText: sendBtn.textContent,
+      sendHasSvg: Boolean(sendBtn.querySelector('svg')),
+      idleStatusHidden: statusEl.dataset.idle === 'true' && sr.height <= 1,
+    };
+  })()`);
   assert.equal(darkThemeCheck.readySent, true, '面板加载后应发送 ready');
   assert.equal(darkThemeCheck.dark, true, '应同步 Ligma 深色主题 :root.dark');
   assert.equal(darkThemeCheck.light, false);
   assert.equal(darkThemeCheck.bg, 'rgb(44, 44, 44)', '深色背景色应与 Ligma 主题一致');
+  assert.equal(darkThemeCheck.hasBox, true, '应存在统一输入卡片 .pi-composer-box');
+  assert.equal(darkThemeCheck.boxRadius, 12, '输入卡片圆角应为 12px');
+  assert.equal(darkThemeCheck.hasSeparateStop, false, '不得存在独立 .pi-stop 按钮');
+  assert.equal(darkThemeCheck.sendWidth, 28, '单图标发送按钮宽度应为 28px');
+  assert.equal(darkThemeCheck.sendHeight, 28, '单图标发送按钮高度应为 28px');
+  assert.equal(darkThemeCheck.sendMode, 'send');
+  assert.equal(darkThemeCheck.sendText, '', '单图标发送按钮不得有文字');
+  assert.equal(darkThemeCheck.sendHasSvg, true, '单图标发送按钮应包含 SVG');
+  assert.equal(darkThemeCheck.idleStatusHidden, true, '默认空闲状态提示应视觉隐藏');
+
+  // Populate realistic status snapshot (long model name + high thinking + 4.7% context + 5h/7d usage)
+  // and verify single-row compact footer & composer toolbar at 308px with zero wrapping!
+  await ui(`window.__mockHost.emit({
+    channel: 'pi-chat',
+    event: 'session_status',
+    status: {
+      workspace: 'E:\\\\GitRay\\\\MyFigma',
+      gitBranch: 'agent/pi-panel-ui-polish',
+      model: { provider: 'openai-codex', id: 'gpt-5.4-codex-preview', name: 'GPT-5.4 Codex', contextWindow: 500000 },
+      thinkingLevel: 'high',
+      sessionId: 'sess-0014',
+      availableModels: [],
+      availableThinkingLevels: ['low', 'medium', 'high'],
+      stats: {
+        tokens: { input: 10000, output: 2000, cacheRead: 11500, cacheWrite: 0, total: 23500 },
+        cost: 0.012,
+        contextUsage: { tokens: 23500, contextWindow: 500000, percent: 4.7 },
+      },
+      usage: {
+        available: true,
+        providerId: 'openai-codex',
+        capturedAt: Date.now(),
+        windows: [
+          { kind: 'hourly', label: '5h', remainingPercent: 100, usedPercent: 0, windowMinutes: 300 },
+          { kind: 'weekly', label: '1w', remainingPercent: 69, usedPercent: 31, windowMinutes: 10080 },
+        ],
+      },
+      usageRevision: 1,
+    },
+  })`);
+  await sleep(60);
+
+  const footerMetrics308 = await ui(`(() => {
+    const toolbar = document.querySelector('.pi-composer-toolbar').getBoundingClientRect();
+    const footer = document.querySelector('.pi-status-footer').getBoundingClientRect();
+    const thinking = document.querySelector('[data-role="thinking-trigger"]');
+    const ctx = document.querySelector('[data-role="context-summary"]');
+    const usage = document.querySelector('[data-role="usage-summary"]');
+    const details = document.querySelector('[data-role="details-toggle"]');
+    return {
+      toolbarHeight: Math.round(toolbar.height),
+      footerHeight: Math.round(footer.height),
+      thinkingText: thinking.textContent,
+      ctxText: ctx.textContent,
+      ctxHasSvg: Boolean(ctx.querySelector('svg')),
+      usageSvgs: usage.querySelectorAll('svg').length,
+      usageText: usage.textContent,
+      detailsText: details.textContent,
+      detailsHasSvg: Boolean(details.querySelector('svg')),
+      docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  })()`);
+  assert.ok(footerMetrics308.toolbarHeight <= 36, `308px 输入区工具条应为单行，实际高度=${footerMetrics308.toolbarHeight}`);
+  assert.ok(footerMetrics308.footerHeight <= 32, `308px 底部状态栏应为单行不换行，实际高度=${footerMetrics308.footerHeight}`);
+  assert.equal(footerMetrics308.thinkingText, 'high', '推理档位按钮不得包含「推理」前缀');
+  assert.equal(footerMetrics308.ctxText, '4.7%');
+  assert.equal(footerMetrics308.ctxHasSvg, true);
+  assert.equal(footerMetrics308.usageSvgs, 2);
+  assert.equal(footerMetrics308.usageText, '100%69%');
+  assert.equal(footerMetrics308.detailsText, '');
+  assert.equal(footerMetrics308.detailsHasSvg, true);
+  assert.equal(footerMetrics308.docOverflow, false, '308px 带完整状态栏时不得横向溢出');
 
   // Switch to light Ligma theme
   await ui(`window.__mockHost.emit({
@@ -261,9 +357,22 @@ try {
   assert.ok(userLayout.bg !== 'rgba(0, 0, 0, 0)', '用户消息应有低对比度气泡背景');
   assert.ok(userLayout.radius >= 8, '用户消息气泡应有圆角');
 
-  // Click reference image -> lightbox opens; Escape -> lightbox closes
+  // Click reference image -> lightbox opens; Ctrl+C copies image & shows toast; Escape -> lightbox closes
   await ui(`document.querySelector('.aui-user-message .aui-message-image-btn').click()`);
   assert.equal(await ui(`!document.querySelector('.aui-image-lightbox').hidden`), true, '点击参考图应打开放大预览');
+  await ui(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }))`);
+  await sleep(80);
+  const lbToastCheck = await ui(`(() => {
+    const t = document.querySelector('.aui-image-lightbox-toast');
+    return {
+      visible: Boolean(t && !t.hidden),
+      text: t?.textContent ?? '',
+      copiedCmd: window.__mockHost.outgoing.some(m => m.cmd === 'copy_image_png'),
+    };
+  })()`);
+  assert.equal(lbToastCheck.copiedCmd, true, '灯箱 Ctrl+C 应发送 copy_image_png');
+  assert.equal(lbToastCheck.visible, true, '灯箱 Ctrl+C 应显示复制成功提示');
+  assert.ok(lbToastCheck.text.includes('Ctrl+V'));
   await ui(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   assert.equal(await ui(`document.querySelector('.aui-image-lightbox').hidden`), true, 'Esc 应关闭图片预览');
 
@@ -354,6 +463,45 @@ try {
   assert.ok(metrics308.toolSummaryHeight < 36, `工具摘要应为紧凑单行，实际高度：${metrics308.toolSummaryHeight}`);
   assert.equal(metrics308.rawToolInBody, false, '工具原始日志不得堆入正文');
   assert.equal(metrics308.xssClean, true, '消息区不得执行或创建 script/img/a/iframe');
+
+  // Verify generated image card has no visible action bar & right-click context menu clamps inside 308px viewport
+  await ui(`window.__mockHost.emit({
+    channel: 'pi-chat',
+    event: 'generated_image',
+    turnId: 1,
+    messageId: 1,
+    imageId: 501,
+    mimeType: 'image/png',
+    width: 16,
+    height: 16,
+    data: '${PNG_TEST_B64}',
+  })`);
+  await sleep(60);
+  const contextMenuCheck = await ui(`(() => {
+    const card = document.querySelector('.pi-image-card');
+    const hasActions = Boolean(card.querySelector('.pi-image-card-actions'));
+    card.dispatchEvent(new MouseEvent('contextmenu', { clientX: 295, clientY: 590, bubbles: true, cancelable: true }));
+    const menu = document.querySelector('.pi-context-menu');
+    const mr = menu.getBoundingClientRect();
+    const items = [...menu.querySelectorAll('[role="menuitem"]')].map(el => el.getAttribute('aria-label'));
+    return {
+      hasActions,
+      menuVisible: !menu.hidden,
+      left: mr.left,
+      right: mr.right,
+      top: mr.top,
+      bottom: mr.bottom,
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      items,
+    };
+  })()`);
+  assert.equal(contextMenuCheck.hasActions, false, '生成图卡片正文不得有常驻操作按钮条');
+  assert.equal(contextMenuCheck.menuVisible, true, '右键生成图卡片应弹出自定义菜单');
+  assert.deepEqual(contextMenuCheck.items, ['插入当前页面', '复制图片', '查看大图']);
+  assert.ok(contextMenuCheck.left >= 0 && contextMenuCheck.right <= contextMenuCheck.vw, `右键菜单不得超出 308px 水平视口: [${contextMenuCheck.left}, ${contextMenuCheck.right}] vs ${contextMenuCheck.vw}`);
+  assert.ok(contextMenuCheck.top >= 0 && contextMenuCheck.bottom <= contextMenuCheck.vh, `右键菜单不得超出垂直视口: [${contextMenuCheck.top}, ${contextMenuCheck.bottom}] vs ${contextMenuCheck.vh}`);
+  await ui(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
   // Test code copy button via host fallback
   await ui(`document.querySelector('.aui-code-copy').click()`);
