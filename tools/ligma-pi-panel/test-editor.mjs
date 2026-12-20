@@ -5,18 +5,69 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { deflateSync } from 'node:zlib';
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c ^= bytes[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const typeBytes = Buffer.from(type, 'ascii');
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([typeBytes, data])), 0);
+  return Buffer.concat([len, typeBytes, data, crc]);
+}
+
+function makeSolidPngBase64(width, height, rgba) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const rowSize = 1 + width * 4;
+  const raw = Buffer.alloc(rowSize * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * rowSize;
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      const off = row + 1 + x * 4;
+      raw[off] = rgba[0];
+      raw[off + 1] = rgba[1];
+      raw[off + 2] = rgba[2];
+      raw[off + 3] = rgba[3];
+    }
+  }
+  return Buffer.concat([
+    sig,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64');
+}
+
+const CODE_RENDER_PNG_B64 = makeSolidPngBase64(24, 18, [220, 110, 45, 255]);
 
 const exe = resolve(process.argv[2]);
 const useWindowsClipboard = process.argv.includes('--windows-clipboard');
 const testInsert = process.argv.includes('--insert');
 const noInsert = process.argv.includes('--insert-disabled');
 const testTheme = process.argv.includes('--theme');
-assert.ok(!(testInsert && noInsert), '选择一种回贴测试模式');
-assert.ok(!testTheme || (!testInsert && !noInsert), '主题验收使用普通聊天夹具');
+const testGeneratedInsert = process.argv.includes('--generated-insert');
+assert.ok([testInsert, noInsert, testTheme, testGeneratedInsert].filter(Boolean).length <= 1, '一次只选择一种测试模式');
 const fixtureName = noInsert ? 'myfigma-ligma-pi-insert-disabled' :
   testInsert ? 'myfigma-ligma-pi-insert-fixture' : 'myfigma-ligma-pi-test';
 assert.equal(basename(exe), `${fixtureName}.exe`, '只允许使用一次性构建');
-assert.ok(!(testInsert || noInsert) || !useWindowsClipboard, '#95 测试不得覆盖系统剪贴板');
+assert.ok(!(testInsert || noInsert || testGeneratedInsert) || !useWindowsClipboard, '回贴测试不得覆盖系统剪贴板');
 assert.ok(statSync(exe).isFile(), '未找到测试构建');
 assert.doesNotMatch(execFileSync('tasklist.exe', ['/FI', `IMAGENAME eq ${basename(exe)}`, '/NH'], { encoding: 'utf8' }),
   new RegExp(fixtureName, 'i'), '先退出正在运行的一次性测试构建');
@@ -80,7 +131,7 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
     document.getElementById(agents ? 'agents-inner' : 'sidebar-row').append(region);
   }
   switchPanel(false);
-  ${testInsert ? `
+  ${(testInsert || testGeneratedInsert) ? `
     const fileKey = location.pathname.split('/')[2];
     function makePage(id, name) {
       return { id, name, selection: [{ id: 'keep' }], children: [{ id: 'keep', name: 'Original' }] };
@@ -422,6 +473,197 @@ try {
       await wait(() => chrome.ui(`!document.querySelector(${JSON.stringify(selector)})`), `关闭合成页签 ${file}`);
     }
     console.log('PASS #95: Windows WebView2 + SharedBuffer 同步门 + 合成 Figma 文档与编辑器 API');
+  } else if (testGeneratedInsert) {
+    const pages = view => view.ui('JSON.parse(document.getElementById("canvas").dataset.pages)');
+    const images = view => view.ui('Number(document.getElementById("canvas").dataset.images)');
+    const writes = view => view.ui('Number(document.getElementById("canvas").dataset.writes)');
+    const original = { layers: [{ id: 'keep', name: 'Original' }], selection: [{ id: 'keep' }] };
+    const insertedGenerated = {
+      ...original,
+      layers: [
+        ...original.layers,
+        { id: 'new:1', name: 'Pi 生成图', w: 24, h: 18, x: -2, y: 11, png: CODE_RENDER_PNG_B64 },
+      ],
+    };
+    const cardAction = text => `.pi-image-card button[aria-label="${text}"]`;
+    const cardStatus = () => panel.ui('document.querySelector(".pi-image-card-status")?.textContent ?? ""');
+    const cardTargetText = () => panel.ui('document.querySelector(".pi-image-card-target")?.textContent ?? ""');
+    const cardPreviewSize = () => panel.ui(`(() => {
+      const img = document.querySelector(".pi-image-card img");
+      return img && img.complete ? [img.naturalWidth, img.naturalHeight] : null;
+    })()`);
+    const sendPrompt = async (text, expectReply) => {
+      await panel.click('textarea[aria-label="Pi 草稿"]');
+      await panel.send('Input.insertText', { text });
+      await wait(() => panel.ui('!document.querySelector(\'button[aria-label="发送"]\').disabled'), '发送按钮启用');
+      await panel.click('button[aria-label="发送"]');
+      await wait(
+        () => panel.ui(`(() => {
+          const vp = document.querySelector(".aui-thread-viewport");
+          const stop = document.querySelector('button[aria-label="停止"]');
+          const streaming = document.querySelectorAll('.aui-assistant-message[data-streaming="true"]').length;
+          return !!vp && vp.innerText.includes(${JSON.stringify(expectReply)}) && (!stop || stop.hidden) && streaming === 0;
+        })()`),
+        `等待回复完成：${expectReply}`,
+      );
+    };
+    const proposeGenerated = async (page, id, file) => {
+      await panel.ui('document.querySelector(".pi-image-card")?.scrollIntoView({ block: "nearest" })');
+      await panel.click(cardAction('插入当前页面'));
+      await wait(async () => {
+        const label = await cardTargetText();
+        const visible = await panel.ui('!document.querySelector(".pi-image-card-confirm")?.hidden');
+        return visible && label.includes('Same Name') && label.includes(page) &&
+          label.includes(`页面 ID ${id}`) && label.includes(`文件键 ${key(file)}`);
+      }, `显示可区分的生成图回贴目标（${file} ${page}）`);
+    };
+    const confirmGenerated = async expectedStatus => {
+      await panel.ui('document.querySelector(".pi-image-card-confirm")?.scrollIntoView({ block: "nearest" })');
+      await panel.click(cardAction('确认插入'));
+      await wait(async () => (await cardStatus()).includes(expectedStatus), `等待回贴状态：${expectedStatus}`);
+      assert.deepEqual(await cardPreviewSize(), [24, 18], '回贴后必须保留 24x18 预览');
+      assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(cardAction('复制图片'))}).disabled`), true, '回贴后必须保持「复制图片」可用');
+    };
+
+    await wait(() => panel.ui('!!document.querySelector(\'textarea[aria-label="Pi 草稿"]\') && !!document.querySelector(".aui-thread-viewport")'), '默认构建 Pi 对话界面可见');
+    // 1. Default build has ZERO #95 acceptance UI
+    assert.equal(await panel.ui('!document.querySelector(".pi-insert") && !document.querySelector(\'button[aria-label="打开测试结果"]\')'), true, '默认构建不得包含 #95 测试结果入口');
+
+    // 2. [ordinary-read-image] -> zero image cards, zero canvas writes
+    await sendPrompt('[ordinary-read-image]', '已读取现有图片 existing.png');
+    assert.equal(await panel.ui('document.querySelectorAll(".pi-image-card").length'), 0, '普通 read 图片不得显示生成图卡片');
+    assert.deepEqual(await pages(editor), [original, original]);
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+
+    // 3. [code-render-image] -> 1 project-owned 24x18 PNG card under final assistant reply (NOT inside <details>), zero auto-writes
+    await sendPrompt('[code-render-image]', '已完成代码绘制');
+    await wait(async () => (await cardPreviewSize())?.[0] === 24 && (await cardPreviewSize())?.[1] === 18, '生成图卡片渲染 24x18 PNG 预览');
+    assert.equal(await panel.ui('document.querySelectorAll(".pi-image-card").length'), 1, '应仅渲染 1 张生成图卡片');
+    assert.equal(await panel.ui(`(() => {
+      const card = document.querySelector(".pi-image-card");
+      const msgs = [...document.querySelectorAll(".aui-assistant-message")];
+      const last = msgs.at(-1);
+      return !!card && !card.closest("details") && !!last && last.contains(card) && last.innerText.includes("已完成代码绘制");
+    })()`), true, '生成图卡片必须位于最终助手回复正文下方且不在折叠 <details> 中');
+    assert.deepEqual(await pages(editor), [original, original], '收到生成图绝不得自动写画布');
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+
+    // 4. Propose on File A Page One -> untrusted click & remote postMessage ignored -> Cancel
+    await proposeGenerated('Page One', '1:1', 'A');
+    await panel.ui(`document.querySelector(${JSON.stringify(cardAction('确认插入'))}).click()`);
+    await editor.ui(`window.chrome.webview.postMessage(JSON.stringify({channel:'pi-chat',cmd:'confirm_generated_insert',imageId:1,ticket:1}))`);
+    assert.deepEqual(await pages(editor), [original, original], '非用户点击或远程页面消息不得写入');
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+    await panel.click(cardAction('取消'));
+    await wait(async () => (await cardStatus()).includes('已取消'), '取消确认');
+    assert.deepEqual(await pages(editor), [original, original]);
+    assert.equal(await writes(editor), 0);
+
+    // 5. Same-file page switch (Page One -> Page Two) -> rejected, zero writes
+    await proposeGenerated('Page One', '1:1', 'A');
+    await editor.click('#page-two');
+    await confirmGenerated('回贴目标已变化');
+    assert.deepEqual(await pages(editor), [original, original]);
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+
+    // 6. Same-name cross-file switch (File A Page Two -> File B) -> rejected, zero writes on A & B
+    await proposeGenerated('Page Two', '1:2', 'A');
+    execFileSync(exe, [`figma://${design('B')}`], { env, timeout: 10000 });
+    const other = await openFixture('B');
+    await wait(() => panel.ui('document.hidden'), '切同名文件 B 隐藏 Pi');
+    await other.click('button[aria-label="Pi"]');
+    await wait(() => panel.ui('!document.hidden'), '在同名文件 B 重新打开 Pi');
+    await confirmGenerated('回贴目标已变化');
+    assert.deepEqual(await pages(editor), [original, original]);
+    assert.deepEqual(await pages(other), [original, original]);
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+    assert.equal(await images(other), 0);
+    assert.equal(await writes(other), 0);
+
+    // 7. Re-propose on File B Page One -> Confirm SUCCEEDS (24x18 Pi 生成图, exact PNG bytes, File A untouched)
+    await proposeGenerated('Page One', '1:1', 'B');
+    await confirmGenerated('已插入当前页面');
+    assert.deepEqual(await pages(other), [insertedGenerated, original], '文件 B Page One 应新增 1 个 24x18 的 Pi 生成图且保留原图层与选区');
+    assert.equal(await images(other), 1);
+    assert.equal(await writes(other), 1);
+    assert.deepEqual(await pages(editor), [original, original], '文件 A 必须完全不受影响');
+    assert.equal(await images(editor), 0);
+    assert.equal(await writes(editor), 0);
+
+    // 8. Blocked-renderer away/back race (#hold) -> SharedBuffer zeroed, zero late writes
+    const chromeTarget = await wait(async () => (await targets()).find(t => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(t.url)), '本地页签栏');
+    const chrome = await connect(chromeTarget);
+    await proposeGenerated('Page One', '1:1', 'B');
+    const imagesBeforeHold = await images(other);
+    const writesBeforeHold = await writes(other);
+    await other.send('Runtime.enable');
+    let blocked = false, released = false;
+    other.events.set('Runtime.consoleAPICalled', ({ args }) => {
+      if (args[0]?.value === 'Fixture renderer blocked') blocked = true;
+      if (args[0]?.value === 'Fixture renderer released') released = true;
+    });
+    await other.click('#hold');
+    await wait(() => blocked && !released, '源编辑器任务正在阻塞');
+    await panel.click(cardAction('确认插入'));
+    await wait(async () => (await cardStatus()).includes('正在插入'), '确认已提交，源编辑器仍阻塞');
+    await sleep(100);
+    await chrome.click('.tab[title="Disposable A #94"]');
+    await wait(() => panel.ui('document.hidden'), '派发等待时切离 B');
+    await chrome.click('.tab[title="Disposable B #94"]');
+    await wait(() => editor.ui('document.hidden'), '派发等待时已切回 B');
+    assert.equal(released, false, '切回时源编辑器仍未释放');
+    await wait(() => released, '源编辑器恢复处理排队任务');
+    await other.click('button[aria-label="Pi"]');
+    await wait(() => panel.ui('!document.hidden'), '切回 B 后重新打开 Pi');
+    await wait(async () => (await cardStatus()) !== '正在插入当前页面…', '确认结果已返回');
+    assert.match(await cardStatus(), /回贴目标已变化/, '离开并切回后共享内存令牌已清零，拒绝写入');
+    assert.equal(await images(other), imagesBeforeHold, '阻塞切走再切回不得调用 createImage');
+    assert.equal(await writes(other), writesBeforeHold, '阻塞切走再切回不得调用 createRectangle');
+    assert.deepEqual(await pages(other), [insertedGenerated, original]);
+    assert.deepEqual(await cardPreviewSize(), [24, 18]);
+    assert.equal(await panel.ui(`!document.querySelector(${JSON.stringify(cardAction('复制图片'))}).disabled`), true);
+
+    // 9. Read-only (createImage throw in default mode) & disconnect -> rejected cleanly, preview & copy preserved
+    for (const endpoint of ['#readonly-throw', '#disconnect']) {
+      await proposeGenerated('Page One', '1:1', 'B');
+      await other.click(endpoint);
+      const writesBefore = await writes(other);
+      await confirmGenerated('无法确认可写');
+      assert.deepEqual(await pages(other), [insertedGenerated, original]);
+      assert.equal(await writes(other), writesBefore, `${endpoint} 不得调用 createRectangle`);
+      await other.click('#edit');
+    }
+
+    // 10. Timeout (#block) -> unknown, zero late writes / zero retry, preview & copy preserved
+    await proposeGenerated('Page One', '1:1', 'B');
+    const imagesBeforeTimeout = await images(other);
+    const writesBeforeTimeout = await writes(other);
+    blocked = released = false;
+    await other.click('#block');
+    await wait(() => blocked, '源编辑器阻塞至超时');
+    await confirmGenerated('结果未知');
+    await wait(() => released, '模拟超时释放');
+    await sleep(2500);
+    assert.deepEqual(await pages(other), [insertedGenerated, original], '超时后不得迟到写入');
+    assert.equal(await images(other), imagesBeforeTimeout, '超时清零共享内存后不得迟到调用 createImage');
+    assert.equal(await writes(other), writesBeforeTimeout, '超时清零共享内存后不得迟到调用 createRectangle');
+
+    // 11. Click 「新建会话」 -> clears card and closes lightbox
+    await panel.click('button[aria-label="新建会话"]');
+    await wait(() => panel.ui('document.querySelectorAll(".pi-image-card").length === 0'), '新建会话清空生成图卡片');
+    assert.equal(await panel.ui('document.querySelector(".aui-image-lightbox")?.hidden === true'), true, '新建会话后灯箱保持关闭');
+
+    for (const file of ['B', 'A']) {
+      const selector = `.tab[title="Disposable ${file} #94"]`;
+      await chrome.ui(`document.querySelector(${JSON.stringify(selector + ' .close')})?.click()`);
+      await wait(() => chrome.ui(`!document.querySelector(${JSON.stringify(selector)})`), `关闭合成页签 ${file}`);
+    }
+    console.log('PASS #101: 默认构建 Windows WebView2 + Fake Pi 生成图卡片 + SharedBuffer 同步门全流程');
   } else {
   await panel.click('textarea');
   await panel.send('Input.insertText', { text: 'Disposable draft #94' });

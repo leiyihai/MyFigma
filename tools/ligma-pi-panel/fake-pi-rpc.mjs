@@ -1,5 +1,60 @@
-// Disposable fake Pi RPC endpoint for #96 automated tests (strict LF JSONL).
+// Disposable fake Pi RPC endpoint for #96/#101 automated tests (strict LF JSONL).
 import { appendFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c ^= bytes[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const typeBytes = Buffer.from(type, 'ascii');
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const crcInput = Buffer.concat([typeBytes, data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([len, typeBytes, data, crc]);
+}
+
+function makeSolidPngBase64(width, height, rgba) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  const rowSize = 1 + width * 4;
+  const raw = Buffer.alloc(rowSize * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * rowSize;
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      const off = row + 1 + x * 4;
+      raw[off] = rgba[0];
+      raw[off + 1] = rgba[1];
+      raw[off + 2] = rgba[2];
+      raw[off + 3] = rgba[3];
+    }
+  }
+  const idat = deflateSync(raw);
+  return Buffer.concat([
+    sig,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64');
+}
+
+const FAKE_ORDINARY_READ_PNG_B64 = makeSolidPngBase64(20, 14, [60, 110, 170, 255]);
+const FAKE_CODE_RENDER_PNG_B64 = makeSolidPngBase64(24, 18, [220, 110, 45, 255]);
+const FAKE_GEN_TOOL_PNG_B64 = makeSolidPngBase64(24, 18, [45, 175, 120, 255]);
 
 const logPath = process.env.FAKE_PI_LOG || '';
 const log = entry => {
@@ -8,6 +63,61 @@ const log = entry => {
 const writeRecord = obj => {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 };
+
+function emitToolStep(steps) {
+  for (const step of steps) {
+    writeRecord({
+      type: 'message_update',
+      assistantMessageEvent: {
+        type: 'toolcall_end',
+        toolCall: { id: step.id, name: step.name, arguments: step.args },
+      },
+    });
+    writeRecord({
+      type: 'tool_execution_start',
+      toolCallId: step.id,
+      toolName: step.name,
+      args: step.args,
+    });
+    writeRecord({
+      type: 'tool_execution_end',
+      toolCallId: step.id,
+      toolName: step.name,
+      isError: false,
+      result: { content: [{ type: 'text', text: step.executionText }] },
+    });
+  }
+  writeRecord({
+    type: 'message_end',
+    message: { role: 'assistant', stopReason: 'toolUse', content: [] },
+  });
+  for (const step of steps) {
+    writeRecord({
+      type: 'message_end',
+      message: {
+        role: 'toolResult',
+        toolCallId: step.id,
+        toolName: step.name,
+        isError: false,
+        content: step.resultContent,
+      },
+    });
+  }
+}
+
+function emitFinalReply(reply) {
+  writeRecord({ type: 'message_start', message: { role: 'assistant' } });
+  writeRecord({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: reply },
+  });
+  writeRecord({
+    type: 'message_end',
+    message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: reply }] },
+  });
+  writeRecord({ type: 'agent_end', messages: [], willRetry: false });
+  writeRecord({ type: 'agent_settled', aborted: false });
+}
 
 log({
   event: 'startup',
@@ -440,6 +550,74 @@ async function handleRecord(record) {
         const timer = setTimeout(() => finish(false), 15000);
         activeRun = { abort: () => finish(true) };
       });
+      return;
+    }
+
+    if (message.includes('[ordinary-read-image]')) {
+      emitToolStep([
+        {
+          id: 'tc-read-only',
+          name: 'read',
+          args: { path: 'existing.png' },
+          executionText: 'Read existing.png',
+          resultContent: [
+            { type: 'text', text: 'Read image existing.png' },
+            { type: 'image', mimeType: 'image/png', data: FAKE_ORDINARY_READ_PNG_B64 },
+          ],
+        },
+      ]);
+      emitFinalReply('已读取现有图片 existing.png（未生成新图）。');
+      return;
+    }
+
+    if (message.includes('[code-render-image]')) {
+      emitToolStep([
+        {
+          id: 'tc-write',
+          name: 'write',
+          args: { path: 'out.svg' },
+          executionText: 'Wrote out.svg',
+          resultContent: [{ type: 'text', text: 'Wrote out.svg' }],
+        },
+        {
+          id: 'tc-bash',
+          name: 'bash',
+          args: { command: 'render out.svg out.png' },
+          executionText: 'Rendered out.png (24x18)',
+          resultContent: [{ type: 'text', text: 'Rendered out.png (24x18)' }],
+        },
+      ]);
+      writeRecord({ type: 'message_start', message: { role: 'assistant' } });
+      emitToolStep([
+        {
+          id: 'tc-read-out',
+          name: 'read',
+          args: { path: 'out.png' },
+          executionText: 'Read out.png',
+          resultContent: [
+            { type: 'text', text: 'Read image out.png' },
+            { type: 'image', mimeType: 'image/png', data: FAKE_CODE_RENDER_PNG_B64 },
+          ],
+        },
+      ]);
+      emitFinalReply('已完成代码绘制并转为 PNG：\n\n![preview](out.png)');
+      return;
+    }
+
+    if (message.includes('[gen-image]')) {
+      emitToolStep([
+        {
+          id: 'tc-gen',
+          name: 'generate_image',
+          args: { prompt: message },
+          executionText: 'Generated 24x18 PNG',
+          resultContent: [
+            { type: 'text', text: 'Generated image' },
+            { type: 'image', mimeType: 'image/png', data: FAKE_GEN_TOOL_PNG_B64 },
+          ],
+        },
+      ]);
+      emitFinalReply('已通过生图工具生成结果。');
       return;
     }
 

@@ -1,6 +1,6 @@
 # Windows 自用 Ligma Pi 面板
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)及 [切模型后的缓存额度](0012-pi-usage-switch-cache.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)及 [真实生成图预览与回贴](0013-pi-generated-image-insert.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -193,9 +193,28 @@ node "$workflow/test-thread.mjs" "$scratch/dist"
 - 真实 Pi 1.8.0 只读对照使用独立临时会话，收到本机扩展的短、周、月额度窗口及重置时间；CLI 配置和默认会话未变。实际采样值不作为自动化预期值。
 - **实机报告与修正**：之前切回 GPT 或 DeepSeek 时，扩展为新选中的模型重发有效缓存，但面板把较早的额度采样时间当成迟到事件。`0012` 以本次发布时间和模型身份判定是否接收，仍显示原始采样时间；不同模型的迟到结果继续拒绝。重复选择当前模型不清空额度。合成 Design + 真实 Pi 扩展的 Windows WebView2 回归通过；用户随后用 `myfigma-ligma-pi-usage-0012.exe` 在真实 Design 复验 GPT → DeepSeek → GPT，确认额度及重置时间显示正常。
 
-## #101：真实生成图回贴未验收
+## #101：真实生成图预览与回贴（自动化通过，待实机复验）
 
-候选 `b2f0474` 未纳入默认构建：它会把普通工具图片也标记为生成图。#95 的测试图实机回贴已通过；不把测试图、替身或手动粘贴当作真实生图验收。独立伴随窗口 #93 不受影响。
+`0013-pi-generated-image-insert.patch` 将 `#95` 已验证的 SharedBuffer 同步门与稳定目标回贴核心转入默认 Windows 构建（`#95` 的 `.pi-insert` 测试图入口、硬编码 16×16 测试 PNG 与 `Pi 测试图` 标签仍严格限定在 `pi-insert-acceptance` 特性内，默认构建不包含任何测试图入口、测试标签或测试 PNG 字节），并接入本轮 Pi RPC 返回的结构化图片字节：
 
-- **原生生图能力**：独立 Pi 1.8.0 RPC 会话用 `openai-codex/gpt-6.2-sol` 收到参考 PNG；限定只用原生生图工具时，模型未返回图片。Pi 模型注册表按 `image` 类型查询为空，当前会话也没有已注册的生图工具。
-- **GPT 代码绘制实测**：用户在真实 Design 面板发出同类请求；GPT 写出 SVG，调用本地工具转成 PNG，`read` 的结构化 `toolResult` 确实返回非空的 `image/png`，且不是输入参考图。最后一条回复只含 Markdown 图片链接；面板目前把链接显示为 `[图片：…]`，没有把工具返回的 PNG 展示成结果卡片，未实机回贴。若采用代码绘制路径，接入应使用此次对话中已返回的图片字节，不跟随 Markdown 中的任意本地路径或 URL。
+- **同步门代次绑定（`src-tauri/src/pi_insert.rs`）**：提议阶段捕获并校验 `gate_epoch` 存入 `Confirmation`，提交阶段直接用 `pending.gate_epoch` 调用 `arm_gate`；即使 `source` 与 `documentEpoch` 未变，提议与确认之间发生的 `invalidate()` 也会立即令 `arm_gate` 返回 `None` / `Stale`。
+- **严格按回合归类与有界存储（`src-tauri/src/pi_chat.rs`）**：只使用本轮 Pi RPC 已返回的结构化 `{ type: "image", data, mimeType }` 块，绝不解析 Markdown 路径或抓取外链（`dist/pi-panel/markdown.js` 保持不变）。按回合记录 `turn_started_at`、用户参考 PNG 的 SHA-256、生产工具（`bash`/`write`/`edit`）执行前的普通 `read` 图片 SHA-256、`read` 调用路径、生产工具写提示及已升格去重集合：普通 `read`、执行生产工具（如 `bash("git status")`）后再读到的磁盘既有旧图（仅用 `std::fs::metadata` 校验修改时间 `modified + 2s < turn_started_at`，绝不读盘内容）、生产前旧图、用户参考图、`isError: true`、SVG 或损坏／超限图均不升格；仅升格助手内联图（`assistant`）、非 `read` 生图工具图（`tool`）及本轮新产出的代码渲染图（`code-render`）。统一校验尺寸（`1..=8192`）与大小（`<= 16 MiB`），PNG 保持原字节、JPEG/WebP/GIF 重编码为 PNG，按单调不复用 `imageId` 存入最多 32 张的有界存储；`process_exited` 仅作废待确认回贴并重置交互态、保留已生成图以便继续预览／复制／重新发起确认，仅在新建会话与关闭面板时清空存储。收到生成图绝不自动写画布。
+- **项目自有图片卡片与受控回贴（`dist/pi-panel/image-card.js` + `app.js` + `thread.js`）**：`thread.js` 保持纯展示且零画布写入调用，仅提供结果槽位，并在 `clear()` 回收 `blob:` 前先关闭预览灯箱；`image-card.js` 纯 DOM 渲染（零 `innerHTML`、严格 `blob:` URL）可点击放大的缩略图（复用现有灯箱）、像素尺寸、「插入当前页面」、「复制图片」、单活跃内联目标确认框（「确认插入」／「取消」）与状态行，并强制 `event.isTrusted && !document.hidden`。同轮后续助手消息到达时自动把卡片移至末条回复正文下方；目标变更、不可写或结果未知时保留预览与「复制图片」且不自动重试；确认成功按服务端存储的真实宽高在目标页视口中心新增 `Pi 生成图` 矩形图层，保留原图层与选区。
+
+### 自动化验证命令与结果
+
+```bash
+cargo test --manifest-path "$scratch/src-tauri/Cargo.toml" --locked --offline
+cargo test --manifest-path "$scratch/src-tauri/Cargo.toml" --features pi-insert-acceptance --locked --offline pi_
+node "$workflow/test-image-card.mjs" "$scratch/dist"
+node "$workflow/test-thread.mjs" "$scratch/dist"
+node "$workflow/test-reading.mjs" "$scratch/dist"
+node "$workflow/test-lifecycle.mjs" "$scratch/dist"
+node "$workflow/test-status-models.mjs" "$scratch/dist"
+node "$workflow/test-usage.mjs" "$scratch/dist"
+# 以下默认构建 Windows WebView2 端到端替身测试（无 pi-insert-acceptance 特性）须在普通用户权限（Medium Integrity）终端运行：
+node "$workflow/test-editor.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe" --generated-insert
+```
+
+- **自动化通过**：Rust 全量单测 86 通过 / 0 失败（5 忽略；`--features pi-insert-acceptance pi_` 29 通过 / 0 失败，3 忽略），覆盖 `invalidate()` 提议-提交竞态拒绝、`bash("git status")` + 既有磁盘旧图拒绝、`write` + `bash` + 新建磁盘 PNG 升格、`process_exited` 作废门控但保留已生成图、普通 `read` 拒绝、参考图排除、专用工具图与助手内联图升格、JPEG 重编码、错误／SVG／损坏拒绝、32 张上限淘汰、服务端字节查表确认／取消／陈旧／不可用／未知结果不重试／复制图片及新建会话清理；`test-image-card.mjs`（含 `process_exited` 重置确认态/保留卡片复制与 `new_session` 关闭灯箱）与既有前端回归（`test-thread.mjs`、`test-reading.mjs`、`test-lifecycle.mjs`、`test-status-models.mjs`、`test-usage.mjs`）全部通过；`test-editor.mjs --generated-insert` 与 `fake-pi-rpc.mjs` 通过 `node --check` 校验（当前提权终端为 High Integrity，WebView2 忽略调试参数，需在普通用户权限终端执行 `--generated-insert` 端到端跑通）；`0001`–`0013` 在干净 `06b9bd77d460120a3330ac84c06fb37b270b9925` 通过 `git show HEAD:... | git apply --check --whitespace=error-all -`；默认候选构建 `myfigma-ligma-pi-101.exe`、`myfigma-ligma-pi-test.exe` 与 `--features pi-insert-acceptance` 回归构建 `myfigma-ligma-pi-101-acceptance.exe` 均通过 `--locked --offline` release 编译，且默认构建二进制已验证不含 `#95` 硬编码测试 PNG、`Pi 测试图` 与 `打开测试结果` 字符串。
+- **待实机验收（尚未在真实 Design 中验证）**：需先在普通用户权限（Medium Integrity）终端运行 `test-editor.mjs <path>/myfigma-ligma-pi-test.exe --generated-insert`，随后退出旧自用版并启动 `myfigma-ligma-pi-101.exe`，在可丢弃的真实 Design 中用代码绘图（如 GPT-6.2 Sol 输出 SVG → PNG）复验「发送参考 PNG → 面板在回复下方直接显示结果卡片（点击可放大）→ 点击『插入当前页面』核对目标 → 确认后仅在目标页新增对应尺寸的『Pi 生成图』且原图层与选区不变 → 切页／同名跨文件拒写且保留『复制图片』→ 新建会话清卡片与灯箱」。未完成实机复验前不关闭 `#101`；独立伴随窗口 `#93` 不受影响。
