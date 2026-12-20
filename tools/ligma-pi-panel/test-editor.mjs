@@ -26,10 +26,12 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
   #editor.agents #sidebar { width:48px }
   #editor.agents #sidebar-row { flex-direction:column }
   #editor.agents #sidebar-row nav { flex:1 }
-  #agents-heading { display:none; position:absolute; left:48px; top:56px; height:40px; width:310px }
-  #editor.agents #agents-heading { display:block }
+  #agents-heading { display:none; position:absolute; left:48px; top:0; height:56px; width:310px }
+  #native-agents-heading { display:none; position:absolute; left:48px; top:56px; height:40px; width:310px }
+  #resize-agents { display:none; position:absolute; left:354px; top:96px; bottom:0; width:5px; z-index:2 }
+  #editor.agents :is(#agents-heading,#native-agents-heading,#resize-agents) { display:block }
   #agents-slot { display:flex; margin-top:96px; position:relative; z-index:1 }
-  #agents-inner { display:flex }
+  #agents-inner { display:flex; padding-right:1px }
   #left.agents { border-right:1px solid #ccd; box-sizing:border-box; background:#eef }
   [data-testid="navigation-bar"] { width:48px; display:flex; flex-direction:column; justify-content:space-between; background:#eee }
   #left { width:260px }
@@ -45,6 +47,8 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
   </nav>
 </div></aside>
 <button id="agents-heading" onclick="this.textContent='Heading clicked'">File / plan heading</button>
+<div id="native-agents-heading" data-testid="canvas-action-panel-header">Native Agents heading</div>
+<div id="resize-agents" data-testid="leftPanelContainer.resizablePanel"></div>
 <div id="agents-slot"><div id="agents-inner"></div></div>
 <main id="canvas"><button onclick="this.textContent='Canvas ' + (++this.value)">Canvas</button></main>
 <aside id="properties">
@@ -58,6 +62,7 @@ const fixture = `<!doctype html><title>Disposable editor #94</title>
     const region = document.createElement('section');
     region.id = 'left';
     region.className = agents ? 'agents' : '';
+    if (agents) region.setAttribute('data-testid', 'assistant-thread-view');
     region.innerHTML = agents ? '<button>New chat</button>' :
       '<div data-testid="left-panel-body" style="height:100%">Layers content</div>';
     region.querySelector('button')?.addEventListener('click', event => { event.target.textContent = 'New chat clicked'; });
@@ -187,8 +192,9 @@ try {
   await editor.click('#left button');
   assert.equal(await editor.ui('document.querySelector("#left button").textContent'), 'New chat clicked');
   await editor.click('button[aria-label="Pi"]');
-  const agentsOpen = () => panel.ui('Math.abs(innerWidth - 310) <= 2 && !document.hidden');
-  await wait(agentsOpen, 'Pi 在 310px Agents 内容区可见（与竖栏隔多个容器）');
+  const agentsHeight = await editor.ui('innerHeight - document.querySelector("#native-agents-heading").getBoundingClientRect().top');
+  const agentsOpen = () => panel.ui(`Math.abs(innerWidth - 306) <= 2 && Math.abs(innerHeight - ${agentsHeight}) <= 2 && !document.hidden`);
+  await wait(agentsOpen, 'Pi 在 Agents 内容区可见并为原生调整宽度保留边缘');
   assert.equal(await panel.ui('document.querySelector("textarea").value'), 'Disposable draft #94');
   assert.equal(await panel.ui('!!document.querySelector("img")'), true);
   await editor.click('#agents-heading');
