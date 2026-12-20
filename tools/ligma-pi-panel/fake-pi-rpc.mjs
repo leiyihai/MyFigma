@@ -384,6 +384,24 @@ async function handleRecord(record) {
     });
     return;
   }
+  if (record.type === 'get_commands') {
+    const skill = existsSync(join(process.cwd(), 'fixture-workspace-b')) ? 'skill:local-b' : 'skill:local-default';
+    writeRecord({
+      id, type: 'response', command: 'get_commands', success: true,
+      data: { commands: [
+        { name: 'skill:grill-with-docs', source: 'skill', sourceInfo: { scope: 'user' } },
+        { name: 'draft-design', source: 'prompt', sourceInfo: { scope: 'user' } },
+        { name: skill, source: 'skill', sourceInfo: { scope: 'project', path: 'must-not-leak' } },
+        { name: 'terminal-test', description: 'Terminal dialog', source: 'extension' },
+      ] },
+    });
+    return;
+  }
+  if (record.type === 'compact') {
+    await new Promise(resolve => setTimeout(resolve, 400));
+    writeRecord({ id, type: 'response', command: 'compact', success: true, data: { result: {} } });
+    return;
+  }
   if (record.type === 'get_available_models') {
     writeRecord({
       id,
@@ -620,6 +638,15 @@ async function handleRecord(record) {
   if (record.type === 'prompt') {
     const message = String(record.message ?? '');
     const images = Array.isArray(record.images) ? record.images : [];
+    if (message.trim() === '/terminal-test') {
+      const uiId = 'terminal-test-confirm';
+      const answer = new Promise(resolve => pendingUi.set(uiId, resolve));
+      writeRecord({ type: 'extension_ui_request', id: uiId, method: 'confirm', title: 'Terminal only' });
+      await answer;
+      writeRecord({ type: 'extension_ui_request', method: 'notify', message: 'Extension cancellation detail' });
+      writeRecord({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'handled' } });
+      return;
+    }
     if (message.includes('[cancel-new-session]')) cancelNextNewSession = true;
     if (message.includes('[ignore-eof]')) {
       ignoreEof = true;

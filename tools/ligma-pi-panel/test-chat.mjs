@@ -2,15 +2,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkWorkspaceSlash } from './workspace-slash-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const exe = resolve(process.argv[2]);
 const realPi = process.argv.includes('--real-pi');
+const workspaceSlash = process.argv.includes('--workspace-slash');
+assert.ok(!realPi || !workspaceSlash, '工作区端到端测试仅使用 Fake Pi');
 const fixtureName = 'myfigma-ligma-pi-test';
 assert.equal(basename(exe), `${fixtureName}.exe`, '只允许使用一次性构建 myfigma-ligma-pi-test.exe');
 assert.ok(statSync(exe).isFile(), '未找到测试构建');
@@ -28,7 +31,16 @@ const temp = mkdtempSync(join(tmpdir(), 'myfigma-pi-chat-'));
 const sessionDir = join(temp, 'sessions');
 const fakeLog = join(temp, 'fake-pi.jsonl');
 const fakeScript = join(__dirname, 'fake-pi-rpc.mjs');
-const workspace = resolve(__dirname, '..', '..');
+const workspace = workspaceSlash ? join(temp, 'Fixture Default') : resolve(__dirname, '..', '..');
+const secondWorkspace = join(temp, '工作区 B');
+const missingWorkspace = join(temp, '失效工作区');
+if (workspaceSlash) {
+  for (const dir of [workspace, secondWorkspace, sessionDir]) mkdirSync(dir);
+  writeFileSync(join(secondWorkspace, 'fixture-workspace-b'), '');
+  writeFileSync(join(sessionDir, 'workspaces.json'), JSON.stringify({
+    default: workspace, recent: [workspace, secondWorkspace, missingWorkspace],
+  }));
+}
 
 function snapshotCliState() {
   const agentDir = join(homedir(), '.pi', 'agent');
@@ -177,7 +189,7 @@ async function pastePng(panel, b64 = PNG_TEST_B64) {
   })()`), '粘贴参考 PNG 解码预览');
 }
 
-try {
+validation: try {
   const editorTarget = await wait(async () => (await targets()).find(t => t.url.includes(key)), '一次性 Design 页签');
   const editor = await connect(editorTarget);
   editor.events.set('Fetch.requestPaused', ({ requestId }) => {
@@ -196,6 +208,11 @@ try {
   const panelTarget = await wait(async () => (await targets(join(profile, 'PiDraftWebView'))).find(t => t.url.endsWith('/pi-draft.html')), '本地 Pi WebView');
   const panel = await connect(panelTarget);
   await wait(() => panel.ui('!document.hidden && !!document.querySelector(\'button[aria-label="发送"]\') && !!document.querySelector(".aui-thread-viewport")'), 'Pi 聊天界面与发送按钮可见');
+
+  if (workspaceSlash) {
+    await checkWorkspaceSlash({ panel, pastePng, readFakeLog, wait, workspace, secondWorkspace, missingWorkspace });
+    break validation;
+  }
 
   if (!realPi) {
     // 0. Subscription usage renders via structured Pi event as glanceable SVG icons + summary aria-label,
