@@ -317,7 +317,7 @@
       el('lang-menu').setAttribute('aria-expanded', String(open));
     }
 
-    function setLang(lang) {
+    function setLang(lang, persist = true) {
       if (lang === 'auto') {
         const sys = navigator.language.toLowerCase();
         // 匹配字典键名，匹配不到则默认 en
@@ -362,7 +362,7 @@
       if (el('lang-list').contains(document.activeElement)) el('lang-menu').focus();
       toggleLangList(false);
       renderEditState();
-      saveSettings();
+      if (persist) savePreferences();
     }
 
     function editText(key) {
@@ -615,17 +615,14 @@
       if (!msg) return;
       if (msg.type === 'init-settings') {
         var s = msg.settings;
-        // 首次或重载时，边距数值初始化（如果之前保存过则读，否则默认0）
+        // Startup preferences can arrive after the preview; never overwrite image margins.
         originalOverlap = !!s.overlap;
         deleteBatchOriginals = false;
-        if (!editState) marginFields.forEach(k => { el(k).value = s[k] ?? 0; });
-        // The saved aggregate may be stale; always derive it from the four sides.
-        syncAllFromSides();
         if (s.batchMode) {
           el('batchMode').checked = true;
           switchBatchMode();
         }
-        setLang(s.lang || 'auto');
+        setLang(s.lang || 'auto', false);
         updateUIState();
         syncGuidesFromInputs();
       }
@@ -718,15 +715,20 @@
 
     var activeGuide = null;
     ['top','bottom','left','right'].forEach(dir => { el('g-'+dir).onmousedown = (e) => { if(e.button === 0 && !state.isPanMode && !el('margin-panel').hidden) { activeGuide = dir; e.stopPropagation(); } }; });
+    const oppositeGuide = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
     function dragGuide(e) {
-        var rect = el('preview-img').getBoundingClientRect();
-        if (activeGuide === 'top') el('top').value = Math.max(0, Math.round((e.clientY - rect.top) / state.zoom));
-        if (activeGuide === 'bottom') el('bottom').value = Math.max(0, Math.round((rect.bottom - e.clientY) / state.zoom));
-        if (activeGuide === 'left') el('left').value = Math.max(0, Math.round((e.clientX - rect.left) / state.zoom));
-        if (activeGuide === 'right') el('right').value = Math.max(0, Math.round((rect.right - e.clientX) / state.zoom));
-        syncAllFromSides();
-        syncGuidesFromInputs();
-        saveSettings();
+      if (state.imgW <= 0 || state.imgH <= 0) return;
+      var rect = el('preview-img').getBoundingClientRect();
+      var distances = { top: e.clientY - rect.top, bottom: rect.bottom - e.clientY,
+        left: e.clientX - rect.left, right: rect.right - e.clientX };
+      var axisSize = activeGuide === 'top' || activeGuide === 'bottom' ? state.imgH : state.imgW;
+      var opposite = Math.max(0, Number(el(oppositeGuide[activeGuide]).value) || 0);
+      // Leave 1px both in the displayed geometry and after raster rounding.
+      var max = Math.min(Math.floor(axisSize - opposite - 1), Math.round(axisSize) - Math.round(opposite) - 1);
+      el(activeGuide).value = Math.max(0, Math.min(max, Math.round(distances[activeGuide] / state.zoom)));
+      syncAllFromSides();
+      syncGuidesFromInputs();
+      rememberPlainMargins();
     }
     function syncGuidesFromInputs() { if(state.imgW === 0) return; var t = Number(el('top').value) || 0, b = Number(el('bottom').value) || 0, l = Number(el('left').value) || 0, r = Number(el('right').value) || 0; var halfHit = 10 / state.zoom; el('g-top').style.top = (t - halfHit) + 'px'; el('g-bottom').style.top = (state.imgH - b - halfHit) + 'px'; el('g-left').style.left = (l - halfHit) + 'px'; el('g-right').style.left = (state.imgW - r - halfHit) + 'px'; }
 
@@ -742,11 +744,11 @@
       parent.postMessage({ pluginMessage: { type: 'batch-mode', enabled } }, '*');
       renderEditState();
     }
-    el('batchMode').onchange = () => { switchBatchMode(); saveSettings(); };
+    el('batchMode').onchange = () => { switchBatchMode(); savePreferences(); };
     el('overlap').onchange = () => {
       if (editState) editState.overlap = el('overlap').checked;
       else if (currentProcessingMode() === 'original') originalOverlap = el('overlap').checked;
-      saveSettings();
+      savePreferences();
     };
     el('deleteOriginal').onchange = () => {
       deleteBatchOriginals = canDeleteBatchOriginals() && !batchJob && el('deleteOriginal').checked;
@@ -775,15 +777,16 @@
         top: Number(el('top').value), bottom: Number(el('bottom').value), left: Number(el('left').value), right: Number(el('right').value), all: Number(el('all').value), overlap: el('overlap').checked, batchMode: el('batchMode').checked, lang: currentLang
       };
     }
-    function saveSettings() {
-      var settings = currentSettings();
-      if (settings.batchMode) {
-        for (var key of marginFields) settings[key] = Number(singleInputs[key]) || 0;
-      } else if (plainImageState) {
-        plainMargins[plainImageState.id] = Object.fromEntries(marginFields.map(k => [k, settings[k]]));
+    function rememberPlainMargins() {
+      if (plainImageState && !el('batchMode').checked) {
+        plainMargins[plainImageState.id] = Object.fromEntries(sideFields.map(k => [k, Number(el(k).value)]));
       }
+    }
+
+    function savePreferences() {
       // Persist the original-output gap preference, not the edited component's value.
-      parent.postMessage({ pluginMessage: { type: 'save-only', ...settings, overlap: originalOverlap }}, '*');
+      parent.postMessage({ pluginMessage: { type: 'save-only', overlap: originalOverlap,
+        batchMode: el('batchMode').checked, lang: currentLang }}, '*');
     }
 
     function syncAllFromSides() {
@@ -799,7 +802,7 @@
         if (id === 'all') sideFields.forEach(key => { el(key).value = input.value; });
         else syncAllFromSides();
         syncGuidesFromInputs();
-        saveSettings();
+        rememberPlainMargins();
       };
       input.addEventListener('input', applyMarginInput);
       input.addEventListener('keydown', event => {
@@ -897,7 +900,7 @@
         el('all').value = rounded.left;
       }
       syncGuidesFromInputs();
-      saveSettings();
+      rememberPlainMargins();
     }
 
     function samplingSize(source) {

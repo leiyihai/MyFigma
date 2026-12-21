@@ -1,14 +1,14 @@
 {
   "name": "Power-Slice",
   "api": "1.0.0",
-  "main": "dist/code-v6.js",
+  "main": "dist/code-v7.js",
   "capabilities": [],
   "enableProposedApi": false,
   "documentAccess": "dynamic-page",
   "editorType": [
     "figma"
   ],
-  "ui": "dist/ui-v6.html",
+  "ui": "dist/ui-v7.html",
   "networkAccess": {
     "allowedDomains": [
       "none"

@@ -488,11 +488,8 @@ test('arrow keys move fractional margins and their guides by one pixel, stopping
 
 test('mixed side margins keep the unified field empty and safe to step', async ({ page }) => {
   await openPreview(page);
-  // A reload may carry a stale aggregate; the panel must derive it from the four sides.
-  await page.evaluate(() => window.postMessage({ pluginMessage: { type: 'init-settings', settings: {
-    top: 10, bottom: 10, left: 10, right: 10, all: 0, overlap: false, batchMode: false, lang: 'zh'
-  } } }, '*'));
   const all = page.locator('#all');
+  await all.fill('10');
   await expect(all).toHaveValue('10');
   await page.locator('#left').fill('3');
   await expect(all).toHaveValue('');
@@ -564,6 +561,42 @@ test('fractional margins put every visible guide at the submitted slice boundary
       if(side === 'left')return (line.x + line.width / 2 - image.x) / scale;
       return (image.right - line.x - line.width / 2) / scale;
     }, side)).toBeCloseTo(12.5, 1);
+  }
+});
+
+test('late startup preferences cannot overwrite the selected image margins', async ({ page }) => {
+  await openPreview(page);
+  await page.evaluate(async () => {
+    const bytes = new Uint8Array(await (await fetch(document.querySelector('#preview-img').src)).arrayBuffer());
+    const send = msg => window.postMessage({ pluginMessage: msg }, '*');
+    send({ type: 'update-preview', bytes, width: 197, height: 64,
+      plainImage: { id: 'tab', name: '通用TAB', width: 197, height: 64 } });
+    send({ type: 'init-settings', settings: {
+      top: 69, bottom: 73, left: 9, right: 80, batchMode: false, overlap: true, lang: 'en'
+    } });
+  });
+  await expect(page.locator('#preview-name')).toHaveText('通用TAB');
+  await expect(page.locator('#current-lang-code')).toHaveText('EN');
+  for (const side of ['top', 'bottom', 'left', 'right', 'all']) {
+    await expect(page.locator('#' + side)).toHaveValue('0');
+  }
+});
+
+test('dragging past an opposing guide leaves a one-pixel stretchable band', async ({ page }) => {
+  await openPreview(page);
+  await page.locator('#all').fill('10');
+  const image = await page.locator('#preview-img').boundingBox();
+  const scale = image.width / 100;
+  for (const [side, opposite, startX, startY, endX, endY, limit] of [
+    ['bottom', 'top', 50, 70, 50, -5, '69'],
+    ['right', 'left', 90, 40, -5, 40, '89']
+  ]) {
+    await page.mouse.move(image.x + startX * scale, image.y + startY * scale);
+    await page.mouse.down();
+    await page.mouse.move(image.x + endX * scale, image.y + endY * scale);
+    await page.mouse.up();
+    await expect(page.locator('#' + side)).toHaveValue(limit);
+    await expect(page.locator('#' + opposite)).toHaveValue('10');
   }
 });
 

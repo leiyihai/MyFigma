@@ -6,8 +6,7 @@ import { nineSliceImageSize, parseSliceGeometry, scaleMargins, validMargins, typ
 const NINE_SLICE_RECORD_KEY = 'myfigma.nineSlice.v1';
 
 type Language = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr';
-type Settings = {
-  top: number; bottom: number; left: number; right: number; all: number;
+type Preferences = {
   overlap: boolean; batchMode: boolean;
   lang: Language | 'auto'; settingsVersion: number;
 };
@@ -28,9 +27,11 @@ type BatchPixels = Omit<CompactRequest, 'type'> & {
   type: 'batch-pixels'; token: number; index: number;
   issue?: 'margins' | 'processing' | 'unreadable';
 };
-type SingleWrite = Settings & { type: 'generate' | 'update-component' | 'upgrade-component'; targetId: string };
+type SingleWrite = Margins & Omit<Preferences, 'settingsVersion'> & {
+  type: 'generate' | 'update-component' | 'upgrade-component'; targetId: string;
+};
 type PluginMessage = BatchStart | BatchPixels | { type: 'batch-mode'; enabled: boolean } |
-  (Settings & { type: 'save-only' }) | SingleWrite | CompactRequest |
+  (Omit<Preferences, 'settingsVersion'> & { type: 'save-only' }) | SingleWrite | CompactRequest |
   { type: 'ui-ready' } | { type: 'locate-main-component' };
 type ImageNode = SceneNode & GeometryMixin;
 
@@ -60,10 +61,9 @@ type Upgradeable = {
 
 figma.showUI(__html__, { width: 360, height: 620, themeColors: true });
 let currentLang: Language = 'en';
-// Only persist preferences. Deletion consent belongs to a single batch-start request.
-function preferences({ top = 0, bottom = 0, left = 0, right = 0, all = 0,
-  overlap = false, batchMode = false, lang = 'auto' }: Partial<Settings>): Settings {
-  return { top, bottom, left, right, all, overlap, batchMode, lang, settingsVersion: 2 };
+// Margins belong to the current image/session, and deletion consent to the batch request.
+function preferences({ overlap = false, batchMode = false, lang = 'auto' }: Partial<Preferences>): Preferences {
+  return { overlap, batchMode, lang, settingsVersion: 2 };
 }
 const notifications = {
   zh: { no_img: '❌ 请在画布选中图片图层', success: '✅ 九宫格组件已生成' },
@@ -400,7 +400,7 @@ async function sendSelectionToUI() {
 }
 
 async function initSettings() {
-  let saved: Partial<Settings> = {};
+  let saved: Partial<Preferences> = {};
   try {
     saved = await figma.clientStorage.getAsync('nineSliceSettings') || {};
   } catch (error) {
@@ -922,7 +922,7 @@ function notifyInvalidMargins(where: 'image' | 'canvas'): void {
 }
 
 /** Manually upgrade the selected plain single-image main component, keeping its identity and canvas size. */
-async function upgradePlainComponent(upgrade: Upgradeable, msg: Settings): Promise<void> {
+async function upgradePlainComponent(upgrade: Upgradeable, msg: SingleWrite): Promise<void> {
   const canvas: Size = { width: upgrade.component.width, height: upgrade.component.height };
   const margins: Margins = { left: msg.left, top: msg.top, right: msg.right, bottom: msg.bottom };
   if (!planFits(upgrade.imageSize, margins, msg.overlap)) { notifyInvalidMargins('image'); return; }
