@@ -26,6 +26,9 @@ export const pigmaFixture = `
   <div role="menuitem" id="ctx-group">Group selection</div>
   <div role="menuitem" id="ctx-rename-page">Rename page</div>
   <div role="menuitem" id="ctx-plugins">Plugins</div>
+  <div role="menuitem" id="ctx-history">Show version history</div>
+  <div role="menuitem" id="ctx-library">Library</div>
+  <div role="menuitem" id="ctx-trash">Move to trash</div>
 </div>
 <div data-testid="assistant-thread-view">
   <div data-testid="chat-threads-header"><button id="new-native-chat">New chat</button></div>
@@ -53,7 +56,10 @@ export async function checkPigmaLocale({ editor, wait }) {
     && document.querySelector('#ctx-ui').textContent === '显示/隐藏界面'
     && document.querySelector('#ctx-group').textContent === '编组所选内容'
     && document.querySelector('#ctx-rename-page').textContent === '重命名页面'
-    && document.querySelector('#ctx-plugins').textContent === '插件'`), 'Figma 编辑器属性栏、图片条、右键菜单与原生 Agents 汉化');
+    && document.querySelector('#ctx-plugins').textContent === '插件'
+    && document.querySelector('#ctx-history').textContent === '查看历史版本'
+    && document.querySelector('#ctx-library').textContent === '组件库'
+    && document.querySelector('#ctx-trash').textContent === '移到回收站'`), 'Figma 编辑器属性栏、图片条、右键菜单与原生 Agents 汉化');
   assert.deepEqual(
     await editor.ui(`['private-title','private-tree','private-layer','private-chat','unknown-control','free-badge'].map(id => document.getElementById(id).textContent)`),
     ['Home', 'Fill', 'Export', 'Build with code', 'Untranslated example', 'Free'],
