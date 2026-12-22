@@ -28,14 +28,13 @@ for (const origin of ['https://www.figma.com', 'https://untrusted.example']) {
       </script>` }));
     await page.goto(host);
     const ui = page.frameLocator('iframe[title="bridge"]').frameLocator('iframe[title="preview"]');
-    await expect(ui.locator('#top')).toHaveValue('0');
+    await expect(ui.locator('#current-lang-code')).toHaveText('ZH');
     await page.evaluate(() => {
       frames[0].frames[0].postMessage({ pluginMessage: { type: 'init-settings', settings: {
-        top: 12.5, bottom: 10, left: 10, right: 10, all: 0,
-        overlap: false, keepOriginal: true, batchMode: false, lang: 'zh'
+        overlap: false, batchMode: false, lang: 'en'
       } } }, '*');
     });
-    await expect(ui.locator('#top')).toHaveValue(trusted ? '12.5' : '0');
+    await expect(ui.locator('#current-lang-code')).toHaveText(trusted ? 'EN' : 'ZH');
     await page.evaluate(async () => {
       const canvas = document.createElement('canvas');
       canvas.width = 100; canvas.height = 80;
@@ -55,14 +54,14 @@ for (const origin of ['https://www.figma.com', 'https://untrusted.example']) {
 
     await expect(ui.locator('#preview-img')).toBeVisible();
     await expect(ui.locator('#empty-hint')).toBeHidden();
-    const top = ui.getByRole('spinbutton', { name: '上', exact: true });
+    const top = ui.getByRole('spinbutton', { name: 'Top', exact: true });
     await top.fill('7.5');
     await top.press('ArrowUp');
     await expect(top).toHaveValue('8.5');
-    await ui.getByRole('spinbutton', { name: '左', exact: true }).fill('3');
+    await ui.getByRole('spinbutton', { name: 'Left', exact: true }).fill('3');
     // Click in the script-only sandbox: an HTML form submit would be blocked here.
-    await ui.getByRole('button', { name: '生成九宫格组件', exact: true }).click();
-    await ui.getByRole('button', { name: '生成九宫格图片', exact: true }).click();
+    await ui.getByRole('button', { name: 'Generate 9-Slice', exact: true }).click();
+    await ui.getByRole('button', { name: 'Generate Compact Image', exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.generationRequests)).toEqual([
       { type: 'generate-compact-component', sourceId: 'panel-art', margins: { top: 9, bottom: 0, left: 3, right: 0 } },
       { type: 'generate-compact-image', sourceId: 'panel-art', margins: { top: 9, bottom: 0, left: 3, right: 0 } }

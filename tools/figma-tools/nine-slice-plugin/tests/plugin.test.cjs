@@ -494,16 +494,17 @@ test('creation failure rolls back components and preserves originals', async () 
   assert.ok(env.created[0].removed);
   assert.equal(env.sources[0].removed, undefined);
 });
-test('legacy single generation converts only the first image without deleting it and restores saved settings', async () => {
+test('legacy single generation converts only the first image without deleting it', async () => {
   const env = setup([[100, 80], [60, 60]], { saved: { left: 5, lang: 'zh', overlap: false } });
   await new Promise(setImmediate);
   const init = env.messages.find(msg => msg.type === 'init-settings');
-  assert.equal(init.settings.left, 5);
+  assert.equal(init.settings.lang, 'zh');
+  assert.ok(!Object.hasOwn(init.settings, 'left'));
   assert.equal(init.settings.batchMode, false);
   assert.equal(init.settings.settingsVersion, 2);
   await env.figma.ui.onmessage({ ...env.settings, type: 'save-only', left: 6 });
   assert.equal(env.created.length, 0);
-  assert.equal(env.saved.at(-1).value.left, 6);
+  assert.ok(!Object.hasOwn(env.saved.at(-1).value, 'left'));
   for (const [index, legacyOptions] of [{}, { keepOriginal: false }, { deleteOriginal: true }].entries()) {
     const { keepOriginal, ...request } = env.settings;
     env.figma.currentPage.selection = [...env.sources];
@@ -528,7 +529,7 @@ test('single original output slices the source hash on the rounded layer canvas'
   assert.deepEqual([env.sources[0].width, env.sources[0].height], [71.4, 59.54]);
 });
 
-test('settings preserve batch and gap preferences without loading or saving deletion consent', async () => {
+test('settings preserve batch and gap preferences without loading or saving margins or deletion consent', async () => {
   const readSettings = async env => {
     await new Promise(setImmediate);
     return env.messages.find(msg => msg.type === 'init-settings').settings;
@@ -537,18 +538,19 @@ test('settings preserve batch and gap preferences without loading or saving dele
   const fresh = await readSettings(setup());
   const legacy = await readSettings(setup([[100, 80]], { saved: legacyPrefs }));
   assert.deepEqual([fresh.overlap, fresh.batchMode], [false, false]);
-  assert.deepEqual([legacy.overlap, legacy.batchMode, legacy.left], [false, false, 7]);
+  assert.deepEqual([legacy.overlap, legacy.batchMode], [false, false]);
 
   const current = setup([[100, 80]], { saved: { ...legacyPrefs, settingsVersion: 2 } });
   const init = await readSettings(current);
-  assert.deepEqual([init.overlap, init.batchMode, init.left], [true, true, 7]);
+  assert.deepEqual([init.overlap, init.batchMode], [true, true]);
   await current.figma.ui.onmessage({ type: 'save-only', ...legacyPrefs });
   const stored = current.saved.at(-1).value;
   assert.equal(stored.settingsVersion, 2);
-  assert.deepEqual([stored.overlap, stored.batchMode, stored.left], [true, true, 7]);
+  assert.deepEqual([stored.overlap, stored.batchMode], [true, true]);
   for (const settings of [fresh, legacy, init, stored]) {
-    assert.ok(!Object.hasOwn(settings, 'keepOriginal'));
-    assert.ok(!Object.hasOwn(settings, 'deleteOriginal'));
+    for (const key of ['top', 'bottom', 'left', 'right', 'all', 'keepOriginal', 'deleteOriginal']) {
+      assert.ok(!Object.hasOwn(settings, key), `unexpected preference: ${key}`);
+    }
   }
 });
 
