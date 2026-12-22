@@ -4,6 +4,8 @@ import { applyNineSliceComponent, createNineSliceComponent } from '../packages/n
 import { nineSliceImageSize, parseSliceGeometry, scaleMargins, validMargins, type SliceGeometry } from '../packages/nine-slice/src/record';
 
 const NINE_SLICE_RECORD_KEY = 'myfigma.nineSlice.v1';
+const NINE_SLICE_SHARED_NAMESPACE = 'myfigma_nine_slice';
+const NINE_SLICE_SHARED_KEY = 'record';
 
 type Language = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr';
 type Preferences = {
@@ -159,8 +161,60 @@ function deriveSlice(component: ComponentNode): { margins: Margins; overlap: boo
     }
   };
 }
+function readPrivateRecord(component: ComponentNode): { ok: boolean; value: string } {
+  try {
+    return { ok: true, value: component.getPluginData(NINE_SLICE_RECORD_KEY) };
+  } catch {
+    return { ok: false, value: '' };
+  }
+}
+function readSharedRecord(component: ComponentNode): string {
+  const shared = component as ComponentNode & { getSharedPluginData?: (ns: string, key: string) => string };
+  if (typeof shared.getSharedPluginData !== 'function') return '';
+  try {
+    return shared.getSharedPluginData(NINE_SLICE_SHARED_NAMESPACE, NINE_SLICE_SHARED_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+function readNineSliceRecord(component: ComponentNode): string {
+  const priv = readPrivateRecord(component);
+  if (priv.ok && priv.value) return priv.value;
+  return readSharedRecord(component);
+}
+function isMissingPluginIdError(error: unknown): boolean {
+  if ((figma as unknown as { __pigmaNoPluginId?: boolean }).__pigmaNoPluginId === true) return true;
+  const message = error && typeof error === 'object' && 'message' in error
+    ? String(error.message)
+    : String(error ?? '');
+  return /plugin.?id|without an id|from a plugin|not running.*plugin/i.test(message);
+}
+function writeSharedRecord(component: ComponentNode, raw: string): boolean {
+  const shared = component as ComponentNode & { setSharedPluginData?: (ns: string, key: string, value: string) => void };
+  if (typeof shared.setSharedPluginData !== 'function') return false;
+  shared.setSharedPluginData(NINE_SLICE_SHARED_NAMESPACE, NINE_SLICE_SHARED_KEY, raw);
+  return true;
+}
+function writeNineSliceRecord(component: ComponentNode, raw: string): boolean {
+  try {
+    component.setPluginData(NINE_SLICE_RECORD_KEY, raw);
+    try { writeSharedRecord(component, raw); } catch { /* 跨宿主共享副本尽力同步 */ }
+    return true;
+  } catch (error) {
+    if (isMissingPluginIdError(error)) {
+      try {
+        if (writeSharedRecord(component, raw)) return true;
+      } catch (sharedError) {
+        console.error('保存共享九宫格信息失败', sharedError);
+        return false;
+      }
+    }
+    console.error('保存九宫格信息失败', error);
+    return false;
+  }
+}
 function savedMargins(component: ComponentNode): SliceGeometry | undefined {
-  const raw = component.getPluginData(NINE_SLICE_RECORD_KEY);
+  const raw = readNineSliceRecord(component);
   if (!raw) return undefined;
   try { return parseSliceGeometry(JSON.parse(raw)); } catch { return undefined; }
 }
@@ -259,16 +313,10 @@ async function findUpgradeable(node: SceneNode | undefined): Promise<Upgradeable
   };
 }
 function rememberSlice(component: ComponentNode, margins: Margins, overlap: boolean, imageSize?: Size): boolean {
-  try {
-    const record: SliceGeometry = {
-      schemaVersion: 1, margins, overlap, width: component.width, height: component.height, imageSize
-    };
-    component.setPluginData(NINE_SLICE_RECORD_KEY, JSON.stringify(record));
-    return true;
-  } catch (error) {
-    console.error('保存九宫格信息失败', error);
-    return false;
-  }
+  const record: SliceGeometry = {
+    schemaVersion: 1, margins, overlap, width: component.width, height: component.height, imageSize
+  };
+  return writeNineSliceRecord(component, JSON.stringify(record));
 }
 function editPayload(edit: EditableSlice, editable: boolean) {
   return { margins: edit.margins, overlap: edit.overlap, target: edit.target, targetId: edit.component.id,
@@ -929,7 +977,7 @@ async function upgradePlainComponent(upgrade: Upgradeable, msg: SingleWrite): Pr
   const scaled = canvasMargins(upgrade.imageSize, canvas, margins);
   if (!planFits(canvas, scaled, msg.overlap)) { notifyInvalidMargins('canvas'); return; }
   generating = true;
-  const previousRecord = upgrade.component.getPluginData(NINE_SLICE_RECORD_KEY);
+  const previousRecord = readNineSliceRecord(upgrade.component);
   // Write before changing structure. On structural failure, restore the record
   // as far as possible.
   if (!rememberSlice(upgrade.component, margins, msg.overlap, upgrade.imageSize)) {
@@ -950,7 +998,7 @@ async function upgradePlainComponent(upgrade: Upgradeable, msg: SingleWrite): Pr
       'Manual 9-slice upgrade finished on the same main component; its ID, current size and instances stay intact.');
   } catch (error) {
     console.error('升级普通单图组件失败', error);
-    try { upgrade.component.setPluginData(NINE_SLICE_RECORD_KEY, previousRecord); }
+    try { writeNineSliceRecord(upgrade.component, previousRecord); }
     catch (recordError) { console.error('回滚九宫格记录失败', recordError); }
     notifyLocalized('升级失败；已尽力保留原组件，若内容不完整请查看插件控制台。',
       'Upgrade failed; the original component was kept as far as possible. Check the plugin console if its content looks incomplete.', { error: true });

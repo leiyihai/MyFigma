@@ -1619,3 +1619,47 @@ test('a failed compact component record write removes the partial component and 
   assert.equal(env.sources[0].removed, undefined);
   assert.ok(env.notices.some(text => /失败|记录/.test(text)));
 });
+
+test('falls back to sharedPluginData in no-pluginId console hosts for create, edit and upgrade rollback', async () => {
+  const env = setup();
+  const createComponent = env.figma.createComponent;
+  env.figma.createComponent = () => {
+    const component = createComponent();
+    component.getPluginData = () => { throw new Error('Can only be called from a plugin with an id'); };
+    component.setPluginData = () => { throw new Error('Can only be called from a plugin with an id'); };
+    return component;
+  };
+  await env.figma.ui.onmessage(env.settings);
+  assert.equal(env.created.length, 1);
+  const component = env.created[0];
+  const stored = JSON.parse(component.getSharedPluginData('myfigma_nine_slice', 'record'));
+  assert.deepEqual(stored.margins, { left: 10, top: 10, right: 10, bottom: 10 });
+  assert.equal(component.getSharedPluginData('myfigma', 'nineSlice.v1'), '');
+
+  component.resize(200, 160);
+  env.figma.currentPage.selection = [component];
+  await env.figma.ui.onmessage({ type: 'ui-ready' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const preview = env.messages.filter(message => message.type === 'update-preview').at(-1);
+  assert.equal(preview.edit.legacy, false);
+  assert.deepEqual(
+    [preview.edit.margins.left, preview.edit.margins.top, preview.edit.margins.right, preview.edit.margins.bottom],
+    [10, 10, 10, 10]
+  );
+
+  await env.figma.ui.onmessage({ ...env.settings, type: 'update-component', targetId: component.id, left: 14 });
+  const updated = JSON.parse(component.getSharedPluginData('myfigma_nine_slice', 'record'));
+  assert.equal(updated.margins.left, 14);
+  assert.deepEqual(updated.imageSize, { width: 100, height: 80 });
+
+  // Upgrade failure rolls back shared record cleanly.
+  const plain = plainComponent();
+  plain.getPluginData = () => { throw new Error('Can only be called from a plugin with an id'); };
+  plain.setPluginData = () => { throw new Error('Can only be called from a plugin with an id'); };
+  plain.appendChild = () => { throw new Error('Simulated structural failure'); };
+  env.figma.currentPage.selection = [plain];
+  await env.figma.ui.onmessage({
+    ...env.settings, type: 'upgrade-component', targetId: plain.id, left: 12, top: 12, right: 12, bottom: 12
+  });
+  assert.equal(plain.getSharedPluginData('myfigma_nine_slice', 'record'), '');
+});

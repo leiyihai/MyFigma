@@ -41,11 +41,14 @@ function makePage(id, children = [], options = {}) {
   };
 }
 
-/** 每个节点都像真实 Figma 节点一样能存私有标记（抠图结果靠它被识别）。 */
+/** 每个节点都像真实 Figma 节点一样能存私有与共享标记（抠图结果靠它被识别）。 */
 function withPluginData(node) {
   node.pluginData = node.pluginData ?? {};
+  node.sharedPluginData = node.sharedPluginData ?? {};
   node.setPluginData = function (key, value) { this.pluginData[key] = value; };
   node.getPluginData = function (key) { return this.pluginData[key] ?? ''; };
+  node.setSharedPluginData = function (ns, key, value) { this.sharedPluginData[`${ns}:${key}`] = value; };
+  node.getSharedPluginData = function (ns, key) { return this.sharedPluginData[`${ns}:${key}`] ?? ''; };
   return node;
 }
 
@@ -84,6 +87,7 @@ function setup(options = {}) {
   frame.parent = page;
   page.selection = options.selection ?? sources;
   const figma = {
+    command: options.command ?? '',
     root: { type: 'DOCUMENT' },
     currentPage: page,
     showUI(_html, options) {
@@ -2361,4 +2365,62 @@ test('两种大图忽略迟到的面板高度请求，退出恢复进入前的�
     assert.deepEqual(env.uiSizes.at(-1), { width: 440, height: 312 });
     assert.equal(env.uiPositions.length, 0);
   }
+});
+
+test('无 pluginId 宿主下回退 sharedPluginData 写入与识别结果列', async () => {
+  const existing = withPluginData({
+    type: 'RECTANGLE', id: 'old-result', name: '旧结果', width: 200, height: 150, x: 632, y: 80,
+    absoluteBoundingBox: { x: 632, y: 80, width: 200, height: 150 },
+    absoluteTransform: [[1, 0, 632], [0, 1, 80]]
+  });
+  existing.getPluginData = () => { throw new Error('Can only be called from a plugin with an id'); };
+  existing.setSharedPluginData('myfigma_matting', 'role', 'result');
+
+  const env = setup({ pageChildren: [existing] });
+  const createRect = env.figma.createRectangle;
+  env.figma.createRectangle = () => {
+    const rect = createRect();
+    rect.getPluginData = () => { throw new Error('Can only be called from a plugin with an id'); };
+    rect.setPluginData = () => { throw new Error('Can only be called from a plugin with an id'); };
+    return rect;
+  };
+
+  await start(env, 'white-bg');
+  const process = latest(env, 'process');
+  await env.figma.ui.onmessage({
+    type: 'result', token: process.token, itemToken: process.itemToken,
+    width: 100, height: 80, bytes: RESULT_BYTES
+  });
+  await flush();
+
+  assert.equal(env.created.length, 1);
+  assert.equal(env.created[0].getSharedPluginData('myfigma_matting', 'role'), 'result');
+  assert.equal(env.created[0].y, 80 + 150 + 40);
+});
+
+test('figma.command === hollow 时 ui-ready 后直达 720×720 镂空编辑器，非法选区报错不放大', async () => {
+  const single = setup({ command: 'hollow', imageSize: { width: 17, height: 17 } });
+  await single.figma.ui.onmessage({ type: 'ui-ready' });
+  await flush();
+  const opened = latest(single, 'editor-ready');
+  assert.ok(opened, '单张图片应直接进入 editor-ready');
+  assert.deepEqual(single.uiSizes.at(-1), EDITOR_SIZE);
+
+  // 重复 ui-ready 不应再次触发自动进入
+  const sizeCount = single.uiSizes.length;
+  await single.figma.ui.onmessage({ type: 'ui-ready' });
+  await flush();
+  assert.equal(single.uiSizes.length, sizeCount);
+
+  // 多选或空选：报 editor-open-failed 且不放大窗口
+  const multi = setup({
+    command: 'hollow',
+    nodes: [imageNode('a', 'A', 0, 0, 'image-a'), imageNode('b', 'B', 500, 0, 'image-b')],
+    imageTable: batchImages()
+  });
+  await multi.figma.ui.onmessage({ type: 'ui-ready' });
+  await flush();
+  assert.equal(latest(multi, 'editor-ready'), undefined);
+  assert.match(latest(multi, 'editor-open-failed').message, /恰好选中一张图片/);
+  assert.equal(multi.uiSizes.length, 0);
 });

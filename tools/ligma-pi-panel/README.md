@@ -326,3 +326,33 @@ node "$workflow/test-chat.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-
 - **补齐剩余汉化与品牌残留（`dist/home.html` + `dist/pigma-zh.js`）**：
   - 替换 `home.html` 账号设置弹窗内残留的 `Ligma` 文案为 `Pigma`，补全 `Account`／`Community`／`Notifications`／`Security` 四个页签的常用中文标签，以及编辑器左上角文件标题下拉菜单（`Show version history`、`Library`、`Export...`、`Copy current page to Figma Slides...`、`Add to sidebar`、`Create branch...`、`File color profile`、`Move file...`、`Move to trash` 等）。
 - **自动化验证与独立交付**：Rust 默认 99 通过 / 0 失败 / 6 忽略（含新增 `pi_insert_hdrop_builder_strips_extended_prefix_and_double_terminates`）、`--features pi-insert-acceptance pi_` 42 通过 / 0 失败 / 4 忽略；WebView2 全量 E2E 回归（6/6）通过；`0001`–`0020` 严格应用并产出独立 `pigma-0020.exe`（扫描不含 `#95` 测试产物）。待实机复验 `pigma-0020.exe`。
+
+## `0021`：Pigma 图片工具栏整合自用图片工具
+
+`0021-pigma-image-tools.patch` 将自用插件的核心图片能力以单源构建方式整合进 Pigma 编辑器图片工具栏（规格见 [pigma-image-tools-spec.md](../../docs/pigma-image-tools-spec.md)，架构决策见 [ADR-0003](../../docs/adr/0003-integrate-image-tools-into-pigma-image-bar.md)），不新增任何 Cargo 或 npm 依赖：
+
+- **两插件双端数据兼容与 `hollow` 直达（`tools/figma-tools/nine-slice-plugin` + `image-matting-plugin`）**：
+  - `nine-slice-plugin`（含远端 Power-Slice 修复 `e1fe3ac`）新增 `myfigma_nine_slice:record` 共享插件数据读写回退：官方 Figma 仍优先读写私有 `pluginData`（且非空时不触碰 `sharedPluginData`，不触碰历史 `myfigma` 命名空间），Pigma 控制台 API 无 `pluginId` 时无缝回退至 `sharedPluginData` 完成创建、编辑、升级与回滚。
+  - `image-matting-plugin` 新增 `myfigma_matting:role` 共享标记双写／回退（与 Pigma 原生工具栏互认结果列与图标块避让），并支持 `figma.command === "hollow"` 在 `ui-ready` 后单张图片直达 `720×720` 点选去镂空大图编辑器（非法选区报错且不放大窗口）。
+- **单源构建脚本与内置插件加载器（`prepare-image-tools.mjs` + `src-tauri/build.rs` + `plugins.rs`）**：
+  - 编译 Pigma 前运行 `node tools/ligma-pi-panel/prepare-image-tools.mjs <scratch>`，自动构建两插件并把 `packages/image-matting` 打包为 IIFE（`matting-core.js`），将 5 份产物暂存至 `<scratch>/src-tauri/gen/pigma-image-tools/`；`build.rs` 复制进 `OUT_DIR/pigma-image-tools/`（缺失时写入安全空桩，确保干净补丁验证可直接 `cargo test`）。
+  - `plugins.rs` 新增 `run_builtin`（并在 `RUNNER_JS` 注入 `__pigmaNoPluginId: true`）：优先运行用户已导入且启用的同 `manifest.id` 本地开发插件，否则直接运行随二进制打包的内置版本。
+- **Pigma 图片工具栏 5 项原生零弹窗 + 2 项同级插件入口（`src-tauri/src/pigma_image_tools.rs` + `pigma_image_tools.js` + `ai_actions.rs` + `tabs.rs`）**：
+  - 适用于全部可编辑 Design 文件（不限 Free 项目），在原生图片工具栏追加紧凑「工具箱」按钮（兼容 Ligma Free 隐藏逻辑与图标模式，带 `data-no-translate`）；点击展开 7 项横向条：`白底抠图`、`特效抠图`、`图标拆分`、`反相`、`描边`、`镂空`、`九宫格`。多选纯图片且 Figma 隐藏原生图片栏时在底栏正上方自动弹出兜底条，并置灰 `镂空`（悬停提示单张限制）。
+  - 原生 5 项直接复用 `window.PigmaImageMatting` 在页面内无弹窗非破坏性执行（右侧 `+40px` 独立图层、结果列/图标块避让、原图与选区不变、单活跃任务锁与切页保护）；`特效抠图`／`图标拆分`／`描边` 展开会话内记住参数的轻量行内条，非白底不透明合图在 `图标拆分` 中提示先点工具栏「移除背景」。
+
+```bash
+# 1. 准备单源构建产物到 scratch 目录
+node tools/ligma-pi-panel/prepare-image-tools.mjs "$scratch"
+# 2. Rust 单元测试（默认及 pi-insert-acceptance）
+cargo test --manifest-path "$scratch/src-tauri/Cargo.toml" --locked --offline pigma_image_tools
+cargo test --manifest-path "$scratch/src-tauri/Cargo.toml" --features pi-insert-acceptance --locked --offline pi_
+# 3. Windows WebView2 端到端验证
+node tools/ligma-pi-panel/test-chat.mjs "$scratch/src-tauri/target/release/myfigma-ligma-pi-test.exe" --image-tools
+```
+
+- **自动化验证与独立交付**：
+  - 插件单元测试：`nine-slice-plugin` Node 单元测试（81/81）+ Playwright（11/11）全部通过；`image-matting-plugin` Node 单元测试全部通过（含新增双端共享数据回退与 `figma.command === "hollow"` 直达用例）。
+  - Rust 单元测试：`pigma_image_tools`（2/2，含干净补丁空桩编译验证）与 `--features pi-insert-acceptance pi_`（42/42，4 忽略）全部通过。
+  - Windows WebView2 端到端验证：基于 `myfigma-ligma-pi-test.exe` 通过 `test-chat.mjs --image-tools`（覆盖非 Free Design 挂载、7 项展开条、原生 5 项非破坏性写回与结果列避让、非白底合图提示、多选兜底条与镂空置灰、`hollow` 直达 720×720 与 `Power-Slice` 宿主信号启动、非 Design 隐藏），以及 `--pigma`、默认图文/会话、`--native-canvas`、`test-editor.mjs --theme`、`test-editor.mjs --generated-insert` 回归；`0001`–`0021` 在干净 `v0.48.0` 严格应用并产出独立 `pigma-0021.exe`（34,021,888 字节，二进制扫描不含 `#95` 测试产物）。
+- **待真实 Design 实机验收**：退出旧自用版后启动独立 `pigma-0021.exe`，在可丢弃的真实 Design 文件（含 Free 与非 Free 文件）中实测单选图片展开「工具箱」、执行原生 5 项与多选兜底条、点击「镂空」直达 720×720 编辑器及点击「九宫格」创建与再次编辑九宫格组件。

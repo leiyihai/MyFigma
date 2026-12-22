@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { checkWorkspaceSlash } from './workspace-slash-check.mjs';
 import { canvasFixture, checkNativeCanvas } from './native-canvas-check.mjs';
 import { pigmaFixture, checkPigmaLocale, checkPigmaOriginal } from './pigma-check.mjs';
+import { imageToolsFixture, checkImageTools } from './pigma-image-tools-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const exe = resolve(process.argv[2]);
@@ -18,7 +19,8 @@ const realPi = process.argv.includes('--real-pi');
 const workspaceSlash = process.argv.includes('--workspace-slash');
 const nativeCanvas = process.argv.includes('--native-canvas');
 const pigma = process.argv.includes('--pigma');
-assert.ok(Number(realPi) + Number(workspaceSlash) + Number(nativeCanvas) + Number(pigma) <= 1, '一次只选择一种测试模式');
+const imageTools = process.argv.includes('--image-tools');
+assert.ok(Number(realPi) + Number(workspaceSlash) + Number(nativeCanvas) + Number(pigma) + Number(imageTools) <= 1, '一次只选择一种测试模式');
 const fixtureName = 'myfigma-ligma-pi-test';
 assert.equal(basename(exe), `${fixtureName}.exe`, '只允许使用一次性构建 myfigma-ligma-pi-test.exe');
 assert.ok(statSync(exe).isFile(), '未找到测试构建');
@@ -85,7 +87,7 @@ const fixture = `<!doctype html><title>Disposable editor #96</title>
 </div></aside>
 <main id="canvas"><button value="0" onclick="this.textContent='Canvas ' + (++this.value)">Canvas</button></main>
 <aside id="properties"><button id="props" value="0" onclick="this.textContent='Properties ' + (++this.value)">Properties</button></aside>
-</div>${nativeCanvas ? canvasFixture : ''}${pigma ? pigmaFixture : ''}`;
+</div>${nativeCanvas ? canvasFixture : ''}${pigma ? pigmaFixture : ''}${imageTools ? imageToolsFixture : ''}`;
 
 const key = `MyFigmaPi96A${started}`;
 const design = `design/${key}/Disposable-96`;
@@ -221,6 +223,10 @@ validation: try {
   const panel = await connect(panelTarget);
   await wait(() => panel.ui('!document.hidden && !!document.querySelector(\'button[aria-label="发送"]\') && !!document.querySelector(".aui-thread-viewport")'), 'Pi 聊天界面与发送按钮可见');
 
+  if (imageTools) {
+    await checkImageTools({ editor, wait });
+    break validation;
+  }
   if (pigma) {
     await checkPigmaLocale({ editor, wait });
     await checkPigmaOriginal({ panel, wait, workspace, restart: async () => {

@@ -79,6 +79,9 @@ const INVERT_SUFFIX = '反相';
 const OUTLINE_SUFFIX = '描边';
 /** 结果自身的私有标记键值；重试时只扫描带该标记的图层，不依赖图层名称。 */
 const RESULT_MARKER_KEY = 'myfigma.matting';
+/** Pigma 控制台运行时无 pluginId，同步写入共享标记，便于与原生图片工具栏互认结果列。 */
+const SHARED_MARKER_NAMESPACE = 'myfigma_matting';
+const SHARED_MARKER_KEY = 'role';
 const RESULT_MARKER_VALUE = 'result';
 /** 图标拆分结果（图标散图）的私有标记值，与抠图结果区分。 */
 const ICON_MARKER_VALUE = 'icon';
@@ -576,29 +579,67 @@ function summaryText(batch: Batch): string {
   return `${head}${sourceLabel}与已有结果未修改。`;
 }
 
-/** 本插件创建的抠图结果：只看私有标记，不看图层名称，用户自建同名图层不算。 */
-function isMattingResult(node: BaseNode): boolean {
-  const candidate = node as BaseNode & { getPluginData?: (key: string) => string };
-  if (typeof candidate.getPluginData !== 'function') return false;
-  try {
-    return candidate.getPluginData(RESULT_MARKER_KEY) === RESULT_MARKER_VALUE;
-  } catch (error) {
-    console.error('读取抠图结果标记失败', error);
-    return false;
+/** 读取结果角色标记：优先私有 pluginData，回退共享 sharedPluginData（兼容无 pluginId 的 Pigma 宿主）。 */
+function readResultMarker(node: BaseNode): string {
+  const candidate = node as BaseNode & {
+    getPluginData?: (key: string) => string;
+    getSharedPluginData?: (ns: string, key: string) => string;
+  };
+  if (typeof candidate.getPluginData === 'function') {
+    try {
+      const value = candidate.getPluginData(RESULT_MARKER_KEY);
+      if (value) return value;
+    } catch (error) {
+      console.error('读取私有抠图结果标记失败', error);
+    }
   }
+  if (typeof candidate.getSharedPluginData === 'function') {
+    try {
+      return candidate.getSharedPluginData(SHARED_MARKER_NAMESPACE, SHARED_MARKER_KEY) || '';
+    } catch (error) {
+      console.error('读取共享抠图结果标记失败', error);
+    }
+  }
+  return '';
+}
+
+/** 写入结果角色标记：双写私有与共享标记；在无 pluginId 宿主下由共享标记兜底。 */
+function writeResultMarker(node: BaseNode, value: string): void {
+  const candidate = node as BaseNode & {
+    setPluginData?: (key: string, value: string) => void;
+    setSharedPluginData?: (ns: string, key: string, value: string) => void;
+  };
+  let written = false;
+  if (typeof candidate.setPluginData === 'function') {
+    try {
+      candidate.setPluginData(RESULT_MARKER_KEY, value);
+      written = true;
+    } catch (error) {
+      console.error('写入私有抠图结果标记失败', error);
+    }
+  }
+  if (typeof candidate.setSharedPluginData === 'function') {
+    try {
+      candidate.setSharedPluginData(SHARED_MARKER_NAMESPACE, SHARED_MARKER_KEY, value);
+      written = true;
+    } catch (error) {
+      console.error('写入共享抠图结果标记失败', error);
+    }
+  }
+  if (!written) {
+    throw new Error('写入抠图结果标记失败');
+  }
+}
+
+/** 本插件创建的抠图结果：只看标记，不看图层名称，用户自建同名图层不算。 */
+function isMattingResult(node: BaseNode): boolean {
+  return readResultMarker(node) === RESULT_MARKER_VALUE;
 }
 
 /** 本插件创建的图标散图或统一尺寸副本：重试时让新块追加在它们下方，而不是盖住。 */
 function isIconResult(node: BaseNode): boolean {
-  const candidate = node as BaseNode & { getPluginData?: (key: string) => string };
-  if (typeof candidate.getPluginData !== 'function') return false;
-  try {
-    const marker = candidate.getPluginData(RESULT_MARKER_KEY);
-    return marker === ICON_MARKER_VALUE || marker === ICON_TILE_MARKER_VALUE;
-  } catch (error) {
-    console.error('读取图标拆分结果标记失败', error);
-    return false;
-  }
+  const marker = readResultMarker(node);
+  return marker === ICON_MARKER_VALUE || marker === ICON_TILE_MARKER_VALUE;
 }
 
 /**
@@ -1189,8 +1230,8 @@ async function applyResult(message: {
     } else {
       created.name = `${item.source.name} ${RESULT_SUFFIX}（${resultModeLabel(batch.mode, message.background)}）`;
     }
-    // 先写标记再上页：重试只认这个私有标记，名称变化或用户同名图层都不影响结果列。
-    created.setPluginData(RESULT_MARKER_KEY, RESULT_MARKER_VALUE);
+    // 先写标记再上页：重试只认标记，名称变化或用户同名图层都不影响结果列。
+    writeResultMarker(created, RESULT_MARKER_VALUE);
     batch.page.appendChild(created);
     // 固定槽位：批次开始时算好的列锚点，按结果高度 + 间距推进，结果之间不会重叠。
     // 裁边后加上抠掉的偏移，让结果仍停在它在原图里的相对位置。
@@ -1311,7 +1352,7 @@ async function applySplitResult(
       layer.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
       layer.name = `${item.source.name} ${String(index + 1).padStart(3, '0')}`;
       // 图标散图用独立标记值，既表明来源，也不参与抠图结果列的避让。
-      layer.setPluginData(RESULT_MARKER_KEY, ICON_MARKER_VALUE);
+      writeResultMarker(layer, ICON_MARKER_VALUE);
       batch.page.appendChild(layer);
       layer.x = placed.x;
       layer.y = placed.y;
@@ -1327,7 +1368,7 @@ async function applySplitResult(
         layer.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
         layer.name = `${item.source.name} ${String(tile.iconIndex + 1).padStart(3, '0')} · ${tile.size}`;
         // 副本用第二个标记值，便于与散图区分；同样不参与抠图结果列。
-        layer.setPluginData(RESULT_MARKER_KEY, ICON_TILE_MARKER_VALUE);
+        writeResultMarker(layer, ICON_TILE_MARKER_VALUE);
         batch.page.appendChild(layer);
         layer.x = tile.x;
         layer.y = tile.y;
@@ -1818,6 +1859,8 @@ async function handlePairing(message: PluginMessage): Promise<void> {
   }
 }
 
+let pendingHollowLaunch = figma.command === 'hollow';
+
 figma.on('selectionchange', () => { void sendSelectionToUI(); });
 figma.on('currentpagechange', () => {
   ++pageVersion;
@@ -1832,7 +1875,19 @@ void sendSelectionToUI();
 
 figma.ui.onmessage = async (message: PluginMessage) => {
   if (!message) return;
-  if (message.type === 'ui-ready') { await sendSelectionToUI(); return; }
+  if (message.type === 'ui-ready') {
+    await sendSelectionToUI();
+    if (pendingHollowLaunch) {
+      pendingHollowLaunch = false;
+      const selection = figma.currentPage.selection;
+      if (selection.length === 1) {
+        await openEditor(selection[0].id);
+      } else {
+        postEditorOpenFailure('请先在画布上恰好选中一张图片图层，再打开点选去镂空。');
+      }
+    }
+    return;
+  }
   if (message.type === 'start') { await startRun(message); return; }
   if (message.type === 'outline-preview') { await sendOutlinePreview(message); return; }
   if (message.type === 'result') { await applyResult(message); return; }
