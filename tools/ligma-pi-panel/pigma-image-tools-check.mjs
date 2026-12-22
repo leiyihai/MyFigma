@@ -168,8 +168,18 @@ export async function checkImageTools({ editor, wait }) {
   })()`), '图片工具栏应挂载「工具箱」按钮且不被汉化篡改');
 
   await editor.click('[data-pigma-image-tools-trigger]');
-  const labels = await editor.ui(`[...document.querySelectorAll('[data-pigma-image-tools="panel"] button[data-pigma-tool]')].map(b => b.textContent)`);
-  assert.deepEqual(labels, ['白底抠图', '特效抠图', '图标拆分', '反相', '描边', '镂空', '九宫格'], '展开条应按顺序包含全部 7 项入口');
+  const stripInfo = await editor.ui(`(() => {
+    const row = document.querySelector('[data-pigma-image-tools="panel"] .pigma-it-row');
+    const btns = [...document.querySelectorAll('[data-pigma-image-tools="panel"] button[data-pigma-tool]')];
+    return {
+      labels: btns.map(b => b.textContent),
+      iconCount: btns.filter(b => b.querySelector('svg')).length,
+      bg: row ? getComputedStyle(row).backgroundColor : '',
+    };
+  })()`);
+  assert.deepEqual(stripInfo.labels, ['白底抠图', '特效抠图', '图标拆分', '反相', '描边', '镂空', '九宫格'], '展开条应按顺序包含全部 7 项入口');
+  assert.equal(stripInfo.iconCount, 7, '7 项工具入口均应带有 SVG 小图标');
+  assert.equal(stripInfo.bg, 'rgb(255, 255, 255)', '浅色主题下展开条背景应使用 --color-bg 白底而非深色 --color-bg-toolbar');
 
   // 3. One-click 白底抠图
   await editor.click('button[data-pigma-tool="white-bg"]');
