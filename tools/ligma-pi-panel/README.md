@@ -1,6 +1,6 @@
 # Windows 自用 Ligma Pi 面板
 
-基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)、[真实生成图预览与回贴](0013-pi-generated-image-insert.patch)、[UI 精修、图片右键菜单、灯箱复制与原生拖入画布](0014-pi-panel-ui-polish-and-drag.patch)、[会话历史恢复、顶栏重命名／切换与右键菜单精简](0015-pi-session-history-and-menu.patch)、[项目工作区与斜杠指令](0016-pi-workspaces-and-slash-commands.patch)、[原生 Figwright 画布接入](0017-pi-native-figwright-canvas.patch)及 [Pigma 改名、固定简体中文与 4K 生成图原件](0018-pigma-zh-and-original-images.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
+基于官方 Ligma `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）。依次应用 [Pi 草稿补丁](0001-pi-draft.patch)、[Agents 竖栏入口](0002-agents-rail.patch)、[Agents 左栏定位](0003-agents-sidebar-geometry.patch)、[真实 Agents 边界](0004-agents-native-boundaries.patch)、[验收 PNG 回贴](0005-test-png-insert.patch)、[Pi RPC 图文对话](0006-pi-rpc-chat.patch)、[会话状态与模型／推理档位切换](0007-pi-status-models.patch)、[窄栏消息阅读](0008-pi-reading-ux.patch)、[会话生命周期](0009-pi-lifecycle-stop-exit.patch)、[订阅额度](0010-pi-subscription-usage.patch)、[集成复核修正](0011-pi-panel-review-fixes.patch)、[切模型后的缓存额度](0012-pi-usage-switch-cache.patch)、[真实生成图预览与回贴](0013-pi-generated-image-insert.patch)、[UI 精修、图片右键菜单、灯箱复制与原生拖入画布](0014-pi-panel-ui-polish-and-drag.patch)、[会话历史恢复、顶栏重命名／切换与右键菜单精简](0015-pi-session-history-and-menu.patch)、[项目工作区与斜杠指令](0016-pi-workspaces-and-slash-commands.patch)、[原生 Figwright 画布接入](0017-pi-native-figwright-canvas.patch)[Pigma 改名、固定简体中文与 4K 生成图原件](0018-pigma-zh-and-original-images.patch)及 [汉化全面补齐、4K 剪贴板秒贴与单卡去重](0019-pigma-zh-clipboard-and-dedup.patch)。这里只维护补丁、构建与验收流程，不提交上游源码或二进制。独立 Pi 伴随窗口不变。
 
 ## 构建
 
@@ -14,7 +14,7 @@ base=06b9bd77d460120a3330ac84c06fb37b270b9925
   set -eo pipefail
   test "$(git -C "$scratch" rev-parse HEAD)" = "$base"
   test -z "$(git -C "$scratch" status --porcelain)"
-  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch 0014-pi-panel-ui-polish-and-drag.patch 0015-pi-session-history-and-menu.patch 0016-pi-workspaces-and-slash-commands.patch 0017-pi-native-figwright-canvas.patch 0018-pigma-zh-and-original-images.patch; do
+  for patch in 0001-pi-draft.patch 0002-agents-rail.patch 0003-agents-sidebar-geometry.patch 0004-agents-native-boundaries.patch 0005-test-png-insert.patch 0006-pi-rpc-chat.patch 0007-pi-status-models.patch 0008-pi-reading-ux.patch 0009-pi-lifecycle-stop-exit.patch 0010-pi-subscription-usage.patch 0011-pi-panel-review-fixes.patch 0012-pi-usage-switch-cache.patch 0013-pi-generated-image-insert.patch 0014-pi-panel-ui-polish-and-drag.patch 0015-pi-session-history-and-menu.patch 0016-pi-workspaces-and-slash-commands.patch 0017-pi-native-figwright-canvas.patch 0018-pigma-zh-and-original-images.patch 0019-pigma-zh-clipboard-and-dedup.patch; do
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --check --whitespace=error-all -
     git show "HEAD:tools/ligma-pi-panel/$patch" | git -C "$scratch" apply --whitespace=error-all -
   done
@@ -304,3 +304,16 @@ node "$workflow/test-chat.mjs" "$scratch/src-tauri/target/release/myfigma-ligma-
   - Windows WebView2 端到端验证：基于新编 `myfigma-ligma-pi-test.exe` 通过 `test-chat.mjs --pigma`（Figma Design 常用控件与原生 Agents 固定中文、图层／聊天／未知控件保护；4K 原件卡片去重、100% 实际大小滚动查看、重启恢复、同路径替换降级），并全量通过 `test-chat.mjs`（默认／`--workspace-slash`／`--native-canvas`）与 `test-editor.mjs`（`--theme`／`--generated-insert`）。
   - 补丁与离线 Release 构建：`0001`–`0018` 在干净 `v0.48.0`（`06b9bd77d460120a3330ac84c06fb37b270b9925`）通过 `git apply --check --whitespace=error-all`；离线构建产出独立候选 `pigma-0018.exe`，二进制扫描确认不含 `#95` 测试 PNG、`Pi 测试图` 或 `打开测试结果`。
 - **实机登录验收待完成（阶段 5 & 6）**：退出旧自用版后启动独立 `pigma-0018.exe`，确认原有登录、工作区和会话历史仍在；在真实 Design 检查中文界面（工具栏、菜单、图层／属性区、分享／导出、Agents 及设置页）与用户内容未变；再在项目目录用 3840 × 2160 原图复验单卡预览、100% 大图查看、复制／拖拽／保存原图分辨率、重启恢复、切工作区不改绑，以及移动／删除／同路径替换原图后降级为「仅有预览」。
+
+## `0019`：实机反馈修正（全区汉化补齐、4K 剪贴板秒贴与单卡去重）
+
+针对 `pigma-0018.exe` 真实 Design 实机反馈的三项体验问题，在不新增任何依赖的前提下迭代修正：
+
+- **全区增量汉化补齐（`dist/pigma-zh.js` + `dist/home.html`）**：
+  - 将 `pigma-zh.js` 升级为基于 `MutationObserver` 脏子树的增量 `TreeWalker(SHOW_TEXT)`，解决旧版仅扫描少数 `data-testid` 容器导致真实 Figma 右键菜单（画布／图层／页面）、右侧属性栏、左栏 `Pages`/`Layers` 与图片工具栏（`Crop`/`Copy adjustments`/`Select object`/`Remove background`/`Heal`）漏翻的问题；同时扩展 `home.html` 主页正文、账号菜单与相对时间文案（`今天`/`昨天`/`分钟前`/`打开于`/`编辑于`）的简体中文覆盖。
+  - 严格保护 `[role="treeitem"]`、`[class*="object_row--"]`、`[class*="pages_panel--pageRow"]`、`[class*="filename_view--title"]`、`[role="log"]`、`[contenteditable]`、`pre`/`code`/`svg` 等用户内容，并特意避开 Ligma 内部钩子词（`Free`、`Pencil` 与图像调整滑块标签），不破坏 Ligma 原生功能。
+- **4K `Ctrl+C` → `Ctrl+V` 秒贴优化（`src-tauri/src/pi_insert.rs`）**：
+  - Windows `copy_png_bytes` 改为通过原生 Win32 `user32`/`kernel32` FFI 在单次剪贴板事务中同时写入已注册的 `"PNG"` 原始压缩字节与 `CF_DIBV5`（32 位 BGRA 位图）；Chromium/WebView2（Figma）粘贴时直接消费 `"PNG"` 字节，彻底免去主线程对 33 MB 4K 位图的软件 PNG 重编码卡顿，同时兼容传统 Win32 应用。
+- **同轮交付原件自动抑制 `read` 兜底预览卡（`src-tauri/src/pi_chat.rs` + `dist/pi-panel/image-card.js` + `app.js`）**：
+  - 当 Pi 在同一轮先 `write`/`bash` 生成图片并调用 `read` 自检、随后通过 `publish_generated_image` 交付原件时，实时通过 `remove_generated_image` 撤除同轮 `CodeRender`（`read`）兜底卡并抑制后续同轮 `read` 升格，历史回放（`build_hydrated_event`）同步按回合过滤，保证聊天区仅展示高清原图单卡；未调用 `publish_generated_image` 的回合仍保留 `#101` 兜底行为。
+- **自动化验证与独立交付**：Rust 默认 98 通过 / 0 失败 / 6 忽略（含新增 `pi_insert_dibv5_builder_converts_png_to_bottom_up_bgra`）、`--features pi-insert-acceptance pi_` 41 通过 / 0 失败 / 4 忽略；8 项前端测试全通过；Windows WebView2 `test-chat.mjs --pigma`（覆盖属性栏／图片条／右键菜单／Agents／用户内容与 `Free` 徽标保护，以及 `bash + read + publish_generated_image ×2` 实时与重启后均只留 1 张 4K 原图卡）及全量回归（默认、`--workspace-slash`、`--native-canvas`、`--theme`、`--generated-insert`）全部通过；`0001`–`0019` 严格应用并产出独立 `pigma-0019.exe`（扫描不含 `#95` 测试产物）。待实机复验 `pigma-0019.exe`。

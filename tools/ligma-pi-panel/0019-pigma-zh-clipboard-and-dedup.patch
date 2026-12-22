@@ -1,0 +1,910 @@
+diff --git a/dist/home.html b/dist/home.html
+index 553fea9..d2754aa 100644
+--- a/dist/home.html
++++ b/dist/home.html
+@@ -2360,11 +2360,11 @@ const startOfToday = () => new Date().setHours(0, 0, 0, 0);
+ function bucket(t) {
+   const t0 = startOfToday();
+   const date = new Date(t);
+-  if (t >= t0) return { key: "today", label: "Today" };
+-  if (t >= t0 - DAY) return { key: "yesterday", label: "Yesterday" };
+-  if (t >= t0 - 6 * DAY) return { key: "wd" + date.getDay(), label: date.toLocaleDateString(undefined, { weekday: "long" }) };
++  if (t >= t0) return { key: "today", label: "今天" };
++  if (t >= t0 - DAY) return { key: "yesterday", label: "昨天" };
++  if (t >= t0 - 6 * DAY) return { key: "wd" + date.getDay(), label: date.toLocaleDateString("zh-CN", { weekday: "long" }) };
+   const year = date.getFullYear() !== new Date().getFullYear();
+-  return { key: `m${date.getFullYear()}-${date.getMonth()}`, label: date.toLocaleDateString(undefined, { month: "long", ...(year && { year: "numeric" }) }) };
++  return { key: `m${date.getFullYear()}-${date.getMonth()}`, label: date.toLocaleDateString("zh-CN", { month: "long", ...(year && { year: "numeric" }) }) };
+ }
+ const monthOf = (t) => {
+   const date = new Date(t);
+@@ -2372,40 +2372,40 @@ const monthOf = (t) => {
+ };
+ function ago(t) {
+   const minutes = Math.round((Date.now() - t) / MIN);
+-  if (minutes < 1) return "just now";
+-  if (minutes < 60) return `${minutes} min ago`;
+-  if (t >= startOfToday()) return `${Math.round(minutes / 60)} h ago`;
++  if (minutes < 1) return "刚刚";
++  if (minutes < 60) return `${minutes} 分钟前`;
++  if (t >= startOfToday()) return `${Math.round(minutes / 60)} 小时前`;
+   return null;
+ }
+ function when(t) {
+   const recent = ago(t);
+   if (recent) return recent;
+   const date = new Date(t);
+-  if (t >= startOfToday() - 6 * DAY) return "at " + date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+-  return "on " + date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
++  if (t >= startOfToday() - 6 * DAY) return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
++  return date.toLocaleDateString("zh-CN", { month: "short", day: "numeric", ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+ }
+ function short(t) {
+   const recent = ago(t);
+   if (recent) return recent;
+   const t0 = startOfToday();
+-  if (t >= t0 - DAY) return "Yesterday";
++  if (t >= t0 - DAY) return "昨天";
+   const date = new Date(t);
+-  if (t >= t0 - 6 * DAY) return date.toLocaleDateString(undefined, { weekday: "short" });
+-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
++  if (t >= t0 - 6 * DAY) return date.toLocaleDateString("zh-CN", { weekday: "short" });
++  return date.toLocaleDateString("zh-CN", { month: "short", day: "numeric", ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+ }
+ function activity(file) {
+   const at = when(file.at);
+   // Figma says when a file changed, not who changed it
+-  if (!file.by) return `${file.kind === "open" ? "You opened it" : "Edited"} ${at}`;
++  if (!file.by) return `${file.kind === "open" ? "打开于" : "编辑于"} ${at}`;
+   const who = firstName(file.by);
+   switch (file.kind) {
+-    case "open": return `You opened it ${at}`;
+-    case "create": return `You created it ${at}`;
+-    case "comment": return `${who} commented ${at}`;
+-    case "mention": return `${who} mentioned you ${at}`;
+-    case "rename": return `You renamed it ${at}`;
+-    case "move": return `You moved it here ${at}`;
+-    default: return `${who} edited ${at}`;
++    case "open": return `打开于 ${at}`;
++    case "create": return `创建于 ${at}`;
++    case "comment": return `${who} 评论于 ${at}`;
++    case "mention": return `${who} 提及了你 · ${at}`;
++    case "rename": return `重命名于 ${at}`;
++    case "move": return `移入于 ${at}`;
++    default: return `${who} 编辑于 ${at}`;
+   }
+ }
+ 
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+index 9e6fb8a..748780f 100644
+--- a/dist/pi-panel/app.js
++++ b/dist/pi-panel/app.js
+@@ -978,6 +978,9 @@ export function mountPiPanel({
+           thread.scrollToBottom();
+           break;
+         }
++        case 'remove_generated_image':
++          imageCards.removeCard(data.imageId);
++          break;
+         case 'generated_original_result':
+           imageCards.handleHostEvent(data);
+           break;
+diff --git a/dist/pi-panel/image-card.js b/dist/pi-panel/image-card.js
+index 2659830..16e654d 100644
+--- a/dist/pi-panel/image-card.js
++++ b/dist/pi-panel/image-card.js
+@@ -409,6 +409,7 @@ export class ImageCardController {
+     card.append(previewBtn, meta, confirmBox, status);
+ 
+     this.cards.set(imageId, entry);
++    container.hidden = false;
+     container.append(card);
+     return card;
+   }
+@@ -462,6 +463,24 @@ export class ImageCardController {
+     return false;
+   }
+ 
++  removeCard(imageId) {
++    const entry = this.cards.get(imageId);
++    if (!entry) return false;
++    if (entry.ticket !== null && this.activeTicket === entry.ticket) {
++      this.activeTicket = null;
++    }
++    const parent = entry.card.parentNode;
++    entry.card.remove?.();
++    if (parent && parent.children?.length === 0) {
++      parent.hidden = true;
++    }
++    this.cards.delete(imageId);
++    if (this.blobUrls.delete(entry.blobUrl)) {
++      URL.revokeObjectURL?.(entry.blobUrl);
++    }
++    return true;
++  }
++
+   resetInteractionState() {
+     this.dismissAllPrompts({ cancelActive: false });
+     this.setAllInsertBusy(false);
+diff --git a/dist/pigma-zh.js b/dist/pigma-zh.js
+index 49cec3b..4e414ec 100644
+--- a/dist/pigma-zh.js
++++ b/dist/pigma-zh.js
+@@ -5,42 +5,114 @@
+   const isLocal = ['http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost'].includes(location.origin);
+   if (!isFigma && !isLocal) return;
+ 
++  // Keep Ligma internal hook words untouched: "Free" (ai_actions.rs), "Pencil" (lasso.rs),
++  // and adjustment slider labels (adjustments.rs).
+   const labels = new Map(Object.entries({
++    // Navigation, sidebar & tabs
+     File: '文件', Agents: '智能助手', Assets: '资源', Tools: '工具', Variables: '变量',
+     Layers: '图层', Pages: '页面', Design: '设计', Prototype: '原型', Inspect: '检查',
+-    'Dev Mode': '开发模式', Share: '分享', Export: '导出', Present: '演示',
+-    'Quick actions': '快速操作', Properties: '属性', Position: '位置', Layout: '布局',
+-    'Auto layout': '自动布局', Constraints: '约束', Appearance: '外观', Fill: '填充',
+-    Stroke: '描边', Effects: '效果', Typography: '排版', 'Corner radius': '圆角半径',
++    'Dev Mode': '开发模式', Share: '分享', Export: '导出', Present: '演示', Preview: '预览',
++    'Quick actions': '快速操作', 'Quick actions...': '快速操作…', 'Quick actions…': '快速操作…',
++    'Actions...': '操作…', 'Actions…': '操作…',
++
++    // Properties panel (right sidebar)
++    Properties: '属性', Position: '位置', Alignment: '对齐', Layout: '布局', Dimensions: '尺寸',
++    'Auto layout': '自动布局', Resizing: '尺寸调整', Constraints: '约束', Appearance: '外观',
++    Fill: '填充', Stroke: '描边', Effects: '效果', Typography: '排版', 'Corner radius': '圆角半径',
+     Width: '宽度', Height: '高度', Opacity: '不透明度', Rotation: '旋转',
+-    Color: '颜色', 'Drop shadow': '投影', 'Inner shadow': '内阴影', 'Layout grid': '布局网格',
+-    Move: '移动', Frame: '框架', Rectangle: '矩形', Ellipse: '椭圆', Pen: '钢笔',
+-    Text: '文字', Hand: '抓手', Comment: '评论', Section: '分区', Slice: '切片',
++    Color: '颜色', 'Selection colors': '所选颜色', 'Blend mode': '混合模式',
++    'Pass through': '穿透', Normal: '正常', Multiply: '正片叠底', Screen: '滤色', Overlay: '叠加',
++    'Clip content': '裁剪内容', Flow: '流向', Gap: '间距', Padding: '内边距',
++    Horizontal: '水平', Vertical: '垂直', Wrap: '换行', Grid: '网格',
++    Hug: '适应内容', 'Hug contents': '适应内容', Fixed: '固定', 'Fill container': '填充容器',
++    Solid: '纯色', Linear: '线性渐变', Radial: '径向渐变', Angular: '角度渐变', Diamond: '菱形渐变',
++    Image: '图片', Video: '视频', Inside: '内部', Center: '居中', Outside: '外部',
++    'Individual strokes': '独立描边', 'Drop shadow': '投影', 'Inner shadow': '内阴影',
++    'Layer blur': '图层模糊', 'Background blur': '背景模糊', 'Layout grid': '布局网格',
++    Weight: '字重', Size: '字号', 'Line height': '行高', 'Letter spacing': '字间距',
++    'Paragraph spacing': '段间距', Left: '左对齐', Right: '右对齐', Top: '顶对齐', Bottom: '底对齐',
++    Scale: '缩放', 'Left and right': '左右固定', 'Top and bottom': '上下固定',
++    Suffix: '后缀', Page: '页面', Background: '背景', Styles: '样式',
++
++    // Tools & node types
++    Move: '移动', Frame: '框架', Group: '编组', Component: '组件', Instance: '实例',
++    Rectangle: '矩形', Ellipse: '椭圆', Line: '直线', Arrow: '箭头', Polygon: '多边形', Star: '星形',
++    Pen: '钢笔', Text: '文字', Hand: '抓手', Comment: '评论', Section: '分区', Slice: '切片',
++    Boolean: '布尔运算',
++
++    // Image action bar (Figma + Ligma)
++    Crop: '裁剪', 'Crop image': '裁剪图片',
++    'Copy adjustments': '复制调整', 'Paste adjustments': '粘贴调整',
++    'Select object': '选择对象', 'Select objects': '选择对象',
++    'Remove background': '移除背景', 'Remove backgrounds': '移除背景',
++    Vectorize: '矢量化', Heal: '修复', 'Spot healing': '局部修复', Upscale: '放大增强',
++    'Place 3D model': '放置 3D 模型', 'Place 3D models': '放置 3D 模型',
++
++    // Top menus & context menus (canvas, layer, page)
+     Edit: '编辑', View: '视图', Object: '对象', Vector: '矢量', Arrange: '排列',
+     Preferences: '偏好设置', Help: '帮助', Plugins: '插件', Widgets: '小组件',
+-    'Copy link': '复制链接', 'Copy as PNG': '复制为 PNG', 'Invite people': '邀请成员',
+-    'Export settings': '导出设置', 'Add export setting': '添加导出设置',
++    Cut: '剪切', Copy: '复制', Paste: '粘贴', 'Paste here': '粘贴到此处',
++    'Paste to replace': '粘贴以替换', 'Paste over selection': '粘贴到所选内容上方',
++    'Copy/Paste as': '复制/粘贴为', 'Copy properties': '复制属性', 'Paste properties': '粘贴属性',
++    'Copy link': '复制链接', 'Copy as PNG': '复制为 PNG', 'Copy as SVG': '复制为 SVG',
++    'Copy as CSS': '复制为 CSS', 'Copy as text': '复制为文本',
++    Duplicate: '创建副本', Delete: '删除', Rename: '重命名', Undo: '撤销', Redo: '重做',
++    'Select all': '全选', 'Select layer': '选择图层',
++    'Show/Hide UI': '显示/隐藏界面', 'Show/Hide comments': '显示/隐藏评论',
++    'Show/Hide rulers': '显示/隐藏标尺', 'Show/Hide layout grids': '显示/隐藏布局网格',
++    'Show/Hide slices': '显示/隐藏切片', 'Cursor chat': '光标聊天',
++    'Build this with code': '用代码构建', 'Add motion': '添加动效', 'Move to page': '移动到页面',
++    'Bring to front': '置于顶层', 'Bring forward': '上移一层',
++    'Send backward': '下移一层', 'Send to back': '置于底层',
++    'Group selection': '编组所选内容', Ungroup: '取消编组',
++    'Frame selection': '用框架包裹所选内容', 'Remove frame': '移除框架',
++    Flatten: '拼合', 'Outline stroke': '轮廓化描边', 'Use as mask': '用作蒙版',
++    'Set as thumbnail': '设为缩略图',
++    'Add auto layout': '添加自动布局', 'Remove auto layout': '移除自动布局',
++    'Create component': '创建组件', 'Detach instance': '分离实例',
++    'Reset all changes': '重置所有更改', 'Go to main component': '前往主组件',
++    'Show/Hide': '显示/隐藏', 'Lock/Unlock': '锁定/解锁',
++    'Flip horizontal': '水平翻转', 'Flip vertical': '垂直翻转', 'Rotate 90°': '旋转 90°',
++    'Copy link to page': '复制页面链接', 'Rename page': '重命名页面',
++    'Duplicate page': '创建页面副本', 'Move up': '上移', 'Move down': '下移',
++    'Delete page': '删除页面', 'Add new page': '新建页面',
++
++    // Share & export dialogs
++    'Invite people': '邀请成员', 'Export settings': '导出设置', 'Add export setting': '添加导出设置',
+     'Share this file': '分享此文件', 'Link access': '链接访问权限',
+     'Anyone with the link': '获得链接的任何人', 'Only invited people': '仅受邀人员',
+     'Can view': '可查看', 'Can edit': '可编辑', Invite: '邀请', Close: '关闭',
+     Cancel: '取消', Done: '完成', Apply: '应用', Save: '保存',
+-    Cut: '剪切', Copy: '复制', Paste: '粘贴', Duplicate: '创建副本', Delete: '删除',
+-    Undo: '撤销', Redo: '重做', 'Select all': '全选', 'New chat': '新建对话', Shared: '共享',
+-    "What's next?": '接下来想做什么？', 'Tidy and polish': '整理和润色',
+-    'Generate designs': '生成设计', 'Build with code': '用代码构建',
++
++    // Native Agents panel
++    'New chat': '新建对话', Shared: '共享', "What's next?": '接下来想做什么？',
++    'Tidy and polish': '整理和润色', 'Generate designs': '生成设计', 'Build with code': '用代码构建',
+     'Create plugins and shaders': '创建插件和着色器', 'Try using skills': '试用技能', New: '新功能',
+     'Attach a Figma file as a reference': '附加 Figma 文件作为参考',
+-    Settings: '设置', General: '常规', Home: '主页', Recents: '最近使用', Starred: '已加星标',
+-    'Shared with you': '与我共享', Drafts: '草稿', Search: '搜索', 'New tab': '新建标签页',
+-    'Close tab': '关闭标签页', 'App Icon': '应用图标', 'Tabs & Memory': '标签页与内存',
+-    Editor: '编辑器', Toolbar: '工具栏', Images: '图片', 'AI Tools': 'AI 工具',
+-    'What’s New': '新功能', "What's New": '新功能', About: '关于', 'Color scheme': '配色方案',
+-    'Interface scale': '界面缩放', 'Interface font': '界面字体', 'Dark mode': '深色模式',
+-    'App icon': '应用图标', 'Open on': '启动时打开', 'Use system': '跟随系统',
+-    System: '系统', Light: '浅色', Dark: '深色', Language: '语言',
++
++    // Pigma shell, Home & Settings
++    Settings: '设置', General: '常规', Home: '主页', All: '全部', Recents: '最近使用',
++    Starred: '已加星标', 'Suggested projects': '推荐项目', 'Shared with you': '与我共享',
++    Drafts: '草稿', Trash: '回收站', Search: '搜索', Community: '社区',
++    'Saved from Community': '社区收藏', 'Add account': '添加账号', 'Change theme': '切换主题',
++    'System theme': '跟随系统', 'Log out': '退出登录', 'Sign out': '退出登录',
++    "Figma's file browser": 'Figma 文件浏览器',
++    'No starred files': '暂无星标文件', 'No drafts': '暂无草稿',
++    'Press S on a file, or click the star on its preview, to keep it here': '选中文件按 S，或点击预览上的星标，即可固定到这里',
++    'Files you make outside a project stay here until you move them': '未归入项目的文件会保留在这里，直到你移动它们',
++    'New design file': '新建设计文件', 'New FigJam': '新建 FigJam',
++    Open: '打开', 'Open in new tab': '在新标签页中打开', 'Move to Trash': '移到回收站',
++    Restore: '恢复', Star: '加星标', Unstar: '取消星标',
++    'New tab': '新建标签页', 'Close tab': '关闭标签页', 'App Icon': '应用图标',
++    'Tabs & Memory': '标签页与内存', Editor: '编辑器', Toolbar: '工具栏', Images: '图片',
++    'AI Tools': 'AI 工具', 'What’s New': '新功能', "What's New": '新功能', About: '关于',
++    'Color scheme': '配色方案', 'Interface scale': '界面缩放', 'Interface font': '界面字体',
++    'Dark mode': '深色模式', 'App icon': '应用图标', 'Open on': '启动时打开', 'Opens on': '启动时打开',
++    'Use system': '跟随系统', System: '系统', Light: '浅色', Dark: '深色', Language: '语言',
+     'Loading…': '正在加载…', 'Loading your files': '正在加载文件',
+     'Search settings': '搜索设置', 'Search settings…': '搜索设置…',
+-    'Show all': '显示全部', 'Show more': '显示更多', 'Sign out': '退出登录',
++    'Search files, projects and actions': '搜索文件、项目和操作',
++    'Show all': '显示全部', 'Show more': '显示更多',
+     'Check for updates': '检查更新', 'Check for Updates': '检查更新', 'Copy version': '复制版本号',
+     'Import plugin': '导入插件', 'Import…': '导入…', 'No plugins yet': '暂无插件',
+     'Enable Discord Rich Presence': '启用 Discord 活动状态',
+@@ -48,13 +120,11 @@
+     'Paste a link': '粘贴链接', 'Open in Figma': '在 Figma 中打开',
+     'Recently closed tabs': '最近关闭的标签页', 'Reopen closed tab': '重新打开已关闭的标签页',
+     'Pin tab': '固定标签页', 'Unpin tab': '取消固定标签页', Reload: '重新加载',
+-    Font: '字体', Palette: '配色', 'Opens on': '启动时打开',
+-    Notifications: '通知', Interface: '界面', Themes: '主题', 'Current icon': '当前图标',
+-    Tabs: '标签页', Memory: '内存', Code: '代码', 'Image bar': '图片工具栏',
+-    Adjustments: '图像调整', '3D models': '3D 模型', 'AI actions': 'AI 功能', Models: '模型',
+-    'Left sidebar': '左侧栏', 'Actions menu': '操作菜单', 'Development plugins': '开发插件',
+-    Updates: '更新', Smaller: '缩小', Larger: '放大',
+-    'Search files, projects and actions': '搜索文件、项目和操作',
++    Font: '字体', Palette: '配色', Notifications: '通知', Interface: '界面', Themes: '主题',
++    'Current icon': '当前图标', Tabs: '标签页', Memory: '内存', Code: '代码',
++    'Image bar': '图片工具栏', Adjustments: '图像调整', '3D models': '3D 模型',
++    'AI actions': 'AI 功能', Models: '模型', 'Left sidebar': '左侧栏', 'Actions menu': '操作菜单',
++    'Development plugins': '开发插件', Updates: '更新', Smaller: '缩小', Larger: '放大',
+     'Use the classic home page': '使用经典主页', 'Search in new tabs': '在新标签页中搜索',
+     'Show Figma notifications': '显示 Figma 通知', 'Show after updates': '更新后显示新功能',
+     'Reopen tabs from last time': '恢复上次打开的标签页', 'Preview tabs on hover': '悬停预览标签页',
+@@ -65,12 +135,12 @@
+     'Hidden tabs kept loaded': '保持加载的隐藏标签页', 'Limit hidden tabs kept loaded': '限制保持加载的隐藏标签页',
+     'Game mode': '游戏模式', 'Show layer previews': '显示图层预览', 'Color frames': '为框架着色',
+     'Tint rows': '为图层行着色', 'Icons only': '仅显示图标', 'Modes to switch between': '可切换的模式',
+-    'Lasso fill': '套索填充', 'Place 3D models': '放置 3D 模型', 'Spot healing': '局部修复',
++    'Lasso fill': '套索填充',
+     'Copy as code without Dev Mode': '无需开发模式即可复制代码',
+-    'Copy and paste adjustments': '复制和粘贴图像调整', 'Select objects': '选择对象',
+-    'Remove backgrounds': '移除背景', 'Hide in free projects': '在免费项目中隐藏',
++    'Copy and paste adjustments': '复制和粘贴图像调整',
++    'Hide in free projects': '在免费项目中隐藏',
+     'Show in the image bar': '在图片工具栏中显示', 'After Crop': '在裁剪工具之后',
+-    Vectorize: '矢量化', Upscale: '放大增强', 'Background model': '抠图模型', 'Object model': '对象识别模型',
++    'Background model': '抠图模型', 'Object model': '对象识别模型',
+     'Use BiRefNet instead of Vision': '使用 BiRefNet 而不是 Vision',
+     'Photo upscale model': '照片放大模型', 'Illustration upscale model': '插画放大模型',
+     'Fast upscale model': '快速放大模型', 'Import plugin from manifest': '从清单导入插件',
+@@ -81,106 +151,141 @@
+     'Invites to files': '文件邀请', 'Ask me about join requests': '提示加入请求', 'Report a problem': '报告问题',
+     'A new tab starts as search over the current tab, and opens what you pick': '在当前标签页上方搜索，选中结果后在新标签中打开',
+     'Shows how a tab last looked': '显示标签页最近的画面',
+-    'Frees a hidden tab\'s memory. It reloads when selected.': '释放隐藏标签页的内存，选中后重新加载',
++    "Frees a hidden tab's memory. It reloads when selected.": '释放隐藏标签页的内存，选中后重新加载',
+     'Past the limit, the oldest sleeps first': '超过上限时，最早隐藏的标签页先休眠',
+     'The bar above a selected image shows names on hover': '选中图片后，悬停工具栏按钮时显示名称',
+   }));
+-  const protectedArea = '[contenteditable], [role="log"], [data-testid="layer-row"], [data-testid="tree-grid-row-content"], [data-testid="chat-thread-row"], [data-testid*="message"], [data-testid*="file-name"], [data-testid*="node-name"], [data-no-translate], [translate="no"], svg';
+-  const starter = new Set(['Tidy and polish', 'Generate designs', 'Build with code', 'Create plugins and shaders', 'Try using skills']);
+-  const translatedStarters = new Set([...starter].flatMap(s => [s, labels.get(s)]));
+-  const staticLabels = 'button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="heading"], h1, h2, h3, label, legend, option';
+-  const direct = (el, allow = labels) => {
+-    if (el.closest(protectedArea)) return;
+-    for (const node of el.childNodes) {
+-      if (node.nodeType !== Node.TEXT_NODE) continue;
+-      const key = node.data.trim();
+-      const value = allow.get(key);
+-      if (value) node.data = node.data.replace(key, value);
+-    }
+-  };
+-  function chrome(root, attrs = false) {
+-    for (const el of root.querySelectorAll(staticLabels)) {
+-      if (el.closest(protectedArea)) continue;
+-      // Do not assign textContent to controls: that would destroy icons and listeners.
+-      direct(el);
+-      for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
+-      if (attrs) {
+-        const title = labels.get(el.title);
+-        if (title) el.title = title;
+-      }
++
++  const figmaProtected = [
++    'script', 'style', 'noscript', 'svg', 'canvas', 'input', 'textarea', 'select', 'pre', 'code',
++    '[contenteditable]', '[role="log"]', '[role="treeitem"]',
++    '[data-testid="layer-row"]', '[data-testid="tree-grid-row-content"]',
++    '[data-testid="chat-thread-row"]', '[data-testid*="message"]',
++    '[data-testid*="file-name"]', '[data-testid*="node-name"]',
++    '[data-testid*="object-row"]', '[data-testid*="page-row"]',
++    '[class*="object_row--"]', '[class*="pages_panel--pageRow"]', '[class*="pages_panel--pageName"]',
++    '[class*="filename_view--title"]', '[class*="font_picker"]',
++    '[data-no-translate]', '[translate="no"]',
++  ].join(',');
++
++  const homeProtected = [
++    'script', 'style', 'noscript', 'svg', 'canvas', 'input', 'textarea', 'select', 'pre', 'code',
++    '[contenteditable]', '[data-no-translate]', '[translate="no"]',
++    '[data-file-key]', '[data-project-id]', '.title', '.name', '.ptile-name',
++    '.acct-name', '.acct-email', '.mem', '.team-name', '.row-name',
++  ].join(',');
++
++  function translateTextNode(node, protectedSelector) {
++    const parent = node.parentElement;
++    if (!parent || parent.closest(protectedSelector)) return;
++    const raw = node.data;
++    const key = raw.trim();
++    if (!key) return;
++    const value = labels.get(key);
++    if (value && value !== key) {
++      node.data = raw.replace(key, value);
+     }
+   }
+-  function local() {
+-    document.documentElement.lang = 'zh-CN';
+-    for (const el of document.querySelectorAll('.page-title, .label, .hint, #home, #controls [title]')) {
+-      if (el.closest('.title, [data-file-key], [data-project-id]')) continue;
+-      direct(el);
+-      const title = labels.get(el.title);
+-      if (title) el.title = title;
++
++  function walkRoot(root, protectedSelector, translateAttrs = false) {
++    if (!root || !root.isConnected) return;
++    if (root.nodeType === Node.TEXT_NODE) {
++      translateTextNode(root, protectedSelector);
++      return;
+     }
+-    if (location.pathname === '/settings.html') {
+-      chrome(document, true);
+-      for (const el of document.querySelectorAll('.page-title, .label, .hint, h1, h2, .picker-label')) direct(el);
+-    } else if (document.body?.dataset.pigmaShell === 'home') {
+-      const side = document.querySelector('#side');
+-      if (side) {
+-        for (const el of side.querySelectorAll('button, [role="button"], a, h1, h2')) {
+-          if (el.closest('[data-file-key], [data-project-id]')) continue;
+-          direct(el);
+-          for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
++    if (root.nodeType !== Node.ELEMENT_NODE) return;
++    if (root.closest(protectedSelector)) return;
++
++    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
++      acceptNode(node) {
++        if (node.nodeType === Node.ELEMENT_NODE) {
++          return node.matches(protectedSelector)
++            ? NodeFilter.FILTER_REJECT
++            : NodeFilter.FILTER_SKIP;
+         }
++        return NodeFilter.FILTER_ACCEPT;
++      },
++    });
++    let current;
++    while ((current = walker.nextNode())) {
++      const raw = current.data;
++      const key = raw.trim();
++      if (!key) continue;
++      const value = labels.get(key);
++      if (value && value !== key) {
++        current.data = raw.replace(key, value);
+       }
+     }
+-    for (const el of document.querySelectorAll('input[placeholder]')) {
+-      const value = labels.get(el.placeholder);
+-      if (value) el.placeholder = value;
+-    }
+-  }
+-  function figmaDesign() {
+-    for (const root of document.querySelectorAll([
+-      '[data-testid="navigation-bar"]', '[data-testid="design-toolbelt-wrapper"]',
+-      '[data-testid="export-panel"]',
+-      '[data-testid="share-dialog"]', '[data-testid="chat-threads-header"]',
+-      '[data-testid="main-menu"]', '[data-testid="toolbar-menu"]',
+-    ].join(','))) chrome(root);
+-    for (const el of document.querySelectorAll(
+-      '[role="menuitem"][data-command-id], [role="menuitem"][data-action-id], '
+-      + '[data-testid="properties-panel"] [data-testid^="auto-layout"], '
+-      + '[data-testid="properties-panel"] [data-testid^="paint-panel"] label, '
+-      + '[data-testid="properties-panel"] [role="heading"]',
+-    )) {
+-      if (el.closest(protectedArea)) continue;
+-      direct(el);
+-      for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
+-    }
+-    for (const view of document.querySelectorAll('[data-testid="assistant-thread-view"]')) {
+-      const buttons = [...view.querySelectorAll('button, [role="button"]')].filter(el => !el.closest(protectedArea));
+-      const starters = buttons.filter(el => translatedStarters.has(el.textContent.trim()));
+-      if (starters.length >= 2) {
+-        for (const el of starters) {
+-          direct(el);
+-          for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
+-        }
++
++    for (const el of root.querySelectorAll('input[placeholder], textarea[placeholder], [contenteditable][data-placeholder]')) {
++      for (const attr of ['placeholder', 'data-placeholder']) {
++        const cur = el.getAttribute(attr);
++        const value = cur && labels.get(cur);
++        if (value && value !== cur) el.setAttribute(attr, value);
+       }
+-      for (const box of view.querySelectorAll('textarea[placeholder], [contenteditable][data-placeholder]')) {
+-        for (const attr of ['placeholder', 'data-placeholder']) {
+-          if (box.getAttribute(attr) === 'Attach a Figma file as a reference') {
+-            box.setAttribute(attr, labels.get('Attach a Figma file as a reference'));
+-          }
+-        }
++    }
++    if (translateAttrs) {
++      const candidates = root.matches('[title]') ? [root, ...root.querySelectorAll('[title]')] : root.querySelectorAll('[title]');
++      for (const el of candidates) {
++        if (el.closest(protectedSelector)) continue;
++        const value = labels.get(el.title);
++        if (value && value !== el.title) el.title = value;
+       }
+     }
+   }
++
++  const dirty = new Set();
++  let fullPass = true;
+   let pending = false;
++
++  const flush = () => {
++    pending = false;
++    const isHome = document.body?.dataset.pigmaShell === 'home';
++    const localPage = isLocal || isHome;
++    const designPage = isFigma && !isHome && /^\/(design|file)\//.test(location.pathname);
++    if (!localPage && !designPage) {
++      dirty.clear();
++      return;
++    }
++    if (localPage) document.documentElement.lang = 'zh-CN';
++    const selector = localPage ? homeProtected : figmaProtected;
++    const translateAttrs = localPage;
++    if (fullPass) {
++      fullPass = false;
++      dirty.clear();
++      if (document.body) walkRoot(document.body, selector, translateAttrs);
++      return;
++    }
++    const batch = [...dirty];
++    dirty.clear();
++    for (const node of batch) {
++      walkRoot(node, selector, translateAttrs);
++    }
++  };
++
+   const schedule = () => {
+     if (pending) return;
+     pending = true;
+-    requestAnimationFrame(() => {
+-      pending = false;
+-      if (isLocal || document.body?.dataset.pigmaShell === 'home') local();
+-      else if (/^\/(design|file)\//.test(location.pathname)) figmaDesign();
+-    });
++    requestAnimationFrame(flush);
+   };
+-  new MutationObserver(schedule).observe(document, { subtree: true, childList: true, characterData: true });
++
++  new MutationObserver(records => {
++    for (const r of records) {
++      if (r.type === 'characterData') {
++        dirty.add(r.target);
++      } else {
++        if (r.target === document || r.target === document.documentElement) {
++          fullPass = true;
++        }
++        for (const added of r.addedNodes) {
++          if (added.nodeType === Node.ELEMENT_NODE || added.nodeType === Node.TEXT_NODE) {
++            dirty.add(added);
++          }
++        }
++      }
++    }
++    if (fullPass || dirty.size > 0) schedule();
++  }).observe(document, { subtree: true, childList: true, characterData: true });
++
+   schedule();
+ })();
+diff --git a/src-tauri/src/pi_canvas_extension.js b/src-tauri/src/pi_canvas_extension.js
+index a33e791..5ce9bf9 100644
+--- a/src-tauri/src/pi_canvas_extension.js
++++ b/src-tauri/src/pi_canvas_extension.js
+@@ -46,7 +46,7 @@ export default function (pi) {
+     description: '交付本轮生成、已落盘且位于项目工作区的 PNG/JPEG/WebP/GIF 原图。Pigma 只保存局部预览与原件引用。不要交付输入参考图、旧素材或 URL。',
+     promptSnippet: '为本轮已写入项目的生成图登记原件，供用户按原分辨率浏览、复制或保存。',
+     promptGuidelines: [
+-      '本轮生成图片并落盘后，用 publish_generated_image 交付原件；不要用 read 反复发送同一原图或只贴 Markdown 路径。',
++      '每张本轮最终生成的图片落盘后，用 publish_generated_image 交付原件；不要再为同一张图单独输出缩略图或只贴 Markdown 路径。',
+     ],
+     parameters: Type.Object({ path: Type.String({ description: '本轮原图片文件的项目相对路径。' }) }, { additionalProperties: false }),
+     executionMode: 'sequential',
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 5547579..78101f1 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -459,6 +459,10 @@ impl GeneratedImageStore {
+         self.images.iter().find(|img| img.id == id).cloned()
+     }
+ 
++    fn remove(&mut self, id: u64) {
++        self.images.retain(|img| img.id != id);
++    }
++
+     fn clear(&mut self) {
+         self.images.clear();
+     }
+@@ -472,6 +476,7 @@ struct ChatState {
+     artifact_scope: Option<artifact::Scope>,
+     turn_artifacts: HashSet<String>,
+     shown_artifacts: HashSet<String>,
++    turn_code_render_ids: Vec<u64>,
+     sending: bool,
+     busy: bool,
+     stopping: bool,
+@@ -519,6 +524,7 @@ impl ChatState {
+     fn reset_turn_image_state(&mut self) {
+         self.turn_artifacts.clear();
+         self.shown_artifacts.clear();
++        self.turn_code_render_ids.clear();
+         self.turn_input_image_hashes.clear();
+         self.turn_excluded_image_hashes.clear();
+         self.turn_emitted_image_hashes.clear();
+@@ -2686,6 +2692,9 @@ impl PiChatSession {
+             };
+             let image_id = {
+                 let mut state = self.state.lock().unwrap();
++                if source == ImageSource::CodeRender && !state.shown_artifacts.is_empty() {
++                    continue;
++                }
+                 if state.is_image_hash_excluded(&raw_hash, check_excluded)
+                     || state.is_image_hash_excluded(&normalized.png_hash, check_excluded)
+                 {
+@@ -2693,12 +2702,16 @@ impl PiChatSession {
+                 }
+                 state.turn_emitted_image_hashes.insert(raw_hash);
+                 state.turn_emitted_image_hashes.insert(normalized.png_hash);
+-                state.generated_images.insert(
++                let id = state.generated_images.insert(
+                     normalized.png_bytes,
+                     normalized.png_base64.clone(),
+                     normalized.width,
+                     normalized.height,
+-                )
++                );
++                if source == ImageSource::CodeRender {
++                    state.turn_code_render_ids.push(id);
++                }
++                id
+             };
+             self.emit_or_buffer(json!({
+                 "channel": CHANNEL,
+@@ -2736,19 +2749,32 @@ impl PiChatSession {
+             return;
+         };
+         let data = data.to_string();
+-        let image_id = {
++        let (image_id, superseded_ids) = {
+             let mut state = self.state.lock().unwrap();
+             if state.turn_id != turn_id || !state.shown_artifacts.insert(token.into()) {
+                 return;
+             }
+-            state.generated_images.insert_image(
++            let superseded: Vec<u64> = state.turn_code_render_ids.drain(..).collect();
++            for old_id in &superseded {
++                state.generated_images.remove(*old_id);
++            }
++            let id = state.generated_images.insert_image(
+                 bytes,
+                 data.clone(),
+                 width,
+                 height,
+                 Some(Arc::new(image)),
+-            )
++            );
++            (id, superseded)
+         };
++        for old_id in superseded_ids {
++            self.emit_or_buffer(json!({
++                "channel": CHANNEL,
++                "event": "remove_generated_image",
++                "turnId": turn_id,
++                "imageId": old_id,
++            }));
++        }
+         self.emit_or_buffer(json!({
+             "channel": CHANNEL, "event": "generated_image", "turnId": turn_id, "messageId": message_id,
+             "imageId": image_id, "mimeType": "image/png", "width": width, "height": height,
+@@ -3650,6 +3676,7 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+     let mut turn_had_production_tool = false;
+     let mut total_candidates = 0usize;
+     let mut published_tokens = HashSet::new();
++    let mut turns_with_published: HashSet<u64> = HashSet::new();
+ 
+     let collect_candidates = |raw_images: &[Value],
+                               source: ImageSource,
+@@ -3909,6 +3936,7 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+                                     source: ImageSource::Tool,
+                                     tool_name: Some(tool_name.clone()),
+                                 });
++                                turns_with_published.insert(turn_id);
+                             }
+                         }
+                     }
+@@ -3944,6 +3972,22 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+         }
+     }
+ 
++    // When a turn explicitly delivers originals via `publish_generated_image`, drop fallback `read` previews from that same turn.
++    if !turns_with_published.is_empty() {
++        total_candidates = 0;
++        for entry in &mut entries {
++            if let HydratedEntry::Assistant {
++                turn_id, images, ..
++            } = entry
++            {
++                if turns_with_published.contains(turn_id) {
++                    images.retain(|cand| cand.source != ImageSource::CodeRender);
++                }
++                total_candidates += images.len();
++            }
++        }
++    }
++
+     // Keep at most MAX_GENERATED_IMAGES newest generated images in GeneratedImageStore.
+     let skip_count = total_candidates.saturating_sub(MAX_GENERATED_IMAGES);
+     let mut seen_candidates = 0usize;
+diff --git a/src-tauri/src/pi_insert.rs b/src-tauri/src/pi_insert.rs
+index 04c04a0..704c594 100644
+--- a/src-tauri/src/pi_insert.rs
++++ b/src-tauri/src/pi_insert.rs
+@@ -290,7 +290,198 @@ pub(super) fn on_tab_closed(app: &AppHandle, id: u32) {
+     }
+ }
+ 
++#[cfg(windows)]
++mod win_clipboard {
++    use std::ffi::c_void;
++    use std::ptr::{copy_nonoverlapping, null_mut};
++    use std::thread;
++    use std::time::Duration;
++
++    const GMEM_MOVEABLE: u32 = 0x0002;
++    const CF_DIBV5: u32 = 17;
++    const BI_BITFIELDS: u32 = 3;
++    const LCS_SRGB: u32 = 0x7352_4742;
++    const LCS_GM_IMAGES: u32 = 4;
++    const MAX_DIB_PIXELS: u64 = 40_000_000;
++
++    #[repr(C)]
++    struct BitmapV5Header {
++        size: u32,
++        width: i32,
++        height: i32,
++        planes: u16,
++        bit_count: u16,
++        compression: u32,
++        size_image: u32,
++        x_pels_per_meter: i32,
++        y_pels_per_meter: i32,
++        clr_used: u32,
++        clr_important: u32,
++        red_mask: u32,
++        green_mask: u32,
++        blue_mask: u32,
++        alpha_mask: u32,
++        cs_type: u32,
++        endpoints: [i32; 9],
++        gamma_red: u32,
++        gamma_green: u32,
++        gamma_blue: u32,
++        intent: u32,
++        profile_data: u32,
++        profile_size: u32,
++        reserved: u32,
++    }
++
++    const _: () = assert!(std::mem::size_of::<BitmapV5Header>() == 124);
++
++    #[link(name = "user32")]
++    extern "system" {
++        fn OpenClipboard(hwnd: *mut c_void) -> i32;
++        fn CloseClipboard() -> i32;
++        fn EmptyClipboard() -> i32;
++        fn RegisterClipboardFormatW(format_name: *const u16) -> u32;
++        fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
++    }
++
++    #[link(name = "kernel32")]
++    extern "system" {
++        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
++        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
++        fn GlobalUnlock(mem: *mut c_void) -> i32;
++        fn GlobalFree(mem: *mut c_void) -> *mut c_void;
++    }
++
++    pub(super) fn build_dibv5_from_png(png_bytes: &[u8]) -> Option<Vec<u8>> {
++        let reader = image::ImageReader::with_format(
++            std::io::Cursor::new(png_bytes),
++            image::ImageFormat::Png,
++        );
++        let (w, h) = reader.into_dimensions().ok()?;
++        if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_DIB_PIXELS {
++            return None;
++        }
++        let rgba = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png)
++            .ok()?
++            .to_rgba8();
++        let width = rgba.width();
++        let height = rgba.height();
++        let pixel_bytes = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
++        let header_size = std::mem::size_of::<BitmapV5Header>();
++        let header = BitmapV5Header {
++            size: header_size as u32,
++            width: i32::try_from(width).ok()?,
++            height: i32::try_from(height).ok()?,
++            planes: 1,
++            bit_count: 32,
++            compression: BI_BITFIELDS,
++            size_image: u32::try_from(pixel_bytes).ok()?,
++            x_pels_per_meter: 0,
++            y_pels_per_meter: 0,
++            clr_used: 0,
++            clr_important: 0,
++            red_mask: 0x00FF_0000,
++            green_mask: 0x0000_FF00,
++            blue_mask: 0x0000_00FF,
++            alpha_mask: 0xFF00_0000,
++            cs_type: LCS_SRGB,
++            endpoints: [0; 9],
++            gamma_red: 0,
++            gamma_green: 0,
++            gamma_blue: 0,
++            intent: LCS_GM_IMAGES,
++            profile_data: 0,
++            profile_size: 0,
++            reserved: 0,
++        };
++        let mut out = Vec::with_capacity(header_size + pixel_bytes);
++        let header_bytes = unsafe {
++            std::slice::from_raw_parts(
++                (&header as *const BitmapV5Header).cast::<u8>(),
++                header_size,
++            )
++        };
++        out.extend_from_slice(header_bytes);
++        let raw = rgba.as_raw();
++        let row_bytes = width as usize * 4;
++        // Bottom-up BGRA scanlines for widest Win32 clipboard compatibility.
++        for y in (0..height as usize).rev() {
++            let row = &raw[y * row_bytes..(y + 1) * row_bytes];
++            for px in row.chunks_exact(4) {
++                out.push(px[2]);
++                out.push(px[1]);
++                out.push(px[0]);
++                out.push(px[3]);
++            }
++        }
++        Some(out)
++    }
++
++    unsafe fn set_format(format: u32, bytes: &[u8]) -> bool {
++        if format == 0 || bytes.is_empty() {
++            return false;
++        }
++        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
++        if hmem.is_null() {
++            return false;
++        }
++        let dst = GlobalLock(hmem);
++        if dst.is_null() {
++            GlobalFree(hmem);
++            return false;
++        }
++        copy_nonoverlapping(bytes.as_ptr(), dst.cast::<u8>(), bytes.len());
++        GlobalUnlock(hmem);
++        if SetClipboardData(format, hmem).is_null() {
++            GlobalFree(hmem);
++            return false;
++        }
++        true
++    }
++
++    /// Writes already-encoded PNG bytes directly as the registered `"PNG"` format
++    /// so Chromium/WebView2 (Figma) pastes 4K images without software PNG re-encoding,
++    /// plus `CF_DIBV5` for legacy Win32 apps.
++    pub(super) fn write_png_and_dib(png_bytes: &[u8]) -> bool {
++        if png_bytes.len() < 8 || &png_bytes[..8] != b"\x89PNG\r\n\x1a\n" {
++            return false;
++        }
++        let dib = build_dibv5_from_png(png_bytes);
++        let png_name: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
++        unsafe {
++            let cf_png = RegisterClipboardFormatW(png_name.as_ptr());
++            let mut opened = false;
++            for attempt in 0..6 {
++                if OpenClipboard(null_mut()) != 0 {
++                    opened = true;
++                    break;
++                }
++                if attempt < 5 {
++                    thread::sleep(Duration::from_millis(10));
++                }
++            }
++            if !opened {
++                return false;
++            }
++            let ok = if EmptyClipboard() != 0 {
++                let png_ok = set_format(cf_png, png_bytes);
++                let dib_ok = dib.as_deref().is_some_and(|b| set_format(CF_DIBV5, b));
++                png_ok || dib_ok
++            } else {
++                false
++            };
++            CloseClipboard();
++            ok
++        }
++    }
++}
++
+ pub(super) fn copy_png_bytes(app: &AppHandle, png_bytes: &[u8]) -> bool {
++    #[cfg(windows)]
++    {
++        if win_clipboard::write_png_and_dib(png_bytes) {
++            return true;
++        }
++    }
+     tauri::image::Image::from_bytes(png_bytes)
+         .ok()
+         .map(|image| image.to_owned())
+@@ -898,4 +1089,28 @@ mod tests {
+             (false, "busy", BUSY)
+         );
+     }
++
++    #[cfg(windows)]
++    #[test]
++    fn pi_insert_dibv5_builder_converts_png_to_bottom_up_bgra() {
++        let mut rgba = image::RgbaImage::new(2, 2);
++        // Top row (y=0): red, green; Bottom row (y=1): blue, semi-transparent white
++        rgba.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
++        rgba.put_pixel(1, 0, image::Rgba([0, 255, 0, 255]));
++        rgba.put_pixel(0, 1, image::Rgba([0, 0, 255, 255]));
++        rgba.put_pixel(1, 1, image::Rgba([255, 255, 255, 128]));
++        let mut png = Vec::new();
++        image::DynamicImage::ImageRgba8(rgba)
++            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
++            .unwrap();
++        let dib = win_clipboard::build_dibv5_from_png(&png).expect("valid PNG builds DIBV5");
++        assert_eq!(dib.len(), 124 + 2 * 2 * 4);
++        assert_eq!(u32::from_le_bytes(dib[0..4].try_into().unwrap()), 124);
++        // Bottom row (y=1) comes first in bottom-up BGRA: (0,1)=blue -> [255,0,0,255], (1,1)=[255,255,255,128]
++        assert_eq!(&dib[124..128], &[255, 0, 0, 255]);
++        assert_eq!(&dib[128..132], &[255, 255, 255, 128]);
++        // Top row (y=0) comes second: (0,0)=red -> [0,0,255,255], (1,0)=green -> [0,255,0,255]
++        assert_eq!(&dib[132..136], &[0, 0, 255, 255]);
++        assert_eq!(&dib[136..140], &[0, 255, 0, 255]);
++    }
+ }

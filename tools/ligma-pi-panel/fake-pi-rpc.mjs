@@ -643,6 +643,20 @@ async function handleRecord(record) {
       writeRecord({ id, type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
       const path = '4k-artifact.png';
       writeFileSync(join(process.cwd(), path), Buffer.from(makeSolidPngBase64(3840, 2160, [30, 100, 160, 255]), 'base64'));
+      // Simulate real Pi flow: bash renders -> read self-checks (1152x648 preview) -> publish_generated_image delivers 4K original twice.
+      const bashCall = { role: 'assistant', content: [{ type: 'toolCall', id: `bash-${id}`, name: 'bash', arguments: { command: 'render 4k-artifact.png' } }] };
+      const bashRes = { role: 'toolResult', toolCallId: `bash-${id}`, toolName: 'bash', isError: false, content: [{ type: 'text', text: 'ok' }] };
+      const readCall = { role: 'assistant', content: [{ type: 'toolCall', id: `read-${id}`, name: 'read', arguments: { path } }] };
+      const readRes = { role: 'toolResult', toolCallId: `read-${id}`, toolName: 'read', isError: false, content: [{ type: 'image', mimeType: 'image/png', data: makeSolidPngBase64(1152, 648, [30, 100, 160, 255]) }] };
+      for (const msg of [bashCall, bashRes, readCall, readRes]) {
+        recordSessionMessage(msg);
+        if (msg.role === 'assistant') {
+          const call = msg.content[0];
+          writeRecord({ type: 'tool_execution_start', toolCallId: call.id, toolName: call.name, args: call.arguments });
+        } else {
+          writeRecord({ type: 'message_end', message: msg });
+        }
+      }
       for (let i = 0; i < 2; i++) {
         const uiId = `publish-${id}-${i}`;
         const pending = new Promise(resolve => pendingUi.set(uiId, resolve));
