@@ -1,0 +1,971 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index 49f2d29d643b944fb076eb84b75d3b8957ef1f44..c81a2f0d6657fae91f30155cb26b58c94484c83a 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -759,3 +759,9 @@ button {
+ .pi-detail-row dt { color: var(--text-secondary); font-size: 10px; }
+ .pi-detail-row dd { margin: 0; overflow-wrap: anywhere; }
+ .pi-usage-details:empty { display: none; }
++
++/* #100 subscription usage summary and details */
++.pi-status-usage { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
++.pi-usage-details { display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
++.pi-usage-title { font-weight: 600; }
++.pi-usage-line { color: var(--text-secondary, var(--pi-muted-text)); }
+diff --git a/dist/pi-panel/status-bar.js b/dist/pi-panel/status-bar.js
+index 2324bfc276853a59dbb649004de056bb10f0afcb..3393184453dd3181e98ef64baf0befc5a578c2a6 100644
+--- a/dist/pi-panel/status-bar.js
++++ b/dist/pi-panel/status-bar.js
+@@ -94,6 +94,95 @@ function formatContextDetail(contextUsage, modelContextWindow) {
+   return UNKNOWN;
+ }
+ 
++const USAGE_UNAVAILABLE = '额度不可用';
++
++export function formatUsagePercent(value) {
++  if (!isFiniteNumber(value)) return UNKNOWN;
++  const clamped = Math.min(100, Math.max(0, value));
++  const rounded = Math.round((clamped + Number.EPSILON) * 10) / 10;
++  return Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1);
++}
++
++export function formatUsageWindowLabel(window) {
++  if (!window || typeof window !== 'object') return '额度';
++  if (window.kind === 'weekly') return '7 天';
++  if (window.kind === 'monthly') return '30 天';
++  if (isFiniteNumber(window.windowMinutes) && window.windowMinutes > 0) {
++    const minutes = window.windowMinutes;
++    if (Math.abs(minutes % 60) < 0.001) return `${Math.round(minutes / 60)} 小时`;
++    return `${Math.round(minutes)} 分钟`;
++  }
++  const label = typeof window.label === 'string' ? window.label.trim() : '';
++  const lower = label.toLowerCase();
++  if (lower === '5h') return '5 小时';
++  if (lower === '1w') return '7 天';
++  if (lower === '1m') return '30 天';
++  return label || '额度';
++}
++
++function usageWindows(usage) {
++  if (!usage || !usage.available || !Array.isArray(usage.windows)) return [];
++  return usage.windows.filter(w => w && typeof w === 'object'
++    && isFiniteNumber(w.remainingPercent) && isFiniteNumber(w.usedPercent));
++}
++
++export function usageIsStale(usage, modelChangedAtMs) {
++  if (!usage || !usage.available) return false;
++  if (!isFiniteNumber(modelChangedAtMs)) return false;
++  const capturedAt = Number(usage.capturedAt);
++  return Number.isFinite(capturedAt) && capturedAt < modelChangedAtMs;
++}
++
++export function formatUsageSummary(usage, modelChangedAtMs = null) {
++  if (!usage || usageIsStale(usage, modelChangedAtMs)) return USAGE_UNAVAILABLE;
++  const windows = usageWindows(usage);
++  if (windows.length === 0) return USAGE_UNAVAILABLE;
++  const shortWindow = windows.find(w => w.kind === 'hourly' || w.kind === 'rolling' || w.kind === 'quota');
++  const weeklyWindow = windows.find(w => w.kind === 'weekly');
++  const chosen = [];
++  if (shortWindow) chosen.push(shortWindow);
++  if (weeklyWindow) chosen.push(weeklyWindow);
++  if (chosen.length === 0) chosen.push(...windows.slice(0, 2));
++  return chosen
++    .map(w => `${formatUsageWindowLabel(w)}剩 ${formatUsagePercent(w.remainingPercent)}%`)
++    .join(' · ');
++}
++
++function formatUsageReset(resetsAt) {
++  if (!isFiniteNumber(resetsAt) || resetsAt <= 0) return '';
++  const reset = new Date(resetsAt * 1000);
++  if (Number.isNaN(reset.getTime())) return '';
++  if (reset.getTime() <= Date.now()) return ' · 已过重置时间，待刷新';
++  const pad = value => String(value).padStart(2, '0');
++  return ` · 重置 ${pad(reset.getMonth() + 1)}/${pad(reset.getDate())} ${pad(reset.getHours())}:${pad(reset.getMinutes())}`;
++}
++
++export function formatUsageDetailsLines(usage, modelChangedAtMs = null) {
++  if (!usage || usageIsStale(usage, modelChangedAtMs)) return ['订阅额度：额度不可用'];
++  const windows = usageWindows(usage);
++  if (windows.length === 0) return ['订阅额度：额度不可用'];
++  const provider = typeof usage.providerId === 'string' && usage.providerId.trim()
++    ? usage.providerId.trim()
++    : '未知供应商';
++  const lines = [`订阅额度：${provider}`];
++  for (const w of windows) {
++    lines.push(`${formatUsageWindowLabel(w)}：剩 ${formatUsagePercent(w.remainingPercent)}%（已用 ${formatUsagePercent(w.usedPercent)}%）${formatUsageReset(w.resetsAt)}`);
++  }
++  const captured = Number(usage.capturedAt);
++  if (Number.isFinite(captured) && captured > 0) {
++    const date = new Date(captured);
++    if (!Number.isNaN(date.getTime())) {
++      const pad = value => String(value).padStart(2, '0');
++      lines.push(`额度更新时间：${pad(date.getHours())}:${pad(date.getMinutes())}`);
++    }
++  }
++  return lines;
++}
++
++export function formatUsageDetails(usage, modelChangedAtMs = null) {
++  return formatUsageDetailsLines(usage, modelChangedAtMs).join('\n');
++}
++
+ function makeButton(className, role, ariaLabel, text) {
+   const btn = document.createElement('button');
+   btn.type = 'button';
+@@ -120,6 +209,7 @@ export class StatusBar {
+       availableThinkingLevels: [],
+       stats: null,
+       modelChangedAtMs: null,
++      usage: null,
+     };
+     this.interaction = { busy: false, sending: false, switching: false };
+     this.searchQuery = '';
+@@ -237,7 +327,7 @@ export class StatusBar {
+ 
+     // Reserved slot for #100 subscription usage compact summary
+     this.usageSummarySlot = document.createElement('span');
+-    this.usageSummarySlot.className = 'pi-status-meta';
++    this.usageSummarySlot.className = 'pi-status-meta pi-status-usage';
+     this.usageSummarySlot.setAttribute('data-role', 'usage-summary');
+ 
+     this.detailsToggle = makeButton('pi-status-btn pi-status-details', 'details-toggle', '会话详情', '详情');
+@@ -264,6 +354,11 @@ export class StatusBar {
+ 
+   updateStatus(nextStatus) {
+     if (!nextStatus || typeof nextStatus !== 'object') return;
++    // Native status refreshes and quota events can share the UI queue out of order
++    if (nextStatus.usageRevision < this.status.usageRevision) {
++      const { usage, usageRevision, modelChangedAtMs } = this.status;
++      nextStatus = { ...nextStatus, usage, usageRevision, modelChangedAtMs };
++    }
+     this.status = {
+       ...this.status,
+       ...nextStatus,
+@@ -360,6 +455,10 @@ export class StatusBar {
+     this.modelTrigger.textContent = modelLabel;
+     this.thinkingTrigger.textContent = `推理 ${thinkingLabel}`;
+     this.contextSummaryEl.textContent = formatContextSummary(this.status.stats?.contextUsage);
++    this.usageSummarySlot.textContent = formatUsageSummary(
++      this.status.usage,
++      this.status.modelChangedAtMs,
++    );
+     this.detailsToggle.textContent = this.detailsOpen ? '收起详情' : '详情';
+   }
+ 
+@@ -380,6 +479,18 @@ export class StatusBar {
+       s.stats?.contextUsage,
+       s.model?.contextWindow,
+     );
++    this._renderUsageDetails();
++  }
++
++  _renderUsageDetails() {
++    const lines = formatUsageDetailsLines(this.status.usage, this.status.modelChangedAtMs);
++    const nodes = lines.map((line, index) => {
++      const el = document.createElement('div');
++      el.className = index === 0 ? 'pi-usage-title' : 'pi-usage-line';
++      el.textContent = line;
++      return el;
++    });
++    this.usageDetailsSlot.replaceChildren(...nodes);
+   }
+ 
+   _renderPicker() {
+diff --git a/dist/pi-panel/usage-bridge.js b/dist/pi-panel/usage-bridge.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5e4de0b7a581b8745da82dc4966546f2fb08bb1
+--- /dev/null
++++ b/dist/pi-panel/usage-bridge.js
+@@ -0,0 +1,72 @@
++// Forwards only display-safe fields from pi-subscription-usage's structured event
++// to Pi's RPC extension_ui_request stream. It never reads credentials or performs queries.
++const STATUS_KEY = "ligma-companion-usage";
++const CHANNEL = "subscription-usage/status/v1";
++
++function sanitize(event) {
++  if (!event || event.v !== 1 || event.status !== "ready") {
++    return { v: 1, status: "unavailable" };
++  }
++  const windows = Array.isArray(event.windows)
++    ? event.windows.slice(0, 32).flatMap((item) => {
++        if (!item || typeof item !== "object") return [];
++        const kind = typeof item.kind === "string" ? item.kind : "";
++        const label = typeof item.label === "string" ? item.label : kind;
++        const remaining = Number(item.remainingPercent);
++        const used = Number(item.usedPercent);
++        if (!kind || !Number.isFinite(remaining) || !Number.isFinite(used)) return [];
++        const out = { kind, label, remainingPercent: remaining, usedPercent: used };
++        for (const key of ["windowMinutes", "resetsAt"]) {
++          const value = Number(item[key]);
++          if (item[key] !== undefined && Number.isFinite(value)) out[key] = value;
++        }
++        if (typeof item.resetCountdown === "string") out.resetCountdown = item.resetCountdown;
++        return [out];
++      })
++    : [];
++  if (windows.length === 0) {
++    return { v: 1, status: "unavailable" };
++  }
++  return {
++    v: 1,
++    status: "ready",
++    providerId: typeof event.providerId === "string" ? event.providerId : undefined,
++    capturedAt: Number.isFinite(Number(event.capturedAt)) ? Number(event.capturedAt) : Date.now(),
++    windows,
++  };
++}
++
++export default function ligmaPiUsageBridge(pi) {
++  let ui;
++  let pendingText;
++
++  function forward(text) {
++    pendingText = text;
++    if (!ui) return;
++    try {
++      ui.setStatus(STATUS_KEY, text);
++    } catch {
++      // The RPC client may be shutting down; the next session_start republishes.
++      ui = undefined;
++    }
++  }
++
++  pi.events.on(CHANNEL, (event) => {
++    forward(JSON.stringify(sanitize(event)));
++  });
++
++  pi.on("session_start", (_event, ctx) => {
++    ui = ctx.ui;
++    if (pendingText !== undefined) {
++      try {
++        ui.setStatus(STATUS_KEY, pendingText);
++      } catch {
++        // Ignore a status update during startup; the extension will emit again.
++      }
++    }
++  });
++
++  pi.on("session_shutdown", () => {
++    ui = undefined;
++  });
++}
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 3c46c74fe96ab29461a522c097ed5996fceac446..9fb3823fc17ba6d392feb62f7cf946e871e6aa1a 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -15,8 +15,9 @@ use webview2_com::{take_pwstr, CoTaskMemPWSTR, WebMessageReceivedEventHandler};
+ use windows_core::PWSTR;
+ 
+ use crate::pi_rpc::{
+-    read_git_branch, resolve_workspace_root, ModelOption, NewSessionOutcome, PiEventHandler, PiLaunch, PiRpcClient,
+-    PromptDisposition, PromptImage, SessionStatsSnapshot,
++    parse_usage_extension_record, read_git_branch, resolve_workspace_root, ModelOption,
++    NewSessionOutcome, PiEventHandler, PiLaunch, PiRpcClient, PromptDisposition, PromptImage,
++    SessionStatsSnapshot, SubscriptionUsage,
+ };
+ 
+ use super::{ASSET_URL, LABEL};
+@@ -111,6 +112,16 @@ struct SessionStatusPayload {
+     stats: Option<SessionStatsSnapshot>,
+     #[serde(rename = "modelChangedAtMs")]
+     model_changed_at_ms: Option<u64>,
++    usage: SubscriptionUsage,
++    #[serde(rename = "usageRevision")]
++    usage_revision: u64,
++}
++
++impl SessionStatusPayload {
++    fn set_usage(&mut self, usage: SubscriptionUsage) {
++        self.usage = usage;
++        self.usage_revision += 1;
++    }
+ }
+ 
+ trait PanelTransport: Send + Sync + 'static {
+@@ -334,6 +345,7 @@ impl PiChatSession {
+             state.buffering_turn = false;
+             state.buffered_events.clear();
+             state.current_assistant_id = None;
++            state.status.set_usage(SubscriptionUsage::unavailable());
+             state.client.take()
+         };
+         self.settled_cv.notify_all();
+@@ -528,7 +540,9 @@ impl PiChatSession {
+                     session.post_switch_result(&request_id, "model", true, None);
+                 }
+                 Err(err) => {
++                    let status = session.state.lock().unwrap().status.clone();
+                     session.post_state();
++                    session.post_session_status(&status);
+                     session.post_switch_result(&request_id, "model", false, Some(&err));
+                 }
+             }
+@@ -895,6 +909,7 @@ impl PiChatSession {
+                         state.last_assistant_id = None;
+                         state.buffering_turn = false;
+                         state.buffered_events.clear();
++                        state.status.set_usage(SubscriptionUsage::unavailable());
+                         state.state_event()
+                     };
+                     session.transport.post(json!({
+@@ -1022,8 +1037,11 @@ impl PiChatSession {
+             state.buffering_turn = false;
+             state.buffered_events.clear();
+             state.current_assistant_id = None;
++            state.status.set_usage(SubscriptionUsage::unavailable());
+         }
+         self.settled_cv.notify_all();
++        let status = self.state.lock().unwrap().status.clone();
++        self.post_session_status(&status);
+         self.transport.post(json!({
+             "channel": CHANNEL,
+             "event": "process_exited",
+@@ -1231,6 +1249,16 @@ impl PiChatSession {
+                 }));
+             }
+             "extension_ui_request" => {
++                if let Some(usage) = parse_usage_extension_record(&record) {
++                    if let Some(status) = apply_usage_event(&self.state, usage) {
++                        self.emit_or_buffer(json!({
++                            "channel": CHANNEL,
++                            "event": "session_status",
++                            "status": status,
++                        }));
++                    }
++                    return;
++                }
+                 if record.get("method").and_then(Value::as_str) == Some("notify") {
+                     if let Some(text) = record
+                         .get("message")
+@@ -1440,6 +1468,22 @@ fn refresh_status_with_client(
+     guard.status.clone()
+ }
+ 
++fn apply_usage_event(
++    state: &Mutex<ChatState>,
++    usage: SubscriptionUsage,
++) -> Option<SessionStatusPayload> {
++    let mut guard = state.lock().unwrap();
++    if usage.available {
++        if let Some(changed_at_ms) = guard.status.model_changed_at_ms {
++            if usage.captured_at_ms < changed_at_ms {
++                return None;
++            }
++        }
++    }
++    guard.status.set_usage(usage);
++    Some(guard.status.clone())
++}
++
+ fn switch_model_with_client(
+     state: &Mutex<ChatState>,
+     client: &PiRpcClient,
+@@ -1450,20 +1494,27 @@ fn switch_model_with_client(
+     if provider.trim().is_empty() || model_id.trim().is_empty() {
+         return Err("请选择有效的模型。".to_string());
+     }
+-    {
++    let switch_started_at_ms = now_unix_ms();
++    let (previous_usage, previous_model_changed_at_ms) = {
+         let mut guard = state.lock().unwrap();
+         if guard.is_busy() {
+             return Err("任务运行中，暂时不能切换模型。".to_string());
+         }
+         guard.switching = true;
+-    }
+-
+-    let switch_started_at_ms = now_unix_ms();
++        let previous_usage = guard.status.usage.clone();
++        let previous_changed = guard.status.model_changed_at_ms;
++        guard.status.set_usage(SubscriptionUsage::unavailable());
++        guard.status.model_changed_at_ms = Some(switch_started_at_ms);
++        (previous_usage, previous_changed)
++    };
+     let set_res = client.set_model(provider, model_id, MODEL_SWITCH_TIMEOUT);
+     let switched_model = match set_res {
+         Ok(model) => model,
+         Err(err) => {
+-            state.lock().unwrap().switching = false;
++            let mut guard = state.lock().unwrap();
++            guard.switching = false;
++            guard.status.set_usage(previous_usage);
++            guard.status.model_changed_at_ms = previous_model_changed_at_ms;
+             return Err(format!("切换模型失败：{err}。当前模型保持不变。"));
+         }
+     };
+@@ -1643,6 +1694,7 @@ fn extract_content_blocks(content: Option<&Value>) -> (String, String, Vec<Value
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use crate::pi_rpc::parse_usage_status_text;
+ 
+     const VALID_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHklEQVR4nGPQCn/2Hx/+UGuBFzOMGjBqwKgBw8UAAMslhR/S6iDKAAAAAElFTkSuQmCC";
+ 
+@@ -1999,6 +2051,7 @@ let currentModel = { provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: '
+ let currentThinking = 'medium';
+ const models = [
+   { provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000, levels: ['off', 'low', 'medium', 'high'] },
++  { provider: 'opencode-go', id: 'deepseek-v4.1-lite', name: 'DeepSeek V4.1 Lite', contextWindow: 500000, levels: ['off', 'low', 'medium', 'high'] },
+   { provider: 'openai-codex', id: 'gpt-5.4', name: 'GPT-5.4', contextWindow: 200000, levels: ['off', 'medium', 'high', 'xhigh'] },
+ ];
+ const send = o => process.stdout.write(JSON.stringify(o) + '\n');
+@@ -2047,6 +2100,114 @@ process.stdin.on('data', chunk => {
+ process.stdin.on('end', () => process.exit(0));
+ "#;
+ 
++    fn usage_ready_json(provider: &str, captured_at: u64, remaining: f64) -> String {
++        json!({
++            "v": 1,
++            "status": "ready",
++            "providerId": provider,
++            "capturedAt": captured_at,
++            "windows": [
++                {
++                    "kind": "hourly",
++                    "label": "5h",
++                    "remainingPercent": remaining,
++                    "usedPercent": 100.0 - remaining,
++                    "windowMinutes": 300,
++                    "resetsAt": 1700001800,
++                    "resetCountdown": "30m"
++                },
++                {
++                    "kind": "weekly",
++                    "label": "1w",
++                    "remainingPercent": 37,
++                    "usedPercent": 63,
++                    "windowMinutes": 10080
++                }
++            ]
++        })
++        .to_string()
++    }
++
++    #[test]
++    fn usage_status_guards_model_switch_and_same_provider_late_events() {
++        let dir = std::env::temp_dir().join(format!("myfigma-pi-chat-usage-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        let script = dir.join("fake-pi-usage.mjs");
++        std::fs::write(&script, FAKE_PI_SWITCH).unwrap();
++
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .unwrap();
++        let client = PiRpcClient::start(&launch, Arc::new(NoopHandler)).unwrap();
++        let state = Mutex::new(ChatState::default());
++
++        let initial = refresh_status_with_client(&state, &client, &dir, true);
++        assert_eq!(initial.usage, SubscriptionUsage::unavailable());
++
++        let old_usage = parse_usage_status_text(&usage_ready_json("opencode-go", 1000, 84.0)).unwrap();
++        let shown = apply_usage_event(&state, old_usage.clone()).unwrap();
++        assert!(shown.usage.available);
++        assert_eq!(shown.usage.windows.len(), 2);
++        assert_eq!(shown.usage.windows[0].remaining_percent, 84.0);
++
++        // Switch to another model served by the same provider; old value clears immediately
++        // and the started timestamp guards late events from the previous model.
++        let switched = switch_model_with_client(
++            &state,
++            &client,
++            &dir,
++            "opencode-go",
++            "deepseek-v4.1-lite",
++        )
++        .unwrap();
++        assert_eq!(switched.model.as_ref().unwrap().id, "deepseek-v4.1-lite");
++        assert!(!switched.usage.available, "switching model must clear old usage");
++        let switch_started = switched.model_changed_at_ms.unwrap();
++
++        let late_same_provider =
++            parse_usage_status_text(&usage_ready_json("opencode-go", switch_started - 1, 99.0))
++                .unwrap();
++        assert!(
++            apply_usage_event(&state, late_same_provider).is_none(),
++            "late event from previous same-provider model must be ignored"
++        );
++        assert!(!state.lock().unwrap().status.usage.available);
++
++        let late_cross_provider =
++            parse_usage_status_text(&usage_ready_json("openai-codex", switch_started - 1, 98.0))
++                .unwrap();
++        assert!(apply_usage_event(&state, late_cross_provider).is_none());
++
++        let fresh_usage =
++            parse_usage_status_text(&usage_ready_json("opencode-go", switch_started + 500, 55.0))
++                .unwrap();
++        let updated = apply_usage_event(&state, fresh_usage.clone()).unwrap();
++        assert!(updated.usage.available);
++        assert_eq!(updated.usage.windows[0].remaining_percent, 55.0);
++
++        // Failed switch restores the previous usage selection and timestamp.
++        let fail_err = switch_model_with_client(&state, &client, &dir, "bad", "unknown").unwrap_err();
++        assert!(fail_err.contains("目标模型不可用"), "fail_err={fail_err}");
++        {
++            let guard = state.lock().unwrap();
++            assert!(!guard.switching);
++            assert_eq!(guard.status.usage, fresh_usage);
++            assert_eq!(guard.status.model_changed_at_ms, Some(switch_started));
++        }
++
++        // Unavailable status clears displayed usage without blocking anything.
++        let unavailable = parse_usage_status_text(r#"{"v":1,"status":"unavailable"}"#).unwrap();
++        let cleared = apply_usage_event(&state, unavailable).unwrap();
++        assert!(!cleared.usage.available);
++
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     #[test]
+     fn idle_only_switch_guards_and_failure_preservation() {
+         let dir = std::env::temp_dir().join(format!("myfigma-pi-chat-switch-{}", std::process::id()));
+@@ -2068,7 +2229,7 @@ process.stdin.on('end', () => process.exit(0));
+         let initial = refresh_status_with_client(&state, &client, &dir, true);
+         assert_eq!(initial.model.as_ref().unwrap().id, "deepseek-v4.1-flash");
+         assert_eq!(initial.thinking_level.as_deref(), Some("medium"));
+-        assert_eq!(initial.available_models.len(), 2);
++        assert_eq!(initial.available_models.len(), 3);
+         assert_eq!(initial.available_thinking_levels, vec!["off", "low", "medium", "high"]);
+         assert_eq!(initial.model_changed_at_ms, None);
+ 
+diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
+index 45a1d612f145b27819a5b8800dc5c429a25fa979..f47dff0c33d8e6b51ef4bbbbb73ab616a612dbfd 100644
+--- a/src-tauri/src/pi_rpc.rs
++++ b/src-tauri/src/pi_rpc.rs
+@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
+ use std::process::{Child, ChildStdin, Command, Stdio};
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::{mpsc, Arc, Mutex};
+-use std::time::{Duration, Instant};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+ 
+ use serde::{Deserialize, Serialize};
+ use serde_json::{json, Map, Value};
+@@ -16,6 +16,9 @@ use serde_json::{json, Map, Value};
+ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+ const STDERR_TAIL_LIMIT: usize = 12;
+ const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
++const USAGE_BRIDGE_JS: &str = include_str!("../../dist/pi-panel/usage-bridge.js");
++pub const USAGE_STATUS_KEY: &str = "ligma-companion-usage";
++const MAX_USAGE_STATUS_BYTES: usize = 256 * 1024;
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct PiLaunch {
+@@ -104,6 +107,139 @@ pub struct SessionStatsSnapshot {
+     pub context_usage: Option<ContextUsageSnapshot>,
+ }
+ 
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
++pub struct UsageWindow {
++    pub kind: String,
++    pub label: String,
++    #[serde(rename = "remainingPercent")]
++    pub remaining_percent: f64,
++    #[serde(rename = "usedPercent")]
++    pub used_percent: f64,
++    #[serde(rename = "windowMinutes")]
++    pub window_minutes: Option<f64>,
++    #[serde(rename = "resetsAt")]
++    pub resets_at: Option<f64>,
++    #[serde(rename = "resetCountdown")]
++    pub reset_countdown: Option<String>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
++pub struct SubscriptionUsage {
++    pub available: bool,
++    #[serde(rename = "providerId")]
++    pub provider_id: Option<String>,
++    #[serde(rename = "capturedAt")]
++    pub captured_at_ms: u64,
++    pub windows: Vec<UsageWindow>,
++}
++
++impl Default for SubscriptionUsage {
++    fn default() -> Self {
++        Self::unavailable()
++    }
++}
++
++impl SubscriptionUsage {
++    pub fn unavailable() -> Self {
++        Self {
++            available: false,
++            provider_id: None,
++            captured_at_ms: 0,
++            windows: Vec::new(),
++        }
++    }
++}
++
++fn now_unix_ms() -> u64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.as_millis() as u64)
++        .unwrap_or(0)
++}
++
++pub fn parse_usage_status_text(status_text: &str) -> Option<SubscriptionUsage> {
++    if status_text.trim().is_empty() || status_text.len() > MAX_USAGE_STATUS_BYTES {
++        return None;
++    }
++    let root: Value = serde_json::from_str(status_text).ok()?;
++    let obj = root.as_object()?;
++    let version = obj.get("v").and_then(Value::as_f64)?;
++    if version != 1.0 {
++        return None;
++    }
++    let status = obj.get("status").and_then(Value::as_str)?;
++    if status == "unavailable" {
++        return Some(SubscriptionUsage::unavailable());
++    }
++    if status != "ready" {
++        return None;
++    }
++    let provider_id = obj
++        .get("providerId")
++        .and_then(Value::as_str)
++        .map(str::to_string);
++    let captured_at_ms = obj
++        .get("capturedAt")
++        .and_then(Value::as_f64)
++        .filter(|v| v.is_finite() && *v >= 0.0)
++        .map(|v| v.round() as u64)
++        .unwrap_or_else(now_unix_ms);
++    let mut windows = Vec::new();
++    if let Some(arr) = obj.get("windows").and_then(Value::as_array) {
++        for item in arr.iter().take(32) {
++            let Some(window) = item.as_object() else {
++                continue;
++            };
++            let Some(kind) = read_nonempty_str(window, "kind") else {
++                continue;
++            };
++            let label = window
++                .get("label")
++                .and_then(Value::as_str)
++                .filter(|s| !s.is_empty())
++                .map(str::to_string)
++                .unwrap_or_else(|| kind.clone());
++            let Some(remaining) = read_finite_f64(window, "remainingPercent") else {
++                continue;
++            };
++            let Some(used) = read_finite_f64(window, "usedPercent") else {
++                continue;
++            };
++            windows.push(UsageWindow {
++                kind,
++                label,
++                remaining_percent: remaining.clamp(0.0, 100.0),
++                used_percent: used.clamp(0.0, 100.0),
++                window_minutes: read_finite_f64(window, "windowMinutes"),
++                resets_at: read_finite_f64(window, "resetsAt"),
++                reset_countdown: window
++                    .get("resetCountdown")
++                    .and_then(Value::as_str)
++                    .map(str::to_string),
++            });
++        }
++    }
++    if windows.is_empty() {
++        return Some(SubscriptionUsage::unavailable());
++    }
++    Some(SubscriptionUsage {
++        available: true,
++        provider_id,
++        captured_at_ms,
++        windows,
++    })
++}
++
++pub fn parse_usage_extension_record(record: &Value) -> Option<SubscriptionUsage> {
++    if record.get("type").and_then(Value::as_str) != Some("extension_ui_request")
++        || record.get("method").and_then(Value::as_str) != Some("setStatus")
++        || record.get("statusKey").and_then(Value::as_str) != Some(USAGE_STATUS_KEY)
++    {
++        return None;
++    }
++    parse_usage_status_text(record.get("statusText").and_then(Value::as_str)?)
++}
++
+ fn read_nonempty_str(obj: &Map<String, Value>, key: &str) -> Option<String> {
+     obj.get(key)
+         .and_then(Value::as_str)
+@@ -217,7 +353,9 @@ impl PiLaunch {
+         workspace_override: Option<PathBuf>,
+     ) -> Result<Self, String> {
+         let working_dir = resolve_workspace_root(workspace_override);
+-        let standard = standard_args(&session_dir);
++        // Quota is optional; a failed bridge setup must not block chat
++        let usage_bridge = ensure_usage_bridge(&session_dir).ok();
++        let standard = standard_args(&session_dir, usage_bridge.as_deref());
+ 
+         let override_cmd = command_override
+             .or_else(|| std::env::var("MYFIGMA_PI_COMMAND").ok())
+@@ -234,15 +372,33 @@ impl PiLaunch {
+     }
+ }
+ 
+-fn standard_args(session_dir: &Path) -> Vec<String> {
+-    vec![
++fn ensure_usage_bridge(session_dir: &Path) -> Result<PathBuf, String> {
++    std::fs::create_dir_all(session_dir)
++        .map_err(|e| format!("无法创建 Pi 会话目录：{} ({e})", session_dir.display()))?;
++    let path = session_dir.join("usage-bridge.js");
++    let unchanged = std::fs::read_to_string(&path)
++        .map(|current| current == USAGE_BRIDGE_JS)
++        .unwrap_or(false);
++    if !unchanged {
++        std::fs::write(&path, USAGE_BRIDGE_JS)
++            .map_err(|e| format!("无法写入订阅额度桥接扩展：{} ({e})", path.display()))?;
++    }
++    Ok(path)
++}
++
++fn standard_args(session_dir: &Path, usage_bridge: Option<&Path>) -> Vec<String> {
++    let mut args = vec![
+         "--mode".to_string(),
+         "rpc".to_string(),
+         "--approve".to_string(),
+         "--no-mcp".to_string(),
+         "--session-dir".to_string(),
+         session_dir.to_string_lossy().into_owned(),
+-    ]
++    ];
++    if let Some(bridge) = usage_bridge {
++        args.extend(["-e".to_string(), bridge.to_string_lossy().into_owned()]);
++    }
++    args
+ }
+ 
+ fn resolve_explicit_command(cmd: &str) -> Result<PathBuf, String> {
+@@ -1330,6 +1486,12 @@ async function handle(rec) {
+             .args
+             .windows(2)
+             .any(|w| w == ["--session-dir", &dir.to_string_lossy()]));
++        let bridge_idx = launch.args.iter().position(|a| a == "-e").expect("usage bridge arg");
++        let bridge_path = PathBuf::from(&launch.args[bridge_idx + 1]);
++        assert!(bridge_path.is_file(), "usage bridge extension must be materialized");
++        let bridge_source = std::fs::read_to_string(&bridge_path).unwrap();
++        assert!(bridge_source.contains("subscription-usage/status/v1"));
++        assert!(bridge_source.contains(USAGE_STATUS_KEY));
+ 
+         let err = PiLaunch::resolve(
+             dir.clone(),
+@@ -1341,6 +1503,30 @@ async function handle(rec) {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    #[test]
++    fn chat_still_streams_when_usage_bridge_cannot_be_written() {
++        let dir = temp_dir("usage-bridge-unwritable");
++        let script = write_fake_pi(&dir);
++        std::fs::create_dir(dir.join("usage-bridge.js")).unwrap();
++        let launch = PiLaunch::resolve(
++            dir.clone(),
++            Some(script.to_string_lossy().into_owned()),
++            Some(dir.clone()),
++        )
++        .expect("usage bridge failure must not block chat");
++        assert!(!launch.args.iter().any(|arg| arg == "-e"));
++
++        let (handler, settled, _) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler).unwrap();
++        assert_eq!(
++            client.send_prompt("hello", &[], Duration::from_secs(10)).unwrap(),
++            PromptDisposition::Started
++        );
++        assert!(!settled.recv_timeout(Duration::from_secs(10)).unwrap());
++        client.shutdown();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     #[test]
+     fn rpc_client_streams_prompt_with_image_and_auto_cancels_ui_request() {
+         let dir = temp_dir("stream");
+@@ -1499,6 +1685,77 @@ async function handle(rec) {
+         let _ = std::fs::remove_dir_all(&no_git);
+     }
+ 
++    #[test]
++    fn usage_parser_keeps_only_display_fields_and_strict_shapes() {
++        let ready = json!({
++            "type": "extension_ui_request",
++            "method": "setStatus",
++            "statusKey": USAGE_STATUS_KEY,
++            "statusText": serde_json::to_string(&json!({
++                "v": 1,
++                "status": "ready",
++                "providerId": "openai-codex",
++                "capturedAt": 1700000000000u64,
++                "displayMode": "remaining",
++                "accountEmail": "private@example.com",
++                "accessToken": "must-not-leak",
++                "windows": [
++                    {
++                        "kind": "hourly",
++                        "label": "5h",
++                        "remainingPercent": 84,
++                        "usedPercent": 16,
++                        "displayPercent": 84,
++                        "windowMinutes": 300,
++                        "resetsAt": 1700001800,
++                        "resetCountdown": "30m"
++                    },
++                    {
++                        "kind": "weekly",
++                        "label": "1w",
++                        "remainingPercent": 137,
++                        "usedPercent": -5,
++                        "windowMinutes": 10080
++                    }
++                ]
++            })).unwrap()
++        });
++        let usage = parse_usage_extension_record(&ready).expect("ready usage should parse");
++        assert!(usage.available);
++        assert_eq!(usage.provider_id.as_deref(), Some("openai-codex"));
++        assert_eq!(usage.captured_at_ms, 1700000000000);
++        assert_eq!(usage.windows.len(), 2);
++        assert_eq!(usage.windows[0].remaining_percent, 84.0);
++        assert_eq!(usage.windows[0].window_minutes, Some(300.0));
++        assert_eq!(usage.windows[1].remaining_percent, 100.0, "clamp over-range percent");
++        assert_eq!(usage.windows[1].used_percent, 0.0, "clamp under-range percent");
++        let serialized = serde_json::to_string(&usage).unwrap();
++        assert!(!serialized.contains("private@example.com"));
++        assert!(!serialized.contains("must-not-leak"));
++        assert!(!serialized.contains("displayPercent"));
++
++        let unavailable = parse_usage_status_text(r#"{"v":1,"status":"unavailable"}"#).unwrap();
++        assert!(!unavailable.available);
++        assert!(unavailable.windows.is_empty());
++        assert_eq!(parse_usage_status_text("not-json"), None);
++        assert_eq!(parse_usage_status_text(r#"{"v":2,"status":"ready","windows":[]}"#), None);
++        assert!(!parse_usage_status_text(r#"{"v":1,"status":"ready","windows":[]}"#).unwrap().available);
++
++        let many_windows: Vec<Value> = (0..40)
++            .map(|i| json!({"kind": "hourly", "label": format!("{i}h"), "remainingPercent": 50, "usedPercent": 50}))
++            .collect();
++        let capped = parse_usage_status_text(&serde_json::to_string(&json!({
++            "v": 1, "status": "ready", "providerId": "p", "capturedAt": 1, "windows": many_windows
++        })).unwrap()).unwrap();
++        assert_eq!(capped.windows.len(), 32);
++
++        let wrong_key = json!({
++            "type": "extension_ui_request", "method": "setStatus",
++            "statusKey": "other", "statusText": r#"{"v":1,"status":"unavailable"}"#
++        });
++        assert!(parse_usage_extension_record(&wrong_key).is_none());
++    }
++
+     #[test]
+     fn status_and_stats_parsers_keep_missing_or_null_fields_none_never_zero() {
+         let missing_stats = parse_session_stats(Some(&json!({
+@@ -1928,4 +2185,102 @@ async function handle(rec) {
+ 
+         let _ = std::fs::remove_dir_all(&dir);
+     }
++
++    #[test]
++    #[ignore = "read-only live Pi 1.8.0 probe for structured subscription-usage event via bridge"]
++    fn real_pi_subscription_usage_bridge_cross_check() {
++        fn session_entries(path: &Path) -> Vec<String> {
++            let mut out = Vec::new();
++            fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
++                let Ok(entries) = std::fs::read_dir(dir) else {
++                    return;
++                };
++                for entry in entries.flatten() {
++                    let path = entry.path();
++                    if path.is_dir() {
++                        walk(&path, base, out);
++                    } else if let Ok(rel) = path.strip_prefix(base) {
++                        out.push(rel.to_string_lossy().replace('\\', "/"));
++                    }
++                }
++            }
++            if path.is_dir() {
++                walk(path, path, &mut out);
++            }
++            out.sort();
++            out
++        }
++
++        let home = std::env::var("USERPROFILE").ok().map(PathBuf::from);
++        let settings_path = home
++            .as_ref()
++            .map(|p| p.join(".pi").join("agent").join("settings.json"));
++        let sessions_path = home
++            .as_ref()
++            .map(|p| p.join(".pi").join("agent").join("sessions"));
++        let settings_before = settings_path.as_ref().and_then(|p| std::fs::read(p).ok());
++        let sessions_before = sessions_path
++            .as_ref()
++            .map(|p| session_entries(p))
++            .unwrap_or_default();
++
++        let dir = temp_dir("real-pi-usage");
++        let launch = PiLaunch::resolve(dir.clone(), None, None).unwrap();
++        let bridge_idx = launch
++            .args
++            .iter()
++            .position(|a| a == "-e")
++            .expect("Pi launch must include usage bridge extension");
++        let bridge_path = PathBuf::from(&launch.args[bridge_idx + 1]);
++        assert!(bridge_path.is_file(), "usage bridge must exist on disk");
++
++        let (handler, _settled_rx, _exit_rx) = RecordingHandler::new();
++        let client = PiRpcClient::start(&launch, handler.clone()).unwrap();
++        let deadline = Instant::now() + Duration::from_secs(35);
++        let mut found: Option<SubscriptionUsage> = None;
++        while Instant::now() < deadline {
++            {
++                let events = handler.events.lock().unwrap();
++                for event in events.iter().rev() {
++                    if let Some(usage) = parse_usage_extension_record(event) {
++                        if usage.available && !usage.windows.is_empty() {
++                            found = Some(usage);
++                            break;
++                        }
++                    }
++                }
++            }
++            if found.is_some() {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(100));
++        }
++        let usage = found.expect("local pi-subscription-usage should emit a ready status event via bridge");
++        let serialized = serde_json::to_string(&usage).unwrap();
++        println!("REAL_PI_USAGE={serialized}");
++        assert!(
++            usage.provider_id.as_deref().is_some_and(|p| !p.is_empty()),
++            "usage event should include display providerId"
++        );
++        assert!(usage
++            .windows
++            .iter()
++            .all(|w| w.remaining_percent.is_finite() && w.used_percent.is_finite()));
++
++        client.shutdown();
++        let settings_after = settings_path.as_ref().and_then(|p| std::fs::read(p).ok());
++        assert_eq!(
++            settings_before, settings_after,
++            "usage bridge probe must never modify ~/.pi/agent/settings.json"
++        );
++        let sessions_after = sessions_path
++            .as_ref()
++            .map(|p| session_entries(p))
++            .unwrap_or_default();
++        assert_eq!(
++            sessions_before, sessions_after,
++            "usage bridge probe must not write default Pi CLI sessions"
++        );
++        let _ = std::fs::remove_dir_all(&dir);
++    }
+ }

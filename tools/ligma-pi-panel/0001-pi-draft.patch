@@ -1,0 +1,718 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+new file mode 100644
+index 0000000..521deb6
+--- /dev/null
++++ b/dist/pi-draft.css
+@@ -0,0 +1,11 @@
++:root { color-scheme: light dark; font: 12px/1.5 system-ui, sans-serif; }
++* { box-sizing: border-box; }
++body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: Canvas; color: CanvasText; }
++header { padding: 12px; font-weight: 650; border-bottom: 1px solid GrayText; }
++main { min-height: 0; flex: 1; display: flex; flex-direction: column; justify-content: end; padding: 12px; gap: 8px; }
++textarea { min-width: 0; width: 100%; min-height: 72px; resize: none; font: inherit; padding: 8px; border: 1px solid GrayText; border-radius: 6px; }
++p { margin: 0; }
++ul { padding: 0; margin: 0; list-style: none; overflow: auto; }
++li { display: flex; align-items: start; gap: 8px; margin-bottom: 8px; }
++img { max-width: 70%; max-height: 128px; object-fit: contain; }
++button { font: inherit; }
+diff --git a/dist/pi-draft.html b/dist/pi-draft.html
+new file mode 100644
+index 0000000..52c16da
+--- /dev/null
++++ b/dist/pi-draft.html
+@@ -0,0 +1,19 @@
++<!doctype html>
++<html lang="zh-CN">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
++  <title>Pi 草稿</title>
++  <link rel="stylesheet" href="pi-draft.css">
++  <script src="pi-draft.js" defer></script>
++</head>
++<body>
++  <header>Pi</header>
++  <main>
++    <ul aria-label="参考图附件"></ul>
++    <p role="status">粘贴 PNG 作为参考图 · 本版不发送</p>
++    <textarea aria-label="Pi 草稿" placeholder="输入草稿或粘贴参考 PNG" autocomplete="off" spellcheck="false"></textarea>
++  </main>
++</body>
++</html>
+diff --git a/dist/pi-draft.js b/dist/pi-draft.js
+new file mode 100644
+index 0000000..ecb094b
+--- /dev/null
++++ b/dist/pi-draft.js
+@@ -0,0 +1,44 @@
++const draft = document.querySelector('textarea');
++const attachments = document.querySelector('ul');
++const status = document.querySelector('[role="status"]');
++const hint = status.textContent;
++
++draft.addEventListener('paste', event => {
++  const images = Array.from(event.clipboardData?.files ?? []).filter(file => file.type === 'image/png');
++  if (!images.length) return;
++  event.preventDefault();
++  status.textContent = hint;
++  for (const image of images) {
++    if (image.size > 16 * 1024 * 1024 || attachments.childElementCount >= 4) {
++      status.textContent = '最多保留 4 张参考图，每张不超过 16 MiB';
++      break;
++    }
++    const item = document.createElement('li');
++    const preview = document.createElement('img');
++    const remove = document.createElement('button');
++    const url = URL.createObjectURL(image);
++    preview.alt = '参考 PNG 预览';
++    preview.src = url;
++    remove.type = 'button';
++    remove.textContent = '移除';
++    remove.setAttribute('aria-label', '移除参考 PNG');
++    const discard = () => {
++      URL.revokeObjectURL(url);
++      item.remove();
++    };
++    preview.addEventListener('error', () => {
++      discard();
++      status.textContent = '无法预览这张 PNG';
++    }, { once: true });
++    remove.addEventListener('click', () => {
++      discard();
++      status.textContent = hint;
++      draft.focus();
++    });
++    item.append(preview, remove);
++    attachments.append(item);
++  }
++});
++
++// No drops or default navigation to dropped files in the local webview
++for (const type of ['dragover', 'drop']) document.addEventListener(type, event => event.preventDefault());
+diff --git a/src-tauri/src/auth.rs b/src-tauri/src/auth.rs
+index bd7d113..9663856 100644
+--- a/src-tauri/src/auth.rs
++++ b/src-tauri/src/auth.rs
+@@ -140,8 +140,6 @@ pub fn on_signal(app: &AppHandle, id: u32, url: &Url) {
+     crate::web_auth::start(app, url);
+     #[cfg(not(target_os = "macos"))]
+     {
+-        #[cfg(windows)]
+-        crate::figma_scheme::borrow();
+         #[cfg(target_os = "linux")]
+         crate::desktop_entry::borrow();
+         use tauri_plugin_opener::OpenerExt;
+@@ -155,8 +153,6 @@ pub fn on_signal(app: &AppHandle, id: u32, url: &Url) {
+         let mut pending = pending.0.lock().unwrap();
+         if pending.is_some_and(|(_, started)| started == since) {
+             *pending = None;
+-            #[cfg(windows)]
+-            crate::figma_scheme::restore();
+             #[cfg(target_os = "linux")]
+             crate::desktop_entry::restore();
+         }
+@@ -170,8 +166,6 @@ const REDEEM_FAILED: &str = "Figma didn't accept the sign-in. Try Continue with
+ /// cancelled
+ pub fn cancel(app: &AppHandle, error: Option<&str>) {
+     app.state::<Pending>().0.lock().unwrap().take();
+-    #[cfg(windows)]
+-    crate::figma_scheme::restore();
+     #[cfg(target_os = "linux")]
+     crate::desktop_entry::restore();
+     if let Some(error) = error {
+@@ -216,8 +210,6 @@ pub fn on_figma_link(app: &AppHandle, url: &Url) {
+ 
+ fn redeem(app: &AppHandle, secret: &str) {
+     let pending = app.state::<Pending>().0.lock().unwrap().take();
+-    #[cfg(windows)]
+-    crate::figma_scheme::restore();
+     #[cfg(target_os = "linux")]
+     crate::desktop_entry::restore();
+     let Some((id, _)) = pending.filter(|(_, since)| since.elapsed() < WAIT) else {
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index 02a8197..2ac9fd9 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -16,8 +16,6 @@ mod effects;
+ #[cfg(target_os = "linux")]
+ mod electron;
+ mod emoji_picker;
+-#[cfg(windows)]
+-mod figma_scheme;
+ mod frame_colors;
+ #[cfg(windows)]
+ mod frame;
+@@ -38,6 +36,8 @@ mod new_home;
+ mod notifications;
+ mod objects;
+ mod page_avatars;
++#[cfg(windows)]
++mod pi_panel;
+ mod plugins;
+ mod presence;
+ mod preview;
+@@ -216,8 +216,6 @@ fn shut_down(app: &tauri::AppHandle) {
+     if let Some(mut agent) = app.state::<FontAgent>().0.lock().unwrap().take() {
+         let _ = agent.kill();
+     }
+-    #[cfg(windows)]
+-    figma_scheme::restore();
+     #[cfg(target_os = "linux")]
+     desktop_entry::restore();
+ }
+@@ -235,6 +233,19 @@ fn engine() -> tauri_runtime_wry::Wry {
+     tauri_runtime_wry::Wry::default()
+ }
+ 
++fn pi_panel_ipc_guard(
++    handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
++) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
++    move |invoke| {
++        #[cfg(windows)]
++        if invoke.message.webview().label() == pi_panel::LABEL {
++            invoke.resolver.reject("The Pi draft has no IPC");
++            return true;
++        }
++        handler(invoke)
++    }
++}
++
+ fn main() {
+     let builder = tauri::Builder::default().runtime(engine());
+     #[cfg(target_os = "macos")]
+@@ -275,16 +286,11 @@ fn main() {
+                 )
+                 .build(),
+         )
+-        .plugin(tauri_plugin_updater::Builder::new().build())
+         .plugin(tauri_plugin_clipboard_manager::init())
+         .on_menu_event(|app, event| {
+             let _ = match event.id().as_ref() {
+                 "new-tab" => tabs::new_tab(app),
+                 "settings" => settings::open_window(app),
+-                "check-for-updates" => {
+-                    updater::check_now(app);
+-                    Ok(())
+-                }
+                 "report-problem" => {
+                     report::open(app, None);
+                     Ok(())
+@@ -297,7 +303,7 @@ fn main() {
+                 _ => Ok(()),
+             };
+         })
+-        .invoke_handler(tauri::generate_handler![
++        .invoke_handler(pi_panel_ipc_guard(tauri::generate_handler![
+             tabs::tab_bar_ready,
+             tabs::select_tab,
+             tabs::close_tab,
+@@ -310,13 +316,11 @@ fn main() {
+             tabs::drag_tab_ended,
+             tabs::set_split_ratio,
+             tabs::window_control,
+-            tabs::update_now,
+             settings::get_settings,
+             settings::get_theme,
+             interface_font::get_interface_fonts,
+             settings::update_settings,
+             settings::get_version,
+-            settings::check_for_updates,
+             settings::report_problem,
+             app_icon::set_app_icon,
+             models::get_model,
+@@ -328,7 +332,6 @@ fn main() {
+             mcp_bridge::copy_mcp_config,
+             mcp_bridge::get_mcp_config,
+             mcp_clients::get_mcp_clients,
+-            mcp_clients::set_mcp_client,
+             plugins::import_plugin,
+             plugins::set_plugin_enabled,
+             plugins::remove_plugin,
+@@ -350,20 +353,13 @@ fn main() {
+             prompt::prompt_answer,
+             prompt::prompt_open_setting,
+             whats_new::get_releases,
+-        ])
++        ]))
+         .setup(|app| {
+             report::catch_panics(app.handle());
+             #[cfg(target_os = "macos")]
+             wkwebview::disable_screen_time();
+             app.manage(FontAgent(Mutex::new(start_font_agent())));
+             app.manage(auth::Pending::default());
+-            // A sign-in cut short by a crash may still have Figma's
+-            // `figma://` borrowed
+-            #[cfg(windows)]
+-            {
+-                figma_scheme::restore();
+-                figma_scheme::claim_if_free();
+-            }
+             // Before settings::load writes the settings file on first launch
+             whats_new::init(app.handle());
+             let settings = settings::load(app.handle());
+@@ -384,13 +380,10 @@ fn main() {
+             effects::init(&settings);
+             game_mode::init(&settings);
+             notifications::init(&settings);
+-            mcp_bridge::init(&settings);
+             app.manage(tabs::Tabs::new(&settings));
+             app.manage(presence::start(app.handle(), &settings));
+-            updater::start(app.handle());
+             game_mode::start(app.handle());
+             notifications::start(app.handle());
+-            mcp_bridge::start(app.handle());
+ 
+             let window = tabs::build_window(app.handle(), tabs::MAIN, tauri::LogicalSize::new(1440.0, 900.0), true)?;
+             let handle = app.handle().clone();
+@@ -412,9 +405,12 @@ fn main() {
+ 
+             tabs::apply_scale(app.handle());
+             tabs::restore(app.handle(), &settings)?;
++            #[cfg(windows)]
++            if let Err(error) = pi_panel::init(&window) {
++                log::warn!("Couldn't create the Pi panel: {error}");
++            }
+             // Once there's a window to show it over
+             report::offer_last_crash(app.handle());
+-            updater::offer_last_failure(app.handle());
+             whats_new::offer(app.handle());
+             // Started by a `figma://` link
+             #[cfg(any(windows, target_os = "linux"))]
+@@ -452,10 +448,7 @@ fn main() {
+         .build(tauri::generate_context!())
+         .expect("error while building Ligma")
+         .run(|app, event| match event {
+-            RunEvent::Exit => {
+-                shut_down(app);
+-                updater::install_on_quit(app);
+-            }
++            RunEvent::Exit => shut_down(app),
+             // A link a second Ligma was started with, on Linux
+             #[cfg(target_os = "linux")]
+             RunEvent::Opened { urls } => {
+diff --git a/src-tauri/src/pi_panel.js b/src-tauri/src/pi_panel.js
+new file mode 100644
+index 0000000..78482bd
+--- /dev/null
++++ b/src-tauri/src/pi_panel.js
+@@ -0,0 +1,86 @@
++(() => {
++  if (self !== top || location.protocol !== 'https:' ||
++      !/(^|\.)figma\.com$/.test(location.hostname) || !/^\/(design|file)\//.test(location.pathname)) return;
++  const railSelector = '[data-testid="navigation-bar"]';
++  const signal = (action, bounds = []) => {
++    window.open(`https://pi-panel.ligma.invalid/${action}${bounds.length ? '?' + bounds.join(',') : ''}`, '_blank', 'noopener');
++  };
++  const button = document.createElement('button');
++  button.type = 'button';
++  button.setAttribute('aria-label', 'Pi');
++  button.setAttribute('aria-pressed', 'false');
++  button.title = 'Pi';
++  button.textContent = 'π';
++  button.style.cssText = 'width:32px;height:32px;flex:none;margin:auto auto 4px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--color-text,currentColor);font:600 17px system-ui;cursor:pointer';
++  let open = false;
++  let last = '';
++  let frame = 0;
++  let watched = [];
++  const observeSize = new ResizeObserver(() => schedule());
++  const stop = () => {
++    if (!open) return;
++    open = false;
++    last = '';
++    button.setAttribute('aria-pressed', 'false');
++    button.style.background = 'transparent';
++    signal('hide');
++  };
++  const measure = rail => {
++    const body = document.querySelector('[data-testid="left-panel-body"]');
++    if (!body || !rail) return;
++    const nav = rail.getBoundingClientRect();
++    let node = body;
++    let rect = node.getBoundingClientRect();
++    if (Math.abs(rect.left - nav.right) > 8 || rect.width < 180 || rect.width > 580 || rect.height < 140) return;
++    // Include the sidebar's header without crossing into the rail, canvas or right panel
++    for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
++      const next = parent.getBoundingClientRect();
++      if (Math.abs(next.left - rect.left) > 1 || Math.abs(next.right - rect.right) > 1 ||
++          next.top < nav.top - 1 || next.bottom > nav.bottom + 1) break;
++      node = parent;
++      rect = next;
++    }
++    if (watched[0] !== rail || watched[1] !== node) {
++      observeSize.disconnect();
++      watched = [rail, node];
++      observeSize.observe(rail);
++      observeSize.observe(node);
++    }
++    return [rect.left, rect.top, rect.width, rect.height].map(Math.round);
++  };
++  const update = () => {
++    frame = 0;
++    const rail = document.querySelector(railSelector);
++    const bounds = measure(rail);
++    if (!bounds) {
++      button.remove();
++      stop();
++      return;
++    }
++    const bottom = rail.querySelector('[data-testid="navigation-bar-bottom-section"]') ?? rail;
++    if (button.parentElement !== bottom) bottom.append(button);
++    if (open && bounds.join(',') !== last) {
++      last = bounds.join(',');
++      signal('place', bounds);
++    }
++  };
++  function schedule() {
++    if (!frame) frame = requestAnimationFrame(update);
++  }
++  button.addEventListener('click', event => {
++    if (!event.isTrusted) return;
++    const bounds = measure(button.closest(railSelector));
++    if (!bounds) return;
++    open = true;
++    last = bounds.join(',');
++    button.setAttribute('aria-pressed', 'true');
++    button.style.background = 'var(--color-bg-selected, rgba(127, 127, 127, .2))';
++    signal('open', bounds);
++  });
++  document.addEventListener('click', event => {
++    if (event.target.closest?.(railSelector) && !button.contains(event.target)) stop();
++  }, true);
++  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
++  window.addEventListener('resize', schedule);
++  new MutationObserver(schedule).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
++})();
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+new file mode 100644
+index 0000000..4a67c08
+--- /dev/null
++++ b/src-tauri/src/pi_panel.rs
+@@ -0,0 +1,151 @@
++//! A bundled sibling WebView owns the entire draft. The editor can only place or hide it
++
++use std::sync::Mutex;
++use tauri::webview::{NewWindowResponse, WebviewBuilder};
++use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl, Window};
++
++pub const LABEL: &str = "myfigma-pi-draft";
++const ASSET: &str = "pi-draft.html";
++pub const SIGNAL_HOST: &str = "pi-panel.ligma.invalid";
++pub const PAGE_JS: &str = include_str!("pi_panel.js");
++
++#[derive(Default)]
++struct Owner(Mutex<Option<u32>>);
++
++pub fn init(window: &Window) -> tauri::Result<()> {
++    let app = window.app_handle();
++    app.manage(Owner::default());
++    let profile = app.path().app_local_data_dir()?.join("PiDraftWebView");
++    let panel = window.add_child(
++        WebviewBuilder::new(LABEL, WebviewUrl::App(ASSET.into()))
++            .data_directory(profile)
++            .devtools(false)
++            .on_navigation(|url| url.as_str() == "http://tauri.localhost/pi-draft.html")
++            .on_new_window(|_, _| NewWindowResponse::Deny)
++            .on_download(|_, _| false)
++            .bounds(Rect {
++                position: LogicalPosition::new(-1, -1).into(),
++                size: LogicalSize::new(1, 1).into(),
++            }),
++    )?;
++    panel.hide()
++}
++
++/// Hide without unloading, so returning to Pi does not recreate the draft
++pub fn hide(app: &AppHandle, id: u32) {
++    let Some(state) = app.try_state::<Owner>() else {
++        return;
++    };
++    let mut owner = state.0.lock().unwrap();
++    if *owner == Some(id) {
++        *owner = None;
++        if let Some(panel) = app.get_webview(LABEL) {
++            let _ = panel.hide();
++        }
++    }
++}
++
++pub fn check_owner(app: &AppHandle) {
++    let Some(state) = app.try_state::<Owner>() else {
++        return;
++    };
++    let id = *state.0.lock().unwrap();
++    if let Some(id) = id.filter(|&id| !crate::tabs::pi_panel_source(app, id)) {
++        hide(app, id);
++    }
++}
++
++pub fn signal(app: &AppHandle, id: u32, url: &Url) {
++    if url.scheme() != "https"
++        || !url.username().is_empty()
++        || url.password().is_some()
++        || url.port().is_some()
++        || url.fragment().is_some()
++    {
++        return;
++    }
++    if url.path() == "/hide" && url.query().is_none() {
++        hide(app, id);
++        return;
++    }
++    let open = url.path() == "/open";
++    if !(open || url.path() == "/place") || !crate::tabs::pi_panel_source(app, id) {
++        return;
++    }
++    let Some(query) = url.query().filter(|q| q.len() <= 21) else {
++        return;
++    };
++    let Some(values) = query
++        .split(',')
++        .map(|value| value.parse::<u16>().ok())
++        .collect::<Option<Vec<_>>>()
++    else {
++        return;
++    };
++    let [x, y, width, height] = values[..] else {
++        return;
++    };
++    // Keep the child under the tab bar and in the left half of the editor
++    if !(20..=128).contains(&x) || y > 160 || !(180..=580).contains(&width) || height < 140 {
++        return;
++    }
++    let Some(panel) = app.get_webview(LABEL) else {
++        return;
++    };
++    let Some(state) = app.try_state::<Owner>() else {
++        return;
++    };
++    let scale = crate::tabs::scale(app);
++    let Ok(size) = crate::tabs::content_size(app, &panel.window()) else {
++        return;
++    };
++    let (left, top) = (f64::from(x) * scale, f64::from(y) * scale);
++    let (w, h) = (f64::from(width) * scale, f64::from(height) * scale);
++    if left + w > size.width * 0.5 || top + h > size.height + 3.0 {
++        hide(app, id);
++        return;
++    }
++    let mut owner = state.0.lock().unwrap();
++    if !open && *owner != Some(id) {
++        return;
++    }
++    let bounds = Rect {
++        position: LogicalPosition::new(left, crate::tabs::bar_height(app) + top).into(),
++        size: LogicalSize::new(w, h.min(size.height - top)).into(),
++    };
++    if panel
++        .set_zoom(scale)
++        .and_then(|()| panel.set_bounds(bounds))
++        .is_err()
++    {
++        return;
++    }
++    if open {
++        // Tabs created after the panel may have a newer child HWND
++        let _ = panel.with_webview(|platform| {
++            use windows::Win32::Foundation::HWND;
++            use windows::Win32::UI::WindowsAndMessaging::{
++                SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
++            };
++            if let Some(webview) = platform.downcast_ref::<tauri_runtime_wry::Webview>() {
++                let mut hwnd = HWND::default();
++                unsafe {
++                    if webview.controller().ParentWindow(&mut hwnd).is_ok() {
++                        let _ = SetWindowPos(
++                            hwnd,
++                            Some(HWND_TOP),
++                            0,
++                            0,
++                            0,
++                            0,
++                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
++                        );
++                    }
++                }
++            }
++        });
++        if panel.show().is_ok() {
++            *owner = Some(id);
++        }
++    }
++}
+diff --git a/src-tauri/src/settings.rs b/src-tauri/src/settings.rs
+index 4f5e0dc..59a12ec 100644
+--- a/src-tauri/src/settings.rs
++++ b/src-tauri/src/settings.rs
+@@ -255,7 +255,7 @@ impl Default for Settings {
+             ligma_home: true,
+             ligma_home_start: "home".into(),
+             ligma_home_new_tab_search: true,
+-            ligma_mcp: true,
++            ligma_mcp: false,
+         }
+     }
+ }
+@@ -571,7 +571,6 @@ pub fn change(app: &AppHandle, settings: Settings) -> Result<(), String> {
+     crate::copy_code::apply_settings(app, &settings);
+     crate::lasso::apply_settings(app, &settings);
+     crate::effects::apply_settings(app, &settings);
+-    crate::mcp_bridge::apply_settings(app, &settings);
+     let plugins_changed = {
+         let current = app.state::<Current>();
+         let mut current = current.0.lock().unwrap();
+diff --git a/src-tauri/src/tabs.rs b/src-tauri/src/tabs.rs
+index 4db430d..a26786c 100644
+--- a/src-tauri/src/tabs.rs
++++ b/src-tauri/src/tabs.rs
+@@ -722,6 +722,13 @@ fn label(id: u32) -> String {
+     format!("tab-{id}")
+ }
+ 
++#[cfg(windows)]
++pub fn pi_panel_source(app: &AppHandle, id: u32) -> bool {
++    let state = app.state::<Tabs>().inner().0.lock().unwrap();
++    id != HOME_ID && state.active_in(MAIN) == id && !state.splits.contains_key(MAIN)
++        && state.tabs_in(MAIN).any(|tab| tab.id == id && tab.kind == "design")
++}
++
+ pub fn is_figma(url: &Url) -> bool {
+     url.scheme() == "https"
+         && url
+@@ -884,6 +891,10 @@ fn create_webview(app: &AppHandle, id: u32, url: Url) -> tauri::Result<()> {
+         .initialization_script(crate::split::PAGE_JS)
+         .initialization_script(crate::split::CARRY_JS)
+         .initialization_script(crate::view_state::PAGE_JS);
++    #[cfg(windows)]
++    {
++        builder = builder.initialization_script(crate::pi_panel::PAGE_JS);
++    }
+     if home_page {
+         builder = builder.initialization_script(crate::new_home::page_js());
+     }
+@@ -953,6 +964,10 @@ pub fn set_home_url(app: &AppHandle, url: Url) {
+ }
+ 
+ fn on_navigation(app: &AppHandle, id: u32, url: &Url) -> bool {
++    #[cfg(windows)]
++    if url.host_str() == Some(crate::pi_panel::SIGNAL_HOST) {
++        return false;
++    }
+     #[cfg(target_os = "macos")]
+     if url.host_str() == Some(NEW_TAB_HOST) {
+         let target = url.query_pairs().find(|(key, _)| key == "url");
+@@ -1004,9 +1019,15 @@ fn on_navigation(app: &AppHandle, id: u32, url: &Url) -> bool {
+             return false;
+         }
+         // blob:, data:, about: and friends stay in the page
+-        _ => return true,
++        _ => {
++            #[cfg(windows)]
++            crate::pi_panel::hide(app, id);
++            return true;
++        }
+     }
+     if is_figma_content(url) {
++        #[cfg(windows)]
++        crate::pi_panel::hide(app, id);
+         return true;
+     }
+     if !is_figma(url) {
+@@ -1020,6 +1041,8 @@ fn on_navigation(app: &AppHandle, id: u32, url: &Url) -> bool {
+         std::thread::spawn(move || set_home_url(&app, crate::new_home::home_url()));
+         return false;
+     }
++    #[cfg(windows)]
++    crate::pi_panel::hide(app, id);
+     // Like the desktop app, files opened from Home get their own tab
+     if id == HOME_ID && file_key(url).is_some() {
+         open_later(app, url.clone());
+@@ -1046,6 +1069,15 @@ fn figma_link_later(app: &AppHandle, url: Url) {
+ }
+ 
+ fn on_new_window(app: &AppHandle, id: u32, url: Url) {
++    #[cfg(windows)]
++    if url.host_str() == Some(crate::pi_panel::SIGNAL_HOST) {
++        if app.get_webview(&label(id)).and_then(|webview| webview.url().ok()).is_some_and(|source| {
++            is_figma(&source) && kind(&source) == "design"
++        }) {
++            crate::pi_panel::signal(app, id, &url);
++        }
++        return;
++    }
+     if url.host_str() == Some(crate::plugins::SIGNAL_HOST) {
+         crate::plugins::on_signal(app, id, &url);
+     } else if url.host_str() == Some(crate::toolbar::SIGNAL_HOST) {
+@@ -1187,6 +1219,8 @@ pub fn select(app: &AppHandle, id: u32) -> tauri::Result<()> {
+         state.focused = window.clone();
+         (window, hiding, wake, resume, snapshot, split, unsplit)
+     };
++    #[cfg(windows)]
++    crate::pi_panel::check_owner(app);
+     if let Some(pair) = unsplit {
+         for tab in pair {
+             if let Some(webview) = app.get_webview(&label(tab)) {
+@@ -1733,6 +1767,8 @@ fn move_to_window(app: &AppHandle, id: u32, target: &str, index: usize, back: bo
+         state.insert(tab, index);
+         (source, next)
+     };
++    #[cfg(windows)]
++    crate::pi_panel::hide(app, id);
+     if let Some(webview) = app.get_webview(&label(id)) {
+         // Hidden while it moves, so `select` shows it afresh in its new
+         // window, rather than a stale image of it
+@@ -2986,7 +3022,7 @@ fn window_background(app: &AppHandle) -> tauri::window::Color {
+ pub fn build_window(app: &AppHandle, label: &str, size: LogicalSize<f64>, visible: bool) -> tauri::Result<Window> {
+     #[allow(unused_mut)]
+     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+-        .title("Ligma")
++        .title(app.config().product_name.as_deref().unwrap_or("Ligma"))
+         .inner_size(size.width, size.height)
+         .min_inner_size(800.0, 600.0)
+         .visible(visible)
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 943cd9c..c856279 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,11 +1,11 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+-  "productName": "Ligma",
++  "productName": "MyFigma Ligma Pi",
++  "mainBinaryName": "myfigma-ligma-pi",
+   "version": "0.48.0",
+-  "identifier": "dev.ligma.client",
++  "identifier": "io.github.leiyihai.myfigma.ligma-pi",
+   "build": {
+-    "frontendDist": "../dist",
+-    "beforeBundleCommand": "node scripts/installer-ui.mjs"
++    "frontendDist": "../dist"
+   },
+   "app": {
+     "windows": [],
+@@ -14,9 +14,8 @@
+     }
+   },
+   "bundle": {
+-    "active": true,
+-    "targets": ["app", "dmg", "nsis"],
+-    "createUpdaterArtifacts": true,
++    "active": false,
++    "createUpdaterArtifacts": false,
+     "category": "GraphicsAndDesign",
+     "license": "MIT",
+     "resources": {
+@@ -54,13 +53,5 @@
+     },
+     "shortDescription": "Lightweight desktop app for Figma",
+     "homepage": "https://www.useligma.com"
+-  },
+-  "plugins": {
+-    "updater": {
+-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZFMDE2NzM5MUM3Q0YzRDMKUldUVDgzd2NPV2NCYm9pL2o4ZHpOb3lhTUVSYVFDQ2VzM2QwRktyRTd4Y1E0VG9jbkIrcnBIYjkK",
+-      "endpoints": [
+-        "https://github.com/trelakor/ligma/releases/latest/download/latest.json"
+-      ]
+-    }
+   }
+ }

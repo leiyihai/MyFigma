@@ -1,0 +1,1682 @@
+diff --git a/dist/home.html b/dist/home.html
+index 4abe48d..553fea9 100644
+--- a/dist/home.html
++++ b/dist/home.html
+@@ -3,7 +3,7 @@
+ <head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+-<title>Home</title>
++<title>Pigma 主页</title>
+ <!-- Ligma's own home page, in place of Figma's file browser: your files by
+      when you last worked on them, a month rail to go back in time and a
+      search window on Ctrl K. In Ligma's Home tab it runs on www.figma.com
+@@ -1145,7 +1145,7 @@
+   }
+ </style>
+ </head>
+-<body data-preferred-theme="light">
++<body data-preferred-theme="light" data-pigma-shell="home">
+ <div id="app">
+   <nav id="side" aria-label="Files"></nav>
+   <main>
+@@ -1658,7 +1658,7 @@ function thumb(file) {
+ const Live = {
+   uid: null,
+   users: [],
+-  status: "Loading your files",
++  status: "正在加载文件",
+   error: null,
+   signedOut: false,
+   ready: new Set(),
+@@ -2073,7 +2073,7 @@ function boot() {
+   return (booting ??= start().finally(() => (booting = null)));
+ }
+ async function start() {
+-  Live.status = "Loading your files";
++  Live.status = "正在加载文件";
+   Live.error = null;
+   showCached();
+   takeReturn();
+diff --git a/dist/index.html b/dist/index.html
+index d73476a..183ed1c 100644
+--- a/dist/index.html
++++ b/dist/index.html
+@@ -2,7 +2,7 @@
+ <html>
+ <head>
+ <meta charset="utf-8">
+-<title>Ligma</title>
++<title>Pigma</title>
+ <!-- Tab bar. Its webview is 38px tall, and fills the window only while it
+      shows a reloading tab's snapshot; Figma tabs are child webviews below
+      it (see src-tauri/src/tabs.rs) -->
+@@ -223,6 +223,7 @@
+ <script src="font.js"></script>
+ </head>
+ <body>
++<script src="pigma-zh.js" defer></script>
+ <div id="bar" data-tauri-drag-region></div>
+ <div id="snapshot" hidden><img alt=""></div>
+ <div id="divider" hidden></div>
+@@ -641,7 +642,7 @@
+       if (tab.asleep) classes.push("asleep");
+ 
+       if (tab.kind === "home") {
+-        const home = el("div", { id: "home", className: classes.join(" "), title: "Home" }, ICONS.home);
++        const home = el("div", { id: "home", className: classes.join(" "), title: "主页" }, ICONS.home);
+         if (tab.loading) home.replaceChildren(spinner());
+         home.addEventListener("mousedown", (e) => e.button === 0 && invoke("select_tab", { id: tab.id }));
+         home.addEventListener("contextmenu", () => invoke("tab_menu", { id: tab.id }));
+@@ -702,7 +703,7 @@
+       for (const [action, icon] of Object.entries(CONTROLS)) {
+         if (system_title_bar && action !== "settings") continue;
+         const control = el("div", { className: `control ${action}-window` }, (kde && KDE_CONTROLS[action]) || icon);
+-        if (action === "settings") control.title = "Settings";
++        if (action === "settings") control.title = "设置";
+         control.addEventListener("click", () => invoke("window_control", { action }));
+         bar.append(control);
+       }
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index 03e39ff..1fdd263 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -796,6 +796,12 @@ main {
+   background: color-mix(in srgb, var(--bg) 92%, transparent);
+ }
+ 
++.aui-image-lightbox-actions {
++  align-self: flex-end;
++  display: flex;
++  gap: 6px;
++}
++
+ .aui-image-lightbox-close {
+   align-self: flex-end;
+   padding: 3px 9px;
+@@ -810,9 +816,28 @@ main {
+   background: var(--hover);
+ }
+ 
++.aui-image-lightbox-region {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  flex: 1;
++  min-height: 0;
++  width: 100%;
++  overflow: auto;
++}
++.aui-image-lightbox[data-zoom="actual"] .aui-image-lightbox-region {
++  align-items: flex-start;
++  justify-content: flex-start;
++}
++.aui-image-lightbox[data-zoom="actual"] .aui-image-lightbox-img {
++  flex: none;
++  max-width: none;
++  max-height: none;
++}
++
+ .aui-image-lightbox-img {
+   max-width: 100%;
+-  max-height: calc(100% - 62px);
++  max-height: 100%;
+   object-fit: contain;
+   border-radius: 6px;
+   border: 1px solid var(--border);
+@@ -1220,8 +1245,9 @@ button {
+ }
+ 
+ .pi-image-card-preview-btn {
+-  display: inline-flex;
+-  align-self: flex-start;
++  display: grid;
++  place-items: center;
++  align-self: stretch;
+   padding: 0;
+   border: 1px solid var(--border);
+   border-radius: 7px;
+@@ -1244,7 +1270,7 @@ button {
+ .pi-image-card-preview {
+   display: block;
+   max-width: 100%;
+-  max-height: 200px;
++  max-height: min(440px, 65vh);
+   object-fit: contain;
+ }
+ 
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+index e55524c..9e6fb8a 100644
+--- a/dist/pi-panel/app.js
++++ b/dist/pi-panel/app.js
+@@ -225,6 +225,7 @@ export function mountPiPanel({
+     channel: CHANNEL,
+     doc,
+     onPreview: (src, alt, meta) => thread.openImagePreview(src, alt, meta),
++    onOriginal: data => thread.setOriginalPreview(data),
+     onContextMenu: (event, info) => {
+       event?.preventDefault?.();
+       contextMenu.open(event?.clientX ?? 0, event?.clientY ?? 0, [
+@@ -236,10 +237,13 @@ export function mountPiPanel({
+         {
+           label: '查看大图',
+           requireTrusted: false,
+-          onSelect: () => {
+-            thread.openImagePreview(info.src, info.alt, { imageId: info.imageId });
+-          },
++          onSelect: () => imageCards.viewImage(info.imageId),
+         },
++        ...(info.original ? [{
++          label: info.original.available ? '保存原图' : '保存预览',
++          requireTrusted: true,
++          onSelect: () => imageCards.saveImage(info.imageId),
++        }] : []),
+       ]);
+     },
+   });
+@@ -444,7 +448,7 @@ export function mountPiPanel({
+           return;
+         }
+         if (!host) {
+-          draftApi.setStatus('Pi 会话仅在 Ligma 本地面板中可用。', true);
++          draftApi.setStatus('Pi 会话仅在 Pigma 本地面板中可用。', true);
+           return;
+         }
+         const requestId = nextId('model');
+@@ -472,7 +476,7 @@ export function mountPiPanel({
+           return;
+         }
+         if (!host) {
+-          draftApi.setStatus('Pi 会话仅在 Ligma 本地面板中可用。', true);
++          draftApi.setStatus('Pi 会话仅在 Pigma 本地面板中可用。', true);
+           return;
+         }
+         const requestId = nextId('thinking');
+@@ -519,7 +523,7 @@ export function mountPiPanel({
+     const attachments = draftApi.getAttachments();
+     if (!text.trim() && attachments.length === 0) return;
+     if (!host) {
+-      draftApi.setStatus('Pi 会话仅在 Ligma 本地面板中可用。', true);
++      draftApi.setStatus('Pi 会话仅在 Pigma 本地面板中可用。', true);
+       return;
+     }
+ 
+@@ -800,6 +804,7 @@ export function mountPiPanel({
+                     height: img.height,
+                     mimeType: img.mimeType || 'image/png',
+                     data: img.data,
++                    original: img.original,
+                   });
+                 }
+               }
+@@ -968,10 +973,14 @@ export function mountPiPanel({
+             height: data.height,
+             mimeType: data.mimeType || 'image/png',
+             data: data.data,
++            original: data.original,
+           });
+           thread.scrollToBottom();
+           break;
+         }
++        case 'generated_original_result':
++          imageCards.handleHostEvent(data);
++          break;
+         case 'generated_insert_confirm':
+         case 'generated_insert_status':
+         case 'generated_copy_result':
+diff --git a/dist/pi-panel/image-card.js b/dist/pi-panel/image-card.js
+index 72e6817..2659830 100644
+--- a/dist/pi-panel/image-card.js
++++ b/dist/pi-panel/image-card.js
+@@ -119,12 +119,14 @@ export class ImageCardController {
+     channel = 'pi-chat',
+     doc = typeof document !== 'undefined' ? document : null,
+     onPreview = null,
++    onOriginal = null,
+     onContextMenu = null,
+   } = {}) {
+     this.host = host ?? null;
+     this.channel = channel;
+     this.doc = doc;
+     this.onPreview = typeof onPreview === 'function' ? onPreview : null;
++    this.onOriginal = onOriginal;
+     this.onContextMenu = typeof onContextMenu === 'function' ? onContextMenu : null;
+     this.cards = new Map();
+     this.blobUrls = new Set();
+@@ -228,7 +230,31 @@ export class ImageCardController {
+     });
+   }
+ 
+-  renderCard(container, { imageId, width, height, mimeType = 'image/png', data }) {
++  viewImage(imageId) {
++    const entry = this.cards.get(imageId);
++    if (!entry) return;
++    const requestId = entry.original && this.host ? this.nextRequestId('view-original') : null;
++    this.onPreview?.(entry.blobUrl, 'Pi 生成图预览', { imageId, requestId });
++    if (requestId) this.post({ cmd: 'open_generated_original', requestId, imageId });
++  }
++
++  saveImage(imageId) {
++    if (this.cards.get(imageId)?.original) {
++      this.post({ cmd: 'save_generated_image', requestId: this.nextRequestId('save-image'), imageId });
++    }
++  }
++
++  setOriginal(entry, original) {
++    if (!entry) return;
++    entry.original = original;
++    const preview = Number.isFinite(entry.width) && Number.isFinite(entry.height)
++      ? `${entry.width} × ${entry.height} · PNG` : 'PNG';
++    entry.meta.textContent = original?.available
++      ? `原图 ${original.width} × ${original.height} · 聊天预览 ${preview}`
++      : `仅有预览 · ${preview}`;
++  }
++
++  renderCard(container, { imageId, width, height, mimeType = 'image/png', data, original }) {
+     if (!container || !imageId || !data || !this.doc) return null;
+     const existing = this.cards.get(imageId);
+     if (existing) {
+@@ -303,15 +329,11 @@ export class ImageCardController {
+         suppressNextClick = false;
+         return;
+       }
+-      this.onPreview?.(blobUrl, 'Pi 生成图预览', { imageId });
++      this.viewImage(imageId);
+     });
+ 
+     const meta = doc.createElement('div');
+     meta.className = 'pi-image-card-meta';
+-    meta.textContent =
+-      Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+-        ? `${width} × ${height} · PNG`
+-        : 'PNG';
+     meta.setAttribute('title', '点击查看大图 · 拖拽到画布 · 右键更多操作');
+ 
+     const confirmBox = doc.createElement('div');
+@@ -332,6 +354,8 @@ export class ImageCardController {
+     const entry = {
+       imageId,
+       blobUrl,
++      width,
++      height,
+       card,
+       previewBtn,
+       preview,
+@@ -343,6 +367,7 @@ export class ImageCardController {
+       status,
+       ticket: null,
+     };
++    this.setOriginal(entry, original);
+ 
+     entry.confirmBtn = makeButton('确认插入', 'pi-image-card-btn pi-image-card-confirm-btn', doc, () => {
+       if (this.busy || entry.ticket === null) return;
+@@ -374,6 +399,7 @@ export class ImageCardController {
+         imageId,
+         src: blobUrl,
+         alt: 'Pi 生成图预览',
++        original: entry.original,
+         busy: this.busy,
+       });
+     });
+@@ -413,11 +439,20 @@ export class ImageCardController {
+       return true;
+     }
+ 
++    if (data.event === 'generated_original_result') {
++      if (!entry) return false;
++      if (data.original) this.setOriginal(entry, data.original);
++      if (data.text) this.setCardStatus(entry, data.text, data.ok === false);
++      if (data.requestId?.startsWith('view-original')) this.onOriginal?.(data);
++      return true;
++    }
++
+     if (data.event === 'generated_copy_result') {
++      if (data.original) this.setOriginal(entry, data.original);
+       const ok = Boolean(data.ok);
+       const text = data.text || (ok ? '已复制图片，可手动粘贴。' : '复制图片失败。');
+       if (data.requestId && this.pendingCopyWaiters.has(data.requestId)) {
+-        this.pendingCopyWaiters.get(data.requestId)({ ok, text });
++        this.pendingCopyWaiters.get(data.requestId)({ ok, text, original: data.original || undefined });
+       }
+       if (!entry) return false;
+       this.setCardStatus(entry, text, !ok);
+diff --git a/dist/pi-panel/thread.js b/dist/pi-panel/thread.js
+index 8dde270..02bae6c 100644
+--- a/dist/pi-panel/thread.js
++++ b/dist/pi-panel/thread.js
+@@ -128,6 +128,18 @@ export class ThreadViewport {
+     closeBtn.setAttribute('aria-label', '关闭预览');
+     closeBtn.addEventListener('click', () => this.closeImagePreview());
+ 
++    const zoom = document.createElement('button');
++    zoom.type = 'button';
++    zoom.className = 'aui-image-lightbox-close';
++    zoom.textContent = '实际大小';
++    zoom.setAttribute('aria-pressed', 'false');
++    zoom.addEventListener('click', () => this.setPreviewZoom(overlay.dataset.zoom !== 'actual'));
++    const actions = document.createElement('div');
++    actions.className = 'aui-image-lightbox-actions';
++    actions.append(zoom, closeBtn);
++
++    const region = document.createElement('div');
++    region.className = 'aui-image-lightbox-region';
+     const img = document.createElement('img');
+     img.className = 'aui-image-lightbox-img';
+     img.alt = '图片放大预览';
+@@ -146,9 +158,10 @@ export class ThreadViewport {
+       if (event.target === overlay) this.closeImagePreview();
+     });
+ 
+-    overlay.append(closeBtn, img, hint, toast);
++    region.append(img);
++    overlay.append(actions, region, hint, toast);
+     this.root.append(overlay);
+-    return { overlay, img, closeBtn, hint, toast, meta: null, toastTimer: null };
++    return { overlay, img, zoom, region, closeBtn, hint, toast, meta: null, originalUrl: null, toastTimer: null };
+   }
+ 
+   showLightboxToast(text, isError = false) {
+@@ -177,7 +190,7 @@ export class ThreadViewport {
+       const res = await this.onCopyImage(this.lightbox.meta);
+       if (this.lightbox.overlay.hidden) return;
+       if (res && res.ok) {
+-        this.showLightboxToast('已复制图片，可在画布按 Ctrl+V 粘贴', false);
++        this.showLightboxToast(res.original && res.text ? res.text : '已复制图片，可在画布按 Ctrl+V 粘贴', false);
+       } else {
+         this.showLightboxToast(res?.text || '复制图片失败。', true);
+       }
+@@ -188,7 +201,36 @@ export class ThreadViewport {
+     }
+   }
+ 
++  setPreviewZoom(actual) {
++    const { overlay, zoom, region } = this.lightbox;
++    overlay.dataset.zoom = actual ? 'actual' : 'fit';
++    zoom.textContent = actual ? '适应窗口' : '实际大小';
++    zoom.setAttribute('aria-pressed', String(actual));
++    region.scrollLeft = 0;
++    region.scrollTop = 0;
++  }
++
++  setOriginalPreview(data) {
++    if (this.lightbox.overlay.hidden || this.lightbox.meta?.requestId !== data.requestId) return;
++    if (!data.image?.data) {
++      this.showLightboxToast('原图不可用，仅有预览。', true);
++      return;
++    }
++    try {
++      const nextUrl = base64ToBlobUrl(data.image.data, data.image.mimeType);
++      if (this.lightbox.originalUrl) URL.revokeObjectURL(this.lightbox.originalUrl);
++      this.lightbox.originalUrl = nextUrl;
++      this.lightbox.img.src = nextUrl;
++      this.lightbox.hint.textContent = '原图 · Ctrl+C 复制图片 · Esc 关闭';
++    } catch {
++      this.showLightboxToast('原图无法显示，仅有预览。', true);
++    }
++  }
++
+   openImagePreview(src, alt = '图片放大预览', meta = null) {
++    this.closeImagePreview();
++    this.setPreviewZoom(false);
++    this.lightbox.hint.textContent = 'Ctrl+C 复制图片 · Esc 关闭';
+     this.lightbox.img.src = src;
+     this.lightbox.img.alt = alt;
+     this.lightbox.meta = meta;
+@@ -209,6 +251,8 @@ export class ThreadViewport {
+     this.lastLightboxCopyAt = 0;
+     this.lightbox.overlay.hidden = true;
+     this.lightbox.img.src = '';
++    if (this.lightbox.originalUrl) URL.revokeObjectURL(this.lightbox.originalUrl);
++    this.lightbox.originalUrl = null;
+   }
+ 
+   createPreviewableImage(src, alt, buttonLabel, meta = null) {
+diff --git a/dist/pigma-zh.js b/dist/pigma-zh.js
+new file mode 100644
+index 0000000..49cec3b
+--- /dev/null
++++ b/dist/pigma-zh.js
+@@ -0,0 +1,186 @@
++// Pigma's own labels. Do not run any code from third-party localization packages.
++(() => {
++  if (window !== window.top) return;
++  const isFigma = location.origin === 'https://www.figma.com';
++  const isLocal = ['http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost'].includes(location.origin);
++  if (!isFigma && !isLocal) return;
++
++  const labels = new Map(Object.entries({
++    File: '文件', Agents: '智能助手', Assets: '资源', Tools: '工具', Variables: '变量',
++    Layers: '图层', Pages: '页面', Design: '设计', Prototype: '原型', Inspect: '检查',
++    'Dev Mode': '开发模式', Share: '分享', Export: '导出', Present: '演示',
++    'Quick actions': '快速操作', Properties: '属性', Position: '位置', Layout: '布局',
++    'Auto layout': '自动布局', Constraints: '约束', Appearance: '外观', Fill: '填充',
++    Stroke: '描边', Effects: '效果', Typography: '排版', 'Corner radius': '圆角半径',
++    Width: '宽度', Height: '高度', Opacity: '不透明度', Rotation: '旋转',
++    Color: '颜色', 'Drop shadow': '投影', 'Inner shadow': '内阴影', 'Layout grid': '布局网格',
++    Move: '移动', Frame: '框架', Rectangle: '矩形', Ellipse: '椭圆', Pen: '钢笔',
++    Text: '文字', Hand: '抓手', Comment: '评论', Section: '分区', Slice: '切片',
++    Edit: '编辑', View: '视图', Object: '对象', Vector: '矢量', Arrange: '排列',
++    Preferences: '偏好设置', Help: '帮助', Plugins: '插件', Widgets: '小组件',
++    'Copy link': '复制链接', 'Copy as PNG': '复制为 PNG', 'Invite people': '邀请成员',
++    'Export settings': '导出设置', 'Add export setting': '添加导出设置',
++    'Share this file': '分享此文件', 'Link access': '链接访问权限',
++    'Anyone with the link': '获得链接的任何人', 'Only invited people': '仅受邀人员',
++    'Can view': '可查看', 'Can edit': '可编辑', Invite: '邀请', Close: '关闭',
++    Cancel: '取消', Done: '完成', Apply: '应用', Save: '保存',
++    Cut: '剪切', Copy: '复制', Paste: '粘贴', Duplicate: '创建副本', Delete: '删除',
++    Undo: '撤销', Redo: '重做', 'Select all': '全选', 'New chat': '新建对话', Shared: '共享',
++    "What's next?": '接下来想做什么？', 'Tidy and polish': '整理和润色',
++    'Generate designs': '生成设计', 'Build with code': '用代码构建',
++    'Create plugins and shaders': '创建插件和着色器', 'Try using skills': '试用技能', New: '新功能',
++    'Attach a Figma file as a reference': '附加 Figma 文件作为参考',
++    Settings: '设置', General: '常规', Home: '主页', Recents: '最近使用', Starred: '已加星标',
++    'Shared with you': '与我共享', Drafts: '草稿', Search: '搜索', 'New tab': '新建标签页',
++    'Close tab': '关闭标签页', 'App Icon': '应用图标', 'Tabs & Memory': '标签页与内存',
++    Editor: '编辑器', Toolbar: '工具栏', Images: '图片', 'AI Tools': 'AI 工具',
++    'What’s New': '新功能', "What's New": '新功能', About: '关于', 'Color scheme': '配色方案',
++    'Interface scale': '界面缩放', 'Interface font': '界面字体', 'Dark mode': '深色模式',
++    'App icon': '应用图标', 'Open on': '启动时打开', 'Use system': '跟随系统',
++    System: '系统', Light: '浅色', Dark: '深色', Language: '语言',
++    'Loading…': '正在加载…', 'Loading your files': '正在加载文件',
++    'Search settings': '搜索设置', 'Search settings…': '搜索设置…',
++    'Show all': '显示全部', 'Show more': '显示更多', 'Sign out': '退出登录',
++    'Check for updates': '检查更新', 'Check for Updates': '检查更新', 'Copy version': '复制版本号',
++    'Import plugin': '导入插件', 'Import…': '导入…', 'No plugins yet': '暂无插件',
++    'Enable Discord Rich Presence': '启用 Discord 活动状态',
++    'Connect AI tools to your files': '连接 AI 工具与设计文件',
++    'Paste a link': '粘贴链接', 'Open in Figma': '在 Figma 中打开',
++    'Recently closed tabs': '最近关闭的标签页', 'Reopen closed tab': '重新打开已关闭的标签页',
++    'Pin tab': '固定标签页', 'Unpin tab': '取消固定标签页', Reload: '重新加载',
++    Font: '字体', Palette: '配色', 'Opens on': '启动时打开',
++    Notifications: '通知', Interface: '界面', Themes: '主题', 'Current icon': '当前图标',
++    Tabs: '标签页', Memory: '内存', Code: '代码', 'Image bar': '图片工具栏',
++    Adjustments: '图像调整', '3D models': '3D 模型', 'AI actions': 'AI 功能', Models: '模型',
++    'Left sidebar': '左侧栏', 'Actions menu': '操作菜单', 'Development plugins': '开发插件',
++    Updates: '更新', Smaller: '缩小', Larger: '放大',
++    'Search files, projects and actions': '搜索文件、项目和操作',
++    'Use the classic home page': '使用经典主页', 'Search in new tabs': '在新标签页中搜索',
++    'Show Figma notifications': '显示 Figma 通知', 'Show after updates': '更新后显示新功能',
++    'Reopen tabs from last time': '恢复上次打开的标签页', 'Preview tabs on hover': '悬停预览标签页',
++    'Show last image while a tab reloads': '重新加载时显示上一张预览',
++    'Use system title bar': '使用系统标题栏', 'Hide files by default': '默认隐藏文件',
++    'Split view': '分屏视图', 'Share panels and toolbar': '共用面板和工具栏',
++    'Put hidden tabs to sleep': '让隐藏的标签页进入休眠', 'After being hidden for': '隐藏多久后休眠',
++    'Hidden tabs kept loaded': '保持加载的隐藏标签页', 'Limit hidden tabs kept loaded': '限制保持加载的隐藏标签页',
++    'Game mode': '游戏模式', 'Show layer previews': '显示图层预览', 'Color frames': '为框架着色',
++    'Tint rows': '为图层行着色', 'Icons only': '仅显示图标', 'Modes to switch between': '可切换的模式',
++    'Lasso fill': '套索填充', 'Place 3D models': '放置 3D 模型', 'Spot healing': '局部修复',
++    'Copy as code without Dev Mode': '无需开发模式即可复制代码',
++    'Copy and paste adjustments': '复制和粘贴图像调整', 'Select objects': '选择对象',
++    'Remove backgrounds': '移除背景', 'Hide in free projects': '在免费项目中隐藏',
++    'Show in the image bar': '在图片工具栏中显示', 'After Crop': '在裁剪工具之后',
++    Vectorize: '矢量化', Upscale: '放大增强', 'Background model': '抠图模型', 'Object model': '对象识别模型',
++    'Use BiRefNet instead of Vision': '使用 BiRefNet 而不是 Vision',
++    'Photo upscale model': '照片放大模型', 'Illustration upscale model': '插画放大模型',
++    'Fast upscale model': '快速放大模型', 'Import plugin from manifest': '从清单导入插件',
++    'Show plugins': '显示插件', 'Show widgets': '显示小组件', 'Open on Plugins & widgets': '默认打开插件和小组件',
++    'No AI tools found': '未找到 AI 工具', 'Add the MCP server to yours by hand, below': '使用下方说明手动添加 MCP 服务',
++    'Show what you’re working on': '显示正在处理的内容', "Show what you're working on": '显示正在处理的内容',
++    'Show where you are': '显示所在位置', 'Show file name': '显示文件名', 'Show selected tool': '显示当前工具',
++    'Invites to files': '文件邀请', 'Ask me about join requests': '提示加入请求', 'Report a problem': '报告问题',
++    'A new tab starts as search over the current tab, and opens what you pick': '在当前标签页上方搜索，选中结果后在新标签中打开',
++    'Shows how a tab last looked': '显示标签页最近的画面',
++    'Frees a hidden tab\'s memory. It reloads when selected.': '释放隐藏标签页的内存，选中后重新加载',
++    'Past the limit, the oldest sleeps first': '超过上限时，最早隐藏的标签页先休眠',
++    'The bar above a selected image shows names on hover': '选中图片后，悬停工具栏按钮时显示名称',
++  }));
++  const protectedArea = '[contenteditable], [role="log"], [data-testid="layer-row"], [data-testid="tree-grid-row-content"], [data-testid="chat-thread-row"], [data-testid*="message"], [data-testid*="file-name"], [data-testid*="node-name"], [data-no-translate], [translate="no"], svg';
++  const starter = new Set(['Tidy and polish', 'Generate designs', 'Build with code', 'Create plugins and shaders', 'Try using skills']);
++  const translatedStarters = new Set([...starter].flatMap(s => [s, labels.get(s)]));
++  const staticLabels = 'button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="heading"], h1, h2, h3, label, legend, option';
++  const direct = (el, allow = labels) => {
++    if (el.closest(protectedArea)) return;
++    for (const node of el.childNodes) {
++      if (node.nodeType !== Node.TEXT_NODE) continue;
++      const key = node.data.trim();
++      const value = allow.get(key);
++      if (value) node.data = node.data.replace(key, value);
++    }
++  };
++  function chrome(root, attrs = false) {
++    for (const el of root.querySelectorAll(staticLabels)) {
++      if (el.closest(protectedArea)) continue;
++      // Do not assign textContent to controls: that would destroy icons and listeners.
++      direct(el);
++      for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
++      if (attrs) {
++        const title = labels.get(el.title);
++        if (title) el.title = title;
++      }
++    }
++  }
++  function local() {
++    document.documentElement.lang = 'zh-CN';
++    for (const el of document.querySelectorAll('.page-title, .label, .hint, #home, #controls [title]')) {
++      if (el.closest('.title, [data-file-key], [data-project-id]')) continue;
++      direct(el);
++      const title = labels.get(el.title);
++      if (title) el.title = title;
++    }
++    if (location.pathname === '/settings.html') {
++      chrome(document, true);
++      for (const el of document.querySelectorAll('.page-title, .label, .hint, h1, h2, .picker-label')) direct(el);
++    } else if (document.body?.dataset.pigmaShell === 'home') {
++      const side = document.querySelector('#side');
++      if (side) {
++        for (const el of side.querySelectorAll('button, [role="button"], a, h1, h2')) {
++          if (el.closest('[data-file-key], [data-project-id]')) continue;
++          direct(el);
++          for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
++        }
++      }
++    }
++    for (const el of document.querySelectorAll('input[placeholder]')) {
++      const value = labels.get(el.placeholder);
++      if (value) el.placeholder = value;
++    }
++  }
++  function figmaDesign() {
++    for (const root of document.querySelectorAll([
++      '[data-testid="navigation-bar"]', '[data-testid="design-toolbelt-wrapper"]',
++      '[data-testid="export-panel"]',
++      '[data-testid="share-dialog"]', '[data-testid="chat-threads-header"]',
++      '[data-testid="main-menu"]', '[data-testid="toolbar-menu"]',
++    ].join(','))) chrome(root);
++    for (const el of document.querySelectorAll(
++      '[role="menuitem"][data-command-id], [role="menuitem"][data-action-id], '
++      + '[data-testid="properties-panel"] [data-testid^="auto-layout"], '
++      + '[data-testid="properties-panel"] [data-testid^="paint-panel"] label, '
++      + '[data-testid="properties-panel"] [role="heading"]',
++    )) {
++      if (el.closest(protectedArea)) continue;
++      direct(el);
++      for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
++    }
++    for (const view of document.querySelectorAll('[data-testid="assistant-thread-view"]')) {
++      const buttons = [...view.querySelectorAll('button, [role="button"]')].filter(el => !el.closest(protectedArea));
++      const starters = buttons.filter(el => translatedStarters.has(el.textContent.trim()));
++      if (starters.length >= 2) {
++        for (const el of starters) {
++          direct(el);
++          for (const leaf of el.querySelectorAll('span:not(:has(*))')) direct(leaf);
++        }
++      }
++      for (const box of view.querySelectorAll('textarea[placeholder], [contenteditable][data-placeholder]')) {
++        for (const attr of ['placeholder', 'data-placeholder']) {
++          if (box.getAttribute(attr) === 'Attach a Figma file as a reference') {
++            box.setAttribute(attr, labels.get('Attach a Figma file as a reference'));
++          }
++        }
++      }
++    }
++  }
++  let pending = false;
++  const schedule = () => {
++    if (pending) return;
++    pending = true;
++    requestAnimationFrame(() => {
++      pending = false;
++      if (isLocal || document.body?.dataset.pigmaShell === 'home') local();
++      else if (/^\/(design|file)\//.test(location.pathname)) figmaDesign();
++    });
++  };
++  new MutationObserver(schedule).observe(document, { subtree: true, childList: true, characterData: true });
++  schedule();
++})();
+diff --git a/dist/prompt.html b/dist/prompt.html
+index e066497..df49947 100644
+--- a/dist/prompt.html
++++ b/dist/prompt.html
+@@ -2,7 +2,7 @@
+ <html>
+ <head>
+ <meta charset="utf-8">
+-<title>Ligma</title>
++<title>Pigma</title>
+ <!-- A prompt: join requests, updates, errors and what's new (see src-tauri/src/prompt.rs).
+      The window is exactly the prompt: the page draws the text and buttons
+      from `get_prompt`, reports its size with `prompt_ready`, and sends the
+diff --git a/dist/settings.html b/dist/settings.html
+index 6c97a9d..292ed79 100644
+--- a/dist/settings.html
++++ b/dist/settings.html
+@@ -2,7 +2,7 @@
+ <html>
+ <head>
+ <meta charset="utf-8">
+-<title>Settings</title>
++<title>Pigma 设置</title>
+ <!-- Settings window (Ligma > Settings…). Edits settings.json through
+      `get_settings` / `update_settings` in src-tauri/src/settings.rs; each
+      change is saved and applied right away. Each category has its own
+@@ -657,6 +657,7 @@
+ <script src="font.js"></script>
+ </head>
+ <body>
++<script src="pigma-zh.js" defer></script>
+ <header data-tauri-drag-region>
+   <h1>Settings</h1>
+   <button id="close" title="Close" aria-label="Close">
+@@ -728,8 +729,8 @@
+     <section>
+       <h2>Home</h2>
+       <label class="row" data-keywords="start file browser recents starred drafts">
+-        <span class="label">Ligma's home page
+-          <div class="hint">A faster home of Ligma's own, with starred files, Recents and search</div>
++        <span class="label">Pigma 主页
++          <div class="hint">快速查看已加星标的文件、最近打开的文件，并搜索项目</div>
+         </span>
+         <input type="checkbox" class="switch" id="new-home">
+       </label>
+@@ -767,7 +768,7 @@
+       <h2>Interface</h2>
+       <div class="row" data-keywords="zoom size bigger smaller larger text">
+         <span class="label">Interface scale
+-          <div class="hint">Zooms Figma and Ligma's windows together</div>
++          <div class="hint">同时缩放 Figma 界面和 Pigma 窗口</div>
+         </span>
+         <span class="stepper">
+           <button class="icon-button" id="scale-down" title="Smaller" aria-label="Smaller">
+@@ -781,13 +782,13 @@
+       </div>
+       <div class="row" id="interface-font-row" data-keywords="font typeface typography text google fonts inter installed">
+         <span class="label">Font
+-          <div class="hint">For Figma's interface and Ligma's windows, not your designs</div>
++          <div class="hint">仅应用到 Figma 界面和 Pigma 窗口，不改变设计稿</div>
+         </span>
+         <button type="button" class="picker font-picker" id="interface-font" aria-haspopup="dialog" aria-expanded="false"><span class="picker-label"></span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m5.5 7 2.5 2.5L10.5 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+       </div>
+       <label class="row" id="system-title-bar-row" data-keywords="window decorations frame kde gnome titlebar" hidden>
+         <span class="label">Use system title bar
+-          <div class="hint">In new windows, and after Ligma restarts</div>
++          <div class="hint">重新启动 Pigma 或打开新窗口后生效</div>
+         </span>
+         <input type="checkbox" class="switch" id="system-title-bar">
+       </label>
+@@ -814,7 +815,7 @@
+           <span class="hint" id="app-icon-hint">In the Dock and Finder, and kept after updates</span>
+           <span class="hint" id="app-icon-error" role="alert" hidden></span>
+         </span>
+-        <button class="button" id="app-icon-reset">Use Ligma's icon</button>
++        <button class="button" id="app-icon-reset">使用 Pigma 图标</button>
+       </div>
+     </section>
+     <div id="app-icon-collections"></div>
+@@ -1222,7 +1223,7 @@
+     <section>
+       <h2>Updates</h2>
+       <div class="row" data-keywords="version upgrade">
+-        <span class="label"><span id="version">Ligma</span>
++        <span class="label"><span id="version">Pigma</span>
+           <div class="hint">Checked on launch and every 6 hours</div>
+         </span>
+         <button class="button" id="check-updates">Check for Updates</button>
+@@ -2400,7 +2401,7 @@
+   });
+ 
+   invoke("get_version").then((version) => {
+-    if (version) $("version").textContent = `Ligma ${version}`;
++    if (version) $("version").textContent = `Pigma ${version}`;
+   });
+ 
+   // Development plugins (src-tauri/src/plugins.rs)
+@@ -2469,7 +2470,7 @@
+       hint = "Files connect once they're open in a tab";
+     } else if (status.on && status.refused) {
+       text = "The MCP server is another version";
+-      hint = `Ligma needs Figwright ${status.version}. Update your AI tool below, then restart it`;
++      hint = `Pigma 需要 Figwright ${status.version}。请更新 AI 工具配置后重新启动`;
+     } else if (status.on && status.connected === 0) {
+       text = "Waiting for the MCP server";
+       hint = "Your AI tool starts it once it's added there";
+diff --git a/src-tauri/src/pi_artifact.rs b/src-tauri/src/pi_artifact.rs
+new file mode 100644
+index 0000000..4ecb0a2
+--- /dev/null
++++ b/src-tauri/src/pi_artifact.rs
+@@ -0,0 +1,359 @@
++//! Session history keeps only a preview and a checked reference to a project image
++use std::fs::{self, File, OpenOptions};
++use std::io::{Cursor, Read};
++use std::os::windows::fs::OpenOptionsExt;
++use std::path::{Component, Path, PathBuf};
++use std::time::{Duration, SystemTime};
++
++use base64::{engine::general_purpose::STANDARD, Engine};
++use image::{ImageFormat, ImageReader};
++use serde::{Deserialize, Serialize};
++use serde_json::{json, Value};
++use sha2::{Digest, Sha256};
++
++pub(super) const DIALOG: &str = "pigma:image:1";
++pub(super) const TOOL: &str = "publish_generated_image";
++const MAX_SOURCE: u64 = 16 * 1024 * 1024;
++const MAX_RECORD: u64 = 6 * 1024 * 1024;
++const UNAVAILABLE: &str = "原图已移动、删除、变更或不可访问，仅有预览。";
++
++#[derive(Clone)]
++pub(super) struct Scope {
++    workspace: PathBuf,
++    records: PathBuf,
++}
++
++#[derive(Serialize, Deserialize)]
++struct Record {
++    path: PathBuf,
++    digest: String,
++    width: u32,
++    height: u32,
++    preview_width: u32,
++    preview_height: u32,
++    preview: String,
++}
++
++pub(super) struct Published {
++    scope: Scope,
++    record: Record,
++}
++
++pub(super) struct Opened {
++    pub(super) path: PathBuf,
++    pub(super) file: File,
++    pub(super) bytes: Vec<u8>,
++}
++
++fn digest(bytes: &[u8]) -> String {
++    format!("{:x}", Sha256::digest(bytes))
++}
++
++fn safe_relative(path: &Path) -> bool {
++    !path.as_os_str().is_empty()
++        && path.components().all(
++            |part| matches!(part, Component::Normal(name) if !name.to_string_lossy().contains(':')),
++        )
++}
++
++fn safe_input_relative(path: &Path) -> bool {
++    let mut has_normal = false;
++    for part in path.components() {
++        match part {
++            Component::CurDir => {}
++            Component::Normal(name) if !name.to_string_lossy().contains(':') => {
++                has_normal = true;
++            }
++            _ => return false,
++        }
++    }
++    has_normal
++}
++
++fn open(path: &Path, max: u64) -> Option<(File, Vec<u8>)> {
++    // Share with readers only, keeping the verified file stable through native drag
++    let mut file = OpenOptions::new()
++        .read(true)
++        .share_mode(1)
++        .open(path)
++        .ok()?;
++    let meta = file.metadata().ok()?;
++    if !meta.is_file() || meta.len() == 0 || meta.len() > max {
++        return None;
++    }
++    let mut bytes = Vec::with_capacity(meta.len() as usize);
++    (&mut file).take(max + 1).read_to_end(&mut bytes).ok()?;
++    (bytes.len() as u64 == meta.len()).then_some((file, bytes))
++}
++
++fn format(bytes: &[u8]) -> Option<(&'static str, ImageFormat)> {
++    match image::guess_format(bytes).ok()? {
++        ImageFormat::Png => Some(("image/png", ImageFormat::Png)),
++        ImageFormat::Jpeg => Some(("image/jpeg", ImageFormat::Jpeg)),
++        ImageFormat::WebP => Some(("image/webp", ImageFormat::WebP)),
++        ImageFormat::Gif => Some(("image/gif", ImageFormat::Gif)),
++        _ => None,
++    }
++}
++
++impl Scope {
++    pub(super) fn new(workspace: PathBuf, session_dir: PathBuf) -> Self {
++        Self {
++            workspace,
++            records: session_dir.join("original-image-index"),
++        }
++    }
++
++    fn resolve(&self, path: &Path) -> Option<(PathBuf, PathBuf)> {
++        let root = fs::canonicalize(&self.workspace).ok()?;
++        let input = if path.is_absolute() {
++            path.to_path_buf()
++        } else {
++            if !safe_input_relative(path) {
++                return None;
++            }
++            root.join(path)
++        };
++        let absolute = fs::canonicalize(input).ok()?;
++        let relative = absolute.strip_prefix(&root).ok()?.to_path_buf();
++        safe_relative(&relative).then_some((absolute, relative))
++    }
++
++    pub(super) fn publish(&self, path: &str, started: SystemTime) -> Result<Value, &'static str> {
++        let (absolute, path) = self
++            .resolve(Path::new(path))
++            .ok_or("只能交付项目工作区内的图片文件。")?;
++        let (file, bytes) =
++            open(&absolute, MAX_SOURCE).ok_or("无法读取原图，或文件超过 16 MiB。")?;
++        let modified = file
++            .metadata()
++            .and_then(|m| m.modified())
++            .map_err(|_| "无法核对文件修改时间。")?;
++        if modified + Duration::from_millis(500) < started {
++            return Err("此文件早于本轮任务，未作为生成图交付。请交付本轮产生的图片。");
++        }
++        let (_, format) = format(&bytes).ok_or("仅支持 PNG、JPEG、WebP 或 GIF 原件。")?;
++        let reader = ImageReader::with_format(Cursor::new(&bytes), format);
++        let (width, height) = reader.into_dimensions().map_err(|_| "无法读取图片尺寸。")?;
++        if width == 0
++            || height == 0
++            || width > 8192
++            || height > 8192
++            || u64::from(width) * u64::from(height) > 40_000_000
++        {
++            return Err("原图尺寸超出安全限制。");
++        }
++        let expected_extension = match format {
++            ImageFormat::Png => &["png"][..],
++            ImageFormat::Jpeg => &["jpeg", "jpg"],
++            ImageFormat::WebP => &["webp"],
++            ImageFormat::Gif => &["gif"],
++            _ => unreachable!(),
++        };
++        if !path
++            .extension()
++            .and_then(|n| n.to_str())
++            .is_some_and(|ext| {
++                expected_extension
++                    .iter()
++                    .any(|v| v.eq_ignore_ascii_case(ext))
++            })
++        {
++            return Err("图片格式与文件扩展名不符。");
++        }
++        let sha = digest(&bytes);
++        let token = digest(format!("{}\n{sha}", path.to_string_lossy()).as_bytes());
++        let destination = self.records.join(format!("{token}.json"));
++        if !destination.is_file() {
++            let preview = image::load_from_memory_with_format(&bytes, format)
++                .map_err(|_| "原图解码失败。")?
++                .thumbnail(1024, 896);
++            let mut encoded = Vec::new();
++            preview
++                .write_to(&mut Cursor::new(&mut encoded), ImageFormat::Png)
++                .map_err(|_| "无法生成聊天预览。")?;
++            let record = Record {
++                path,
++                digest: sha,
++                width,
++                height,
++                preview_width: preview.width(),
++                preview_height: preview.height(),
++                preview: STANDARD.encode(encoded),
++            };
++            let encoded = serde_json::to_vec(&record).map_err(|_| "无法登记原图。")?;
++            if encoded.len() as u64 > MAX_RECORD {
++                return Err("聊天预览超过大小限制。");
++            }
++            fs::create_dir_all(&self.records).map_err(|_| "无法保存聊天预览索引。")?;
++            let temporary = destination.with_extension("tmp");
++            fs::write(&temporary, encoded)
++                .and_then(|()| fs::rename(temporary, destination))
++                .map_err(|_| "无法保存聊天预览索引。")?;
++        }
++        Ok(json!({ "ok": true, "token": token, "width": width, "height": height }))
++    }
++
++    pub(super) fn load(&self, token: &str) -> Option<Published> {
++        if token.len() != 64 || !token.bytes().all(|c| c.is_ascii_hexdigit()) {
++            return None;
++        }
++        let (_, bytes) = open(&self.records.join(format!("{token}.json")), MAX_RECORD)?;
++        let record: Record = serde_json::from_slice(&bytes).ok()?;
++        if !safe_relative(&record.path)
++            || digest(format!("{}\n{}", record.path.to_string_lossy(), record.digest).as_bytes())
++                != token
++        {
++            return None;
++        }
++        Some(Published {
++            scope: self.clone(),
++            record,
++        })
++    }
++}
++
++impl Published {
++    pub(super) fn preview(&self) -> (&str, u32, u32) {
++        (
++            &self.record.preview,
++            self.record.preview_width,
++            self.record.preview_height,
++        )
++    }
++
++    pub(super) fn info(&self, available: bool) -> Value {
++        json!({ "available": available, "width": self.record.width, "height": self.record.height })
++    }
++
++    pub(super) fn open(&self) -> Result<Opened, &'static str> {
++        let (path, relative) = self.scope.resolve(&self.record.path).ok_or(UNAVAILABLE)?;
++        if relative != self.record.path {
++            return Err(UNAVAILABLE);
++        }
++        let (file, bytes) = open(&path, MAX_SOURCE).ok_or(UNAVAILABLE)?;
++        if digest(&bytes) != self.record.digest {
++            return Err(UNAVAILABLE);
++        }
++        Ok(Opened { path, file, bytes })
++    }
++}
++
++impl Opened {
++    pub(super) fn mime(&self) -> &str {
++        format(&self.bytes).map_or("image/png", |(mime, _)| mime)
++    }
++
++    pub(super) fn clipboard_png(&self) -> Option<std::borrow::Cow<'_, [u8]>> {
++        let (_, kind) = format(&self.bytes)?;
++        if kind == ImageFormat::Png {
++            return Some(std::borrow::Cow::Borrowed(&self.bytes));
++        }
++        let image = image::load_from_memory_with_format(&self.bytes, kind).ok()?;
++        let mut bytes = Vec::new();
++        image
++            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
++            .ok()?;
++        Some(std::borrow::Cow::Owned(bytes))
++    }
++}
++
++pub(super) fn token<'a>(tool_name: &str, message: &'a Value) -> Option<&'a str> {
++    (tool_name == TOOL)
++        .then(|| {
++            message
++                .pointer("/details/pigmaOriginal")
++                .and_then(Value::as_str)
++        })
++        .flatten()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::time::UNIX_EPOCH;
++
++    #[test]
++    fn project_original_survives_history_without_copying_and_rejects_replacement() {
++        let stamp = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .unwrap()
++            .as_nanos();
++        let temp =
++            std::env::temp_dir().join(format!("pigma-original-{}-{stamp}", std::process::id()));
++        let project = temp.join("project");
++        let history = temp.join("history");
++        fs::create_dir_all(&project).unwrap();
++        let scope = Scope::new(project.clone(), history.clone());
++        let rendered = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
++            3840,
++            2160,
++            image::Rgba([61, 73, 87, 255]),
++        ));
++        let mut bytes = Vec::new();
++        rendered
++            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
++            .unwrap();
++        let started = SystemTime::now();
++        fs::write(project.join("wallpaper.png"), &bytes).unwrap();
++        fs::write(temp.join("outside.png"), &bytes).unwrap();
++        assert!(scope.publish("../outside.png", started).is_err());
++        assert!(scope
++            .publish(temp.join("outside.png").to_str().unwrap(), started)
++            .is_err());
++        let result = scope.publish("wallpaper.png", started).unwrap();
++        assert_eq!(result["width"], 3840);
++        assert_eq!(result["height"], 2160);
++        let token = result["token"].as_str().unwrap();
++        assert!(Scope::new(temp.clone(), temp.join("other-history"))
++            .load(token)
++            .is_none());
++        let image = Scope::new(project.clone(), history.clone())
++            .load(token)
++            .unwrap();
++        let (_, small_w, small_h) = image.preview();
++        assert_eq!((small_w, small_h), (1024, 576));
++        {
++            let original = image.open().unwrap();
++            assert_eq!(original.bytes, bytes);
++            assert_eq!(original.clipboard_png().unwrap().as_ref(), &bytes);
++        }
++        let entries: Vec<_> = fs::read_dir(history.join("original-image-index"))
++            .unwrap()
++            .collect();
++        assert_eq!(entries.len(), 1);
++        assert_eq!(
++            entries[0].as_ref().unwrap().path().extension().unwrap(),
++            "json"
++        );
++        fs::write(project.join("wallpaper.png"), vec![0_u8; bytes.len()]).unwrap();
++        assert!(image.open().is_err());
++        assert_eq!(image.preview().1, 1024);
++
++        // CurDir relative input (`./sub/pic.jpg`) resolves cleanly and converts JPEG to PNG for clipboard.
++        fs::create_dir_all(project.join("sub")).unwrap();
++        let small = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
++            32,
++            24,
++            image::Rgb([200, 120, 40]),
++        ));
++        let mut jpg = Vec::new();
++        small
++            .write_to(&mut Cursor::new(&mut jpg), ImageFormat::Jpeg)
++            .unwrap();
++        fs::write(project.join("sub/pic.jpg"), &jpg).unwrap();
++        let jpg_res = scope.publish("./sub/pic.jpg", started).unwrap();
++        let jpg_pub = scope.load(jpg_res["token"].as_str().unwrap()).unwrap();
++        {
++            let jpg_open = jpg_pub.open().unwrap();
++            assert_eq!(jpg_open.mime(), "image/jpeg");
++            let clip_png = jpg_open.clipboard_png().unwrap();
++            assert_eq!(image::guess_format(clip_png.as_ref()).unwrap(), ImageFormat::Png);
++        }
++        // Pre-turn file (modified > 500ms before started) is rejected.
++        assert!(scope
++            .publish("sub/pic.jpg", SystemTime::now() + Duration::from_secs(5))
++            .is_err());
++        fs::remove_dir_all(temp).unwrap();
++    }
++}
+diff --git a/src-tauri/src/pi_canvas_extension.js b/src-tauri/src/pi_canvas_extension.js
+index 1b28091..a33e791 100644
+--- a/src-tauri/src/pi_canvas_extension.js
++++ b/src-tauri/src/pi_canvas_extension.js
+@@ -40,4 +40,24 @@ export default function (pi) {
+       };
+     },
+   });
++  pi.registerTool({
++    name: 'publish_generated_image',
++    label: '交付生成图原件',
++    description: '交付本轮生成、已落盘且位于项目工作区的 PNG/JPEG/WebP/GIF 原图。Pigma 只保存局部预览与原件引用。不要交付输入参考图、旧素材或 URL。',
++    promptSnippet: '为本轮已写入项目的生成图登记原件，供用户按原分辨率浏览、复制或保存。',
++    promptGuidelines: [
++      '本轮生成图片并落盘后，用 publish_generated_image 交付原件；不要用 read 反复发送同一原图或只贴 Markdown 路径。',
++    ],
++    parameters: Type.Object({ path: Type.String({ description: '本轮原图片文件的项目相对路径。' }) }, { additionalProperties: false }),
++    executionMode: 'sequential',
++    async execute(_id, params, signal, _onUpdate, ctx) {
++      const payload = await ctx.ui.input('pigma:image:1', params.path, { signal });
++      const result = JSON.parse(payload ?? '{"ok":false,"error":"原件登记已取消。"}');
++      const text = result.ok ? `原图已交付：${result.width} × ${result.height}。请勿重复发送缩略图。` : result.error;
++      return {
++        content: [{ type: 'text', text }],
++        details: result.ok ? { pigmaOriginal: result.token } : {},
++      };
++    },
++  });
+ }
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index e9eb0cf..5547579 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -26,10 +26,9 @@ use crate::pi_rpc::{
+     SubscriptionUsage, SwitchSessionOutcome,
+ };
+ 
+-use super::canvas;
+ use super::insert::{self, GeneratedImagePayload, InsertOutcome, InsertProposal};
+ use super::workspace::{create_folder, folder, Workspaces};
+-use super::{ASSET_URL, LABEL};
++use super::{artifact, canvas, ASSET_URL, LABEL};
+ 
+ const CHANNEL: &str = "pi-chat";
+ const MAX_WEB_MESSAGE_BYTES: usize = 96 * 1024 * 1024;
+@@ -190,6 +189,12 @@ trait PanelTransport: Send + Sync + 'static {
+     fn start_drag_png(&self, _prefix: &str, _id: u64, _png_bytes: &[u8]) -> bool {
+         false
+     }
++    fn start_drag_original(&self, _image: artifact::Opened) -> bool {
++        false
++    }
++    fn save_image(&self, _name: &str, _bytes: &[u8]) -> Result<bool, String> {
++        Ok(false)
++    }
+     fn cleanup_drag(&self) {}
+ }
+ 
+@@ -277,6 +282,25 @@ impl PanelTransport for TauriPanelTransport {
+         super::drag::start_file_drag(&self.app, prefix, id, png_bytes)
+     }
+ 
++    fn start_drag_original(&self, image: artifact::Opened) -> bool {
++        super::drag::start_original_drag(&self.app, image.path, image.file)
++    }
++
++    fn save_image(&self, name: &str, bytes: &[u8]) -> Result<bool, String> {
++        let mut dialog = rfd::FileDialog::new()
++            .set_title("保存图片")
++            .set_file_name(name);
++        let window = self.app.get_webview(LABEL).map(|panel| panel.window());
++        if let Some(window) = &window {
++            dialog = dialog.set_parent(window);
++        }
++        let Some(path) = dialog.save_file() else {
++            return Ok(false);
++        };
++        std::fs::write(path, bytes).map_err(|err| format!("未能保存图片：{err}"))?;
++        Ok(true)
++    }
++
+     fn cleanup_drag(&self) {
+         super::drag::shut_down(&self.app);
+     }
+@@ -389,6 +413,7 @@ struct NormalizedImage {
+ 
+ struct StoredGeneratedImage {
+     id: u64,
++    original: Option<Arc<artifact::Published>>,
+     png_bytes: Vec<u8>,
+     png_base64: String,
+     width: u32,
+@@ -403,6 +428,17 @@ struct GeneratedImageStore {
+ 
+ impl GeneratedImageStore {
+     fn insert(&mut self, png_bytes: Vec<u8>, png_base64: String, width: u32, height: u32) -> u64 {
++        self.insert_image(png_bytes, png_base64, width, height, None)
++    }
++
++    fn insert_image(
++        &mut self,
++        png_bytes: Vec<u8>,
++        png_base64: String,
++        width: u32,
++        height: u32,
++        original: Option<Arc<artifact::Published>>,
++    ) -> u64 {
+         self.next_id = self.next_id.saturating_add(1);
+         let id = self.next_id;
+         while self.images.len() >= MAX_GENERATED_IMAGES {
+@@ -410,6 +446,7 @@ impl GeneratedImageStore {
+         }
+         self.images.push_back(Arc::new(StoredGeneratedImage {
+             id,
++            original,
+             png_bytes,
+             png_base64,
+             width,
+@@ -432,6 +469,9 @@ struct ChatState {
+     client: Option<Arc<PiRpcClient>>,
+     workspace_candidate: Option<Arc<PiRpcClient>>,
+     canvas_turn: Option<Arc<canvas::Turn>>,
++    artifact_scope: Option<artifact::Scope>,
++    turn_artifacts: HashSet<String>,
++    shown_artifacts: HashSet<String>,
+     sending: bool,
+     busy: bool,
+     stopping: bool,
+@@ -477,6 +517,8 @@ impl ChatState {
+     }
+ 
+     fn reset_turn_image_state(&mut self) {
++        self.turn_artifacts.clear();
++        self.shown_artifacts.clear();
+         self.turn_input_image_hashes.clear();
+         self.turn_excluded_image_hashes.clear();
+         self.turn_emitted_image_hashes.clear();
+@@ -567,9 +609,70 @@ struct SessionEventSink {
+     startup_usage: Mutex<Option<SubscriptionUsage>>,
+ }
+ 
++impl SessionEventSink {
++    fn artifact_job(&self, record: &Value) -> PrivateUiJob {
++        let path = record["placeholder"]
++            .as_str()
++            .filter(|s| !s.is_empty() && s.len() <= 4096)
++            .map(str::to_owned);
++        let connection = {
++            let state = self.session.state.lock().unwrap();
++            if state.client_epoch == self.epoch
++                && (state.busy || state.sending)
++                && !state.stopping
++                && !state.shutting_down
++                && state.turn_artifacts.len() < 16
++            {
++                state
++                    .artifact_scope
++                    .clone()
++                    .zip(state.turn_started_at)
++                    .map(|(scope, started)| (scope, started, state.turn_id))
++            } else {
++                None
++            }
++        };
++        let session = Arc::clone(&self.session);
++        let epoch = self.epoch;
++        Box::new(move || {
++            let failure = |error: &str| json!({ "ok": false, "error": error }).to_string();
++            let Some((scope, started, turn)) = connection else {
++                return failure("本轮原图已达上限，或当前会话未绑定工作区。");
++            };
++            let Some(path) = path else {
++                return failure("原图路径无效。");
++            };
++            let published = match scope.publish(&path, started) {
++                Ok(value) => value,
++                Err(error) => return failure(error),
++            };
++            let mut state = session.state.lock().unwrap();
++            if state.turn_id != turn
++                || state.client_epoch != epoch
++                || state.stopping
++                || state.shutting_down
++                || !(state.busy || state.sending)
++                || state.turn_artifacts.len() >= 16
++            {
++                return failure("本轮对话已结束或原图超过数量限制。");
++            }
++            if let Some(token) = published["token"].as_str() {
++                state.turn_artifacts.insert(token.into());
++            }
++            published.to_string()
++        })
++    }
++}
++
+ impl PiEventHandler for SessionEventSink {
+     fn private_ui_job(&self, record: &Value) -> Option<PrivateUiJob> {
+-        if record["method"] != "input" || record["title"] != canvas::DIALOG {
++        if record["method"] != "input" {
++            return None;
++        }
++        if record["title"] == artifact::DIALOG {
++            return Some(self.artifact_job(record));
++        }
++        if record["title"] != canvas::DIALOG {
+             return None;
+         }
+         let turn = {
+@@ -795,6 +898,13 @@ impl PiChatSession {
+                     self.transport.cancel_generated_insert(ticket);
+                 }
+             }
++            Some("open_generated_original" | "save_generated_image") => {
++                self.handle_original_action(
++                    env.request_id.unwrap_or_default(),
++                    env.image_id.unwrap_or(0),
++                    env.cmd.as_deref() == Some("save_generated_image"),
++                );
++            }
+             Some("copy_generated_image") => {
+                 let request_id = env.request_id.unwrap_or_default();
+                 let image_id = env.image_id.unwrap_or(0);
+@@ -946,6 +1056,10 @@ impl PiChatSession {
+             if active.is_dir() {
+                 let _ = book.activate(&root, &active);
+             }
++            state.artifact_scope = Some(artifact::Scope::new(
++                active.clone(),
++                book.session_dir(&root, &active),
++            ));
+             state.workspace = Some(active);
+             state.workspaces = Some((root, book));
+         }
+@@ -1065,6 +1179,10 @@ impl PiChatSession {
+                 let previous = state.client.replace(client);
+                 state.workspace_candidate = None;
+                 state.client_epoch = sink.epoch;
++                state.artifact_scope = Some(artifact::Scope::new(
++                    target.clone(),
++                    book.session_dir(&root, &target),
++                ));
+                 state.workspaces = Some((root, book));
+                 state.workspace = Some(target);
+                 state.status_loaded = true;
+@@ -2347,6 +2465,11 @@ impl PiChatSession {
+                             "isError": is_error,
+                             "text": text,
+                         }));
++                        if !is_error {
++                            if let Some(token) = artifact::token(tool_name, message) {
++                                self.emit_published_image(token, turn_id, message_id);
++                            }
++                        }
+                         if !is_error && !raw_images.is_empty() {
+                             if is_read_tool(tool_name) {
+                                 if !had_production_tool
+@@ -2593,6 +2716,46 @@ impl PiChatSession {
+         }
+     }
+ 
++    fn emit_published_image(&self, token: &str, turn_id: u64, message_id: Option<u64>) {
++        let scope = {
++            let s = self.state.lock().unwrap();
++            if s.turn_id != turn_id
++                || !s.turn_artifacts.contains(token)
++                || s.shown_artifacts.contains(token)
++            {
++                return;
++            }
++            s.artifact_scope.clone()
++        };
++        let Some(image) = scope.as_ref().and_then(|scope| scope.load(token)) else {
++            return;
++        };
++        let original = image.info(image.open().is_ok());
++        let (data, width, height) = image.preview();
++        let Some(bytes) = decode_image_base64(data) else {
++            return;
++        };
++        let data = data.to_string();
++        let image_id = {
++            let mut state = self.state.lock().unwrap();
++            if state.turn_id != turn_id || !state.shown_artifacts.insert(token.into()) {
++                return;
++            }
++            state.generated_images.insert_image(
++                bytes,
++                data.clone(),
++                width,
++                height,
++                Some(Arc::new(image)),
++            )
++        };
++        self.emit_or_buffer(json!({
++            "channel": CHANNEL, "event": "generated_image", "turnId": turn_id, "messageId": message_id,
++            "imageId": image_id, "mimeType": "image/png", "width": width, "height": height,
++            "data": data, "original": original,
++        }));
++    }
++
+     fn handle_propose_generated_insert(self: &Arc<Self>, request_id: String, image_id: u64) {
+         let session = Arc::clone(self);
+         std::thread::spawn(move || {
+@@ -2699,15 +2862,24 @@ impl PiChatSession {
+                 }));
+                 return;
+             };
+-            let ok = session.transport.copy_png(&stored.png_bytes);
++            let original = stored.original.as_ref().and_then(|image| image.open().ok());
++            let ok = match &original {
++                Some(image) => image
++                    .clipboard_png()
++                    .is_some_and(|png| session.transport.copy_png(png.as_ref())),
++                None => session.transport.copy_png(&stored.png_bytes),
++            };
+             session.transport.post(json!({
+                 "channel": CHANNEL,
+                 "event": "generated_copy_result",
+                 "requestId": request_id,
+                 "imageId": image_id,
+                 "ok": ok,
+-                "text": if ok {
+-                    "已复制图片，可手动粘贴。"
++                "original": stored.original.as_ref().map(|image| image.info(original.is_some())),
++                "text": if ok && original.is_some() {
++                    "已复制原图，可手动粘贴。"
++                } else if ok {
++                    if stored.original.is_some() { "仅有预览，已复制预览。" } else { "已复制图片，可手动粘贴。" }
+                 } else {
+                     "复制图片失败。"
+                 },
+@@ -2715,6 +2887,46 @@ impl PiChatSession {
+         });
+     }
+ 
++    fn handle_original_action(self: &Arc<Self>, request_id: String, image_id: u64, save: bool) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let stored = session.state.lock().unwrap().generated_images.get(image_id);
++            let source = stored.as_ref().and_then(|image| image.original.as_ref());
++            let opened = source.and_then(|image| image.open().ok());
++            let original = source.map(|image| image.info(opened.is_some()));
++            if save {
++                let result = match (opened.as_ref(), stored.as_ref()) {
++                    (Some(raw), _) => {
++                        let name = raw
++                            .path
++                            .file_name()
++                            .and_then(|s| s.to_str())
++                            .unwrap_or("Pigma-原图");
++                        session.transport.save_image(name, &raw.bytes)
++                    }
++                    (None, Some(image)) => session
++                        .transport
++                        .save_image("Pigma-仅有预览.png", &image.png_bytes),
++                    _ => Err("该生成图已失效。".into()),
++                };
++                let (ok, text) = match result {
++                    Ok(false) => (true, "已取消保存。".into()),
++                    Ok(true) if opened.is_some() => (true, "已保存原图。".into()),
++                    Ok(true) => (true, "仅有预览，已保存预览。".into()),
++                    Err(err) => (false, err),
++                };
++                session.transport.post(json!({ "channel": CHANNEL, "event": "generated_original_result",
++                    "requestId": request_id, "imageId": image_id, "ok": ok, "original": original, "text": text }));
++            } else {
++                let payload = opened.map(|raw| {
++                    json!({ "mimeType": raw.mime(), "data": base64::engine::general_purpose::STANDARD.encode(&raw.bytes) })
++                });
++                session.transport.post(json!({ "channel": CHANNEL, "event": "generated_original_result",
++                    "requestId": request_id, "imageId": image_id, "original": original, "image": payload }));
++            }
++        });
++    }
++
+     fn handle_copy_image_png(self: &Arc<Self>, request_id: String, data: String) {
+         let session = Arc::clone(self);
+         std::thread::spawn(move || {
+@@ -2752,6 +2964,14 @@ impl PiChatSession {
+             let Some(stored) = session.state.lock().unwrap().generated_images.get(image_id) else {
+                 return;
+             };
++            if let Some(original) = &stored.original {
++                if let Ok(image) = original.open() {
++                    let _ = session.transport.start_drag_original(image);
++                    return;
++                }
++                session.transport.post(json!({ "channel": CHANNEL, "event": "generated_original_result",
++                    "imageId": image_id, "original": original.info(false), "text": "仅有预览，本次拖拽使用预览。" }));
++            }
+             let _ = session
+                 .transport
+                 .start_drag_png("Pi-生成图", image_id, &stored.png_bytes);
+@@ -3395,6 +3615,7 @@ struct HydratedTool {
+ 
+ struct HydratedImageCandidate {
+     normalized: NormalizedImage,
++    original: Option<Arc<artifact::Published>>,
+     source: ImageSource,
+     tool_name: Option<String>,
+ }
+@@ -3428,6 +3649,7 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+     let mut turn_emitted_hashes: HashSet<[u8; 32]> = HashSet::new();
+     let mut turn_had_production_tool = false;
+     let mut total_candidates = 0usize;
++    let mut published_tokens = HashSet::new();
+ 
+     let collect_candidates = |raw_images: &[Value],
+                               source: ImageSource,
+@@ -3469,6 +3691,7 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+             emitted_hashes.insert(normalized.png_hash);
+             out.push(HydratedImageCandidate {
+                 normalized,
++                original: None,
+                 source,
+                 tool_name: tool_name.map(str::to_string),
+             });
+@@ -3486,6 +3709,7 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+                 turn_input_hashes.clear();
+                 turn_excluded_hashes.clear();
+                 turn_emitted_hashes.clear();
++                published_tokens.clear();
+                 turn_had_production_tool = false;
+                 last_assistant_idx = None;
+ 
+@@ -3662,6 +3886,33 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+                         );
+                     }
+                 }
++                if !is_error {
++                    if let Some(token) = artifact::token(&tool_name, msg)
++                        .filter(|token| published_tokens.insert(token.to_string()))
++                    {
++                        if let Some(image) = state
++                            .artifact_scope
++                            .as_ref()
++                            .and_then(|scope| scope.load(token))
++                        {
++                            let (data, width, height) = image.preview();
++                            if let Some(png_bytes) = decode_image_base64(data) {
++                                promoted.push(HydratedImageCandidate {
++                                    normalized: NormalizedImage {
++                                        png_hash: sha256_bytes(&png_bytes),
++                                        png_bytes,
++                                        png_base64: data.into(),
++                                        width,
++                                        height,
++                                    },
++                                    original: Some(Arc::new(image)),
++                                    source: ImageSource::Tool,
++                                    tool_name: Some(tool_name.clone()),
++                                });
++                            }
++                        }
++                    }
++                }
+                 total_candidates += promoted.len();
+ 
+                 if let Some(HydratedEntry::Assistant { tools, images, .. }) =
+@@ -3738,11 +3989,16 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+                     if idx < skip_count {
+                         continue;
+                     }
+-                    let image_id = state.generated_images.insert(
++                    let original = cand
++                        .original
++                        .as_ref()
++                        .map(|image| image.info(image.open().is_ok()));
++                    let image_id = state.generated_images.insert_image(
+                         cand.normalized.png_bytes,
+                         cand.normalized.png_base64.clone(),
+                         cand.normalized.width,
+                         cand.normalized.height,
++                        cand.original,
+                     );
+                     gen_cards.push(json!({
+                         "imageId": image_id,
+@@ -3752,6 +4008,7 @@ fn build_hydrated_event(state: &mut ChatState, raw_messages: &[Value]) -> Value
+                         "width": cand.normalized.width,
+                         "height": cand.normalized.height,
+                         "data": cand.normalized.png_base64,
++                        "original": original,
+                         "source": cand.source.as_str(),
+                         "toolName": cand.tool_name,
+                     }));
+diff --git a/src-tauri/src/pi_drag.rs b/src-tauri/src/pi_drag.rs
+index 41d027b..58815ad 100644
+--- a/src-tauri/src/pi_drag.rs
++++ b/src-tauri/src/pi_drag.rs
+@@ -221,7 +221,13 @@ fn drag_dir_for(app: &AppHandle) -> Option<PathBuf> {
+ 
+ fn wide_shell_path(path: &Path) -> Vec<u16> {
+     let raw = path.to_string_lossy();
+-    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
++    let unc_path;
++    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
++        unc_path = format!(r"\\{rest}");
++        &unc_path
++    } else {
++        raw.strip_prefix(r"\\?\").unwrap_or(&raw)
++    };
+     Path::new(stripped)
+         .as_os_str()
+         .encode_wide()
+@@ -296,9 +302,28 @@ pub(super) fn start_file_drag(
+         DRAG_IN_PROGRESS.store(false, Ordering::SeqCst);
+         return false;
+     };
++    enqueue_drag(app, file_path, None)
++}
++
++pub(super) fn start_original_drag(app: &AppHandle, path: PathBuf, file: std::fs::File) -> bool {
++    if DRAG_IN_PROGRESS
++        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
++        .is_err()
++    {
++        return false;
++    }
++    enqueue_drag(app, path, Some(file))
++}
++
++fn enqueue_drag(
++    app: &AppHandle,
++    file_path: PathBuf,
++    locked_original: Option<std::fs::File>,
++) -> bool {
+     if app
+         .run_on_main_thread(move || {
+             let _guard = DragGuard;
++            let _locked_original = locked_original;
+             // Avoid hanging inside OLE DoDragDrop if the user already released the button.
+             if !crate::webview2::left_button_down() {
+                 return;
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+index 7e059dd..71f1c02 100644
+--- a/src-tauri/src/pi_panel.rs
++++ b/src-tauri/src/pi_panel.rs
+@@ -12,6 +12,8 @@ const ASSET_URL: &str = "http://tauri.localhost/pi-draft.html";
+ mod chat;
+ #[path = "pi_canvas.rs"]
+ mod canvas;
++#[path = "pi_artifact.rs"]
++mod artifact;
+ #[path = "pi_workspace.rs"]
+ mod workspace;
+ pub use chat::CloseDecision;
+diff --git a/src-tauri/src/settings.rs b/src-tauri/src/settings.rs
+index 59a12ec..534ac33 100644
+--- a/src-tauri/src/settings.rs
++++ b/src-tauri/src/settings.rs
+@@ -346,7 +346,7 @@ pub fn open_window_at(app: &AppHandle, section: Option<&str>) -> tauri::Result<(
+     // Shown by `get_settings`, once the page is at the interface scale
+     #[allow(unused_mut)]
+     let mut builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("settings.html".into()))
+-        .title("Settings")
++        .title("Pigma 设置")
+         .inner_size(size.width, size.height)
+         .visible(false)
+         .resizable(false)
+diff --git a/src-tauri/src/tabs.rs b/src-tauri/src/tabs.rs
+index 0caf37b..04c807f 100644
+--- a/src-tauri/src/tabs.rs
++++ b/src-tauri/src/tabs.rs
+@@ -893,6 +893,7 @@ fn create_webview(app: &AppHandle, id: u32, url: Url) -> tauri::Result<()> {
+         .initialization_script(crate::view_state::PAGE_JS);
+     #[cfg(windows)]
+     {
++        builder = builder.initialization_script(include_str!("../../dist/pigma-zh.js"));
+         builder = builder.initialization_script(crate::pi_panel::PAGE_JS);
+         crate::pi_panel::on_tab_closed(app, id);
+         builder = builder.initialization_script(crate::pi_panel::INSERT_EDITOR_INIT_JS);
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index c856279..2325f2a 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,7 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+-  "productName": "MyFigma Ligma Pi",
+-  "mainBinaryName": "myfigma-ligma-pi",
++  "productName": "Pigma",
++  "mainBinaryName": "pigma",
+   "version": "0.48.0",
+   "identifier": "io.github.leiyihai.myfigma.ligma-pi",
+   "build": {

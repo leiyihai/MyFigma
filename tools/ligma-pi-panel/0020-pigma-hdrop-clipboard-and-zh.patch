@@ -1,0 +1,367 @@
+diff --git a/dist/home.html b/dist/home.html
+index d2754aa..2ae8b43 100644
+--- a/dist/home.html
++++ b/dist/home.html
+@@ -6639,7 +6639,7 @@ function accountTab(u) {
+     ${setRow("Email", `<span>${u.email ? veil(u.email) : ""}</span>${u.email_validated_at ? "" : `<em>Not verified yet</em>`}`, `${u.email_validated_at ? "" : `<button class="btn sm quiet${busyCls("verify")}" data-acs="verify">Send link again</button>`}${figmaBtn("account", "Change email")}`)}
+     ${roleRow}
+     ${setRow("Language", `<span>${esc(languageOf(u))}</span><em>Figma's own pages, files and emails. Home stays in English</em>`, `<button class="btn sm${busyCls("language")}" data-acs="language" aria-haspopup="menu">Change language</button>`)}
+-    ${setRow("Theme", `<span>${{ light: "Light", dark: "Dark", system: "System theme" }[scheme]}</span><em>For Figma and Ligma. Colors are in <a class="slink" data-acs="ligma">Ligma's settings</a></em>`, `<div class="seg" role="group" aria-label="Theme">${[["light", "Light"], ["dark", "Dark"], ["system", "System"]].map(([v, l]) => `<button data-acs="scheme" data-value="${v}" aria-pressed="${scheme === v}">${l}</button>`).join("")}</div>`)}
++    ${setRow("Theme", `<span>${{ light: "Light", dark: "Dark", system: "System theme" }[scheme]}</span><em>用于 Figma 和 Pigma。配色可在 <a class="slink" data-acs="ligma">Pigma 设置</a> 中调整</em>`, `<div class="seg" role="group" aria-label="Theme">${[["light", "Light"], ["dark", "Dark"], ["system", "System"]].map(([v, l]) => `<button data-acs="scheme" data-value="${v}" aria-pressed="${scheme === v}">${l}</button>`).join("")}</div>`)}
+     ${infoRow("Delete account", "Your files, drafts and Community profile go with it. Figma asks you to confirm in its own settings", figmaBtn("account", "Delete in Figma", "danger"), "apart")}`;
+ }
+ 
+@@ -6674,7 +6674,7 @@ function notificationsTab() {
+     <div class="srow"><div class="sl"><span>Send notifications by email</span><em>You'll still get emails about your account and billing</em></div><button class="sw" role="switch" aria-checked="${on}" aria-label="Send notifications by email" data-acs="channel"${acsState.busy.has("channel") ? " disabled" : ""}></button></div>
+     ${multi.map((pol) => `<div class="pol" role="radiogroup" aria-labelledby="pol-${esc(pol.type)}"><b id="pol-${esc(pol.type)}">${esc(pol.titleText ?? pol.type)}</b><div class="opts"${on ? "" : ' aria-disabled="true"'}>${options(pol).map(([value, text]) => `<label class="opt"><input type="radio" name="pol-${esc(pol.type)}" data-policy="${esc(pol.type)}" value="${esc(value)}"${pol.value === value ? " checked" : ""}${on ? "" : " disabled"}>${esc(text)}</label>`).join("")}</div></div>`).join("")}
+     ${single.map((pol) => `<div class="pol"><b>${esc(pol.titleText ?? pol.type)}</b><div class="opts"${on ? "" : ' aria-disabled="true"'}><label class="opt"><input type="checkbox" data-policy="${esc(pol.type)}" data-single="1"${pol.value ? " checked" : ""}${on ? "" : " disabled"}>${esc(pol.optionText ?? pol.type)}</label></div></div>`).join("")}
+-    <h3>In Ligma</h3>
++    <h3>在 Pigma 中</h3>
+     ${infoRow("Inbox", "The bell at the top of the sidebar has every comment, mention, invite and request as it arrives", `<button class="btn sm" data-acs="inbox">Open the inbox</button>`)}`;
+ }
+ 
+@@ -7092,7 +7092,7 @@ acs.addEventListener("click", (e) => {
+   if (act === "photo") return acsPhoto.click();
+   if (act === "figma") return figmaSettings(el.dataset.figmaTab);
+   if (act === "open") return window.open(el.dataset.url, "_blank");
+-  if (act === "ligma") return LIVE ? signal("settings") : toast("Opens Ligma's settings");
++  if (act === "ligma") return LIVE ? signal("settings") : toast("打开 Pigma 设置");
+   if (act === "inbox") {
+     closeSettings();
+     return openInbox();
+diff --git a/dist/pigma-zh.js b/dist/pigma-zh.js
+index 4e414ec..5390f58 100644
+--- a/dist/pigma-zh.js
++++ b/dist/pigma-zh.js
+@@ -76,6 +76,18 @@
+     'Copy link to page': '复制页面链接', 'Rename page': '重命名页面',
+     'Duplicate page': '创建页面副本', 'Move up': '上移', 'Move down': '下移',
+     'Delete page': '删除页面', 'Add new page': '新建页面',
++    // File title dropdown menu
++    'Show version history': '查看历史版本', Library: '组件库', Libraries: '组件库',
++    'Export...': '导出…', 'Export…': '导出…',
++    'Copy current page to Figma Slides...': '将当前页面复制到 Figma Slides…',
++    'Copy current page to Figma Slides…': '将当前页面复制到 Figma Slides…',
++    'Add to sidebar': '添加到侧边栏', 'Remove from sidebar': '从侧边栏移除',
++    'Create branch...': '创建分支…', 'Create branch…': '创建分支…',
++    'File color profile': '文件色彩配置文件', 'Color profile': '色彩配置文件',
++    'Move file...': '移动文件…', 'Move file…': '移动文件…',
++    'Move to trash': '移到回收站', 'Save local copy...': '保存本地副本…',
++    'Save to version history...': '保存到历史版本…', 'Publish library...': '发布组件库…',
++    'Export frames to PDF...': '将框架导出为 PDF…', 'Place image...': '置入图片…',
+ 
+     // Share & export dialogs
+     'Invite people': '邀请成员', 'Export settings': '导出设置', 'Add export setting': '添加导出设置',
+@@ -103,6 +115,42 @@
+     'New design file': '新建设计文件', 'New FigJam': '新建 FigJam',
+     Open: '打开', 'Open in new tab': '在新标签页中打开', 'Move to Trash': '移到回收站',
+     Restore: '恢复', Star: '加星标', Unstar: '取消星标',
++    // Home account settings modal (Account / Community / Notifications / Security)
++    Account: '账号', Security: '安全', 'Change photo': '更换头像',
++    Name: '名称', 'Change name': '修改名称', Email: '邮箱', 'Change email': '修改邮箱',
++    Role: '角色', Other: '其他', 'Not set': '未设置', 'Change role': '修改角色',
++    'Change language': '修改语言', Theme: '主题',
++    "Figma's own pages, files and emails. Home stays in English": '用于 Figma 官网页面、文件与邮件通知',
++    'Delete account': '删除账号',
++    'Your files, drafts and Community profile go with it. Figma asks you to confirm in its own settings': '你的文件、草稿和社区主页将一并删除，需在 Figma 设置中确认',
++    'Delete in Figma': '前往 Figma 删除', 'Manage in Figma': '前往 Figma 管理',
++    'Set up in Figma': '前往 Figma 设置', 'Not verified yet': '尚未验证',
++    'Send link again': '重新发送验证链接', 'What kind of work do you do?': '你从事哪类工作？',
++    'Your role': '你的职业角色', 'Try again': '重试',
++    'Community profile': '社区主页', Profile: '主页', 'None yet': '暂无',
++    'Go to Community': '前往社区', 'Display name': '显示名称',
++    "Your account's name, from Account": '与账号名称保持一致',
++    'Unique handle': '唯一用户名', 'Change handle': '修改用户名',
++    'Public profile': '公开主页', 'View profile': '查看主页', Connections: '关联账号',
++    'Profile connections': '主页关联', 'Delete public profile': '删除公开主页',
++    'Your published resources are removed from Community': '已发布的社区资源将被移除',
++    'Send notifications by email': '通过邮件接收通知',
++    "You'll still get emails about your account and billing": '账号与账单相关邮件仍会发送',
++    Inbox: '收件箱', 'Open the inbox': '打开收件箱',
++    'The bell at the top of the sidebar has every comment, mention, invite and request as it arrives': '侧边栏顶部的铃铛图标会实时显示评论、提及、邀请与申请',
++    'Sign in': '登录安全', Password: '密码', 'Current password': '当前密码',
++    'New password': '新密码', 'At least 8 characters': '至少 8 个字符',
++    'Forgot your password?': '忘记密码？', 'Change password': '修改密码',
++    'Two-factor authentication': '双重验证', On: '已开启', Off: '未开启',
++    "Where you're signed in": '已登录设备', 'Sign out everywhere else': '退出其他所有设备',
++    "Sign out of any session you don't recognize": '如果发现陌生登录设备，请立即退出',
++    'This device': '当前设备', 'Unknown device': '未知设备', Now: '当前在线',
++    'Personal access tokens': '个人访问令牌', 'Generate new token': '生成新令牌',
++    'Generate token': '生成令牌', 'Token name': '令牌名称', "What it's for": '用途说明',
++    Expires: '有效期', 'Never expires': '永不过期', 'No tokens': '暂无令牌', Revoke: '撤销',
++    "Copy your new token now. Figma won't show it again": '请立即复制新令牌，关闭后将不再显示',
++    'Connected apps': '已连接应用', 'No apps': '暂无已连接应用', 'Revoke access': '撤销访问权限',
++    "These apps can reach your Figma files for you. Remove any you don't expect": '这些应用可以访问你的 Figma 文件，请移除不再需要的应用',
+     'New tab': '新建标签页', 'Close tab': '关闭标签页', 'App Icon': '应用图标',
+     'Tabs & Memory': '标签页与内存', Editor: '编辑器', Toolbar: '工具栏', Images: '图片',
+     'AI Tools': 'AI 工具', 'What’s New': '新功能', "What's New": '新功能', About: '关于',
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 78101f1..f6b30c0 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -173,6 +173,11 @@ trait PanelTransport: Send + Sync + 'static {
+     fn copy_png(&self, _png_bytes: &[u8]) -> bool {
+         false
+     }
++    fn copy_original(&self, image: &artifact::Opened) -> bool {
++        image
++            .clipboard_png()
++            .is_some_and(|png| self.copy_png(png.as_ref()))
++    }
+     fn propose_generated_insert(&self, _image_id: u64) -> Result<InsertProposal, &'static str> {
+         Err(insert::UNAVAILABLE)
+     }
+@@ -257,6 +262,13 @@ impl PanelTransport for TauriPanelTransport {
+         insert::copy_png_bytes(&self.app, png_bytes)
+     }
+ 
++    fn copy_original(&self, image: &artifact::Opened) -> bool {
++        insert::copy_image_file(&image.path)
++            || image
++                .clipboard_png()
++                .is_some_and(|png| insert::copy_png_bytes(&self.app, png.as_ref()))
++    }
++
+     fn propose_generated_insert(&self, image_id: u64) -> Result<InsertProposal, &'static str> {
+         insert::propose_generated(&self.app, image_id)
+     }
+@@ -2890,9 +2902,7 @@ impl PiChatSession {
+             };
+             let original = stored.original.as_ref().and_then(|image| image.open().ok());
+             let ok = match &original {
+-                Some(image) => image
+-                    .clipboard_png()
+-                    .is_some_and(|png| session.transport.copy_png(png.as_ref())),
++                Some(image) => session.transport.copy_original(image),
+                 None => session.transport.copy_png(&stored.png_bytes),
+             };
+             session.transport.post(json!({
+diff --git a/src-tauri/src/pi_drag.rs b/src-tauri/src/pi_drag.rs
+index 58815ad..bda82bf 100644
+--- a/src-tauri/src/pi_drag.rs
++++ b/src-tauri/src/pi_drag.rs
+@@ -5,7 +5,7 @@ use std::ffi::c_void;
+ use std::os::windows::ffi::OsStrExt;
+ use std::path::{Path, PathBuf};
+ use std::ptr::null_mut;
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::time::SystemTime;
+ 
+ use tauri::{AppHandle, Manager};
+@@ -17,6 +17,7 @@ const DROPEFFECT_COPY: u32 = 1;
+ const S_OK: i32 = 0;
+ 
+ static DRAG_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
++static NEXT_CLIPBOARD_SEQ: AtomicU64 = AtomicU64::new(1);
+ 
+ #[repr(C)]
+ #[derive(Clone, Copy)]
+@@ -279,6 +280,12 @@ fn perform_shell_drag(path: &Path) -> bool {
+     hr >= S_OK && effect != 0
+ }
+ 
++pub(super) fn stage_clipboard_png(app: &AppHandle, png_bytes: &[u8]) -> Option<PathBuf> {
++    let dir = drag_dir_for(app)?;
++    let seq = NEXT_CLIPBOARD_SEQ.fetch_add(1, Ordering::Relaxed);
++    materialize_drag_png(&dir, "Pigma-复制图", seq, png_bytes).ok()
++}
++
+ pub(super) fn start_file_drag(
+     app: &AppHandle,
+     prefix: &str,
+diff --git a/src-tauri/src/pi_insert.rs b/src-tauri/src/pi_insert.rs
+index 704c594..8350f2c 100644
+--- a/src-tauri/src/pi_insert.rs
++++ b/src-tauri/src/pi_insert.rs
+@@ -293,17 +293,32 @@ pub(super) fn on_tab_closed(app: &AppHandle, id: u32) {
+ #[cfg(windows)]
+ mod win_clipboard {
+     use std::ffi::c_void;
++    use std::os::windows::ffi::OsStrExt;
++    use std::path::Path;
+     use std::ptr::{copy_nonoverlapping, null_mut};
+     use std::thread;
+     use std::time::Duration;
+ 
+     const GMEM_MOVEABLE: u32 = 0x0002;
++    const CF_HDROP: u32 = 15;
+     const CF_DIBV5: u32 = 17;
++    const DROPEFFECT_COPY: u32 = 1;
+     const BI_BITFIELDS: u32 = 3;
+     const LCS_SRGB: u32 = 0x7352_4742;
+     const LCS_GM_IMAGES: u32 = 4;
+     const MAX_DIB_PIXELS: u64 = 40_000_000;
+ 
++    #[repr(C)]
++    struct DropFiles {
++        p_files: u32,
++        pt_x: i32,
++        pt_y: i32,
++        f_nc: i32,
++        f_wide: i32,
++    }
++
++    const _: () = assert!(std::mem::size_of::<DropFiles>() == 20);
++
+     #[repr(C)]
+     struct BitmapV5Header {
+         size: u32,
+@@ -438,9 +453,85 @@ mod win_clipboard {
+         true
+     }
+ 
+-    /// Writes already-encoded PNG bytes directly as the registered `"PNG"` format
+-    /// so Chromium/WebView2 (Figma) pastes 4K images without software PNG re-encoding,
+-    /// plus `CF_DIBV5` for legacy Win32 apps.
++    pub(super) fn build_hdrop_payload(path: &Path) -> Option<Vec<u8>> {
++        let raw = path.to_string_lossy();
++        if raw.is_empty() {
++            return None;
++        }
++        let unc_path;
++        let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
++            unc_path = format!(r"\\{rest}");
++            &unc_path
++        } else {
++            raw.strip_prefix(r"\\?\").unwrap_or(&raw)
++        };
++        let wide: Vec<u16> = Path::new(stripped)
++            .as_os_str()
++            .encode_wide()
++            .chain([0u16, 0u16])
++            .collect();
++        let header = DropFiles {
++            p_files: std::mem::size_of::<DropFiles>() as u32,
++            pt_x: 0,
++            pt_y: 0,
++            f_nc: 0,
++            f_wide: 1,
++        };
++        let mut out = Vec::with_capacity(std::mem::size_of::<DropFiles>() + wide.len() * 2);
++        let header_bytes = unsafe {
++            std::slice::from_raw_parts(
++                (&header as *const DropFiles).cast::<u8>(),
++                std::mem::size_of::<DropFiles>(),
++            )
++        };
++        out.extend_from_slice(header_bytes);
++        for unit in wide {
++            out.extend_from_slice(&unit.to_le_bytes());
++        }
++        Some(out)
++    }
++
++    unsafe fn open_clipboard_with_retry() -> bool {
++        for attempt in 0..6 {
++            if OpenClipboard(null_mut()) != 0 {
++                return true;
++            }
++            if attempt < 5 {
++                thread::sleep(Duration::from_millis(10));
++            }
++        }
++        false
++    }
++
++    /// Writes `CF_HDROP` + `Preferred DropEffect = DROPEFFECT_COPY` (identical to Explorer Ctrl+C).
++    /// Deliberately omits `CF_DIBV5`/`PNG` so Chromium/WebView2 exposes the file directly as
++    /// `DataTransfer.files` without decoding & software-reencoding 4K bitmaps on Ctrl+V.
++    pub(super) fn write_file_drop(path: &Path) -> bool {
++        let Some(hdrop) = build_hdrop_payload(path) else {
++            return false;
++        };
++        let effect_name: Vec<u16> = "Preferred DropEffect\0".encode_utf16().collect();
++        let effect_bytes = DROPEFFECT_COPY.to_le_bytes();
++        unsafe {
++            let cf_effect = RegisterClipboardFormatW(effect_name.as_ptr());
++            if !open_clipboard_with_retry() {
++                return false;
++            }
++            let ok = if EmptyClipboard() != 0 {
++                let drop_ok = set_format(CF_HDROP, &hdrop);
++                if drop_ok && cf_effect != 0 {
++                    let _ = set_format(cf_effect, &effect_bytes);
++                }
++                drop_ok
++            } else {
++                false
++            };
++            CloseClipboard();
++            ok
++        }
++    }
++
++    /// Fallback when no file path can be staged: writes PNG + CF_DIBV5.
+     pub(super) fn write_png_and_dib(png_bytes: &[u8]) -> bool {
+         if png_bytes.len() < 8 || &png_bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+             return false;
+@@ -449,17 +540,7 @@ mod win_clipboard {
+         let png_name: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
+         unsafe {
+             let cf_png = RegisterClipboardFormatW(png_name.as_ptr());
+-            let mut opened = false;
+-            for attempt in 0..6 {
+-                if OpenClipboard(null_mut()) != 0 {
+-                    opened = true;
+-                    break;
+-                }
+-                if attempt < 5 {
+-                    thread::sleep(Duration::from_millis(10));
+-                }
+-            }
+-            if !opened {
++            if !open_clipboard_with_retry() {
+                 return false;
+             }
+             let ok = if EmptyClipboard() != 0 {
+@@ -475,9 +556,26 @@ mod win_clipboard {
+     }
+ }
+ 
++pub(super) fn copy_image_file(path: &std::path::Path) -> bool {
++    #[cfg(windows)]
++    {
++        return win_clipboard::write_file_drop(path);
++    }
++    #[cfg(not(windows))]
++    {
++        let _ = path;
++        false
++    }
++}
++
+ pub(super) fn copy_png_bytes(app: &AppHandle, png_bytes: &[u8]) -> bool {
+     #[cfg(windows)]
+     {
++        if let Some(staged) = super::drag::stage_clipboard_png(app, png_bytes) {
++            if win_clipboard::write_file_drop(&staged) {
++                return true;
++            }
++        }
+         if win_clipboard::write_png_and_dib(png_bytes) {
+             return true;
+         }
+@@ -1113,4 +1211,22 @@ mod tests {
+         assert_eq!(&dib[132..136], &[0, 0, 255, 255]);
+         assert_eq!(&dib[136..140], &[0, 255, 0, 255]);
+     }
++
++    #[cfg(windows)]
++    #[test]
++    fn pi_insert_hdrop_builder_strips_extended_prefix_and_double_terminates() {
++        let payload = win_clipboard::build_hdrop_payload(std::path::Path::new(
++            r"\\?\E:\GitRay\MyFigma\4k-artifact.png",
++        ))
++        .expect("valid path builds CF_HDROP payload");
++        assert_eq!(u32::from_le_bytes(payload[0..4].try_into().unwrap()), 20);
++        assert_eq!(i32::from_le_bytes(payload[16..20].try_into().unwrap()), 1);
++        let units: Vec<u16> = payload[20..]
++            .chunks_exact(2)
++            .map(|c| u16::from_le_bytes([c[0], c[1]]))
++            .collect();
++        assert_eq!(units.last_chunk::<2>(), Some(&[0u16, 0u16]));
++        let text = String::from_utf16(&units[..units.len() - 2]).unwrap();
++        assert_eq!(text, r"E:\GitRay\MyFigma\4k-artifact.png");
++    }
+ }

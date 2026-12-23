@@ -1,0 +1,2604 @@
+diff --git a/dist/pi-draft.css b/dist/pi-draft.css
+index 88b7714..f3a0ae1 100644
+--- a/dist/pi-draft.css
++++ b/dist/pi-draft.css
+@@ -76,10 +76,10 @@ body {
+ }
+ 
+ header, .pi-header {
+-  padding: 9px 12px;
++  padding: 10px 12px;
+   font-size: 12px;
+   font-weight: 600;
+-  border-bottom: 1px solid var(--border);
++  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+   flex-shrink: 0;
+   display: flex;
+   align-items: center;
+@@ -87,17 +87,25 @@ header, .pi-header {
+   gap: 8px;
+ }
+ 
++.pi-header-title {
++  letter-spacing: -0.01em;
++}
++
+ .pi-new-session {
+-  padding: 2px 8px;
++  padding: 3px 8px;
+   font-size: 11px;
+   font-weight: 500;
+-  border: 1px solid var(--border);
+-  border-radius: 5px;
++  border: 1px solid transparent;
++  border-radius: 6px;
+   background: transparent;
+-  color: var(--text);
++  color: var(--text-secondary);
+   cursor: pointer;
+ }
+-.pi-new-session:disabled { opacity: 0.5; cursor: default; }
++.pi-new-session:hover:not(:disabled) {
++  background: var(--hover);
++  color: var(--text);
++}
++.pi-new-session:disabled { opacity: 0.45; cursor: default; }
+ 
+ main {
+   min-width: 0;
+@@ -233,7 +241,10 @@ main {
+   background: var(--bg-secondary);
+   overflow: hidden;
+   max-width: 100%;
+-  cursor: zoom-in;
++  cursor: grab;
++}
++.aui-message-image-btn:active {
++  cursor: grabbing;
+ }
+ .aui-message-image-btn:hover {
+   border-color: var(--brand);
+@@ -575,43 +586,108 @@ main {
+ 
+ .aui-image-lightbox-img {
+   max-width: 100%;
+-  max-height: calc(100% - 36px);
++  max-height: calc(100% - 62px);
+   object-fit: contain;
+   border-radius: 6px;
+   border: 1px solid var(--border);
+   background: var(--bg-secondary);
+ }
+ 
+-/* Composer */
++.aui-image-lightbox-hint {
++  font-size: 11px;
++  color: var(--text-secondary);
++  user-select: none;
++}
++
++.aui-image-lightbox-toast {
++  position: absolute;
++  bottom: 14px;
++  left: 50%;
++  transform: translateX(-50%);
++  max-width: calc(100% - 24px);
++  padding: 5px 10px;
++  border-radius: 999px;
++  border: 1px solid var(--border);
++  background: var(--bg-secondary);
++  color: var(--text);
++  box-shadow: var(--shadow);
++  font-size: 11px;
++  line-height: 1.35;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++.aui-image-lightbox-toast[data-error="true"] {
++  border-color: var(--error);
++  color: var(--error);
++}
++
++/* Composer: Figma-clean unified rounded card */
+ .pi-composer {
+   flex-shrink: 0;
+   min-width: 0;
+   width: 100%;
+   display: flex;
+   flex-direction: column;
+-  gap: 6px;
+-  border-top: 1px solid var(--border);
+-  padding-top: 8px;
++  gap: 5px;
++}
++
++.pi-composer-box {
++  min-width: 0;
++  width: 100%;
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  padding: 8px 8px 6px 10px;
++  border: 1px solid var(--border);
++  border-radius: 12px;
++  background: var(--bg);
++}
++.pi-composer-box:focus-within {
++  border-color: var(--brand);
+ }
+ 
+ .pi-composer ul {
+   padding: 0;
+   margin: 0;
+   list-style: none;
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
+   overflow: auto;
+-  max-height: 150px;
++  max-height: 112px;
++}
++.pi-composer ul:empty {
++  display: none;
+ }
+ 
+ .pi-composer li {
+   display: flex;
+-  align-items: start;
+-  gap: 8px;
+-  margin-bottom: 6px;
++  align-items: center;
++  gap: 6px;
++  padding: 3px;
++  border-radius: 6px;
++  border: 1px solid var(--border);
++  background: var(--bg-secondary);
++}
++
++.pi-composer li button {
++  padding: 1px 6px;
++  font-size: 10.5px;
++  border: 1px solid transparent;
++  border-radius: 4px;
++  background: transparent;
++  color: var(--text-secondary);
++  cursor: pointer;
++}
++.pi-composer li button:hover {
++  background: var(--hover);
++  color: var(--text);
+ }
+ 
+ .pi-composer img {
+-  max-width: 70%;
+-  max-height: 96px;
++  max-width: 64px;
++  max-height: 48px;
+   object-fit: contain;
+   border-radius: 4px;
+   border: 1px solid var(--border);
+@@ -620,51 +696,94 @@ main {
+ .pi-composer textarea {
+   min-width: 0;
+   width: 100%;
+-  min-height: 60px;
++  min-height: 48px;
++  max-height: 140px;
+   resize: none;
+   font: inherit;
+-  padding: 8px;
+-  border: 1px solid var(--border);
+-  border-radius: 6px;
+-  background: var(--bg-secondary);
++  font-size: 12.5px;
++  line-height: 1.45;
++  padding: 2px 2px 4px;
++  border: none;
++  border-radius: 0;
++  background: transparent;
+   color: var(--text);
+ }
++.pi-composer textarea:focus,
+ .pi-composer textarea:focus-visible {
+-  outline: 2px solid var(--brand);
+-  outline-offset: -1px;
++  outline: none;
++}
++.pi-composer textarea::placeholder {
++  color: var(--text-tertiary);
+ }
+ 
+-.pi-composer-actions {
++.pi-composer-toolbar {
+   display: flex;
+-  justify-content: flex-end;
++  align-items: center;
++  justify-content: space-between;
+   gap: 6px;
++  min-width: 0;
++  padding-top: 2px;
+ }
+ 
+-.pi-stop {
+-  padding: 4px 10px;
+-  border: 1px solid var(--error);
+-  border-radius: 5px;
+-  background: transparent;
+-  color: var(--error);
+-  cursor: pointer;
++.pi-composer-controls {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++  min-width: 0;
++  flex: 1;
++  overflow: hidden;
++}
++.pi-composer-controls:empty {
++  display: none;
++}
++
++.pi-composer-actions {
++  display: flex;
++  align-items: center;
++  justify-content: flex-end;
++  gap: 6px;
++  flex-shrink: 0;
+ }
+-.pi-stop:disabled { opacity: 0.5; cursor: default; }
+ 
+ .pi-send {
+-  padding: 4px 12px;
+-  border: 1px solid transparent;
+-  border-radius: 5px;
++  width: 28px;
++  height: 28px;
++  padding: 0;
++  border: none;
++  border-radius: 999px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
+   background: var(--brand);
+   color: #ffffff;
+   cursor: pointer;
++  flex-shrink: 0;
++}
++.pi-send:hover:not(:disabled) {
++  filter: brightness(1.08);
+ }
+-.pi-send:disabled {
++.pi-send[data-mode="send"]:disabled {
++  background: var(--bg-tertiary, var(--border));
++  color: var(--text-tertiary);
++  opacity: 0.7;
++  cursor: default;
++}
++.pi-send[data-mode="stop"] {
++  background: var(--text);
++  color: var(--bg);
++}
++.pi-send[data-mode="stop"]:disabled {
+   opacity: 0.45;
+   cursor: default;
+ }
+ 
++.pi-action-icon {
++  display: block;
++}
++
+ p[role="status"] {
+   margin: 0;
++  padding: 0 4px;
+   font-size: 11px;
+   color: var(--text-secondary);
+   overflow-wrap: anywhere;
+@@ -672,6 +791,17 @@ p[role="status"] {
+ p[role="status"][data-error="true"] {
+   color: var(--error);
+ }
++p[role="status"][data-idle="true"] {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border: 0;
++}
+ 
+ button {
+   font: inherit;
+@@ -694,23 +824,43 @@ button {
+ .pi-status-bar {
+   position: relative; flex-shrink: 0; min-width: 0; max-width: 100%;
+   display: flex; flex-direction: column; gap: 6px;
+-  border-top: 1px solid var(--border); padding-top: 6px; font-size: 11px;
++  font-size: 11px;
+ }
+ .pi-status-footer {
+-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; max-width: 100%;
++  display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
++  min-width: 0; max-width: 100%; padding: 0 2px;
+ }
+ .pi-status-btn {
+-  max-width: 100%; padding: 2px 6px; border-radius: 5px;
+-  border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text);
++  max-width: 100%; padding: 2px 6px; border-radius: 6px;
++  border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+   cursor: pointer; font-size: 11px; line-height: 1.4;
+   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+ }
+-.pi-status-btn:hover:not(:disabled) { background: var(--bg-tertiary, var(--hover)); }
+-.pi-status-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+-.pi-status-model { max-width: 150px; }
+-.pi-status-meta { color: var(--text-secondary); white-space: nowrap; }
++.pi-status-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
++.pi-status-btn:disabled { opacity: 0.45; cursor: not-allowed; }
++.pi-status-model { max-width: 148px; min-width: 0; }
++.pi-status-thinking { flex-shrink: 0; }
++.pi-status-meta {
++  display: inline-flex; align-items: center; gap: 4px;
++  padding: 2px 4px; border-radius: 5px;
++  color: var(--text-secondary); white-space: nowrap; line-height: 1;
++  cursor: pointer; user-select: none;
++}
++.pi-status-meta:hover { background: var(--hover); color: var(--text); }
+ .pi-status-meta:empty { display: none; }
+-.pi-status-details { margin-left: auto; }
++.pi-status-context { flex-shrink: 0; }
++.pi-status-icon { display: block; flex-shrink: 0; }
++.pi-status-icon-muted { opacity: 0.6; }
++.pi-status-val { font-variant-numeric: tabular-nums; }
++.pi-status-details {
++  margin-left: auto;
++  width: 24px; height: 24px; padding: 0;
++  display: inline-flex; align-items: center; justify-content: center;
++  flex-shrink: 0;
++}
++.pi-status-details[data-open="true"] {
++  background: var(--hover); color: var(--text);
++}
+ 
+ .pi-status-popover {
+   border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+@@ -761,7 +911,19 @@ button {
+ .pi-usage-details:empty { display: none; }
+ 
+ /* #100 subscription usage summary and details */
+-.pi-status-usage { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
++.pi-status-usage {
++  min-width: 0;
++  overflow: hidden;
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++}
++.pi-usage-chip {
++  display: inline-flex;
++  align-items: center;
++  gap: 3px;
++  white-space: nowrap;
++}
+ .pi-usage-details { display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+ .pi-usage-title { font-weight: 600; }
+ .pi-usage-line { color: var(--text-secondary, var(--pi-muted-text)); }
+@@ -783,10 +945,10 @@ button {
+   max-width: 100%;
+   display: flex;
+   flex-direction: column;
+-  gap: 6px;
+-  padding: 8px;
+-  border: 1px solid var(--border);
+-  border-radius: 8px;
++  gap: 5px;
++  padding: 6px;
++  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
++  border-radius: 10px;
+   background: var(--bg-secondary);
+ }
+ 
+@@ -795,11 +957,14 @@ button {
+   align-self: flex-start;
+   padding: 0;
+   border: 1px solid var(--border);
+-  border-radius: 6px;
++  border-radius: 7px;
+   background: var(--bg);
+   overflow: hidden;
+   max-width: 100%;
+-  cursor: zoom-in;
++  cursor: grab;
++}
++.pi-image-card-preview-btn:active {
++  cursor: grabbing;
+ }
+ .pi-image-card-preview-btn:hover {
+   border-color: var(--brand);
+@@ -819,10 +984,10 @@ button {
+ .pi-image-card-meta {
+   font-size: 11px;
+   color: var(--text-secondary);
++  padding: 0 2px;
+   overflow-wrap: anywhere;
+ }
+ 
+-.pi-image-card-actions,
+ .pi-image-card-confirm-actions {
+   display: flex;
+   flex-wrap: wrap;
+@@ -847,13 +1012,11 @@ button {
+   cursor: default;
+ }
+ 
+-.pi-image-card-insert,
+ .pi-image-card-confirm-btn {
+   border-color: transparent;
+   background: var(--brand);
+   color: #ffffff;
+ }
+-.pi-image-card-insert:hover:not(:disabled),
+ .pi-image-card-confirm-btn:hover:not(:disabled) {
+   filter: brightness(1.06);
+   background: var(--brand);
+@@ -879,6 +1042,7 @@ button {
+ 
+ .pi-image-card-status {
+   margin: 0;
++  padding: 0 2px;
+   font-size: 11px;
+   color: var(--text-secondary);
+   overflow-wrap: anywhere;
+@@ -889,3 +1053,42 @@ button {
+ .pi-image-card-status:empty {
+   display: none;
+ }
++
++/* Custom Ligma-themed context menu for conversation images */
++.pi-context-menu {
++  position: fixed;
++  z-index: 40;
++  min-width: 136px;
++  max-width: calc(100vw - 8px);
++  padding: 4px;
++  border-radius: 8px;
++  border: 1px solid var(--border);
++  background: var(--bg-secondary);
++  color: var(--text);
++  box-shadow: var(--shadow);
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++}
++
++.pi-context-menu-item {
++  width: 100%;
++  text-align: left;
++  padding: 5px 9px;
++  border: none;
++  border-radius: 5px;
++  background: transparent;
++  color: var(--text);
++  font-size: 11.5px;
++  line-height: 1.4;
++  cursor: pointer;
++  white-space: nowrap;
++}
++.pi-context-menu-item:hover:not(:disabled) {
++  background: var(--brand);
++  color: #ffffff;
++}
++.pi-context-menu-item:disabled {
++  opacity: 0.45;
++  cursor: not-allowed;
++}
+diff --git a/dist/pi-draft.html b/dist/pi-draft.html
+index 87abaa7..0da7ca6 100644
+--- a/dist/pi-draft.html
++++ b/dist/pi-draft.html
+@@ -11,8 +11,8 @@
+ </head>
+ <body>
+   <header class="pi-header">
+-    <span>Pi</span>
+-    <button type="button" class="pi-new-session" aria-label="新建会话">新建会话</button>
++    <span class="pi-header-title">Pi</span>
++    <button type="button" class="pi-new-session" aria-label="新建会话" title="开启新会话">新建会话</button>
+   </header>
+   <main>
+     <section class="aui-thread-root" aria-label="Pi 对话">
+@@ -20,12 +20,16 @@
+       <button type="button" class="aui-thread-scroll-to-bottom" aria-label="回到最新" hidden>回到最新</button>
+     </section>
+     <section class="pi-composer" aria-label="输入区">
+-      <ul aria-label="参考图附件"></ul>
+-      <p role="status">粘贴 PNG 作为参考图，显式点击发送</p>
+-      <textarea aria-label="Pi 草稿" placeholder="输入内容或粘贴参考 PNG（Ctrl+Enter 发送）" autocomplete="off" spellcheck="false"></textarea>
+-      <div class="pi-composer-actions">
+-        <button type="button" class="pi-stop" aria-label="停止" hidden>停止</button>
+-        <button type="button" class="pi-send" aria-label="发送">发送</button>
++      <p role="status" data-idle="true">粘贴 PNG 作为参考图，显式点击发送</p>
++      <div class="pi-composer-box">
++        <ul aria-label="参考图附件"></ul>
++        <textarea aria-label="Pi 草稿" placeholder="输入内容或粘贴参考 PNG（Ctrl+Enter 发送）" autocomplete="off" spellcheck="false"></textarea>
++        <div class="pi-composer-toolbar">
++          <div class="pi-composer-controls" data-role="composer-controls"></div>
++          <div class="pi-composer-actions">
++            <button type="button" class="pi-send" data-mode="send" aria-label="发送" title="发送（Ctrl+Enter）"></button>
++          </div>
++        </div>
+       </div>
+     </section>
+     <section class="pi-status-bar" aria-label="会话状态"></section>
+diff --git a/dist/pi-draft.js b/dist/pi-draft.js
+index 363c026..eeb48c9 100644
+--- a/dist/pi-draft.js
++++ b/dist/pi-draft.js
+@@ -1,7 +1,8 @@
+ const draft = document.querySelector('textarea');
+ const attachments = document.querySelector('ul');
+-const status = document.querySelector('[role="status"]');
++const status = document.querySelector('.pi-composer [role="status"]') || document.querySelector('[role="status"]');
+ const hint = status.textContent;
++const IDLE_MESSAGES = new Set(['', hint, '就绪']);
+ const entries = [];
+ const listeners = new Set();
+ 
+@@ -10,9 +11,12 @@ const notifyChange = () => {
+ };
+ 
+ const setStatus = (text, isError = false) => {
+-  status.textContent = text;
++  const normalized = String(text ?? '');
++  status.textContent = normalized;
+   status.dataset.error = isError ? 'true' : 'false';
++  status.dataset.idle = (!isError && IDLE_MESSAGES.has(normalized.trim())) ? 'true' : 'false';
+ };
++status.dataset.idle = 'true';
+ 
+ draft.addEventListener('input', notifyChange);
+ 
+diff --git a/dist/pi-panel/app.js b/dist/pi-panel/app.js
+index 85fbd4f..32c255b 100644
+--- a/dist/pi-panel/app.js
++++ b/dist/pi-panel/app.js
+@@ -1,12 +1,65 @@
+ // Connects the isolated Pi panel UI (assistant-ui ThreadViewport + #94 draft composer + #99 status bar)
+ // to the native WebView2 host bridge (`channel: "pi-chat"`).
+ 
+-import { ImageCardController } from './image-card.js';
++import { ContextMenu, ImageCardController } from './image-card.js';
+ import { StatusBar } from './status-bar.js';
+ import { ThreadViewport } from './thread.js';
+ import { applyTheme } from './theme.js';
+ 
+ const CHANNEL = 'pi-chat';
++const SVG_NS = 'http://www.w3.org/2000/svg';
++
++function svgEl(doc, tag, attrs = {}) {
++  const globalDoc = typeof document !== 'undefined' ? document : null;
++  const el = typeof doc?.createElementNS === 'function'
++    ? doc.createElementNS(SVG_NS, tag)
++    : typeof globalDoc?.createElementNS === 'function'
++      ? globalDoc.createElementNS(SVG_NS, tag)
++      : (typeof doc?.createElement === 'function' ? doc : globalDoc).createElement(tag);
++  for (const [k, v] of Object.entries(attrs)) {
++    el.setAttribute(k, String(v));
++  }
++  return el;
++}
++
++function createSendIcon(doc) {
++  const svg = svgEl(doc, 'svg', {
++    class: 'pi-action-icon',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(svgEl(doc, 'path', {
++    d: 'M8 12.5V3.5M4.2 7.2L8 3.4L11.8 7.2',
++    stroke: 'currentColor',
++    'stroke-width': '1.8',
++    'stroke-linecap': 'round',
++    'stroke-linejoin': 'round',
++  }));
++  return svg;
++}
++
++function createStopIcon(doc) {
++  const svg = svgEl(doc, 'svg', {
++    class: 'pi-action-icon',
++    width: 12,
++    height: 12,
++    viewBox: '0 0 12 12',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(svgEl(doc, 'rect', {
++    x: 2.25,
++    y: 2.25,
++    width: 7.5,
++    height: 7.5,
++    rx: 1.5,
++    fill: 'currentColor',
++  }));
++  return svg;
++}
+ 
+ if (typeof window !== 'undefined') {
+   window.applyTheme = applyTheme;
+@@ -36,6 +89,7 @@ export function mountPiPanel({
+   newSessionButton = null,
+   draftInput,
+   statusRoot = null,
++  composerControls = null,
+   draftApi,
+   host = null,
+   doc = typeof document !== 'undefined' ? document : null,
+@@ -51,6 +105,30 @@ export function mountPiPanel({
+   let nextRequestId = 0;
+   let pendingSend = null;
+   const pendingCopies = new Map();
++  const pendingImageCopies = new Map();
++
++  const copyReferenceImagePng = base64 => {
++    if (!base64) return Promise.resolve({ ok: false, text: '图片数据为空。' });
++    if (!host) return Promise.resolve({ ok: false, text: '当前环境不可复制图片。' });
++    const requestId = `ref-copy-${++nextRequestId}`;
++    return new Promise(resolve => {
++      const timer = setTimeout(() => {
++        pendingImageCopies.delete(requestId);
++        resolve({ ok: false, text: '复制图片超时。' });
++      }, 4000);
++      pendingImageCopies.set(requestId, result => {
++        clearTimeout(timer);
++        pendingImageCopies.delete(requestId);
++        resolve(result);
++      });
++      host.postMessage(JSON.stringify({
++        channel: CHANNEL,
++        cmd: 'copy_image_png',
++        requestId,
++        data: base64,
++      }));
++    });
++  };
+ 
+   const copyText = async text => {
+     try {
+@@ -82,18 +160,94 @@ export function mountPiPanel({
+     });
+   };
+ 
+-  const thread = new ThreadViewport(threadRoot, { onCopy: copyText });
+-  const imageCards = new ImageCardController({
++  const contextMenu = new ContextMenu({
++    doc,
++    container: doc?.body || threadRoot,
++  });
++
++  let imageCards = null;
++  const thread = new ThreadViewport(threadRoot, {
++    onCopy: copyText,
++    onCopyImage: meta => {
++      if (meta?.imageId !== undefined && meta?.imageId !== null && imageCards) {
++        return imageCards.copyImage(meta.imageId);
++      }
++      if (meta?.base64) {
++        return copyReferenceImagePng(meta.base64);
++      }
++      return Promise.resolve({ ok: false, text: '无法复制当前图片。' });
++    },
++    onImageDragStart: meta => {
++      if (!host || !meta?.base64) return;
++      host.postMessage(JSON.stringify({
++        channel: CHANNEL,
++        cmd: 'start_image_drag',
++        data: meta.base64,
++      }));
++    },
++    onImageContextMenu: (event, info) => {
++      event?.preventDefault?.();
++      contextMenu.open(event?.clientX ?? 0, event?.clientY ?? 0, [
++        {
++          label: '复制图片',
++          requireTrusted: true,
++          onSelect: () => {
++            void copyReferenceImagePng(info.base64).then(res => {
++              draftApi.setStatus(
++                res?.text || (res?.ok ? '已复制图片，可在画布按 Ctrl+V 粘贴。' : '复制图片失败。'),
++                !res?.ok,
++              );
++            });
++          },
++        },
++        {
++          label: '查看大图',
++          requireTrusted: false,
++          onSelect: () => {
++            thread.openImagePreview(info.src, info.alt, { base64: info.base64 });
++          },
++        },
++      ]);
++    },
++  });
++
++  thread.viewport?.addEventListener('scroll', () => contextMenu.close());
++
++  imageCards = new ImageCardController({
+     host,
+     channel: CHANNEL,
+     doc,
+-    onPreview: (src, alt) => thread.openImagePreview(src, alt),
++    onPreview: (src, alt, meta) => thread.openImagePreview(src, alt, meta),
++    onContextMenu: (event, info) => {
++      event?.preventDefault?.();
++      contextMenu.open(event?.clientX ?? 0, event?.clientY ?? 0, [
++        {
++          label: '插入当前页面',
++          disabled: Boolean(info.busy),
++          requireTrusted: true,
++          onSelect: () => { imageCards.proposeInsert(info.imageId); },
++        },
++        {
++          label: '复制图片',
++          requireTrusted: true,
++          onSelect: () => { void imageCards.copyImage(info.imageId); },
++        },
++        {
++          label: '查看大图',
++          requireTrusted: false,
++          onSelect: () => {
++            thread.openImagePreview(info.src, info.alt, { imageId: info.imageId });
++          },
++        },
++      ]);
++    },
+   });
+   // Maps turnKey -> { container, messageId } so generated image cards in a turn
+   // render immediately and relocate beneath the turn's latest assistant reply text.
+   const turnResultContainers = new Map();
+ 
+   const clearConversationUi = () => {
++    contextMenu.close();
+     imageCards.clear();
+     turnResultContainers.clear();
+     thread.clear();
+@@ -121,20 +275,49 @@ export function mountPiPanel({
+   const nextId = prefix => `${prefix}-${++nextRequestId}`;
+ 
+   let statusBar = null;
++  let lastActionMode = null;
+ 
+   const updateControls = () => {
+     const active = busy || sending || stopping;
+     const hasContent = draftApi.getDraftText().trim().length > 0 || draftApi.getAttachments().length > 0;
+-    sendButton.disabled = active || resetting || switching || !hasContent;
+-    sendButton.textContent = sending ? '发送中…' : busy ? '回复中…' : '发送';
++    const useSeparateStop = Boolean(stopButton && stopButton !== sendButton);
+ 
+-    statusBar?.setInteractionState({ busy: active || resetting, sending, switching });
+-
+-    if (stopButton) {
++    if (useSeparateStop) {
++      sendButton.disabled = active || resetting || switching || !hasContent;
++      sendButton.dataset.mode = 'send';
++      sendButton.setAttribute('aria-label', '发送');
++      sendButton.setAttribute('title', '发送（Ctrl+Enter）');
++      if (lastActionMode !== 'send') {
++        sendButton.replaceChildren(createSendIcon(doc));
++        lastActionMode = 'send';
++      }
+       stopButton.hidden = !active;
+       stopButton.disabled = !active || stopping;
+-      stopButton.textContent = stopping ? '停止中…' : '停止';
++      stopButton.setAttribute('aria-label', '停止');
++      stopButton.setAttribute('title', stopping ? '正在停止…' : '停止当前任务');
++      stopButton.replaceChildren(createStopIcon(doc));
++    } else if (active) {
++      sendButton.dataset.mode = 'stop';
++      sendButton.setAttribute('aria-label', '停止');
++      sendButton.setAttribute('title', stopping ? '正在停止…' : '停止当前任务');
++      sendButton.disabled = stopping;
++      if (lastActionMode !== 'stop') {
++        sendButton.replaceChildren(createStopIcon(doc));
++        lastActionMode = 'stop';
++      }
++    } else {
++      sendButton.dataset.mode = 'send';
++      sendButton.setAttribute('aria-label', '发送');
++      sendButton.setAttribute('title', '发送（Ctrl+Enter）');
++      sendButton.disabled = resetting || switching || !hasContent;
++      if (lastActionMode !== 'send') {
++        sendButton.replaceChildren(createSendIcon(doc));
++        lastActionMode = 'send';
++      }
+     }
++
++    statusBar?.setInteractionState({ busy: active || resetting, sending, switching });
++
+     if (newSessionButton) {
+       newSessionButton.disabled = active || resetting || switching;
+       newSessionButton.textContent = resetting ? '新建中…' : '新建会话';
+@@ -150,6 +333,7 @@ export function mountPiPanel({
+ 
+   if (statusRoot) {
+     statusBar = new StatusBar(statusRoot, {
++      controlsSlot: composerControls,
+       onOpenPicker: () => {
+         if (!host) return;
+         host.postMessage(JSON.stringify({
+@@ -300,8 +484,16 @@ export function mountPiPanel({
+     }));
+   };
+ 
+-  sendButton.addEventListener('click', () => { void submit(); });
+-  stopButton?.addEventListener('click', requestAbort);
++  sendButton.addEventListener('click', () => {
++    if (sendButton.dataset.mode === 'stop') {
++      requestAbort();
++    } else {
++      void submit();
++    }
++  });
++  if (stopButton && stopButton !== sendButton) {
++    stopButton.addEventListener('click', requestAbort);
++  }
+   newSessionButton?.addEventListener('click', requestNewSession);
+   draftInput.addEventListener('keydown', event => {
+     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+@@ -328,6 +520,12 @@ export function mountPiPanel({
+         case 'copy_result':
+           pendingCopies.get(data.requestId)?.(Boolean(data.ok));
+           break;
++        case 'copy_image_result':
++          pendingImageCopies.get(data.requestId)?.({
++            ok: Boolean(data.ok),
++            text: data.text || (data.ok ? '已复制图片，可在画布按 Ctrl+V 粘贴。' : '复制图片失败。'),
++          });
++          break;
+         case 'state':
+           busy = Boolean(data.busy);
+           sending = Boolean(data.sending);
+@@ -557,11 +755,12 @@ function init() {
+   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+   mountPiPanel({
+     threadRoot: document.querySelector('.aui-thread-root'),
+-    sendButton: document.querySelector('button[aria-label="发送"]'),
+-    stopButton: document.querySelector('button[aria-label="停止"]'),
++    sendButton: document.querySelector('.pi-send') || document.querySelector('button[aria-label="发送"]'),
++    stopButton: document.querySelector('.pi-stop'),
+     newSessionButton: document.querySelector('button[aria-label="新建会话"]'),
+     draftInput: document.querySelector('textarea[aria-label="Pi 草稿"]'),
+     statusRoot: document.querySelector('.pi-status-bar'),
++    composerControls: document.querySelector('[data-role="composer-controls"]'),
+     draftApi: typeof window !== 'undefined' ? window.MyFigmaPiDraft : null,
+     host: typeof window !== 'undefined' ? window.chrome?.webview : null,
+     doc: document,
+diff --git a/dist/pi-panel/image-card.js b/dist/pi-panel/image-card.js
+index 68d8db5..72e6817 100644
+--- a/dist/pi-panel/image-card.js
++++ b/dist/pi-panel/image-card.js
+@@ -1,7 +1,8 @@
+-// Project-owned generated-image preview and explicit Figma insert card.
++// Project-owned generated-image preview and explicit Figma insert card,
++// plus shared Ligma-themed right-click context menu for conversation images.
+ // Kept strictly separate from third-party assistant-ui message components (`thread.js`)
+ // so only project-owned controls can request target confirmation, canvas insertion,
+-// or clipboard copy via the isolated WebView2 host channel.
++// clipboard copy, or native shell drag via the isolated WebView2 host channel.
+ 
+ function base64ToBlobUrl(base64, mimeType = 'image/png') {
+   const binary = atob(base64);
+@@ -26,22 +27,111 @@ function makeButton(label, className, doc, onTrustedClick) {
+   return btn;
+ }
+ 
++export class ContextMenu {
++  constructor({ doc = typeof document !== 'undefined' ? document : null, container = null } = {}) {
++    const resolvedDoc = typeof doc?.createElement === 'function'
++      ? doc
++      : (typeof document !== 'undefined' ? document : null);
++    this.doc = resolvedDoc;
++    this.container = container || resolvedDoc?.body || null;
++    this.el = null;
++    if (resolvedDoc && typeof resolvedDoc.createElement === 'function' && this.container) {
++      const menu = resolvedDoc.createElement('div');
++      menu.className = 'pi-context-menu';
++      menu.setAttribute('role', 'menu');
++      menu.hidden = true;
++      this.container.append(menu);
++      this.el = menu;
++
++      if (typeof doc?.addEventListener === 'function') {
++        doc.addEventListener('pointerdown', event => {
++          if (this.el.hidden) return;
++          if (!this.el.contains?.(event?.target)) {
++            this.close();
++          }
++        });
++        doc.addEventListener('click', event => {
++          if (this.el.hidden) return;
++          if (!this.el.contains?.(event?.target)) {
++            this.close();
++          }
++        });
++        doc.addEventListener('keydown', event => {
++          if (event?.key === 'Escape' && !this.el.hidden) {
++            this.close();
++          }
++        });
++      }
++      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
++        window.addEventListener('blur', () => this.close());
++      }
++    }
++  }
++
++  open(clientX, clientY, items) {
++    if (!this.el || !this.doc || !Array.isArray(items) || items.length === 0) return;
++    const doc = this.doc;
++    const nodes = items.map(item => {
++      const btn = doc.createElement('button');
++      btn.type = 'button';
++      btn.className = 'pi-context-menu-item';
++      btn.setAttribute('role', 'menuitem');
++      btn.setAttribute('aria-label', item.label);
++      btn.textContent = item.label;
++      btn.disabled = Boolean(item.disabled);
++      btn.addEventListener('click', event => {
++        if (btn.disabled) return;
++        if (item.requireTrusted && (!event?.isTrusted || doc.hidden)) return;
++        this.close();
++        item.onSelect?.();
++      });
++      return btn;
++    });
++    this.el.replaceChildren(...nodes);
++    this.el.hidden = false;
++
++    // Position and clamp strictly within the panel viewport so narrow sidebars never clip the menu.
++    const margin = 4;
++    const vw = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 306;
++    const vh = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 640;
++    this.el.style.left = `${Math.max(margin, clientX ?? 0)}px`;
++    this.el.style.top = `${Math.max(margin, clientY ?? 0)}px`;
++    const rect = typeof this.el.getBoundingClientRect === 'function'
++      ? this.el.getBoundingClientRect()
++      : { width: 140, height: items.length * 30 + 8 };
++    const maxLeft = Math.max(margin, vw - (rect.width || 140) - margin);
++    const maxTop = Math.max(margin, vh - (rect.height || 96) - margin);
++    const clampedX = Math.min(Math.max(margin, clientX ?? margin), maxLeft);
++    const clampedY = Math.min(Math.max(margin, clientY ?? margin), maxTop);
++    this.el.style.left = `${Math.round(clampedX)}px`;
++    this.el.style.top = `${Math.round(clampedY)}px`;
++  }
++
++  close() {
++    if (!this.el) return;
++    this.el.hidden = true;
++  }
++}
++
+ export class ImageCardController {
+   constructor({
+     host = null,
+     channel = 'pi-chat',
+     doc = typeof document !== 'undefined' ? document : null,
+     onPreview = null,
++    onContextMenu = null,
+   } = {}) {
+     this.host = host ?? null;
+     this.channel = channel;
+     this.doc = doc;
+     this.onPreview = typeof onPreview === 'function' ? onPreview : null;
++    this.onContextMenu = typeof onContextMenu === 'function' ? onContextMenu : null;
+     this.cards = new Map();
+     this.blobUrls = new Set();
+     this.activeTicket = null;
+     this.busy = false;
+     this.nextRequestSeq = 0;
++    this.pendingCopyWaiters = new Map();
+   }
+ 
+   nextRequestId(prefix) {
+@@ -57,7 +147,6 @@ export class ImageCardController {
+   setAllInsertBusy(busy) {
+     this.busy = Boolean(busy);
+     for (const entry of this.cards.values()) {
+-      entry.insertBtn.disabled = this.busy;
+       entry.confirmBtn.disabled = this.busy;
+       entry.cancelBtn.disabled = this.busy;
+     }
+@@ -86,6 +175,59 @@ export class ImageCardController {
+     entry.status.dataset.error = isError ? 'true' : 'false';
+   }
+ 
++  proposeInsert(imageId) {
++    const entry = this.cards.get(imageId);
++    if (!entry || this.busy) return false;
++    this.dismissAllPrompts({ cancelActive: true });
++    if (!this.host) {
++      this.setCardStatus(entry, '当前环境不可回贴，可使用「复制图片」。', true);
++      return false;
++    }
++    this.setAllInsertBusy(true);
++    this.setCardStatus(entry, '正在确认当前页面目标…', false);
++    this.post({
++      cmd: 'propose_generated_insert',
++      requestId: this.nextRequestId('insert-prop'),
++      imageId,
++    });
++    return true;
++  }
++
++  copyImage(imageId) {
++    const entry = this.cards.get(imageId) ?? null;
++    if (!this.host) {
++      if (entry) this.setCardStatus(entry, '当前环境不可复制图片。', true);
++      return Promise.resolve({ ok: false, text: '当前环境不可复制图片。' });
++    }
++    const requestId = this.nextRequestId('img-copy');
++    if (entry) this.setCardStatus(entry, '正在复制图片…', false);
++    const promise = new Promise(resolve => {
++      const timer = setTimeout(() => {
++        this.pendingCopyWaiters.delete(requestId);
++        resolve({ ok: false, text: '复制图片超时。' });
++      }, 4000);
++      this.pendingCopyWaiters.set(requestId, result => {
++        clearTimeout(timer);
++        this.pendingCopyWaiters.delete(requestId);
++        resolve(result);
++      });
++    });
++    this.post({
++      cmd: 'copy_generated_image',
++      requestId,
++      imageId,
++    });
++    return promise;
++  }
++
++  startDrag(imageId) {
++    if (!this.cards.has(imageId)) return false;
++    return this.post({
++      cmd: 'start_generated_image_drag',
++      imageId,
++    });
++  }
++
+   renderCard(container, { imageId, width, height, mimeType = 'image/png', data }) {
+     if (!container || !imageId || !data || !this.doc) return null;
+     const existing = this.cards.get(imageId);
+@@ -109,14 +251,59 @@ export class ImageCardController {
+     previewBtn.type = 'button';
+     previewBtn.className = 'pi-image-card-preview-btn';
+     previewBtn.setAttribute('aria-label', '放大预览生成图');
++    previewBtn.setAttribute('title', '点击查看大图 · 拖拽到画布 · 右键更多操作');
+ 
+     const preview = doc.createElement('img');
+     preview.className = 'pi-image-card-preview';
+     preview.alt = 'Pi 生成图预览';
+     preview.src = blobUrl;
++    preview.draggable = false;
+     previewBtn.append(preview);
++
++    const preventNativeDrag = event => event.preventDefault?.();
++    previewBtn.addEventListener('dragstart', preventNativeDrag);
++    preview.addEventListener('dragstart', preventNativeDrag);
++
++    let dragState = null;
++    let suppressNextClick = false;
++    const clearDrag = () => { dragState = null; };
++    previewBtn.addEventListener('pointerdown', event => {
++      if (!event?.isTrusted || event.button !== 0 || doc.hidden) return;
++      dragState = {
++        pointerId: event.pointerId,
++        startX: event.clientX ?? 0,
++        startY: event.clientY ?? 0,
++      };
++    });
++    previewBtn.addEventListener('pointermove', event => {
++      if (!dragState) return;
++      if (event.pointerId !== undefined && dragState.pointerId !== undefined && event.pointerId !== dragState.pointerId) {
++        return;
++      }
++      if (event.buttons !== undefined && (event.buttons & 1) === 0) {
++        clearDrag();
++        return;
++      }
++      const dx = (event.clientX ?? 0) - dragState.startX;
++      const dy = (event.clientY ?? 0) - dragState.startY;
++      if (Math.hypot(dx, dy) >= 6) {
++        clearDrag();
++        suppressNextClick = true;
++        this.startDrag(imageId);
++      }
++    });
++    previewBtn.addEventListener('pointerup', clearDrag);
++    previewBtn.addEventListener('pointercancel', clearDrag);
++    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
++      window.addEventListener('blur', clearDrag);
++    }
++
+     previewBtn.addEventListener('click', () => {
+-      this.onPreview?.(blobUrl, 'Pi 生成图预览');
++      if (suppressNextClick) {
++        suppressNextClick = false;
++        return;
++      }
++      this.onPreview?.(blobUrl, 'Pi 生成图预览', { imageId });
+     });
+ 
+     const meta = doc.createElement('div');
+@@ -125,9 +312,7 @@ export class ImageCardController {
+       Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+         ? `${width} × ${height} · PNG`
+         : 'PNG';
+-
+-    const actions = doc.createElement('div');
+-    actions.className = 'pi-image-card-actions';
++    meta.setAttribute('title', '点击查看大图 · 拖拽到画布 · 右键更多操作');
+ 
+     const confirmBox = doc.createElement('div');
+     confirmBox.className = 'pi-image-card-confirm';
+@@ -146,12 +331,11 @@ export class ImageCardController {
+ 
+     const entry = {
+       imageId,
++      blobUrl,
+       card,
+       previewBtn,
+       preview,
+       meta,
+-      insertBtn: null,
+-      copyBtn: null,
+       confirmBox,
+       targetLabel,
+       confirmBtn: null,
+@@ -160,35 +344,6 @@ export class ImageCardController {
+       ticket: null,
+     };
+ 
+-    entry.insertBtn = makeButton('插入当前页面', 'pi-image-card-btn pi-image-card-insert', doc, () => {
+-      if (this.busy) return;
+-      this.dismissAllPrompts({ cancelActive: true });
+-      if (!this.host) {
+-        this.setCardStatus(entry, '当前环境不可回贴，可使用「复制图片」。', true);
+-        return;
+-      }
+-      this.setAllInsertBusy(true);
+-      this.setCardStatus(entry, '正在确认当前页面目标…', false);
+-      this.post({
+-        cmd: 'propose_generated_insert',
+-        requestId: this.nextRequestId('insert-prop'),
+-        imageId,
+-      });
+-    });
+-
+-    entry.copyBtn = makeButton('复制图片', 'pi-image-card-btn pi-image-card-copy', doc, () => {
+-      if (!this.host) {
+-        this.setCardStatus(entry, '当前环境不可复制图片。', true);
+-        return;
+-      }
+-      this.setCardStatus(entry, '正在复制图片…', false);
+-      this.post({
+-        cmd: 'copy_generated_image',
+-        requestId: this.nextRequestId('img-copy'),
+-        imageId,
+-      });
+-    });
+-
+     entry.confirmBtn = makeButton('确认插入', 'pi-image-card-btn pi-image-card-confirm-btn', doc, () => {
+       if (this.busy || entry.ticket === null) return;
+       const ticket = entry.ticket;
+@@ -211,14 +366,21 @@ export class ImageCardController {
+       this.setCardStatus(entry, '已取消。', false);
+     });
+ 
+-    entry.insertBtn.disabled = this.busy;
+     entry.confirmBtn.disabled = this.busy;
+     entry.cancelBtn.disabled = this.busy;
+ 
+-    actions.append(entry.insertBtn, entry.copyBtn);
++    card.addEventListener('contextmenu', event => {
++      this.onContextMenu?.(event, {
++        imageId,
++        src: blobUrl,
++        alt: 'Pi 生成图预览',
++        busy: this.busy,
++      });
++    });
++
+     confirmActions.append(entry.confirmBtn, entry.cancelBtn);
+     confirmBox.append(targetLabel, confirmActions);
+-    card.append(previewBtn, meta, actions, confirmBox, status);
++    card.append(previewBtn, meta, confirmBox, status);
+ 
+     this.cards.set(imageId, entry);
+     container.append(card);
+@@ -247,14 +409,18 @@ export class ImageCardController {
+       this.setAllInsertBusy(false);
+       this.dismissAllPrompts({ cancelActive: false });
+       if (!entry) return false;
+-      entry.copyBtn.disabled = false;
+       this.setCardStatus(entry, data.text || '', !data.ok);
+       return true;
+     }
+ 
+     if (data.event === 'generated_copy_result') {
++      const ok = Boolean(data.ok);
++      const text = data.text || (ok ? '已复制图片，可手动粘贴。' : '复制图片失败。');
++      if (data.requestId && this.pendingCopyWaiters.has(data.requestId)) {
++        this.pendingCopyWaiters.get(data.requestId)({ ok, text });
++      }
+       if (!entry) return false;
+-      this.setCardStatus(entry, data.text || (data.ok ? '已复制图片，可手动粘贴。' : '复制图片失败。'), !data.ok);
++      this.setCardStatus(entry, text, !ok);
+       return true;
+     }
+ 
+@@ -269,6 +435,10 @@ export class ImageCardController {
+   clear() {
+     this.dismissAllPrompts({ cancelActive: false });
+     this.busy = false;
++    for (const resolve of this.pendingCopyWaiters.values()) {
++      resolve({ ok: false, text: '会话已重置。' });
++    }
++    this.pendingCopyWaiters.clear();
+     for (const entry of this.cards.values()) {
+       entry.card.remove?.();
+     }
+diff --git a/dist/pi-panel/status-bar.js b/dist/pi-panel/status-bar.js
+index a55987b..8d9d571 100644
+--- a/dist/pi-panel/status-bar.js
++++ b/dist/pi-panel/status-bar.js
+@@ -2,6 +2,169 @@
+ // Uses pure DOM APIs only (never innerHTML) and strictly renders unknown values as "—".
+ 
+ const UNKNOWN = '—';
++const SVG_NS = 'http://www.w3.org/2000/svg';
++const RING_RADIUS = 5.5;
++const RING_CIRCUMFERENCE = +(2 * Math.PI * RING_RADIUS).toFixed(2);
++
++function svgEl(tag, attrs = {}) {
++  const el = typeof document.createElementNS === 'function'
++    ? document.createElementNS(SVG_NS, tag)
++    : document.createElement(tag);
++  for (const [k, v] of Object.entries(attrs)) {
++    el.setAttribute(k, String(v));
++  }
++  return el;
++}
++
++function createContextRingIcon(percent) {
++  const svg = svgEl('svg', {
++    class: 'pi-status-icon pi-context-ring',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  const track = svgEl('circle', {
++    cx: 8,
++    cy: 8,
++    r: RING_RADIUS,
++    stroke: 'currentColor',
++    'stroke-opacity': '0.22',
++    'stroke-width': '1.8',
++  });
++  const clamped = isFiniteNumber(percent) ? Math.min(100, Math.max(0, percent)) : 0;
++  const offset = isFiniteNumber(percent)
++    ? +(RING_CIRCUMFERENCE * (1 - clamped / 100)).toFixed(2)
++    : RING_CIRCUMFERENCE;
++  const arc = svgEl('circle', {
++    cx: 8,
++    cy: 8,
++    r: RING_RADIUS,
++    stroke: 'currentColor',
++    'stroke-width': '1.8',
++    'stroke-linecap': 'round',
++    'stroke-dasharray': RING_CIRCUMFERENCE,
++    'stroke-dashoffset': offset,
++    transform: 'rotate(-90 8 8)',
++  });
++  svg.append(track, arc);
++  return svg;
++}
++
++function createClockIcon() {
++  const svg = svgEl('svg', {
++    class: 'pi-status-icon',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(
++    svgEl('circle', { cx: 8, cy: 8, r: 5.5, stroke: 'currentColor', 'stroke-width': '1.4' }),
++    svgEl('path', {
++      d: 'M8 5v3.2l2.2 1.3',
++      stroke: 'currentColor',
++      'stroke-width': '1.4',
++      'stroke-linecap': 'round',
++      'stroke-linejoin': 'round',
++    }),
++  );
++  return svg;
++}
++
++function createCalendarIcon() {
++  const svg = svgEl('svg', {
++    class: 'pi-status-icon',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(
++    svgEl('rect', {
++      x: 2.5,
++      y: 3.5,
++      width: 11,
++      height: 10,
++      rx: 2,
++      stroke: 'currentColor',
++      'stroke-width': '1.4',
++    }),
++    svgEl('path', {
++      d: 'M2.5 6.8h11M5.5 2.2v2.2M10.5 2.2v2.2',
++      stroke: 'currentColor',
++      'stroke-width': '1.4',
++      'stroke-linecap': 'round',
++    }),
++  );
++  return svg;
++}
++
++function createQuotaUnavailableIcon() {
++  const svg = svgEl('svg', {
++    class: 'pi-status-icon pi-status-icon-muted',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(
++    svgEl('circle', {
++      cx: 8,
++      cy: 8,
++      r: 5.5,
++      stroke: 'currentColor',
++      'stroke-opacity': '0.55',
++      'stroke-width': '1.4',
++    }),
++    svgEl('path', {
++      d: 'M3.8 12.2L12.2 3.8',
++      stroke: 'currentColor',
++      'stroke-width': '1.4',
++      'stroke-linecap': 'round',
++    }),
++  );
++  return svg;
++}
++
++function createInfoIcon() {
++  const svg = svgEl('svg', {
++    class: 'pi-status-icon',
++    width: 14,
++    height: 14,
++    viewBox: '0 0 16 16',
++    fill: 'none',
++    'aria-hidden': 'true',
++  });
++  svg.append(
++    svgEl('circle', { cx: 8, cy: 8, r: 5.75, stroke: 'currentColor', 'stroke-width': '1.35' }),
++    svgEl('path', {
++      d: 'M8 7.2v3.6',
++      stroke: 'currentColor',
++      'stroke-width': '1.45',
++      'stroke-linecap': 'round',
++    }),
++    svgEl('circle', { cx: 8, cy: 5.1, r: 0.85, fill: 'currentColor' }),
++  );
++  return svg;
++}
++
++function pickSummaryWindows(usage, modelChangedAtMs = null, model = null) {
++  if (!usage || usageIsStale(usage, modelChangedAtMs, model)) return [];
++  const windows = usageWindows(usage);
++  if (windows.length === 0) return [];
++  const shortWindow = windows.find(w => w.kind === 'hourly' || w.kind === 'rolling' || w.kind === 'quota');
++  const weeklyWindow = windows.find(w => w.kind === 'weekly');
++  const chosen = [];
++  if (shortWindow) chosen.push(shortWindow);
++  if (weeklyWindow) chosen.push(weeklyWindow);
++  if (chosen.length === 0) chosen.push(...windows.slice(0, 2));
++  return chosen;
++}
+ 
+ function isFiniteNumber(value) {
+   return typeof value === 'number' && Number.isFinite(value);
+@@ -155,15 +318,8 @@ export function usageIsStale(usage, modelChangedAtMs, model = null) {
+ }
+ 
+ export function formatUsageSummary(usage, modelChangedAtMs = null, model = null) {
+-  if (!usage || usageIsStale(usage, modelChangedAtMs, model)) return USAGE_UNAVAILABLE;
+-  const windows = usageWindows(usage);
+-  if (windows.length === 0) return USAGE_UNAVAILABLE;
+-  const shortWindow = windows.find(w => w.kind === 'hourly' || w.kind === 'rolling' || w.kind === 'quota');
+-  const weeklyWindow = windows.find(w => w.kind === 'weekly');
+-  const chosen = [];
+-  if (shortWindow) chosen.push(shortWindow);
+-  if (weeklyWindow) chosen.push(weeklyWindow);
+-  if (chosen.length === 0) chosen.push(...windows.slice(0, 2));
++  const chosen = pickSummaryWindows(usage, modelChangedAtMs, model);
++  if (chosen.length === 0) return USAGE_UNAVAILABLE;
+   return chosen
+     .map(w => `${formatUsageWindowLabel(w)}剩 ${formatUsagePercent(w.remainingPercent)}%`)
+     .join(' · ');
+@@ -338,29 +494,55 @@ export class StatusBar {
+     this.modelTrigger = makeButton('pi-status-btn pi-status-model', 'model-trigger', '切换模型', UNKNOWN);
+     this.modelTrigger.addEventListener('click', () => this.togglePicker());
+ 
+-    this.thinkingTrigger = makeButton('pi-status-btn pi-status-thinking', 'thinking-trigger', '切换推理档位', `推理 ${UNKNOWN}`);
++    this.thinkingTrigger = makeButton('pi-status-btn pi-status-thinking', 'thinking-trigger', '切换推理档位', UNKNOWN);
++    this.thinkingTrigger.setAttribute('title', `推理档位：${UNKNOWN}`);
+     this.thinkingTrigger.addEventListener('click', () => this.togglePicker());
+ 
++    const bindDetailsToggle = el => {
++      el.setAttribute('role', 'button');
++      el.setAttribute('tabindex', '0');
++      el.addEventListener('click', () => this.toggleDetails());
++      el.addEventListener('keydown', event => {
++        if (event.key === 'Enter' || event.key === ' ') {
++          event.preventDefault?.();
++          this.toggleDetails();
++        }
++      });
++    };
++
+     this.contextSummaryEl = document.createElement('span');
+-    this.contextSummaryEl.className = 'pi-status-meta';
++    this.contextSummaryEl.className = 'pi-status-meta pi-status-context';
+     this.contextSummaryEl.setAttribute('data-role', 'context-summary');
+-    this.contextSummaryEl.textContent = `上下文 ${UNKNOWN}`;
++    bindDetailsToggle(this.contextSummaryEl);
+ 
+-    // Reserved slot for #100 subscription usage compact summary
++    // #100 subscription usage compact summary
+     this.usageSummarySlot = document.createElement('span');
+     this.usageSummarySlot.className = 'pi-status-meta pi-status-usage';
+     this.usageSummarySlot.setAttribute('data-role', 'usage-summary');
++    bindDetailsToggle(this.usageSummarySlot);
+ 
+-    this.detailsToggle = makeButton('pi-status-btn pi-status-details', 'details-toggle', '会话详情', '详情');
++    this.detailsToggle = makeButton('pi-status-btn pi-status-details', 'details-toggle', '详情', '');
++    this.detailsToggle.setAttribute('title', '会话与额度详情');
++    this.detailsToggle.setAttribute('aria-expanded', 'false');
++    this.detailsToggle.replaceChildren(createInfoIcon());
+     this.detailsToggle.addEventListener('click', () => this.toggleDetails());
+ 
+-    this.footer.append(
+-      this.modelTrigger,
+-      this.thinkingTrigger,
+-      this.contextSummaryEl,
+-      this.usageSummarySlot,
+-      this.detailsToggle,
+-    );
++    if (this.callbacks.controlsSlot) {
++      this.callbacks.controlsSlot.replaceChildren(this.modelTrigger, this.thinkingTrigger);
++      this.footer.append(
++        this.contextSummaryEl,
++        this.usageSummarySlot,
++        this.detailsToggle,
++      );
++    } else {
++      this.footer.append(
++        this.modelTrigger,
++        this.thinkingTrigger,
++        this.contextSummaryEl,
++        this.usageSummarySlot,
++        this.detailsToggle,
++      );
++    }
+ 
+     this.root.replaceChildren(this.pickerPopover, this.detailsPopover, this.footer);
+   }
+@@ -474,14 +656,71 @@ export class StatusBar {
+     const modelLabel = this.status.model?.id || this.status.model?.name || UNKNOWN;
+     const thinkingLabel = this.status.thinkingLevel || UNKNOWN;
+     this.modelTrigger.textContent = modelLabel;
+-    this.thinkingTrigger.textContent = `推理 ${thinkingLabel}`;
+-    this.contextSummaryEl.textContent = formatContextSummary(this.status.stats?.contextUsage);
+-    this.usageSummarySlot.textContent = formatUsageSummary(
++    this.modelTrigger.setAttribute('title', `当前模型：${modelLabel}`);
++    this.thinkingTrigger.textContent = thinkingLabel;
++    this.thinkingTrigger.setAttribute('title', `推理档位：${thinkingLabel}`);
++    this._renderContextSummary();
++    this._renderUsageSummary();
++    this.detailsToggle.setAttribute('aria-expanded', this.detailsOpen ? 'true' : 'false');
++    this.detailsToggle.setAttribute('data-open', this.detailsOpen ? 'true' : 'false');
++  }
++
++  _renderContextSummary() {
++    const ctx = this.status.stats?.contextUsage;
++    const hasCtx = Boolean(ctx && isFiniteNumber(ctx.percent) && isFiniteNumber(ctx.contextWindow) && ctx.contextWindow > 0);
++    const pctText = hasCtx ? `${formatPercent(ctx.percent)}%` : UNKNOWN;
++    const winText = hasCtx ? formatContextWindow(ctx.contextWindow) : null;
++    const valEl = document.createElement('span');
++    valEl.className = 'pi-status-val';
++    valEl.textContent = pctText;
++    this.contextSummaryEl.replaceChildren(
++      createContextRingIcon(hasCtx ? ctx.percent : null),
++      valEl,
++    );
++    this.contextSummaryEl.setAttribute('title', hasCtx ? `上下文：${pctText} / ${winText}` : `上下文：${UNKNOWN}`);
++    this.contextSummaryEl.setAttribute('aria-label', hasCtx ? `上下文 ${pctText} / ${winText}` : `上下文 ${UNKNOWN}`);
++  }
++
++  _renderUsageSummary() {
++    const chosen = pickSummaryWindows(
++      this.status.usage,
++      this.status.modelChangedAtMs,
++      this.status.model,
++    );
++    if (chosen.length === 0) {
++      const valEl = document.createElement('span');
++      valEl.className = 'pi-status-val';
++      valEl.textContent = UNKNOWN;
++      this.usageSummarySlot.replaceChildren(createQuotaUnavailableIcon(), valEl);
++      this.usageSummarySlot.setAttribute('title', USAGE_UNAVAILABLE);
++      this.usageSummarySlot.setAttribute('aria-label', USAGE_UNAVAILABLE);
++      this.usageSummarySlot.setAttribute('data-state', 'unavailable');
++      return;
++    }
++    const chips = chosen.map(w => {
++      const chip = document.createElement('span');
++      chip.className = 'pi-usage-chip';
++      chip.setAttribute('data-window-kind', String(w.kind || 'quota'));
++      const isCalendar = w.kind === 'weekly' || w.kind === 'monthly';
++      const icon = isCalendar ? createCalendarIcon() : createClockIcon();
++      const val = document.createElement('span');
++      val.className = 'pi-status-val';
++      const pct = `${formatUsagePercent(w.remainingPercent)}%`;
++      val.textContent = pct;
++      const tip = `${formatUsageWindowLabel(w)}剩 ${pct}${formatUsageReset(w.resetsAt)}`;
++      chip.setAttribute('title', tip);
++      chip.append(icon, val);
++      return chip;
++    });
++    const summaryLabel = formatUsageSummary(
+       this.status.usage,
+       this.status.modelChangedAtMs,
+       this.status.model,
+     );
+-    this.detailsToggle.textContent = this.detailsOpen ? '收起详情' : '详情';
++    this.usageSummarySlot.replaceChildren(...chips);
++    this.usageSummarySlot.setAttribute('title', summaryLabel);
++    this.usageSummarySlot.setAttribute('aria-label', summaryLabel);
++    this.usageSummarySlot.setAttribute('data-state', 'ready');
+   }
+ 
+   _renderDetails() {
+diff --git a/dist/pi-panel/thread.js b/dist/pi-panel/thread.js
+index 3989d40..8dde270 100644
+--- a/dist/pi-panel/thread.js
++++ b/dist/pi-panel/thread.js
+@@ -43,10 +43,14 @@ export class ThreadViewport {
+     this.viewport = rootEl.querySelector('.aui-thread-viewport');
+     this.scrollButton = rootEl.querySelector('.aui-thread-scroll-to-bottom');
+     this.onCopy = typeof options.onCopy === 'function' ? options.onCopy : null;
++    this.onCopyImage = typeof options.onCopyImage === 'function' ? options.onCopyImage : null;
++    this.onImageDragStart = typeof options.onImageDragStart === 'function' ? options.onImageDragStart : null;
++    this.onImageContextMenu = typeof options.onImageContextMenu === 'function' ? options.onImageContextMenu : null;
+     this.pinnedToBottom = true;
+     this.disclosurePaused = false;
+     this.assistantEntries = new Map();
+     this.blobUrls = new Set();
++    this.lastLightboxCopyAt = 0;
+     this.lightbox = this.createLightbox();
+ 
+     this.viewport.addEventListener('scroll', () => {
+@@ -85,11 +89,27 @@ export class ThreadViewport {
+ 
+     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+       document.addEventListener('keydown', event => {
+-        if (event.key === 'Escape' && !this.lightbox.overlay.hidden) {
++        if (this.lightbox.overlay.hidden) return;
++        if (event.key === 'Escape') {
+           event.preventDefault?.();
+           this.closeImagePreview();
++          return;
++        }
++        const key = String(event.key || '').toLowerCase();
++        if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'c') {
++          const selected = typeof window !== 'undefined' ? window.getSelection?.()?.toString?.() : '';
++          if (selected) return;
++          event.preventDefault?.();
++          void this.copyLightboxImage();
+         }
+       });
++      document.addEventListener('copy', event => {
++        if (this.lightbox.overlay.hidden) return;
++        const selected = typeof window !== 'undefined' ? window.getSelection?.()?.toString?.() : '';
++        if (selected) return;
++        event.preventDefault?.();
++        void this.copyLightboxImage();
++      });
+     }
+   }
+ 
+@@ -111,41 +131,153 @@ export class ThreadViewport {
+     const img = document.createElement('img');
+     img.className = 'aui-image-lightbox-img';
+     img.alt = '图片放大预览';
++    img.draggable = false;
++
++    const hint = document.createElement('div');
++    hint.className = 'aui-image-lightbox-hint';
++    hint.textContent = 'Ctrl+C 复制图片 · Esc 关闭';
++
++    const toast = document.createElement('div');
++    toast.className = 'aui-image-lightbox-toast';
++    toast.setAttribute('aria-live', 'polite');
++    toast.hidden = true;
+ 
+     overlay.addEventListener('click', event => {
+       if (event.target === overlay) this.closeImagePreview();
+     });
+ 
+-    overlay.append(closeBtn, img);
++    overlay.append(closeBtn, img, hint, toast);
+     this.root.append(overlay);
+-    return { overlay, img, closeBtn };
++    return { overlay, img, closeBtn, hint, toast, meta: null, toastTimer: null };
+   }
+ 
+-  openImagePreview(src, alt = '图片放大预览') {
++  showLightboxToast(text, isError = false) {
++    if (!this.lightbox?.toast) return;
++    if (this.lightbox.toastTimer) {
++      clearTimeout(this.lightbox.toastTimer);
++      this.lightbox.toastTimer = null;
++    }
++    this.lightbox.toast.textContent = text;
++    this.lightbox.toast.dataset.error = isError ? 'true' : 'false';
++    this.lightbox.toast.hidden = !text;
++    if (text) {
++      this.lightbox.toastTimer = setTimeout(() => {
++        this.lightbox.toast.hidden = true;
++        this.lightbox.toastTimer = null;
++      }, 2400);
++    }
++  }
++
++  async copyLightboxImage() {
++    if (this.lightbox.overlay.hidden || !this.onCopyImage || !this.lightbox.meta) return;
++    const now = Date.now();
++    if (now - this.lastLightboxCopyAt < 120) return;
++    this.lastLightboxCopyAt = now;
++    try {
++      const res = await this.onCopyImage(this.lightbox.meta);
++      if (this.lightbox.overlay.hidden) return;
++      if (res && res.ok) {
++        this.showLightboxToast('已复制图片，可在画布按 Ctrl+V 粘贴', false);
++      } else {
++        this.showLightboxToast(res?.text || '复制图片失败。', true);
++      }
++    } catch {
++      if (!this.lightbox.overlay.hidden) {
++        this.showLightboxToast('复制图片失败。', true);
++      }
++    }
++  }
++
++  openImagePreview(src, alt = '图片放大预览', meta = null) {
+     this.lightbox.img.src = src;
+     this.lightbox.img.alt = alt;
++    this.lightbox.meta = meta;
++    this.lastLightboxCopyAt = 0;
++    this.showLightboxToast('', false);
+     this.lightbox.overlay.hidden = false;
+     this.lightbox.closeBtn.focus?.();
+   }
+ 
+   closeImagePreview() {
++    if (this.lightbox.toastTimer) {
++      clearTimeout(this.lightbox.toastTimer);
++      this.lightbox.toastTimer = null;
++    }
++    this.lightbox.toast.hidden = true;
++    this.lightbox.toast.textContent = '';
++    this.lightbox.meta = null;
++    this.lastLightboxCopyAt = 0;
+     this.lightbox.overlay.hidden = true;
+     this.lightbox.img.src = '';
+   }
+ 
+-  createPreviewableImage(src, alt, buttonLabel) {
++  createPreviewableImage(src, alt, buttonLabel, meta = null) {
+     const btn = document.createElement('button');
+     btn.type = 'button';
+     btn.className = 'aui-message-image-btn';
+     btn.setAttribute('aria-label', buttonLabel);
++    btn.setAttribute('title', '点击查看大图 · 拖拽到画布 · 右键更多操作');
+ 
+     const el = document.createElement('img');
+     el.alt = alt;
+     el.className = 'aui-message-image';
+     el.src = src;
++    el.draggable = false;
++
++    const preventNativeDrag = event => event.preventDefault?.();
++    btn.addEventListener('dragstart', preventNativeDrag);
++    el.addEventListener('dragstart', preventNativeDrag);
++
++    let dragState = null;
++    let suppressNextClick = false;
++    const clearDrag = () => { dragState = null; };
++    btn.addEventListener('pointerdown', event => {
++      if (!event?.isTrusted || event.button !== 0) return;
++      if (typeof document !== 'undefined' && document.hidden) return;
++      dragState = {
++        pointerId: event.pointerId,
++        startX: event.clientX ?? 0,
++        startY: event.clientY ?? 0,
++      };
++    });
++    btn.addEventListener('pointermove', event => {
++      if (!dragState) return;
++      if (event.pointerId !== undefined && dragState.pointerId !== undefined && event.pointerId !== dragState.pointerId) {
++        return;
++      }
++      if (event.buttons !== undefined && (event.buttons & 1) === 0) {
++        clearDrag();
++        return;
++      }
++      const dx = (event.clientX ?? 0) - dragState.startX;
++      const dy = (event.clientY ?? 0) - dragState.startY;
++      if (Math.hypot(dx, dy) >= 6) {
++        clearDrag();
++        suppressNextClick = true;
++        if (meta && this.onImageDragStart) {
++          this.onImageDragStart(meta);
++        }
++      }
++    });
++    btn.addEventListener('pointerup', clearDrag);
++    btn.addEventListener('pointercancel', clearDrag);
++    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
++      window.addEventListener('blur', clearDrag);
++    }
+ 
+     btn.append(el);
+-    btn.addEventListener('click', () => this.openImagePreview(src, alt));
++    btn.addEventListener('click', () => {
++      if (suppressNextClick) {
++        suppressNextClick = false;
++        return;
++      }
++      this.openImagePreview(src, alt, meta);
++    });
++    btn.addEventListener('contextmenu', event => {
++      if (this.onImageContextMenu) {
++        this.onImageContextMenu(event, { src, alt, ...(meta || {}) });
++      }
++    });
+     return btn;
+   }
+ 
+@@ -186,7 +318,7 @@ export class ThreadViewport {
+       gallery.className = 'aui-user-attachments';
+       for (const img of images) {
+         const url = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
+-        gallery.append(this.createPreviewableImage(url, '已发送参考 PNG', '放大预览参考图'));
++        gallery.append(this.createPreviewableImage(url, '已发送参考 PNG', '放大预览参考图', { base64: img.data }));
+       }
+       article.append(gallery);
+     }
+@@ -385,7 +517,7 @@ export class ThreadViewport {
+       for (const img of images) {
+         if (!img?.data) continue;
+         const url = this.createBlobUrlFromBase64(img.data, img.mimeType || 'image/png');
+-        entry.imagesWrap.append(this.createPreviewableImage(url, 'Pi 返回图片', '放大预览生成图片'));
++        entry.imagesWrap.append(this.createPreviewableImage(url, 'Pi 返回图片', '放大预览生成图片', { base64: img.data }));
+       }
+       entry.imagesWrap.hidden = false;
+     }
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 8f01a05..8eea753 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -101,6 +101,7 @@ struct Envelope {
+     #[serde(rename = "imageId")]
+     image_id: Option<u64>,
+     ticket: Option<u32>,
++    data: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone, Default, Serialize)]
+@@ -161,6 +162,10 @@ trait PanelTransport: Send + Sync + 'static {
+     }
+     fn cancel_generated_insert(&self, _ticket: u32) {}
+     fn invalidate_insert(&self) {}
++    fn start_drag_png(&self, _prefix: &str, _id: u64, _png_bytes: &[u8]) -> bool {
++        false
++    }
++    fn cleanup_drag(&self) {}
+ }
+ 
+ struct TauriPanelTransport {
+@@ -209,6 +214,14 @@ impl PanelTransport for TauriPanelTransport {
+     fn invalidate_insert(&self) {
+         insert::invalidate(&self.app);
+     }
++
++    fn start_drag_png(&self, prefix: &str, id: u64, png_bytes: &[u8]) -> bool {
++        super::drag::start_file_drag(&self.app, prefix, id, png_bytes)
++    }
++
++    fn cleanup_drag(&self) {
++        super::drag::shut_down(&self.app);
++    }
+ }
+ 
+ fn build_theme_event(theme: &Value) -> Value {
+@@ -387,6 +400,7 @@ struct ChatState {
+     tool_call_paths: HashMap<String, String>,
+     turn_written_hints: Vec<String>,
+     generated_images: GeneratedImageStore,
++    next_drag_seq: u64,
+ }
+ 
+ impl ChatState {
+@@ -540,6 +554,7 @@ impl PiChatSession {
+             state.client.take()
+         };
+         self.transport.invalidate_insert();
++        self.transport.cleanup_drag();
+         self.settled_cv.notify_all();
+         if let Some(client) = client {
+             client.shutdown();
+@@ -636,6 +651,19 @@ impl PiChatSession {
+                 let image_id = env.image_id.unwrap_or(0);
+                 self.handle_copy_generated_image(request_id, image_id);
+             }
++            Some("copy_image_png") => {
++                let request_id = env.request_id.unwrap_or_default();
++                let data = env.data.unwrap_or_default();
++                self.handle_copy_image_png(request_id, data);
++            }
++            Some("start_generated_image_drag") => {
++                let image_id = env.image_id.unwrap_or(0);
++                self.handle_start_generated_image_drag(image_id);
++            }
++            Some("start_image_drag") => {
++                let data = env.data.unwrap_or_default();
++                self.handle_start_image_drag(data);
++            }
+             _ => {}
+         }
+     }
+@@ -1287,6 +1315,7 @@ impl PiChatSession {
+             state.reset_turn_image_state();
+         }
+         self.transport.invalidate_insert();
++        self.transport.cleanup_drag();
+         self.settled_cv.notify_all();
+         let status = self.state.lock().unwrap().status.clone();
+         self.post_session_status(&status);
+@@ -1862,6 +1891,66 @@ impl PiChatSession {
+         });
+     }
+ 
++    fn handle_copy_image_png(self: &Arc<Self>, request_id: String, data: String) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let decoded = match decode_validated_png_base64(&data) {
++                Ok(bytes) => bytes,
++                Err(err) => {
++                    session.transport.post(json!({
++                        "channel": CHANNEL,
++                        "event": "copy_image_result",
++                        "requestId": request_id,
++                        "ok": false,
++                        "text": err,
++                    }));
++                    return;
++                }
++            };
++            let ok = session.transport.copy_png(&decoded);
++            session.transport.post(json!({
++                "channel": CHANNEL,
++                "event": "copy_image_result",
++                "requestId": request_id,
++                "ok": ok,
++                "text": if ok {
++                    "已复制图片，可在画布按 Ctrl+V 粘贴。"
++                } else {
++                    "复制图片失败。"
++                },
++            }));
++        });
++    }
++
++    fn handle_start_generated_image_drag(self: &Arc<Self>, image_id: u64) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let Some(stored) = session.state.lock().unwrap().generated_images.get(image_id) else {
++                return;
++            };
++            let _ = session
++                .transport
++                .start_drag_png("Pi-生成图", image_id, &stored.png_bytes);
++        });
++    }
++
++    fn handle_start_image_drag(self: &Arc<Self>, data: String) {
++        let session = Arc::clone(self);
++        std::thread::spawn(move || {
++            let Ok(decoded) = decode_validated_png_base64(&data) else {
++                return;
++            };
++            let seq = {
++                let mut state = session.state.lock().unwrap();
++                state.next_drag_seq = state.next_drag_seq.wrapping_add(1).max(1);
++                state.next_drag_seq
++            };
++            let _ = session
++                .transport
++                .start_drag_png("Pi-参考图", seq, &decoded);
++        });
++    }
++
+     fn start_assistant_message(&self) -> (u64, u64) {
+         let mut state = self.state.lock().unwrap();
+         state.next_assistant_id += 1;
+@@ -2299,6 +2388,18 @@ fn extract_production_hints(args: &Value) -> Vec<String> {
+     hints
+ }
+ 
++fn decode_validated_png_base64(data: &str) -> Result<Vec<u8>, &'static str> {
++    let trimmed = data.trim();
++    if trimmed.is_empty() {
++        return Err("图片数据为空，无法处理。");
++    }
++    let decoded = base64::engine::general_purpose::STANDARD
++        .decode(trimmed.as_bytes())
++        .map_err(|_| "图片编码无效。")?;
++    super::drag::validate_png_bytes(&decoded)?;
++    Ok(decoded)
++}
++
+ fn decode_image_base64(data: &str) -> Option<Vec<u8>> {
+     let trimmed = data.trim();
+     if trimmed.is_empty() {
+@@ -4290,4 +4391,166 @@ process.stdin.on('end', () => process.exit(0));
+         let prop_res = wait_event(&|e| e["event"] == "generated_insert_confirm" && e["requestId"] == "prop-after-exit");
+         assert_eq!(prop_res["ticket"], 11, "process_exited must preserve generated_images for re-propose");
+     }
++
++    #[test]
++    fn copy_image_png_and_drag_commands_validate_payloads_and_use_server_owned_bytes() {
++        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
++
++        struct DragCopyTransport {
++            events: Mutex<Vec<Value>>,
++            copied_bytes: Mutex<Vec<Vec<u8>>>,
++            drag_calls: Mutex<Vec<(String, u64, Vec<u8>)>>,
++            cleanup_count: AtomicUsize,
++        }
++        impl PanelTransport for DragCopyTransport {
++            fn post(&self, payload: Value) {
++                self.events.lock().unwrap().push(payload);
++            }
++            fn resolve_launch(&self) -> Result<PiLaunch, String> {
++                Err("unused".to_string())
++            }
++            fn copy_png(&self, png_bytes: &[u8]) -> bool {
++                self.copied_bytes.lock().unwrap().push(png_bytes.to_vec());
++                true
++            }
++            fn start_drag_png(&self, prefix: &str, id: u64, png_bytes: &[u8]) -> bool {
++                self.drag_calls
++                    .lock()
++                    .unwrap()
++                    .push((prefix.to_string(), id, png_bytes.to_vec()));
++                true
++            }
++            fn cleanup_drag(&self) {
++                self.cleanup_count.fetch_add(1, AtomicOrdering::SeqCst);
++            }
++        }
++
++        let transport = Arc::new(DragCopyTransport {
++            events: Mutex::new(Vec::new()),
++            copied_bytes: Mutex::new(Vec::new()),
++            drag_calls: Mutex::new(Vec::new()),
++            cleanup_count: AtomicUsize::new(0),
++        });
++        let session = PiChatSession::new(transport.clone());
++
++        let wait_event = |pred: &dyn Fn(&Value) -> bool| -> Value {
++            let deadline = Instant::now() + Duration::from_secs(3);
++            while Instant::now() < deadline {
++                if let Some(found) = transport.events.lock().unwrap().iter().find(|e| pred(e)) {
++                    return found.clone();
++                }
++                std::thread::sleep(Duration::from_millis(10));
++            }
++            panic!("timed out waiting for event");
++        };
++
++        let ref_png_b64 = make_solid_png_b64(12, 10, [10, 120, 240, 255]);
++        let ref_png_bytes = base64::engine::general_purpose::STANDARD
++            .decode(&ref_png_b64)
++            .unwrap();
++
++        // 1. copy_image_png accepts valid PNG and rejects non-PNG / invalid base64
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("copy_image_png".to_string()),
++            request_id: Some("copy-ref-ok".to_string()),
++            data: Some(ref_png_b64.clone()),
++            ..Envelope::default()
++        });
++        let ok_ev = wait_event(&|e| e["event"] == "copy_image_result" && e["requestId"] == "copy-ref-ok");
++        assert_eq!(ok_ev["ok"], true);
++        assert_eq!(transport.copied_bytes.lock().unwrap().as_slice(), &[ref_png_bytes.clone()]);
++
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("copy_image_png".to_string()),
++            request_id: Some("copy-ref-bad".to_string()),
++            data: Some(base64::engine::general_purpose::STANDARD.encode(b"not a png")),
++            ..Envelope::default()
++        });
++        let bad_ev = wait_event(&|e| e["event"] == "copy_image_result" && e["requestId"] == "copy-ref-bad");
++        assert_eq!(bad_ev["ok"], false);
++        assert_eq!(transport.copied_bytes.lock().unwrap().len(), 1, "invalid PNG must not call copy_png");
++
++        // 2. start_generated_image_drag uses server-owned bytes and ignores unknown/cleared imageId
++        let gen_png_b64 = make_solid_png_b64(20, 14, [200, 50, 90, 255]);
++        let gen_png_bytes = base64::engine::general_purpose::STANDARD
++            .decode(&gen_png_b64)
++            .unwrap();
++        session.handle_rpc_record(json!({
++            "type": "message_end",
++            "message": {
++                "role": "toolResult",
++                "toolCallId": "tc-drag-gen",
++                "toolName": "generate_image",
++                "isError": false,
++                "content": [{ "type": "image", "mimeType": "image/png", "data": gen_png_b64 }]
++            }
++        }));
++        let image_id = transport
++            .events
++            .lock()
++            .unwrap()
++            .iter()
++            .find(|e| e["event"] == "generated_image")
++            .unwrap()["imageId"]
++            .as_u64()
++            .unwrap();
++
++        // Even if untrusted frontend passes fake data alongside imageId, server ignores it and uses stored bytes
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("start_generated_image_drag".to_string()),
++            image_id: Some(image_id),
++            data: Some(ref_png_b64.clone()),
++            ..Envelope::default()
++        });
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("start_generated_image_drag".to_string()),
++            image_id: Some(9999),
++            ..Envelope::default()
++        });
++        // Wait briefly for spawned drag dispatch
++        let deadline = Instant::now() + Duration::from_secs(2);
++        while transport.drag_calls.lock().unwrap().is_empty() && Instant::now() < deadline {
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        {
++            let calls = transport.drag_calls.lock().unwrap();
++            assert_eq!(calls.len(), 1, "only valid stored imageId must trigger drag");
++            assert_eq!(calls[0].0, "Pi-生成图");
++            assert_eq!(calls[0].1, image_id);
++            assert_eq!(calls[0].2, gen_png_bytes);
++        }
++
++        // 3. start_image_drag validates PNG & rejects non-PNG
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("start_image_drag".to_string()),
++            data: Some(base64::engine::general_purpose::STANDARD.encode(b"plain text")),
++            ..Envelope::default()
++        });
++        session.dispatch_command(Envelope {
++            channel: Some(CHANNEL.to_string()),
++            cmd: Some("start_image_drag".to_string()),
++            data: Some(ref_png_b64),
++            ..Envelope::default()
++        });
++        let deadline2 = Instant::now() + Duration::from_secs(2);
++        while transport.drag_calls.lock().unwrap().len() < 2 && Instant::now() < deadline2 {
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        {
++            let calls = transport.drag_calls.lock().unwrap();
++            assert_eq!(calls.len(), 2, "invalid non-PNG drag must be ignored; valid PNG must start drag");
++            assert_eq!(calls[1].0, "Pi-参考图");
++            assert!(calls[1].1 >= 1);
++            assert_eq!(calls[1].2, ref_png_bytes);
++        }
++
++        // 4. shut_down triggers drag cleanup
++        session.shut_down();
++        assert!(transport.cleanup_count.load(AtomicOrdering::SeqCst) >= 1);
++    }
+ }
+diff --git a/src-tauri/src/pi_drag.rs b/src-tauri/src/pi_drag.rs
+new file mode 100644
+index 0000000..41d027b
+--- /dev/null
++++ b/src-tauri/src/pi_drag.rs
+@@ -0,0 +1,425 @@
++//! Native Windows Shell drag-and-drop for conversation PNG images onto Figma canvas.
++//! Uses direct FFI to `shell32.dll` (and `ole32.dll` for COM init in tests) with zero new crates.
++
++use std::ffi::c_void;
++use std::os::windows::ffi::OsStrExt;
++use std::path::{Path, PathBuf};
++use std::ptr::null_mut;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::time::SystemTime;
++
++use tauri::{AppHandle, Manager};
++
++pub(super) const MAX_DRAG_IMAGE_BYTES: usize = 16 * 1024 * 1024;
++pub(super) const MAX_DRAG_FILES: usize = 16;
++const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
++const DROPEFFECT_COPY: u32 = 1;
++const S_OK: i32 = 0;
++
++static DRAG_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct Guid {
++    data1: u32,
++    data2: u16,
++    data3: u16,
++    data4: [u8; 8],
++}
++
++// {43826d1e-e718-42ee-bc55-a1e261c37bfe}
++const IID_ISHELLITEM: Guid = Guid {
++    data1: 0x43826d1e,
++    data2: 0xe718,
++    data3: 0x42ee,
++    data4: [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe],
++};
++
++// {b8c0bd9f-ed24-455c-83e6-d5390c4fe8c4}
++const BHID_DATAOBJECT: Guid = Guid {
++    data1: 0xb8c0bd9f,
++    data2: 0xed24,
++    data3: 0x455c,
++    data4: [0x83, 0xe6, 0xd5, 0x39, 0x0c, 0x4f, 0xe8, 0xc4],
++};
++
++// {0000010e-0000-0000-c000-000000000046}
++const IID_IDATAOBJECT: Guid = Guid {
++    data1: 0x0000010e,
++    data2: 0x0000,
++    data3: 0x0000,
++    data4: [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
++};
++
++#[repr(C)]
++struct IUnknownVtbl {
++    query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
++    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
++    release: unsafe extern "system" fn(*mut c_void) -> u32,
++}
++
++#[repr(C)]
++struct IShellItemVtbl {
++    base: IUnknownVtbl,
++    bind_to_handler: unsafe extern "system" fn(
++        *mut c_void,
++        *mut c_void,
++        *const Guid,
++        *const Guid,
++        *mut *mut c_void,
++    ) -> i32,
++}
++
++#[link(name = "shell32")]
++extern "system" {
++    fn SHCreateItemFromParsingName(
++        psz_path: *const u16,
++        pbc: *mut c_void,
++        riid: *const Guid,
++        ppv: *mut *mut c_void,
++    ) -> i32;
++
++    fn SHDoDragDrop(
++        hwnd: *mut c_void,
++        pdtobj: *mut c_void,
++        pdsrc: *mut c_void,
++        dw_effect: u32,
++        pdw_effect: *mut u32,
++    ) -> i32;
++}
++
++/// RAII wrapper for a raw COM interface pointer that always calls `IUnknown::Release` on drop.
++struct ComPtr(*mut c_void);
++
++impl ComPtr {
++    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
++        if ptr.is_null() {
++            None
++        } else {
++            Some(Self(ptr))
++        }
++    }
++
++    fn as_ptr(&self) -> *mut c_void {
++        self.0
++    }
++}
++
++impl Drop for ComPtr {
++    fn drop(&mut self) {
++        unsafe {
++            let vtbl = *(self.0 as *const *const IUnknownVtbl);
++            ((*vtbl).release)(self.0);
++        }
++    }
++}
++
++struct DragGuard;
++
++impl Drop for DragGuard {
++    fn drop(&mut self) {
++        DRAG_IN_PROGRESS.store(false, Ordering::SeqCst);
++    }
++}
++
++pub(super) fn validate_png_bytes(bytes: &[u8]) -> Result<(), &'static str> {
++    if bytes.is_empty() || bytes.len() > MAX_DRAG_IMAGE_BYTES {
++        return Err("图片大小超出限制（单张不超过 16 MiB）。");
++    }
++    if !bytes.starts_with(&PNG_SIGNATURE) {
++        return Err("不是有效的 PNG 图片。");
++    }
++    Ok(())
++}
++
++fn sanitize_prefix(prefix: &str) -> String {
++    let cleaned: String = prefix
++        .chars()
++        .filter(|ch| ch.is_alphanumeric() || *ch == '-' || *ch == '_')
++        .take(32)
++        .collect();
++    if cleaned.is_empty() {
++        "Pi-图片".to_string()
++    } else {
++        cleaned
++    }
++}
++
++fn prune_drag_dir(dir: &Path, keep: &Path) {
++    let Ok(read_dir) = std::fs::read_dir(dir) else {
++        return;
++    };
++    let mut files: Vec<(SystemTime, PathBuf)> = read_dir
++        .filter_map(Result::ok)
++        .filter_map(|entry| {
++            let path = entry.path();
++            if !path.is_file() {
++                return None;
++            }
++            let modified = entry
++                .metadata()
++                .and_then(|m| m.modified())
++                .unwrap_or(SystemTime::UNIX_EPOCH);
++            Some((modified, path))
++        })
++        .collect();
++    if files.len() <= MAX_DRAG_FILES {
++        return;
++    }
++    // Sort oldest first; tie-break by path for deterministic pruning.
++    files.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
++    let mut excess = files.len().saturating_sub(MAX_DRAG_FILES);
++    for (_, path) in files {
++        if excess == 0 {
++            break;
++        }
++        if path == keep {
++            continue;
++        }
++        if std::fs::remove_file(&path).is_ok() {
++            excess -= 1;
++        }
++    }
++}
++
++pub(super) fn materialize_drag_png(
++    dir: &Path,
++    prefix: &str,
++    id: u64,
++    bytes: &[u8],
++) -> Result<PathBuf, String> {
++    validate_png_bytes(bytes).map_err(str::to_string)?;
++    std::fs::create_dir_all(dir).map_err(|e| format!("无法创建拖拽缓存目录：{e}"))?;
++    let safe_prefix = sanitize_prefix(prefix);
++    let file_path = dir.join(format!("{safe_prefix}-{id}.png"));
++    std::fs::write(&file_path, bytes).map_err(|e| format!("无法写入拖拽图片：{e}"))?;
++    prune_drag_dir(dir, &file_path);
++    Ok(file_path)
++}
++
++pub(super) fn cleanup_drag_dir(dir: &Path) {
++    if !dir.exists() {
++        return;
++    }
++    if let Ok(entries) = std::fs::read_dir(dir) {
++        for entry in entries.filter_map(Result::ok) {
++            let path = entry.path();
++            if path.is_file() {
++                let _ = std::fs::remove_file(path);
++            }
++        }
++    }
++    let _ = std::fs::remove_dir(dir);
++}
++
++fn drag_dir_for(app: &AppHandle) -> Option<PathBuf> {
++    app.path()
++        .app_local_data_dir()
++        .ok()
++        .map(|base| base.join("pi-drag"))
++}
++
++fn wide_shell_path(path: &Path) -> Vec<u16> {
++    let raw = path.to_string_lossy();
++    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
++    Path::new(stripped)
++        .as_os_str()
++        .encode_wide()
++        .chain(std::iter::once(0))
++        .collect()
++}
++
++fn create_shell_data_object(path: &Path) -> Result<ComPtr, i32> {
++    let wide = wide_shell_path(path);
++    let mut raw_item: *mut c_void = null_mut();
++    let hr = unsafe {
++        SHCreateItemFromParsingName(wide.as_ptr(), null_mut(), &IID_ISHELLITEM, &mut raw_item)
++    };
++    if hr < 0 {
++        return Err(hr);
++    }
++    let item = unsafe { ComPtr::from_raw(raw_item) }.ok_or(-1)?;
++    let mut raw_data: *mut c_void = null_mut();
++    let hr_bind = unsafe {
++        let vtbl = *(item.as_ptr() as *const *const IShellItemVtbl);
++        ((*vtbl).bind_to_handler)(
++            item.as_ptr(),
++            null_mut(),
++            &BHID_DATAOBJECT,
++            &IID_IDATAOBJECT,
++            &mut raw_data,
++        )
++    };
++    if hr_bind < 0 {
++        return Err(hr_bind);
++    }
++    unsafe { ComPtr::from_raw(raw_data) }.ok_or(-1)
++}
++
++fn perform_shell_drag(path: &Path) -> bool {
++    let Ok(data_object) = create_shell_data_object(path) else {
++        return false;
++    };
++    let mut effect: u32 = 0;
++    let hr = unsafe {
++        SHDoDragDrop(
++            null_mut(),
++            data_object.as_ptr(),
++            null_mut(),
++            DROPEFFECT_COPY,
++            &mut effect,
++        )
++    };
++    hr >= S_OK && effect != 0
++}
++
++pub(super) fn start_file_drag(
++    app: &AppHandle,
++    prefix: &str,
++    id: u64,
++    png_bytes: &[u8],
++) -> bool {
++    if validate_png_bytes(png_bytes).is_err() {
++        return false;
++    }
++    if DRAG_IN_PROGRESS
++        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
++        .is_err()
++    {
++        return false;
++    }
++    let Some(dir) = drag_dir_for(app) else {
++        DRAG_IN_PROGRESS.store(false, Ordering::SeqCst);
++        return false;
++    };
++    let Ok(file_path) = materialize_drag_png(&dir, prefix, id, png_bytes) else {
++        DRAG_IN_PROGRESS.store(false, Ordering::SeqCst);
++        return false;
++    };
++    if app
++        .run_on_main_thread(move || {
++            let _guard = DragGuard;
++            // Avoid hanging inside OLE DoDragDrop if the user already released the button.
++            if !crate::webview2::left_button_down() {
++                return;
++            }
++            let _ = perform_shell_drag(&file_path);
++        })
++        .is_err()
++    {
++        DRAG_IN_PROGRESS.store(false, Ordering::SeqCst);
++        return false;
++    }
++    true
++}
++
++pub(super) fn shut_down(app: &AppHandle) {
++    if let Some(dir) = drag_dir_for(app) {
++        cleanup_drag_dir(&dir);
++    }
++}
++
++#[cfg(test)]
++#[link(name = "ole32")]
++extern "system" {
++    fn CoInitializeEx(pv_reserved: *const c_void, dw_co_init: u32) -> i32;
++    fn CoUninitialize();
++}
++
++#[cfg(test)]
++pub(super) fn smoke_create_shell_data_object(path: &Path) -> Result<(), i32> {
++    const COINIT_APARTMENTTHREADED: u32 = 0x2;
++    let hr_init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED) };
++    let should_uninit = hr_init >= 0;
++    let res = create_shell_data_object(path).map(|_data_obj| ());
++    if should_uninit {
++        unsafe { CoUninitialize() };
++    }
++    res
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use base64::Engine;
++
++    const VALID_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHklEQVR4nGPQCn/2Hx/+UGuBFzOMGjBqwKgBw8UAAMslhR/S6iDKAAAAAElFTkSuQmCC";
++
++    fn valid_png() -> Vec<u8> {
++        base64::engine::general_purpose::STANDARD
++            .decode(VALID_PNG_B64)
++            .unwrap()
++    }
++
++    fn unique_temp_dir(label: &str) -> PathBuf {
++        let nanos = SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .unwrap()
++            .as_nanos();
++        std::env::temp_dir().join(format!(
++            "myfigma-pi-drag-{label}-{}-{nanos}",
++            std::process::id()
++        ))
++    }
++
++    #[test]
++    fn validate_png_bytes_rejects_empty_non_png_and_oversized() {
++        assert!(validate_png_bytes(&[]).is_err());
++        assert!(validate_png_bytes(b"not a png file").is_err());
++        let mut oversized = vec![0u8; MAX_DRAG_IMAGE_BYTES + 1];
++        oversized[..8].copy_from_slice(&PNG_SIGNATURE);
++        assert!(validate_png_bytes(&oversized).is_err());
++        assert!(validate_png_bytes(&valid_png()).is_ok());
++    }
++
++    #[test]
++    fn materialize_drag_png_creates_safe_filename_enforces_max_16_and_cleans_up() {
++        let dir = unique_temp_dir("bounded");
++        let png = valid_png();
++
++        // Unsafe prefix characters must be sanitized and never escape dir
++        let escaped = materialize_drag_png(&dir, "../evil\\name:1", 7, &png).unwrap();
++        assert_eq!(escaped.parent(), Some(dir.as_path()));
++        let name = escaped.file_name().unwrap().to_string_lossy();
++        assert!(name.ends_with("-7.png"), "unexpected filename: {name}");
++        assert!(!name.contains(".."));
++        assert!(!name.contains('\\'));
++        assert!(!name.contains('/'));
++        assert!(!name.contains(':'));
++        assert_eq!(std::fs::read(&escaped).unwrap(), png);
++
++        // Write 20 files -> directory keeps at most MAX_DRAG_FILES (16)
++        for id in 10..30u64 {
++            let p = materialize_drag_png(&dir, "Pi-生成图", id, &png).unwrap();
++            assert!(p.is_file());
++        }
++        let entries: Vec<_> = std::fs::read_dir(&dir)
++            .unwrap()
++            .filter_map(Result::ok)
++            .collect();
++        assert!(
++            entries.len() <= MAX_DRAG_FILES,
++            "expected <= {MAX_DRAG_FILES} drag files, got {}",
++            entries.len()
++        );
++        // Most recent file must still exist
++        assert!(dir.join("Pi-生成图-29.png").is_file());
++
++        // Cleanup removes files and directory
++        cleanup_drag_dir(&dir);
++        assert!(!dir.exists(), "drag dir should be removed after cleanup");
++    }
++
++    #[test]
++    fn shell_item_binds_to_idataobject_on_real_windows() {
++        let dir = unique_temp_dir("com-smoke");
++        let png = valid_png();
++        let file = materialize_drag_png(&dir, "Pi-生成图", 42, &png).unwrap();
++        let res = smoke_create_shell_data_object(&file);
++        cleanup_drag_dir(&dir);
++        assert!(
++            res.is_ok(),
++            "SHCreateItemFromParsingName + BindToHandler(BHID_DataObject) failed: {res:?}"
++        );
++    }
++}
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+index 62e552c..6c0821e 100644
+--- a/src-tauri/src/pi_panel.rs
++++ b/src-tauri/src/pi_panel.rs
+@@ -11,6 +11,8 @@ const ASSET_URL: &str = "http://tauri.localhost/pi-draft.html";
+ #[path = "pi_chat.rs"]
+ mod chat;
+ pub use chat::CloseDecision;
++#[path = "pi_drag.rs"]
++mod drag;
+ #[path = "pi_insert.rs"]
+ mod insert;
+ pub const SIGNAL_HOST: &str = "pi-panel.ligma.invalid";
+@@ -88,6 +90,7 @@ pub fn on_exit_prompt_choice(app: &AppHandle, choice: Option<usize>) -> bool {
+ 
+ pub fn shut_down(app: &AppHandle) {
+     chat::shut_down(app);
++    drag::shut_down(app);
+ }
+ 
+ pub fn apply_theme(app: &AppHandle, theme: &serde_json::Value) {

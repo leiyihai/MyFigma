@@ -1,0 +1,103 @@
+diff --git a/src-tauri/src/pi_panel.js b/src-tauri/src/pi_panel.js
+index 78482bd..cceb54b 100644
+--- a/src-tauri/src/pi_panel.js
++++ b/src-tauri/src/pi_panel.js
+@@ -21,18 +21,18 @@
+     if (!open) return;
+     open = false;
+     last = '';
++    observeSize.disconnect();
++    watched = [];
+     button.setAttribute('aria-pressed', 'false');
+     button.style.background = 'transparent';
+     signal('hide');
+   };
+-  const measure = rail => {
+-    const body = document.querySelector('[data-testid="left-panel-body"]');
+-    if (!body || !rail) return;
+-    const nav = rail.getBoundingClientRect();
++  const visible = node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
++  const fileRegion = (body, nav) => {
+     let node = body;
+     let rect = node.getBoundingClientRect();
+     if (Math.abs(rect.left - nav.right) > 8 || rect.width < 180 || rect.width > 580 || rect.height < 140) return;
+-    // Include the sidebar's header without crossing into the rail, canvas or right panel
++    // Include the File sidebar header if it stays within the same edges
+     for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+       const next = parent.getBoundingClientRect();
+       if (Math.abs(next.left - rect.left) > 1 || Math.abs(next.right - rect.right) > 1 ||
+@@ -40,26 +40,69 @@
+       node = parent;
+       rect = next;
+     }
++    return node;
++  };
++  const adjacentRegion = (rail, nav) => {
++    // Agents has no File anchor. Only inspect siblings of the rail or its same-width wrappers
++    for (let branch = rail; branch.parentElement && branch.parentElement !== document.body; branch = branch.parentElement) {
++      const shell = branch.parentElement;
++      const outer = shell.getBoundingClientRect();
++      if (Math.abs(outer.left - nav.left) > 1) return;
++      if (Math.abs(outer.right - nav.right) <= 1) continue;
++      const candidates = [...shell.children].filter(node => {
++        if (node === branch || !visible(node)) return false;
++        const rect = node.getBoundingClientRect();
++        return rect.right > nav.right + 1 && rect.width > 0 && rect.top < nav.bottom && rect.bottom > nav.top;
++      });
++      if (candidates.length !== 1) return;
++      const [region] = candidates;
++      const rect = region.getBoundingClientRect();
++      // The sibling must fill the rest of a bounded left-side shell, not an editor-wide row
++      if (rect.left < nav.right - 1 || rect.left > nav.right + 8 || Math.abs(rect.right - outer.right) > 1 ||
++          rect.top < nav.top - 1 || Math.abs(rect.bottom - nav.bottom) > 1 || outer.right > innerWidth / 2) return;
++      return region;
++    }
++  };
++  const measure = rail => {
++    if (!rail || !visible(rail)) return;
++    const nav = rail.getBoundingClientRect();
++    if (nav.width <= 0 || nav.height < 140) return;
++    const body = document.querySelector('[data-testid="left-panel-body"]');
++    const node = body && visible(body) ? fileRegion(body, nav) : adjacentRegion(rail, nav);
++    if (!node) return;
++    const rect = node.getBoundingClientRect();
++    // Round inwards; never cover the rail or cross the measured right edge
++    const x = Math.ceil(Math.max(rect.left, nav.right));
++    const y = Math.ceil(Math.max(0, rect.top));
++    const width = Math.floor(rect.right) - x;
++    const height = Math.floor(Math.min(rect.bottom, nav.bottom, innerHeight)) - y;
++    if (x < 20 || x > 128 || y > 160 || width < 180 || width > 580 || height < 140 || x + width > innerWidth / 2) return;
+     if (watched[0] !== rail || watched[1] !== node) {
+       observeSize.disconnect();
+       watched = [rail, node];
+       observeSize.observe(rail);
+       observeSize.observe(node);
+     }
+-    return [rect.left, rect.top, rect.width, rect.height].map(Math.round);
++    return [x, y, width, height];
+   };
+   const update = () => {
+     frame = 0;
+-    const rail = document.querySelector(railSelector);
+-    const bounds = measure(rail);
+-    if (!bounds) {
++    const rails = [...document.querySelectorAll(railSelector)].filter(visible);
++    if (rails.length !== 1) {
+       button.remove();
+       stop();
+       return;
+     }
++    const [rail] = rails;
+     const bottom = rail.querySelector('[data-testid="navigation-bar-bottom-section"]') ?? rail;
+     if (button.parentElement !== bottom) bottom.append(button);
+-    if (open && bounds.join(',') !== last) {
++    if (!open) return;
++    const bounds = measure(rail);
++    if (!bounds) {
++      stop();
++      return;
++    }
++    if (bounds.join(',') !== last) {
+       last = bounds.join(',');
+       signal('place', bounds);
+     }

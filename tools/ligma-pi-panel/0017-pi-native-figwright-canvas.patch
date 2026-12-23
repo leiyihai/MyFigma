@@ -1,0 +1,1066 @@
+diff --git a/src-tauri/src/mcp_bridge.rs b/src-tauri/src/mcp_bridge.rs
+index 33cf042..9f99c87 100644
+--- a/src-tauri/src/mcp_bridge.rs
++++ b/src-tauri/src/mcp_bridge.rs
+@@ -463,6 +463,126 @@ fn eval(app: &AppHandle, tab: u32, script: &str) -> Option<String> {
+     receive.recv_timeout(Duration::from_secs(30)).ok()
+ }
+ 
++#[cfg(target_os = "windows")]
++pub(crate) fn pi_canvas_snapshot(
++    app: &AppHandle,
++    tab: u32,
++    file_key: &str,
++) -> Result<Value, String> {
++    let webview = crate::tabs::scriptable(app, tab).ok_or("原生 Figwright 目标页签不可用。")?;
++    let key = json!(file_key);
++    let snapshot = format!("window.__ligmaMcp?.piCanvas.snapshot({key}) ?? null");
++    let timeout = Duration::from_millis(1200);
++    let mut value = pi_canvas_eval(&webview, snapshot.clone(), timeout)
++        .ok_or("原生 Figwright 未能及时读取目标文件。")?;
++    if value.is_null() {
++        value = pi_canvas_eval(&webview, format!("{}; {snapshot}", runner()), timeout)
++            .ok_or("原生 Figwright 未能及时读取目标文件。")?;
++    }
++    if value["ok"] != true {
++        return Err(value["error"]
++            .as_str()
++            .unwrap_or("无法核对目标文件。")
++            .into());
++    }
++
++    // Ground the scoped adapter in the actual vendored Figwright engine, not a separate MCP endpoint
++    let id = json!(new_id());
++    let start = format!(r#"window.__ligmaMcp?.start({{id:{id},method:"ping"}})"#);
++    if pi_canvas_eval(&webview, start, timeout)
++        .and_then(|v| v.as_str().map(str::to_owned))
++        .as_deref()
++        != Some("ok")
++    {
++        return Err("Ligma 内置 Figwright 未能启动。请确认设计文件已加载后重发。".into());
++    }
++    let limit = Instant::now() + timeout;
++    while Instant::now() < limit {
++        let response = pi_canvas_eval(
++            &webview,
++            format!("window.__ligmaMcp?.take({id}) ?? null"),
++            limit.saturating_duration_since(Instant::now()),
++        );
++        match response {
++            Some(Value::Null) => std::thread::sleep(Duration::from_millis(15)),
++            Some(Value::String(raw)) => {
++                let reply: Value =
++                    serde_json::from_str(&raw).map_err(|_| "无法读取内置 Figwright 回执。")?;
++                if reply["kind"] == "tool-result"
++                    && reply["result"]["fileKey"] == file_key
++                    && reply["result"]["currentPageId"] == value["currentPage"]["id"]
++                {
++                    value["bridgeVersion"] = json!(VERSION.trim());
++                    return Ok(value);
++                }
++                break;
++            }
++            _ => break,
++        }
++    }
++    Err("无法复核内置 Figwright 的文件或页面；请在目标文件内重发。".into())
++}
++
++#[cfg(target_os = "windows")]
++fn pi_canvas_eval(webview: &Webview, script: String, timeout: Duration) -> Option<Value> {
++    let (send, receive) = mpsc::channel();
++    webview
++        .eval_with_callback(script, move |result| {
++            let _ = send.send(result);
++        })
++        .ok()?;
++    serde_json::from_str(&receive.recv_timeout(timeout).ok()?).ok()
++}
++
++#[cfg(target_os = "windows")]
++pub(crate) fn pi_canvas_cancel(app: &AppHandle, tab: u32, turn: u64) {
++    if let Some(webview) = crate::tabs::scriptable(app, tab) {
++        let _ = webview.eval(format!(
++            "window.__ligmaMcp?.piCanvas.cancel({})",
++            json!(turn.to_string())
++        ));
++    }
++}
++
++#[cfg(target_os = "windows")]
++pub(crate) fn pi_canvas_run(app: &AppHandle, tab: u32, id: &str, mut request: Value) -> Value {
++    let Some(webview) = crate::tabs::scriptable(app, tab) else {
++        return json!({ "ok": false, "error": "原目标页签已关闭或不可用，已停止写入。" });
++    };
++    let budget = Duration::from_secs(12);
++    let limit = Instant::now() + budget;
++    let applying = request["operation"] == "apply";
++    request["until"] = json!(now_ms().saturating_add(budget.as_millis() as u64));
++    let unknown = || {
++        json!({ "ok": false, "unknown": applying, "error": if applying {
++        "未收到完整的写入回执，结果未知。已停止，不会自动重试。"
++    } else { "原生 Figwright 读取超时或目标失效。" } })
++    };
++    let id = json!(id);
++    let start = format!("window.__ligmaMcp?.piCanvas.start({id}, {request}) ?? false");
++    match pi_canvas_eval(&webview, start, Duration::from_millis(1500)) {
++        Some(Value::Bool(true)) => {}
++        Some(Value::Bool(false)) => {
++            return json!({ "ok": false, "error": "原生 Figwright 会话已失效或正忙，未写入。" })
++        }
++        _ => return unknown(),
++    }
++    while Instant::now() < limit {
++        std::thread::sleep(Duration::from_millis(30));
++        let remain = limit.saturating_duration_since(Instant::now());
++        match pi_canvas_eval(
++            &webview,
++            format!("window.__ligmaMcp?.piCanvas.take({id}) ?? null"),
++            remain.min(Duration::from_secs(1)),
++        ) {
++            Some(Value::Null) if crate::tabs::scriptable(app, tab).is_some() => {}
++            Some(result @ Value::Object(_)) => return result,
++            _ => break,
++        }
++    }
++    unknown()
++}
++
+ /// `RUNNER_JS` with the plugin's code in it
+ fn runner() -> &'static str {
+     static RUNNER: OnceLock<String> = OnceLock::new();
+@@ -470,6 +590,7 @@ fn runner() -> &'static str {
+         RUNNER_JS
+             .replace("__FIND_HOST__", crate::plugins::FIND_HOST_JS)
+             .replace("__PLUGIN_JS__", PLUGIN_JS)
++            .replace("__PI_CANVAS_FACTORY__", include_str!("pi_canvas_editor.js"))
+     })
+ }
+ 
+@@ -597,7 +718,9 @@ __PLUGIN_JS__
+     logged("end", id, answer);
+   };
+ 
++  __PI_CANVAS_FACTORY__
+   window.__ligmaMcp = {
++    piCanvas: makePiCanvas(current, ready),
+     start({ id, method, params }) {
+       if (!ready()) return "loading";
+       const found = current();
+@@ -638,7 +761,7 @@ __PLUGIN_JS__
+         return JSON.stringify({ tag: BRIDGE, kind: "tool-error", id, code: "INTERNAL_ERROR", message: `The answer couldn't be sent: ${error?.message ?? error}` });
+       }
+     },
+-    busy: () => waiting.size > 0 || Date.now() - lastUsed < BUSY_FOR,
++    busy: () => waiting.size > 0 || window.__ligmaMcp.piCanvas.busy() || Date.now() - lastUsed < BUSY_FOR,
+   };
+ })()"#;
+ 
+diff --git a/src-tauri/src/pi_canvas.rs b/src-tauri/src/pi_canvas.rs
+new file mode 100644
+index 0000000..2c981aa
+--- /dev/null
++++ b/src-tauri/src/pi_canvas.rs
+@@ -0,0 +1,334 @@
++//! The panel's Figwright seam. A turn is bound to the editor that supplied the prompt
++//! and cannot select a different file, even if the active Ligma tab changes
++
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, Mutex};
++
++use serde::{Deserialize, Serialize};
++use serde_json::{json, Value};
++use tauri::{AppHandle, Manager};
++
++use super::Owner;
++
++pub(super) const DIALOG: &str = "myfigma:canvas:1";
++const UNAVAILABLE: &str =
++    "无法连接此消息所在的可编辑 Design 文件。请打开目标文件后重发；不需要启动插件。";
++const READ_ONLY: &str =
++    "本轮没有明确授权画布写入。可发「在 A 页搭建一个界面」或「在当前页创建一个矩形」。";
++const TARGET_UNCLEAR: &str =
++    "无法唯一定位同文件内的目标页面，未写入。请使用页面的确切名称，例如「在『A』页搭建界面」。";
++
++pub(super) struct Source {
++    app: AppHandle,
++    tab: u32,
++    file_key: String,
++    generation: u64,
++}
++
++#[derive(Clone, Deserialize, Serialize)]
++#[serde(rename_all = "camelCase")]
++struct Page {
++    id: String,
++    name: String,
++}
++
++#[derive(Deserialize, Serialize)]
++#[serde(rename_all = "camelCase")]
++struct Document {
++    bridge_version: String,
++    epoch: f64,
++    file_name: String,
++    current_page: Page,
++    pages: Vec<Page>,
++    writable: bool,
++}
++
++impl Source {
++    pub(super) fn capture(app: &AppHandle) -> Option<Self> {
++        let (tab, generation) = {
++            let owner = app.try_state::<Owner>()?;
++            let placement = owner.0.lock().unwrap();
++            (placement.tab?, placement.generation)
++        };
++        if !crate::tabs::pi_panel_source(app, tab) {
++            return None;
++        }
++        let file_key = crate::tabs::file_key_of(app, tab)?;
++        Some(Self {
++            app: app.clone(),
++            tab,
++            generation,
++            file_key,
++        })
++    }
++
++    fn document(&self) -> Result<Document, String> {
++        let document = crate::mcp_bridge::pi_canvas_snapshot(&self.app, self.tab, &self.file_key)?;
++        // A pending snapshot must not authorize a destination after the panel moved
++        let owner = self.app.state::<Owner>();
++        let placement = owner.0.lock().unwrap();
++        if placement.tab != Some(self.tab) || placement.generation != self.generation {
++            return Err(UNAVAILABLE.into());
++        }
++        serde_json::from_value(document).map_err(|_| UNAVAILABLE.into())
++    }
++}
++
++#[derive(Default)]
++struct Transaction {
++    next: u32,
++    confirmed: Vec<Value>,
++    stopped: Option<Value>,
++}
++
++pub(super) struct Turn {
++    id: u64,
++    source: Option<Source>,
++    document: Result<Document, String>,
++    authorized: Result<Page, &'static str>,
++    closed: AtomicBool,
++    transaction: Mutex<Transaction>,
++}
++
++impl Turn {
++    pub(super) fn begin(id: u64, source: Option<Source>, prompt: &str) -> Arc<Self> {
++        let document = source
++            .as_ref()
++            .ok_or_else(|| UNAVAILABLE.into())
++            .and_then(Source::document);
++        let authorized = match &document {
++            Ok(doc) if doc.writable => authorize(doc, prompt).cloned(),
++            Ok(_) => Err("原目标文件不可写。"),
++            Err(_) => Err(UNAVAILABLE),
++        };
++        Arc::new(Self {
++            id,
++            source,
++            document,
++            authorized,
++            closed: AtomicBool::new(false),
++            transaction: Mutex::new(Transaction::default()),
++        })
++    }
++
++    pub(super) fn close(&self) {
++        if !self.closed.swap(true, Ordering::AcqRel) {
++            if let Some(source) = &self.source {
++                crate::mcp_bridge::pi_canvas_cancel(&source.app, source.tab, self.id);
++            }
++        }
++    }
++
++    pub(super) fn call(&self, input: &Value) -> Value {
++        if !input.as_object().is_some_and(|args| {
++            args.keys()
++                .all(|key| matches!(key.as_str(), "operation" | "operations"))
++        }) {
++            return failure("画布调用不能指定文件或改投页面。");
++        }
++        let Ok(mut tx) = self.transaction.try_lock() else {
++            return failure("已有画布调用正在执行，请等待结果后再操作。");
++        };
++        if self.closed.load(Ordering::Acquire) {
++            let mut reply = failure("本轮画布操作已停止。");
++            reply["confirmed"] = json!(tx.confirmed);
++            return reply;
++        }
++        let document = match &self.document {
++            Ok(document) => document,
++            Err(error) => return failure(error),
++        };
++        let Some(source) = &self.source else {
++            return failure(UNAVAILABLE);
++        };
++        let operation = input.get("operation").and_then(Value::as_str);
++        if operation == Some("inspect") {
++            return json!({
++                "ok": true, "bridgeVersion": document.bridge_version, "fileName": document.file_name,
++                "currentPage": document.current_page,
++                "pages": document.pages, "writable": document.writable,
++                "writeTarget": self.authorized.as_ref().ok(), "writeBlocker": self.authorized.as_ref().err(),
++            });
++        }
++        let applying = operation == Some("apply");
++        let (page, operations) = match operation {
++            Some("read") => (
++                self.authorized.as_ref().unwrap_or(&document.current_page),
++                None,
++            ),
++            Some("apply") => {
++                if let Some(stopped) = &tx.stopped {
++                    return stopped.clone();
++                }
++                let page = match &self.authorized {
++                    Ok(page) => page,
++                    Err(reason) => return failure(reason),
++                };
++                let Some(entries) = input["operations"]
++                    .as_array()
++                    .filter(|v| !v.is_empty() && v.len() <= 32)
++                else {
++                    return failure("每次需要提交 1 至 32 项画布操作。");
++                };
++                if tx.confirmed.len() + entries.len() > 96 {
++                    return failure("本轮画布修改已达上限，请重新发送后续指令。");
++                }
++                (page, Some(entries))
++            }
++            _ => return failure("此版本不支持该画布操作。"),
++        };
++        tx.next += 1;
++        let request_id = format!("{}:{}", self.id, tx.next);
++        let mut reply = crate::mcp_bridge::pi_canvas_run(
++            &source.app,
++            source.tab,
++            &request_id,
++            json!({
++                "operation": operation, "operations": operations, "turn": self.id.to_string(),
++                "fileKey": source.file_key, "epoch": document.epoch, "pageId": page.id,
++            }),
++        );
++        if applying {
++            let requested = operations.map_or(0, Vec::len);
++            if let Some(confirmed) = reply["confirmed"]
++                .as_array()
++                .filter(|items| items.len() <= requested)
++            {
++                tx.confirmed.extend(confirmed.iter().cloned());
++            }
++            if reply["ok"] == true && reply["confirmed"].as_array().map(Vec::len) != Some(requested)
++            {
++                reply = json!({ "ok": false, "unknown": true, "error": "无法确认全部写入结果，已停止且不重试。" });
++            }
++            if reply["ok"] != true {
++                reply["confirmed"] = json!(tx.confirmed);
++                tx.stopped = Some(reply.clone());
++            }
++        }
++        reply
++    }
++}
++
++// A model may propose operations, but only the original user's imperative authorizes writing
++fn authorize<'a>(document: &'a Document, prompt: &str) -> Result<&'a Page, &'static str> {
++    let prompt = strip_lead(prompt.trim(), &["/skill:ui-design-figma"]);
++    if [
++        "只读",
++        "仅查看",
++        "不要",
++        "不许",
++        "先别",
++        "不修改",
++        "怎么",
++        "如何",
++        "跨文件",
++        "另一个文件",
++        "其他文件",
++        "另一个稿",
++        "https://",
++        "```",
++    ]
++    .iter()
++    .any(|word| prompt.contains(word))
++    {
++        return Err(READ_ONLY);
++    }
++    let line = prompt.lines().next().unwrap_or_default();
++    let line = strip_lead(line, &["请", "帮我", "麻烦", "现在"]);
++    if let Some(scoped) = line.strip_prefix('在').map(str::trim_start) {
++        let (name, action, quoted) = page_clause(scoped).ok_or(TARGET_UNCLEAR)?;
++        if !edit_action(action) {
++            return Err(READ_ONLY);
++        }
++        if action
++            .match_indices('在')
++            .any(|(i, _)| page_clause(action[i + '在'.len_utf8()..].trim_start()).is_some())
++        {
++            return Err(TARGET_UNCLEAR);
++        }
++        if !quoted && ["当前", "现在的", "本"].contains(&name) {
++            return Ok(&document.current_page);
++        }
++        let mut matches = document.pages.iter().filter(|page| page.name == name);
++        let page = matches.next().ok_or(TARGET_UNCLEAR)?;
++        return if matches.next().is_some() {
++            Err(TARGET_UNCLEAR)
++        } else {
++            Ok(page)
++        };
++    }
++    if edit_action(line)
++        && [
++            "Figma",
++            "画布",
++            "界面",
++            "图层",
++            "矩形",
++            "设计稿",
++            "框架",
++            "当前页",
++        ]
++        .iter()
++        .any(|word| line.contains(word))
++        && !["文件", "页", "在", "到", "另一", "其他"]
++            .iter()
++            .any(|word| line.contains(word))
++    {
++        return Ok(&document.current_page);
++    }
++    Err(READ_ONLY)
++}
++
++fn strip_lead<'a>(mut text: &'a str, words: &[&str]) -> &'a str {
++    while let Some(rest) = words.iter().find_map(|word| text.strip_prefix(word)) {
++        text = rest.trim_start();
++    }
++    text
++}
++
++fn edit_action(text: &str) -> bool {
++    let text = strip_lead(text.trim_start(), &["随便", "请", "帮我", "简单地", "直接"]);
++    [
++        "搭建",
++        "搭个",
++        "搭一个",
++        "创建",
++        "新建",
++        "新增",
++        "加个",
++        "加一个",
++        "画个",
++        "修改",
++        "改一下",
++        "重命名",
++    ]
++    .iter()
++    .any(|word| text.starts_with(word))
++        || text
++            .strip_prefix('把')
++            .is_some_and(|rest| rest.contains("改成"))
++}
++
++fn page_clause(text: &str) -> Option<(&str, &str, bool)> {
++    for (open, close) in [('「', '」'), ('『', '』'), ('“', '”'), ('"', '"')] {
++        if let Some(rest) = text.strip_prefix(open) {
++            let (name, tail) = rest.split_once(close)?;
++            let tail = tail.trim_start();
++            let tail = tail
++                .strip_prefix("页面")
++                .or_else(|| tail.strip_prefix('页'))
++                .unwrap_or(tail);
++            return Some((name, tail, true));
++        }
++    }
++    text.match_indices('页').find_map(|(pos, _)| {
++        let tail = text[pos..]
++            .strip_prefix("页面")
++            .or_else(|| text[pos..].strip_prefix('页'))?;
++        edit_action(tail).then(|| (text[..pos].trim(), tail, false))
++    })
++}
++
++pub(super) fn failure(error: &str) -> Value {
++    json!({ "ok": false, "error": error })
++}
+diff --git a/src-tauri/src/pi_canvas_editor.js b/src-tauri/src/pi_canvas_editor.js
+new file mode 100644
+index 0000000..da810ca
+--- /dev/null
++++ b/src-tauri/src/pi_canvas_editor.js
+@@ -0,0 +1,218 @@
++// Runs inside Ligma's bundled Figwright runner, never in the Pi WebView
++function makePiCanvas(current, ready) {
++  const fail = error => ({ ok: false, error });
++  function file(key) {
++    if (location.origin !== 'https://www.figma.com'
++      || !['design', 'file'].includes(location.pathname.split('/')[1])
++      || location.pathname.split('/')[2] !== key || !ready()) return null;
++    try {
++      const api = current();
++      return api?.fileKey === key && api.editorType === 'figma' ? api : null;
++    } catch {
++      return null;
++    }
++  }
++  const jobs = new Map();
++  const cancelled = new Set();
++  const creators = new Map([
++    ['frame', 'createFrame'], ['section', 'createSection'],
++    ['rectangle', 'createRectangle'], ['text', 'createText'],
++  ]);
++  const fields = new Set(['kind', 'ref', 'nodeId', 'parentId', 'parentRef',
++    'name', 'x', 'y', 'width', 'height', 'fill', 'text', 'fontSize', 'cornerRadius']);
++  const containers = new Set(['PAGE', 'FRAME', 'SECTION', 'COMPONENT']);
++  const inter = { family: 'Inter', style: 'Regular' };
++  const has = (obj, key) => Object.hasOwn(obj, key);
++  const validId = value => typeof value === 'string' && /^[0-9]+:[0-9]+$/.test(value);
++  const validRef = value => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(value);
++  const textError = '画布操作的字段或数值无效，未写入。';
++
++  function target(request) {
++    if (cancelled.has(request.turn) || Date.now() >= request.until) throw Error('画布操作已停止或超时。');
++    const api = file(request.fileKey);
++    if (!api || performance.timeOrigin !== request.epoch) throw Error('原文件已关闭、重新加载或不可用，已停止写入。');
++    const page = api.root.children.find(node => node.id === request.pageId && !node.removed);
++    if (!page) throw Error('原目标页面已失效，已停止写入。');
++    if (request.operation === 'apply' && api.mode !== 'default') throw Error('原目标文件不可写。');
++    return { api, page };
++  }
++
++  function inPage(node, page) {
++    for (let cursor = node, depth = 0; cursor && depth < 128 && !cursor.removed; cursor = cursor.parent, depth++) {
++      if (cursor.type === 'PAGE') return cursor.id === page.id;
++    }
++    return false;
++  }
++
++  function describe(page) {
++    let budget = 96;
++    const nodes = (entries, depth) => {
++      const result = [];
++      for (const n of entries) {
++        if (budget-- <= 0) break;
++        const row = { id: n.id, name: n.name, type: n.type, x: n.x, y: n.y, width: n.width, height: n.height };
++        if (n.type === 'TEXT') row.text = String(n.characters).slice(0, 500);
++        if (n.children && depth > 0) row.children = nodes(n.children, depth - 1);
++        result.push(row);
++      }
++      return result;
++    };
++    return { ok: true, page: { id: page.id, name: page.name }, nodes: nodes(page.children, 2), bounded: true };
++  }
++
++  function validate(ops) {
++    if (!Array.isArray(ops) || ops.length === 0 || ops.length > 32) throw Error(textError);
++    const refs = new Map();
++    for (const op of ops) {
++      if (!op || typeof op !== 'object' || Object.keys(op).some(key => !fields.has(key))) throw Error(textError);
++      if (!creators.has(op.kind) && op.kind !== 'update') throw Error('此版本不支持该写入类型。');
++      if (op.kind === 'update') {
++        if (!validId(op.nodeId) || has(op, 'ref') || has(op, 'parentRef') || has(op, 'parentId')
++          || !Object.keys(op).some(key => key !== 'kind' && key !== 'nodeId')) throw Error(textError);
++      } else if (has(op, 'nodeId') || has(op, 'parentRef') && has(op, 'parentId')) {
++        throw Error(textError);
++      }
++      if (has(op, 'parentId') && !validId(op.parentId)) throw Error(textError);
++      if (has(op, 'parentRef') && !['section', 'frame'].includes(refs.get(op.parentRef))) throw Error(textError);
++      if (has(op, 'ref')) {
++        if (!validRef(op.ref) || refs.has(op.ref)) throw Error(textError);
++        refs.set(op.ref, op.kind);
++      }
++      if (has(op, 'name') && (typeof op.name !== 'string' || !op.name.trim() || op.name.length > 120)) throw Error(textError);
++      if (has(op, 'text') && ((op.kind !== 'text' && op.kind !== 'update')
++        || typeof op.text !== 'string' || op.text.length > 4000)) throw Error(textError);
++      if (has(op, 'fill') && (typeof op.fill !== 'string' || !/^#[0-9a-f]{6}$/i.test(op.fill))) throw Error(textError);
++      for (const [key, min, max] of [['x', -1e5, 1e5], ['y', -1e5, 1e5], ['width', 1, 8192],
++        ['height', 1, 8192], ['fontSize', 1, 512], ['cornerRadius', 0, 4096]]) {
++        if (has(op, key) && (!Number.isFinite(op[key]) || op[key] < min || op[key] > max)) throw Error(textError);
++      }
++    }
++  }
++
++  function change(node, op) {
++    if (op.name !== undefined) node.name = op.name;
++    if (op.x !== undefined) node.x = op.x;
++    if (op.y !== undefined) node.y = op.y;
++    if (op.width !== undefined || op.height !== undefined) node.resize(op.width ?? node.width, op.height ?? node.height);
++    if (op.fill !== undefined) {
++      const color = {};
++      ['r', 'g', 'b'].forEach((channel, i) => { color[channel] = parseInt(op.fill.slice(1 + i * 2, 3 + i * 2), 16) / 255; });
++      node.fills = [{ type: 'SOLID', color }];
++    }
++    if (op.cornerRadius !== undefined) node.cornerRadius = op.cornerRadius;
++    if (op.fontSize !== undefined) node.fontSize = op.fontSize;
++    if (op.text !== undefined) node.characters = op.text;
++  }
++
++  async function apply(request, api, page) {
++    const operations = request.operations;
++    validate(operations);
++    const existing = new Map();
++    const ids = new Set(operations.flatMap(op => [op.parentId, op.nodeId]).filter(Boolean));
++    for (const id of ids) {
++      const node = await api.getNodeByIdAsync(id);
++      if (!inPage(node, page)) throw Error('图层或父容器不在原目标页面，未写入。');
++      existing.set(id, node);
++    }
++    if (operations.some(op => op.kind === 'text')) await api.loadFontAsync(inter);
++    for (const op of operations) {
++      if (op.parentId && !containers.has(existing.get(op.parentId).type)) throw Error('指定的图层不能作为父容器。');
++      if (op.kind === 'update') {
++        const node = existing.get(op.nodeId);
++        if (node.type === 'PAGE') throw Error('不能修改页面本身。');
++        if ((has(op, 'width') || has(op, 'height')) && typeof node.resize !== 'function'
++          || has(op, 'fill') && !('fills' in node)
++          || has(op, 'cornerRadius') && !('cornerRadius' in node)) throw Error('图层不支持指定的属性，未写入。');
++        if (has(op, 'text') || has(op, 'fontSize')) {
++          if (node.type !== 'TEXT' || typeof node.fontName !== 'object') throw Error('仅支持单一字体文本的修改。');
++          await api.loadFontAsync(node.fontName);
++        }
++      } else if ((has(op, 'fontSize') && op.kind !== 'text')
++        || has(op, 'cornerRadius') && !['frame', 'rectangle'].includes(op.kind)) {
++        throw Error(textError);
++      }
++    }
++
++    // Resolve all async reads and fonts first, then check the target again before any mutation
++    const refs = new Map();
++    const confirmed = [];
++    for (const op of operations) {
++      let current;
++      try {
++        current = target(request);
++        if (current.api !== api || current.page.id !== page.id) throw Error('目标已变化，已停止写入。');
++        const bound = op.kind === 'update' ? existing.get(op.nodeId) : op.parentId
++          ? existing.get(op.parentId) : op.parentRef ? refs.get(op.parentRef) : current.page;
++        if (!inPage(bound, current.page)) throw Error('原目标图层已移走或失效，已停止写入。');
++        let node = bound;
++        try {
++          if (op.kind !== 'update') {
++            // Figma creates into currentPage; reparent synchronously before yielding to the editor
++            node = api[creators.get(op.kind)]();
++            bound.appendChild(node);
++            if (op.kind === 'text') node.fontName = inter;
++          }
++          change(node, op);
++        } catch (error) {
++          let unknown = true;
++          if (node !== bound) {
++            try { node.remove(); unknown = false; } catch { /* The renderer cannot confirm rollback */ }
++          }
++          return { ...fail('画布拒绝该项修改，已停止后续写入。'), confirmed, unknown };
++        }
++        if (op.ref) refs.set(op.ref, node);
++        confirmed.push({ id: node.id, name: node.name, kind: op.kind });
++      } catch (error) {
++        return { ...fail(String(error.message)), confirmed };
++      }
++    }
++    return { ok: true, page: { id: page.id, name: page.name }, confirmed };
++  }
++
++  async function run(request) {
++    const { api, page } = target(request);
++    await page.loadAsync?.();
++    const live = target(request);
++    if (request.operation === 'read') return describe(live.page);
++    if (request.operation === 'apply' && live.api === api) return apply(request, api, live.page);
++    return fail('未知画布操作。');
++  }
++
++  return {
++    start(id, request) {
++      for (const [key, job] of jobs) if (job.until + 30000 < Date.now()) jobs.delete(key);
++      if (jobs.has(id) || jobs.size >= 16) return false;
++      const job = { until: request.until, result: null };
++      jobs.set(id, job);
++      run(request).then(result => { job.result = result; }, error => {
++        job.result = fail(error instanceof Error ? error.message : '原生 Figwright 操作失败。');
++      });
++      return true;
++    },
++    take(id) {
++      const result = jobs.get(id)?.result;
++      if (result) jobs.delete(id);
++      return result ?? null;
++    },
++    cancel(turn) {
++      cancelled.add(turn);
++      if (cancelled.size > 64) cancelled.delete(cancelled.values().next().value);
++    },
++    busy: () => [...jobs.values()].some(job => job.result === null && job.until > Date.now()),
++    snapshot(key) {
++      const api = file(key);
++      if (!api) return fail('原生 Figwright 无法读取目标 Design 文件，请确认文件已加载且可访问。');
++      try {
++        const page = node => ({ id: node.id, name: node.name });
++        const pages = api.root.children;
++        if (pages.length > 1000) return fail('页面过多，无法安全核对目标。');
++        return {
++          ok: true, epoch: performance.timeOrigin, fileName: api.root.name,
++          currentPage: page(api.currentPage), pages: pages.map(page), writable: api.mode === 'default',
++        };
++      } catch {
++        return fail('原生 Figwright 无法读取目标 Design 文件。');
++      }
++    },
++  };
++}
+diff --git a/src-tauri/src/pi_canvas_extension.js b/src-tauri/src/pi_canvas_extension.js
+new file mode 100644
+index 0000000..1b28091
+--- /dev/null
++++ b/src-tauri/src/pi_canvas_extension.js
+@@ -0,0 +1,43 @@
++import { Type } from 'typebox';
++
++const step = Type.Object({
++  kind: Type.Union(['frame', 'section', 'rectangle', 'text', 'update'].map(kind => Type.Literal(kind))),
++  ref: Type.Optional(Type.String({ description: 'Name a created container for later steps in this call.' })),
++  parentRef: Type.Optional(Type.String()),
++  parentId: Type.Optional(Type.String({ description: 'Existing container in the authorized page. Omit for top level.' })),
++  nodeId: Type.Optional(Type.String({ description: 'Existing layer ID for update.' })),
++  name: Type.Optional(Type.String()),
++  x: Type.Optional(Type.Number()), y: Type.Optional(Type.Number()),
++  width: Type.Optional(Type.Number()), height: Type.Optional(Type.Number()),
++  fill: Type.Optional(Type.String({ description: 'Solid #RRGGBB fill.' })),
++  text: Type.Optional(Type.String()),
++  fontSize: Type.Optional(Type.Number()),
++  cornerRadius: Type.Optional(Type.Number()),
++}, { additionalProperties: false });
++
++// The embedded host alone handles this tagged request; normal terminal dialogs still cancel
++export default function (pi) {
++  pi.registerTool({
++    name: 'figwright_canvas',
++    label: 'Figwright 画布',
++    description: 'Ligma 原生 Figwright：inspect 核对本轮文件、页面与写入授权；read 读取绑定页的结构；apply 批量创建框架、分区、矩形、文字，或更新该页已有节点。不能切文件或改投页面。',
++    promptSnippet: '用原生 Figwright 读取并按用户授权编辑 Ligma 画布。',
++    promptGuidelines: [
++      '在内嵌 Pi 面板处理 Figma 任务时，使用 figwright_canvas；不要启动 Figma 插件或通过 shell 调用其他桥接。',
++      '先 inspect 核对目标和授权；没有 writeTarget 就不写。apply 后用 read 核对本次修改。',
++      '遇到拒绝或未知写入结果时，不重试、不调用替代工具；告诉用户原因，以及 confirmed 中已确认的改动。',
++    ],
++    parameters: Type.Object({
++      operation: Type.Union([Type.Literal('inspect'), Type.Literal('read'), Type.Literal('apply')]),
++      operations: Type.Optional(Type.Array(step, { minItems: 1, maxItems: 32 })),
++    }, { additionalProperties: false }),
++    executionMode: 'sequential',
++    async execute(_id, params, signal, _onUpdate, ctx) {
++      const value = await ctx.ui.input('myfigma:canvas:1', JSON.stringify(params), { signal });
++      return {
++        content: [{ type: 'text', text: value ?? '{"ok":false,"error":"原生 Figwright 请求已取消。"}' }],
++        details: {},
++      };
++    },
++  });
++}
+diff --git a/src-tauri/src/pi_chat.rs b/src-tauri/src/pi_chat.rs
+index 9f56c06..e9eb0cf 100644
+--- a/src-tauri/src/pi_chat.rs
++++ b/src-tauri/src/pi_chat.rs
+@@ -22,10 +22,11 @@ use windows_core::PWSTR;
+ use crate::pi_rpc::{
+     is_safe_session_file_name, list_sessions_in_dir, parse_usage_extension_record, read_git_branch,
+     resolve_workspace_root, save_last_session, ModelOption, NewSessionOutcome, PiEventHandler,
+-    PiLaunch, PiRpcClient, PromptDisposition, PromptImage, SessionStatsSnapshot, SubscriptionUsage,
+-    SwitchSessionOutcome,
++    PiLaunch, PiRpcClient, PrivateUiJob, PromptDisposition, PromptImage, SessionStatsSnapshot,
++    SubscriptionUsage, SwitchSessionOutcome,
+ };
+ 
++use super::canvas;
+ use super::insert::{self, GeneratedImagePayload, InsertOutcome, InsertProposal};
+ use super::workspace::{create_folder, folder, Workspaces};
+ use super::{ASSET_URL, LABEL};
+@@ -164,6 +165,9 @@ trait PanelTransport: Send + Sync + 'static {
+     fn theme(&self) -> Value {
+         json!({ "font": null })
+     }
++    fn canvas_source(&self) -> Option<canvas::Source> {
++        None
++    }
+     fn copy_text(&self, _text: &str) -> bool {
+         false
+     }
+@@ -200,7 +204,19 @@ impl PanelTransport for TauriPanelTransport {
+ 
+     fn resolve_launch(&self) -> Result<PiLaunch, String> {
+         let session_dir = resolve_session_dir(&self.app)?;
+-        PiLaunch::resolve(session_dir, None, None)
++        PiLaunch::resolve_panel(session_dir, None)
++    }
++
++    fn resolve_workspace_launch(
++        &self,
++        dir: PathBuf,
++        workspace: PathBuf,
++    ) -> Result<PiLaunch, String> {
++        PiLaunch::resolve_panel(dir, Some(workspace))
++    }
++
++    fn canvas_source(&self) -> Option<canvas::Source> {
++        canvas::Source::capture(&self.app)
+     }
+ 
+     fn session_dir(&self) -> Result<PathBuf, String> {
+@@ -415,6 +431,7 @@ impl GeneratedImageStore {
+ struct ChatState {
+     client: Option<Arc<PiRpcClient>>,
+     workspace_candidate: Option<Arc<PiRpcClient>>,
++    canvas_turn: Option<Arc<canvas::Turn>>,
+     sending: bool,
+     busy: bool,
+     stopping: bool,
+@@ -453,6 +470,12 @@ struct ChatState {
+ }
+ 
+ impl ChatState {
++    fn close_canvas_turn(&mut self) {
++        if let Some(turn) = self.canvas_turn.take() {
++            turn.close();
++        }
++    }
++
+     fn reset_turn_image_state(&mut self) {
+         self.turn_input_image_hashes.clear();
+         self.turn_excluded_image_hashes.clear();
+@@ -545,6 +568,26 @@ struct SessionEventSink {
+ }
+ 
+ impl PiEventHandler for SessionEventSink {
++    fn private_ui_job(&self, record: &Value) -> Option<PrivateUiJob> {
++        if record["method"] != "input" || record["title"] != canvas::DIALOG {
++            return None;
++        }
++        let turn = {
++            let state = self.session.state.lock().unwrap();
++            (state.client_epoch == self.epoch && !state.stopping && !state.shutting_down)
++                .then(|| state.canvas_turn.clone())
++                .flatten()
++        };
++        let input = record["placeholder"]
++            .as_str()
++            .filter(|raw| raw.len() <= 64 * 1024)
++            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
++        Some(Box::new(move || match (turn, input) {
++            (Some(turn), Some(input)) => turn.call(&input).to_string(),
++            _ => canvas::failure("没有可用的画布操作或已离开本轮对话。").to_string(),
++        }))
++    }
++
+     fn on_event(&self, record: Value) {
+         let _events = self.session.rpc_events.lock().unwrap();
+         if self.session.state.lock().unwrap().client_epoch == self.epoch {
+@@ -604,6 +647,7 @@ impl PiChatSession {
+         let (client, candidate) = {
+             let mut state = self.state.lock().unwrap();
+             state.shutting_down = true;
++            state.close_canvas_turn();
+             state.client_epoch = 0;
+             state.workspace_switching = false;
+             state.busy = false;
+@@ -1641,8 +1685,10 @@ impl PiChatSession {
+             state.turn_id
+         };
+ 
++        let canvas_source = self.transport.canvas_source();
+         let session = Arc::clone(self);
+         std::thread::spawn(move || {
++            let canvas_turn = canvas::Turn::begin(current_turn_id, canvas_source, &text);
+             let client = match session.ensure_client() {
+                 Ok(client) => client,
+                 Err(err) => {
+@@ -1653,7 +1699,7 @@ impl PiChatSession {
+ 
+             let cancelled_before_send = {
+                 let mut state = session.state.lock().unwrap();
+-                if state.cancel_pending_send {
++                if state.cancel_pending_send || state.shutting_down {
+                     state.cancel_pending_send = false;
+                     state.sending = false;
+                     state.stopping = false;
+@@ -1661,6 +1707,7 @@ impl PiChatSession {
+                     state.buffered_events.clear();
+                     true
+                 } else {
++                    state.canvas_turn = Some(canvas_turn);
+                     false
+                 }
+             };
+@@ -1687,6 +1734,9 @@ impl PiChatSession {
+                         let mut state = session.state.lock().unwrap();
+                         let already_settled = state.settled_turn_id >= current_turn_id;
+                         state.sending = false;
++                        if disposition == PromptDisposition::Handled {
++                            state.close_canvas_turn();
++                        }
+                         state.busy = disposition != PromptDisposition::Handled && !already_settled;
+                         state.buffering_turn = false;
+                         std::mem::take(&mut state.buffered_events)
+@@ -1740,7 +1790,8 @@ impl PiChatSession {
+                 return;
+             }
+             state.stopping = true;
+-            let pending_startup = state.sending && state.client.is_none();
++            let pending_startup = state.sending && state.canvas_turn.is_none();
++            state.close_canvas_turn();
+             if pending_startup {
+                 state.cancel_pending_send = true;
+             }
+@@ -2018,6 +2069,7 @@ impl PiChatSession {
+     fn finish_send_error(&self, request_id: &str, error: &str) {
+         {
+             let mut state = self.state.lock().unwrap();
++            state.close_canvas_turn();
+             state.sending = false;
+             state.stopping = false;
+             state.cancel_pending_send = false;
+@@ -2058,6 +2110,7 @@ impl PiChatSession {
+         {
+             let mut state = self.state.lock().unwrap();
+             state.client = None;
++            state.close_canvas_turn();
+             state.status_loaded = false;
+             state.status_initializing = false;
+             state.switching = false;
+@@ -2338,6 +2391,7 @@ impl PiChatSession {
+                     state.stopping = false;
+                     state.current_assistant_id = None;
+                     state.settled_turn_id = state.turn_id;
++                    state.close_canvas_turn();
+                     state.terminal_dialog_cancelled
+                 };
+                 self.settled_cv.notify_all();
+diff --git a/src-tauri/src/pi_panel.rs b/src-tauri/src/pi_panel.rs
+index d9503e0..7e059dd 100644
+--- a/src-tauri/src/pi_panel.rs
++++ b/src-tauri/src/pi_panel.rs
+@@ -10,6 +10,8 @@ const ASSET_URL: &str = "http://tauri.localhost/pi-draft.html";
+ 
+ #[path = "pi_chat.rs"]
+ mod chat;
++#[path = "pi_canvas.rs"]
++mod canvas;
+ #[path = "pi_workspace.rs"]
+ mod workspace;
+ pub use chat::CloseDecision;
+diff --git a/src-tauri/src/pi_rpc.rs b/src-tauri/src/pi_rpc.rs
+index 3707ca2..4d4d23e 100644
+--- a/src-tauri/src/pi_rpc.rs
++++ b/src-tauri/src/pi_rpc.rs
+@@ -398,7 +398,12 @@ pub fn parse_session_stats(data: Option<&Value>) -> SessionStatsSnapshot {
+     }
+ }
+ 
++pub type PrivateUiJob = Box<dyn FnOnce() -> String + Send>;
++
+ pub trait PiEventHandler: Send + Sync + 'static {
++    fn private_ui_job(&self, _record: &Value) -> Option<PrivateUiJob> {
++        None
++    }
+     fn on_event(&self, record: Value);
+     fn on_exit(&self, message: String);
+ }
+@@ -408,6 +413,19 @@ impl PiLaunch {
+         session_dir: PathBuf,
+         command_override: Option<String>,
+         workspace_override: Option<PathBuf>,
++    ) -> Result<Self, String> {
++        Self::resolve_with_panel(session_dir, command_override, workspace_override, false)
++    }
++
++    pub fn resolve_panel(session_dir: PathBuf, workspace: Option<PathBuf>) -> Result<Self, String> {
++        Self::resolve_with_panel(session_dir, None, workspace, true)
++    }
++
++    fn resolve_with_panel(
++        session_dir: PathBuf,
++        command_override: Option<String>,
++        workspace_override: Option<PathBuf>,
++        panel: bool,
+     ) -> Result<Self, String> {
+         let working_dir = match workspace_override {
+             Some(path) if path.is_dir() => path,
+@@ -417,11 +435,18 @@ impl PiLaunch {
+         // Quota is optional; a failed bridge setup must not block chat
+         let usage_bridge = ensure_usage_bridge(&session_dir).ok();
+         let resume_session = resolve_startup_session(&session_dir);
+-        let standard = standard_args(
++        let mut standard = standard_args(
+             &session_dir,
+             usage_bridge.as_deref(),
+             resume_session.as_deref(),
+         );
++        if panel {
++            let path = session_dir.join("panel-figwright.js");
++            let source = include_str!("pi_canvas_extension.js");
++            if write_panel_extension(&session_dir, &path, source).is_ok() {
++                standard.extend(["-e".into(), path.to_string_lossy().into_owned()]);
++            }
++        }
+ 
+         let override_cmd = command_override
+             .or_else(|| std::env::var("MYFIGMA_PI_COMMAND").ok())
+@@ -438,6 +463,14 @@ impl PiLaunch {
+     }
+ }
+ 
++fn write_panel_extension(dir: &Path, path: &Path, source: &str) -> std::io::Result<()> {
++    std::fs::create_dir_all(dir)?;
++    if std::fs::read_to_string(path).as_deref().ok() != Some(source) {
++        std::fs::write(path, source)?;
++    }
++    Ok(())
++}
++
+ fn ensure_usage_bridge(session_dir: &Path) -> Result<PathBuf, String> {
+     std::fs::create_dir_all(session_dir)
+         .map_err(|e| format!("无法创建 Pi 会话目录：{} ({e})", session_dir.display()))?;
+@@ -1539,7 +1572,7 @@ impl Drop for PiRpcClient {
+     }
+ }
+ 
+-fn dispatch_record(inner: &RpcInner, handler: &dyn PiEventHandler, record: Value) {
++fn dispatch_record(inner: &Arc<RpcInner>, handler: &dyn PiEventHandler, record: Value) {
+     let rec_type = record.get("type").and_then(Value::as_str);
+     if rec_type == Some("response") {
+         if let Some(id) = record.get("id").and_then(Value::as_str) {
+@@ -1554,7 +1587,22 @@ fn dispatch_record(inner: &RpcInner, handler: &dyn PiEventHandler, record: Value
+     if rec_type == Some("extension_ui_request") {
+         let method = record.get("method").and_then(Value::as_str);
+         if matches!(method, Some("select" | "confirm" | "input" | "editor")) {
+-            if let Some(id) = record.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
++            if let Some(id) = record
++                .get("id")
++                .and_then(Value::as_str)
++                .filter(|s| !s.is_empty())
++            {
++                if let Some(job) = handler.private_ui_job(&record) {
++                    let inner = Arc::clone(inner);
++                    let id = id.to_string();
++                    std::thread::spawn(move || {
++                        let value = job();
++                        let _ = inner.write_json_line(&json!({
++                            "type": "extension_ui_response", "id": id, "value": value,
++                        }));
++                    });
++                    return;
++                }
+                 let cancel = json!({
+                     "type": "extension_ui_response",
+                     "id": id,
