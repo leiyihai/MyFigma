@@ -17,19 +17,20 @@
 | [ui-design-prototype](.agents/skills/ui-design-prototype/SKILL.md) | 制作／修改灰阶交互原型或组件画布，并自查 | 当前 HTML 与必要验证缺口，等待反馈 |
 | [ui-design-review](.agents/skills/ui-design-review/SKILL.md) | 只读检查 HTML、Figma 或组件拆分结果 | 按影响排序的问题、位置和证据，不修稿 |
 | [ui-design-figma](.agents/skills/ui-design-figma/SKILL.md) | 首批搭建或基于换皮成果增量补齐 | 按本批交付；有换皮工作时暂停，不重建整套稿 |
+| [ui-design-workspace](.agents/skills/ui-design-workspace/SKILL.md) | 制作中按需整理已有 Figma 画布 | 默认整理当前 Page：分区归位、区内排版与收边，安全替换稿内主组件；不改 UI 或切图 |
 | [ui-design-assets](.agents/skills/ui-design-assets/SKILL.md) | 按当前 Figma 界面整理游戏切图 | 交付独立素材板；明确要求时导出文件 |
 
 单项任务可以直接接手已有成果。制作时自查不必再跑独立检查任务；明确局部修改归对应产物技能，只重新确认受影响的重要决策。
 
 ### DSH
 
-在本项目工作区使用标准模式，从斜杠菜单选择技能，或在消息中输入 `/ui-design-align`、`/ui-design-prototype`、`/ui-design-review`、`/ui-design-figma`、`/ui-design-assets`；`/ui-design` 为主动调用的总入口。可附 `@` 需求文件与辅助说明。单项技能也可按自然语言意图加载，加载不等于修改授权。
+在本项目工作区使用标准模式，从斜杠菜单选择技能，或在消息中输入 `/ui-design-align`、`/ui-design-prototype`、`/ui-design-review`、`/ui-design-figma`、`/ui-design-workspace`、`/ui-design-assets`；`/ui-design` 为主动调用的总入口。可附 `@` 需求文件与辅助说明。单项技能也可按自然语言意图加载，加载不等于修改授权。
 
 例：`/ui-design-review 只检查这份 HTML 的布局与交互，先别改`。具体菜单发现和工具可用性以当前会话为准；项目文档不保证本机 profile 状态，不自动安装插件或关闭同名入口。
 
 ### Pi 与其他客户端
 
-Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能后执行 `/reload`。其他客户端使用各自的技能调用方式；不支持发现时，明确要求 AI 阅读相应技能入口及其参考后执行。不要把 Pi 命令当作 DSH 语法。
+Pi 使用 `/skill:ui-design` 等 `/skill:<技能名>`，已有会话更新技能后执行 `/reload`。整理示例：`/skill:ui-design-workspace 整理当前 Figma 页`；只想看建议时说「看看怎么整理，别改」。其他客户端使用各自的技能调用方式；不支持发现时，明确要求 AI 阅读相应技能入口及其参考后执行。不要把 Pi 命令当作 DSH 语法。
 
 技能未出现时先核对当前工作目录、客户端技能目录、信任设置和同名冲突，再按客户端机制重载。总入口仅供用户主动调用，不出现在模型自动发现列表中是预期行为。
 
