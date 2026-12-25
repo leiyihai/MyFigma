@@ -35,7 +35,7 @@ test('完整导出：complete 为 true，所有缺项与清单为空', () => {
 
   assert.equal(report.complete, true);
   assert.deepEqual(report.issues, []);
-  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 0 });
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 0, compat: 0 });
   assert.equal(report.screens, 1);
   assert.equal(report.layers, 2);
   assert.equal(report.assets, 0);
@@ -67,7 +67,7 @@ test('素材取字节失败只记一项缺项：导出照常产出，报告标�
 
   assert.equal(report.complete, false);
   assert.deepEqual(report.issues, [{ kind: 'asset', name: '背景图', reason: '取图片字节失败：boom' }]);
-  assert.deepEqual(report.issueCounts, { asset: 1, node: 0, paint: 0, font: 0 });
+  assert.deepEqual(report.issueCounts, { asset: 1, node: 0, paint: 0, font: 0, compat: 0 });
   assert.deepEqual(report.missingAssets, [{ name: '背景图', reason: '取图片字节失败：boom' }]);
   assert.deepEqual(report.nodeExportFailures, []);
 
@@ -92,7 +92,7 @@ test('节点导出失败记为节点缺项，不混进素材缺项', () => {
   assert.deepEqual(report.issues, [
     { kind: 'node', name: '叠加面板', reason: '整块贴图导出失败：boom' }
   ]);
-  assert.deepEqual(report.issueCounts, { asset: 0, node: 1, paint: 0, font: 0 });
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 1, paint: 0, font: 0, compat: 0 });
   assert.deepEqual(report.missingAssets, []);
   assert.deepEqual(report.nodeExportFailures, [
     { name: '叠加面板', reason: '整块贴图导出失败：boom' }
@@ -109,7 +109,7 @@ test('未匹配字族只在报告里列出，不算缺项：只有它时仍是�
   assert.deepEqual(report.missingFonts, [{ family: 'Microsoft YaHei', usedBy: '标题文本' }]);
   assert.equal(report.complete, true);
   assert.deepEqual(report.issues, []);
-  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 0 });
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 0, compat: 0 });
   assert.match(html, /data-font-missing="Microsoft YaHei"/);
 });
 
@@ -139,7 +139,7 @@ test('字体子集化失败或字体文件不可用才算字体缺项', () => {
   assert.deepEqual(report.issues, [
     { kind: 'font', name: 'SimHei', reason: '字体子集化失败，已降级为系统字体：坏字体' }
   ]);
-  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 1 });
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 0, font: 1, compat: 0 });
 });
 
 test('同一字族同时未匹配与子集化失败时，只记一条更具体的字体缺项', () => {
@@ -173,7 +173,7 @@ test('填充降级（#dom 覆盖导致角度／菱形渐变被近似）记为 pa
       reason: '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色'
     }
   ]);
-  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 1, font: 0 });
+  assert.deepEqual(report.issueCounts, { asset: 0, node: 0, paint: 1, font: 0, compat: 0 });
   assert.match(html, /data-layer="角度渐变"/, '降级不等于整层丢弃，图层仍照常产出');
 });
 
@@ -206,9 +206,9 @@ test('四类缺项同时存在时，issueCounts 与 issues 由同一批清单一
     fontFailures: [{ family: 'SimHei', style: 'Regular', reason: '坏字体' }]
   });
 
-  assert.deepEqual(report.issueCounts, { asset: 1, node: 1, paint: 1, font: 1 });
+  assert.deepEqual(report.issueCounts, { asset: 1, node: 1, paint: 1, font: 1, compat: 0 });
   assert.deepEqual(report.issues.map(issue => issue.kind), ['asset', 'node', 'paint', 'font']);
-  const counted = { asset: 0, node: 0, paint: 0, font: 0 };
+  const counted = { asset: 0, node: 0, paint: 0, font: 0, compat: 0 };
   for (const issue of report.issues) counted[issue.kind] += 1;
   assert.deepEqual(counted, report.issueCounts, 'issueCounts 必须与 issues 完全一致');
   assert.equal(report.complete, false);

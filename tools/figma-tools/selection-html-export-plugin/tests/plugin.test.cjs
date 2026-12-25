@@ -952,3 +952,259 @@ test('角度渐变被 #dom 覆盖时不再静默降级：快照带降级原因�
     opacity: 1
   });
 });
+
+function closeTo(actual, expected, message) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, `${message || '数值'}：期望 ${expected}，实际 ${actual}`);
+}
+
+test('矢量 Alpha 蒙版进入快照：GROUP 子层坐标归一，蒙版形状保留 windingRule/data', async () => {
+  const writes = [];
+  const maskPathData = 'M 560 0 L 49 0 L 43.5 6.5 L 0 39.5 L 0 439.5 L 7.5 448 L 516 448 Z';
+  const mask = makeNode({
+    type: 'VECTOR', id: '218:11990', name: 'Vector 2',
+    x: 12.5, y: 9.5, width: 565.5, height: 448,
+    fills: [solid(1, 1, 1)], strokes: [solid(0, 0, 0)],
+    isMask: true, maskType: 'ALPHA',
+    vectorPaths: [{ windingRule: 'NONE', data: maskPathData }],
+    relativeTransform: [[1, 0, 12.5], [0, 1, 9.5]]
+  }, writes);
+  const doorLeaf = makeNode({
+    id: '218:12636', name: '门左', x: 20, y: 20, width: 260, height: 430,
+    fills: [solid(0, 0.5, 1)]
+  }, writes);
+  const doorFrame = makeNode({
+    type: 'FRAME', id: '218:12009', name: '开启动画素材',
+    x: 1.6981201171875, y: -3.5196533203125, width: 584.7999877929688, height: 471.03948974609375,
+    fills: [],
+    relativeTransform: [[1, 0, 1.6981201171875], [0, 1, -3.5196533203125]]
+  }, writes, [doorLeaf]);
+  doorLeaf.parent = doorFrame;
+  const group = makeNode({
+    type: 'GROUP', id: '218:12010', name: '开奖动画',
+    x: 12.5, y: 9.5, width: 565.5, height: 448,
+    relativeTransform: [[1, 0, 12.5], [0, 1, 9.5]]
+  }, writes, [mask, doorFrame]);
+  mask.parent = group;
+  doorFrame.parent = group;
+  const inner = makeNode({ id: '1:20', name: '普通子层', x: 20, y: 30, width: 40, height: 20 }, writes);
+  const plainFrame = makeNode({
+    type: 'FRAME', id: '1:19', name: '普通 Frame', x: 700, y: 300, width: 200, height: 100,
+    fills: []
+  }, writes, [inner]);
+  inner.parent = plainFrame;
+  const frame = makeNode({
+    type: 'FRAME', id: '157:7632', name: '召唤秘阵／开池前', x: 0, y: 0, width: 1280, height: 720,
+    fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [plainFrame, group]);
+  plainFrame.parent = frame;
+  group.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  // 跨线程前必须能 JSON 往返：形状只含纯对象，不含任何 Figma 节点引用。
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  const plain = root.children[0];
+  assert.equal(plain.x, 700);
+  assert.equal(plain.children[0].x, 20, '普通 Frame 的子层坐标仍相对父 Frame，不能跟着 GROUP 规则改');
+  assert.equal(plain.children[0].y, 30);
+
+  const doorGroup = root.children[1];
+  assert.equal(doorGroup.kind, 'GROUP');
+  assert.equal(doorGroup.x, 12.5);
+  assert.equal(doorGroup.y, 9.5);
+  assert.deepEqual(doorGroup.children.map(child => child.id), ['218:11990', '218:12009']);
+
+  // GROUP 的直接子层 x/y 与 relativeTransform 平移都是 group 的父坐标系；
+  // 快照统一减掉 group.x/y，生成器才能按 DOM 嵌套直接放。
+  const maskSnap = doorGroup.children[0];
+  closeTo(maskSnap.x, 0, '蒙版 x 归一');
+  closeTo(maskSnap.y, 0, '蒙版 y 归一');
+  assert.equal(maskSnap.transform, undefined, '归一后恒等位移不再写矩阵');
+  assert.equal(maskSnap.isMask, true);
+  assert.equal(maskSnap.maskType, 'ALPHA');
+  assert.deepEqual(maskSnap.maskShape, {
+    kind: 'paths',
+    paths: [{ windingRule: 'NONE', data: maskPathData }]
+  });
+
+  const frameSnap = doorGroup.children[1];
+  closeTo(frameSnap.x, 1.6981201171875 - 12.5, '开启动画素材 x 归一');
+  closeTo(frameSnap.y, -3.5196533203125 - 9.5, '开启动画素材 y 归一');
+  assert.equal(frameSnap.transform, undefined);
+  // FRAME 内部仍是普通父 Frame 坐标，不受 GROUP 归一影响。
+  assert.equal(frameSnap.children[0].x, 20);
+  assert.equal(frameSnap.children[0].y, 20);
+  assert.equal(frameSnap.children[0].name, '门左');
+  assert.deepEqual(env.writes, []);
+});
+
+test('GROUP 里的旋转子层与整块贴图子层同样归一坐标和相对矩阵', async () => {
+  const writes = [];
+  const exports = [];
+  const rotated = makeNode({
+    id: '1:20', name: '旋转门扇', x: 30, y: 40, width: 100, height: 50, rotation: 30,
+    relativeTransform: [[0.8660254, -0.5, 30], [0.5, 0.8660254, 40]],
+    fills: [solid(1, 0, 0)]
+  }, writes);
+  const flat = makeNode({
+    id: '1:21', name: '卡片 #flat', x: 20, y: 30, width: 100, height: 50,
+    relativeTransform: [[1, 0, 20], [0, 1, 30]]
+  }, writes);
+  stubExport(flat, exports);
+  const rotatedFlat = makeNode({
+    id: '1:22', name: '旋转卡片 #flat', x: 40, y: 50, width: 80, height: 60, rotation: 90,
+    relativeTransform: [[0, -1, 40], [1, 0, 50]]
+  }, writes);
+  stubExport(rotatedFlat, exports);
+  const group = makeNode({
+    type: 'GROUP', id: '1:10', name: '组', x: 12.5, y: 9.5, width: 300, height: 200,
+    relativeTransform: [[1, 0, 12.5], [0, 1, 9.5]]
+  }, writes, [rotated, flat, rotatedFlat]);
+  for (const child of group.children) child.parent = group;
+  const frame = makeNode({
+    type: 'FRAME', id: '1:1', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [group]);
+  group.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const groupSnap = JSON.parse(JSON.stringify(snapshot)).root.children[0];
+
+  const rotatedSnap = groupSnap.children[0];
+  assert.equal(rotatedSnap.isFlat, undefined);
+  closeTo(rotatedSnap.x, 17.5, '旋转子层 x');
+  closeTo(rotatedSnap.y, 30.5, '旋转子层 y');
+  assert.equal(rotatedSnap.rotation, 30);
+  const matrix = rotatedSnap.transform;
+  assert.ok(matrix, '旋转子层应有相对矩阵');
+  closeTo(matrix[0], 0.8660254, 'a');
+  closeTo(matrix[1], 0.5, 'b');
+  closeTo(matrix[2], -0.5, 'c');
+  closeTo(matrix[3], 0.8660254, 'd');
+  closeTo(matrix[4], 17.5, '矩阵 tx 归一');
+  closeTo(matrix[5], 30.5, '矩阵 ty 归一');
+
+  const flatSnap = groupSnap.children[1];
+  assert.equal(flatSnap.kind, 'FLAT');
+  assert.equal(flatSnap.isFlat, true);
+  closeTo(flatSnap.x, 7.5, '整块贴图子层 x');
+  closeTo(flatSnap.y, 20.5, '整块贴图子层 y');
+  assert.equal(flatSnap.transform, undefined, '恒等位移的 flat 子层不写矩阵');
+
+  const rotatedFlatSnap = groupSnap.children[2];
+  assert.equal(rotatedFlatSnap.kind, 'FLAT');
+  closeTo(rotatedFlatSnap.x, 27.5, '旋转 flat 子层 x');
+  closeTo(rotatedFlatSnap.y, 40.5, '旋转 flat 子层 y');
+  assert.ok(rotatedFlatSnap.transform, '旋转 flat 子层应带矩阵');
+  closeTo(rotatedFlatSnap.transform[4], 27.5, 'flat 矩阵 tx 归一');
+  closeTo(rotatedFlatSnap.transform[5], 40.5, 'flat 矩阵 ty 归一');
+  assert.deepEqual(writes, []);
+});
+
+test('支持的矢量 Alpha 蒙版保留 DOM，含蒙版的祖先不会被其它自动贴图条件吞掉', async () => {
+  const writes = [];
+  const exports = [];
+  const maskPathData = 'M 0 0 L 100 0 L 100 100 L 0 100 Z';
+  const mask = makeNode({
+    type: 'VECTOR', id: '218:11990', name: 'Vector 2',
+    x: 12.5, y: 9.5, width: 100, height: 100,
+    fills: [solid(1, 1, 1)], isMask: true, maskType: 'ALPHA',
+    vectorPaths: [{ windingRule: 'NONZERO', data: maskPathData }]
+  }, writes);
+  const door = makeNode({
+    type: 'FRAME', id: '218:12009', name: '开启动画素材',
+    x: 12.5, y: 9.5, width: 120, height: 120, fills: [], children: [
+      makeNode({ id: '218:12636', name: '门左', x: 0, y: 0, width: 40, height: 80, fills: [solid(0, 0.5, 1)] }, writes)
+    ]
+  }, writes);
+  const group = makeNode({
+    type: 'GROUP', id: '218:12010', name: '开奖动画',
+    x: 12.5, y: 9.5, width: 100, height: 100
+  }, writes, [mask, door]);
+  mask.parent = group;
+  door.parent = group;
+  // 另一个不可用 CSS 还原的自动贴图触发条件（噪点），它原本会把不透明父 Frame 整块贴图。
+  const noise = makeNode({
+    id: '9:1', name: '噪点装饰', x: 200, y: 20, width: 80, height: 80,
+    effects: [{ type: 'NOISE', visible: true }]
+  }, writes);
+  stubExport(noise, exports);
+  const frame = makeNode({
+    type: 'FRAME', id: '1:1', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [group, noise]);
+  group.parent = frame;
+  noise.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.isFlat, undefined, '不透明父 Frame 不能因为噪点兄弟把支持蒙版的门组一起吞掉');
+  const groupSnap = root.children.find(child => child.id === '218:12010');
+  assert.ok(groupSnap, '门组保持 DOM');
+  assert.equal(groupSnap.isFlat, undefined);
+  const maskSnap = groupSnap.children[0];
+  assert.equal(maskSnap.isMask, true);
+  assert.equal(maskSnap.maskShape.kind, 'paths');
+  assert.equal(groupSnap.children[1].id, '218:12009');
+  assert.equal(groupSnap.children[1].children[0].id, '218:12636');
+
+  const flatNoise = root.children.find(child => child.id === '9:1');
+  assert.equal(flatNoise.kind, 'FLAT');
+  assert.equal(flatNoise.isFlat, true);
+  assert.match(flatNoise.flatReason, /噪点/);
+  assert.deepEqual(exports.map(entry => entry.id), ['9:1']);
+  assert.deepEqual(env.writes, []);
+});
+
+test('不支持的蒙版或读不到轮廓的可见蒙版：按层记入 compatIssues，隐藏层不记', async () => {
+  const writes = [];
+  const vectorChild = makeNode({
+    type: 'VECTOR', id: '216:11988', name: 'Rectangle 6 (angle)',
+    x: 0, y: 0, width: 100, height: 80, fills: [solid(1, 1, 1)]
+  }, writes);
+  const boolMask = makeNode({
+    type: 'BOOLEAN_OPERATION', id: '216:11987', name: '范围',
+    x: 20, y: 20, width: 100, height: 80, fills: [solid(1, 1, 1)],
+    booleanOperation: 'SUBTRACT', isMask: true, maskType: 'ALPHA', children: [vectorChild]
+  }, writes, [vectorChild]);
+  vectorChild.parent = boolMask;
+  const luminanceMask = makeNode({
+    type: 'VECTOR', id: '30:2', name: '亮度蒙版',
+    x: 200, y: 20, width: 60, height: 60, fills: [solid(1, 1, 1)],
+    isMask: true, maskType: 'LUMINANCE',
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 60 0 L 60 60 L 0 60 Z' }]
+  }, writes);
+  const hiddenMask = makeNode({
+    type: 'BOOLEAN_OPERATION', id: '30:3', name: '隐藏蒙版',
+    x: 300, y: 20, width: 60, height: 60, visible: false,
+    fills: [solid(1, 1, 1)], booleanOperation: 'UNION',
+    isMask: true, maskType: 'ALPHA'
+  }, writes);
+  const target = makeNode({ id: '30:4', name: '蒙版后的内容', x: 20, y: 120, width: 100, height: 80, fills: [solid(0, 1, 0)] }, writes);
+  const frame = makeNode({
+    type: 'FRAME', id: '1:1', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [boolMask, luminanceMask, target, hiddenMask]);
+  for (const child of frame.children) child.parent = frame;
+  stubExport(frame, []);
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  assert.ok(snapshot, '兼容缺项不能阻断快照');
+  const issues = snapshot.compatIssues;
+  assert.ok(Array.isArray(issues), '快照消息要带 compatIssues 供生成器汇总');
+  const byId = Object.fromEntries(issues.map(issue => [issue.id, issue]));
+  assert.match(byId['216:11987'].reason, /布尔组合蒙版/);
+  assert.match(byId['30:2'].reason, /LUMINANCE/);
+  assert.equal(byId['30:3'], undefined, '隐藏层不记缺项');
+  assert.equal(issues.some(issue => issue.id === '30:4'), false);
+  // 隐藏蒙版仍保留可序列化字段，但 visible=false 由生成器默认隐藏。
+  const hidden = JSON.parse(JSON.stringify(snapshot)).root.children.find(child => child.id === '30:3');
+  if (hidden) assert.equal(hidden.visible, false);
+  assert.deepEqual(env.writes, []);
+});
