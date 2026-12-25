@@ -287,18 +287,25 @@ test('跳过图层不算缺项：完整导出仍为 true', () => {
   assert.deepEqual(report.issues, []);
 });
 
-test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同一份七段文案', () => {
+test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同一份八段文案并含动效图层约定', () => {
   const { html } = exportWith({ children: [layer({ fill: solid(1, 0, 0) })] });
   const body = promptFromHtml(html);
 
   // 面板「复制提示词」复用的就是这个函数，而 HTML 注释也是它的原样输出。
   assert.equal(body, promptText('v1'));
+  assert.equal(PROMPT_VERSION, 'v4');
   assert.equal(promptText(), promptText(PROMPT_VERSION));
   for (const title of PROMPT_TITLES) {
     assert.ok(body.includes(`【${title}】`), `提示词正文缺少「${title}」`);
     // 提示词只出现在顶部注释里，页面上不再有浮层。
     assert.equal(html.split(title).length - 1, 2, `「${title}」应在注释与工具区说明里各出现一次`);
   }
+  // #105 动效图层约定：data-blend、.layer-mask / data-mask-*、data-model-* 与 data-node-id 保护。
+  assert.match(body, /data-blend/);
+  assert.match(body, /\.layer-mask/);
+  assert.match(body, /data-mask-id/);
+  assert.match(body, /data-model-state/);
+  assert.match(body, /data-node-id/);
   // 文案里不能出现连续连字符，否则顶部注释会被提前截断。
   assert.doesNotMatch(body, /--/);
   assert.equal(PROMPT_SECTIONS.length, PROMPT_TITLES.length);

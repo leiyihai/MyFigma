@@ -127,3 +127,215 @@ test('compatIssues 传入生成器后记入报告与末尾元数据，complete �
   assert.equal(metadata.complete, false);
   assert.equal(metadata.compatIssues.length, 1);
 });
+
+test('#105 布尔 SUBTRACT Alpha 蒙版生成 SVG 蒙版，并将同模式 COLOR_DODGE 提升到 .layer-mask 突破隔离', () => {
+  const outerPath = 'M 0 0 L 581 0 L 581 465 L 0 465 Z';
+  const innerPath = 'M 0 0 L 565.5 0 L 565.5 448 L 0 448 Z';
+  const root = {
+    id: '157:7632',
+    name: '召唤秘阵／开池前',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 700,
+    h: 560,
+    visible: true,
+    fill: { type: 'SOLID', color: { r: 0.1, g: 0.1, b: 0.15 } },
+    children: [
+      {
+        id: '215:763',
+        name: '自动购买边框特效遮罩',
+        kind: 'GROUP',
+        x: 40,
+        y: 40,
+        w: 581,
+        h: 465,
+        visible: true,
+        fill: null,
+        children: [
+          {
+            id: '216:11987',
+            name: '范围',
+            kind: 'VECTOR',
+            x: 0,
+            y: 0,
+            w: 581,
+            h: 465,
+            visible: true,
+            isMask: true,
+            maskType: 'ALPHA',
+            maskShape: {
+              kind: 'boolean',
+              operation: 'SUBTRACT',
+              children: [
+                { x: 0, y: 0, w: 581, h: 465, shape: { kind: 'paths', paths: [{ windingRule: 'NONZERO', data: outerPath }] } },
+                { x: 7.5, y: 9.5, w: 565.5, h: 448, shape: { kind: 'paths', paths: [{ windingRule: 'NONZERO', data: innerPath }] } }
+              ]
+            },
+            children: []
+          },
+          {
+            id: '215:765',
+            name: '旋转点',
+            kind: 'FRAME',
+            x: 103,
+            y: 45,
+            w: 376,
+            h: 376,
+            visible: true,
+            fill: null,
+            children: [
+              {
+                id: '215:746',
+                name: 'Rectangle 5',
+                kind: 'VECTOR',
+                x: -250,
+                y: -180,
+                w: 376,
+                h: 376,
+                visible: true,
+                blendMode: 'COLOR_DODGE',
+                fill: {
+                  type: 'GRADIENT_RADIAL',
+                  gradientTransform: [[1, 0, 0], [0, 1, 0]],
+                  stops: [
+                    { position: 0, color: { r: 1, g: 0.9, b: 0.5, a: 1 } },
+                    { position: 1, color: { r: 1, g: 0.9, b: 0.5, a: 0 } }
+                  ]
+                },
+                children: []
+              },
+              {
+                id: '215:766',
+                name: 'Rectangle 6',
+                kind: 'VECTOR',
+                x: 280,
+                y: 220,
+                w: 376,
+                h: 376,
+                visible: true,
+                blendMode: 'COLOR_DODGE',
+                fill: {
+                  type: 'GRADIENT_RADIAL',
+                  gradientTransform: [[1, 0, 0], [0, 1, 0]],
+                  stops: [
+                    { position: 0, color: { r: 1, g: 0.9, b: 0.5, a: 1 } },
+                    { position: 1, color: { r: 1, g: 0.9, b: 0.5, a: 0 } }
+                  ]
+                },
+                children: []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  };
+
+  const { html, report } = generateExport({ root, meta: maskMeta() });
+
+  // 布尔蒙版自身不画成前景；静态容器带上 data-mask-op 与提升后的 mix-blend-mode。
+  assert.doesNotMatch(html, /data-node-id="216:11987"/);
+  assert.match(html, /class="layer-mask"[^>]*data-mask-id="216:11987"/);
+  assert.match(html, /data-mask-op="SUBTRACT"/);
+  assert.match(html, /data-mask-blend="color-dodge"/);
+  assert.match(html, /class="layer-mask"[^>]*style="[^"]*mix-blend-mode:color-dodge/);
+
+  // 内层高光保留 data-blend 便于定位，但不再重复写 mix-blend-mode（已提升到蒙版容器）。
+  const glow1Tag = html.match(/<div[^>]*data-node-id="215:746"[^>]*>/);
+  assert.ok(glow1Tag);
+  assert.match(glow1Tag[0], /data-blend="color-dodge"/);
+  assert.doesNotMatch(glow1Tag[0], /mix-blend-mode/);
+
+  // SVG data URI 包含外框路径、内框平移与 SVG <mask> 挖空。
+  const decl = html.match(/--mask-01:\s*url\("data:image\/svg\+xml,([^"]+)"\)/);
+  assert.ok(decl);
+  const svg = decodeURIComponent(decl[1]);
+  assert.ok(svg.includes(outerPath));
+  assert.ok(svg.includes(innerPath));
+  assert.match(svg, /<mask\b/);
+  assert.match(svg, /translate\(7\.5 9\.5\)/);
+
+  // 报告与元数据记录完整：无缺项，同时列出 maskLayers 与 blendLayers。
+  assert.equal(report.complete, true);
+  assert.deepEqual(report.maskLayers, [
+    { id: '216:11987', name: '范围', maskType: 'ALPHA', booleanOperation: 'SUBTRACT', blendMode: 'color-dodge' }
+  ]);
+  assert.deepEqual(report.blendLayers.map(b => b.id), ['215:746', '215:766']);
+  const metadata = JSON.parse(html.match(/<script type="application\/json" id="export-metadata">([\s\S]*?)<\/script>/)[1]);
+  assert.deepEqual(metadata.maskLayers, report.maskLayers);
+});
+
+test('#105 同一蒙版子树内混用普通层与混合层无法统一提升时，按层记 compatIssues 不静默', () => {
+  const root = {
+    id: '1:0',
+    name: '混合冲突测试',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 300,
+    h: 200,
+    visible: true,
+    fill: { type: 'SOLID', color: { r: 0.2, g: 0.2, b: 0.2 } },
+    children: [
+      {
+        id: '1:1',
+        name: '蒙版',
+        kind: 'VECTOR',
+        x: 0,
+        y: 0,
+        w: 200,
+        h: 200,
+        visible: true,
+        isMask: true,
+        maskType: 'ALPHA',
+        maskShape: { kind: 'paths', paths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 200 0 L 200 200 L 0 200 Z' }] },
+        children: []
+      },
+      {
+        id: '1:2',
+        name: '混合容器',
+        kind: 'FRAME',
+        x: 0,
+        y: 0,
+        w: 200,
+        h: 200,
+        visible: true,
+        fill: null,
+        children: [
+          {
+            id: '1:3',
+            name: '普通底板',
+            kind: 'VECTOR',
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 100,
+            visible: true,
+            fill: { type: 'SOLID', color: { r: 0.5, g: 0.5, b: 0.5 } },
+            children: []
+          },
+          {
+            id: '1:4',
+            name: '颜色减淡光',
+            kind: 'VECTOR',
+            x: 20,
+            y: 20,
+            w: 80,
+            h: 80,
+            visible: true,
+            blendMode: 'COLOR_DODGE',
+            fill: { type: 'SOLID', color: { r: 1, g: 0.8, b: 0.4 } },
+            children: []
+          }
+        ]
+      }
+    ]
+  };
+
+  const { html, report } = generateExport({ root, meta: maskMeta() });
+  assert.doesNotMatch(html, /data-mask-blend=/, '混用不同混合模式时不能盲目把 COLOR_DODGE 提升到整块蒙版');
+  assert.equal(report.complete, false);
+  assert.equal(report.issueCounts.compat, 1);
+  assert.ok(report.compatIssues.some(i => i.id === '1:4' && /蒙版/.test(i.reason)));
+});

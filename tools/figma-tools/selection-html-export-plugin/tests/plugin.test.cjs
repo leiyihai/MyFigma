@@ -365,7 +365,7 @@ test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，�
 
   assert.equal(delivered.meta.sourceName, '示例文件');
   assert.equal(delivered.meta.pageName, '主页面');
-  assert.equal(delivered.meta.promptVersion, 'v3');
+  assert.equal(delivered.meta.promptVersion, 'v4');
   assert.match(delivered.meta.exportedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
   // 导出只读画布：没有写图层、没有改选区。
@@ -1414,5 +1414,244 @@ test('不支持的蒙版或读不到轮廓的可见蒙版：按层记入 compatI
   // 隐藏蒙版仍保留可序列化字段，但 visible=false 由生成器默认隐藏。
   const hidden = JSON.parse(JSON.stringify(snapshot)).root.children.find(child => child.id === '30:3');
   if (hidden) assert.equal(hidden.visible, false);
+  assert.deepEqual(env.writes, []);
+});
+
+test('#105 布尔 Alpha 蒙版从子矢量路径提取 maskShape，保留旋转点与 COLOR_DODGE 高光不被整块吞掉', async () => {
+  const writes = [];
+  const outerPath = 'M 0 0 L 581 0 L 581 465 L 0 465 Z';
+  const innerPath = 'M 0 0 L 565.5 0 L 565.5 448 L 0 448 Z';
+  const outerVec = makeNode({
+    type: 'VECTOR', id: '216:11988', name: 'Rectangle 6 (angle)',
+    x: 0, y: 0, width: 581, height: 465,
+    vectorPaths: [{ windingRule: 'NONZERO', data: outerPath }],
+    relativeTransform: [[1, 0, 0], [0, 1, 0]]
+  }, writes);
+  const innerVec = makeNode({
+    type: 'VECTOR', id: '216:11989', name: 'Vector 1',
+    x: 7.5, y: 9.5, width: 565.5, height: 448,
+    vectorPaths: [{ windingRule: 'NONZERO', data: innerPath }],
+    relativeTransform: [[1, 0, 7.5], [0, 1, 9.5]]
+  }, writes);
+  const boolMask = makeNode({
+    type: 'BOOLEAN_OPERATION', id: '216:11987', name: '范围',
+    x: 0, y: 0, width: 581, height: 465,
+    fills: [solid(1, 1, 1)],
+    booleanOperation: 'SUBTRACT',
+    isMask: true, maskType: 'ALPHA'
+  }, writes, [outerVec, innerVec]);
+  outerVec.parent = boolMask;
+  innerVec.parent = boolMask;
+
+  const glow1 = makeNode({
+    id: '215:746', name: 'Rectangle 5', x: -250, y: -180, width: 376, height: 376,
+    blendMode: 'COLOR_DODGE',
+    fills: [{
+      type: 'GRADIENT_RADIAL',
+      visible: true,
+      gradientTransform: [[1, 0, 0], [0, 1, 0]],
+      gradientStops: [
+        { position: 0, color: { r: 1, g: 0.9, b: 0.5, a: 1 } },
+        { position: 1, color: { r: 1, g: 0.9, b: 0.5, a: 0 } }
+      ]
+    }]
+  }, writes);
+  const glow2 = makeNode({
+    id: '215:766', name: 'Rectangle 6', x: 280, y: 220, width: 376, height: 376,
+    blendMode: 'COLOR_DODGE',
+    fills: [{
+      type: 'GRADIENT_RADIAL',
+      visible: true,
+      gradientTransform: [[1, 0, 0], [0, 1, 0]],
+      gradientStops: [
+        { position: 0, color: { r: 1, g: 0.9, b: 0.5, a: 1 } },
+        { position: 1, color: { r: 1, g: 0.9, b: 0.5, a: 0 } }
+      ]
+    }]
+  }, writes);
+  const pivot = makeNode({
+    type: 'FRAME', id: '215:765', name: '旋转点',
+    x: 103, y: 45, width: 376, height: 376, fills: []
+  }, writes, [glow1, glow2]);
+  glow1.parent = pivot;
+  glow2.parent = pivot;
+
+  const group = makeNode({
+    type: 'GROUP', id: '215:763', name: '自动购买边框特效遮罩',
+    x: 0, y: 0, width: 581, height: 465
+  }, writes, [boolMask, pivot]);
+  boolMask.parent = group;
+  pivot.parent = group;
+
+  const frame = makeNode({
+    type: 'FRAME', id: '157:7632', name: '召唤秘阵／开池前',
+    x: 0, y: 0, width: 1280, height: 720, fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [group]);
+  group.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  const delivered = JSON.parse(JSON.stringify(snapshot));
+  assert.deepEqual(delivered.compatIssues, [], '受支持的布尔 Alpha 蒙版不报兼容缺项');
+
+  const root = delivered.root;
+  assert.equal(root.isFlat, undefined);
+  const groupSnap = root.children[0];
+  assert.equal(groupSnap.id, '215:763');
+  assert.equal(groupSnap.isFlat, undefined);
+
+  const maskSnap = groupSnap.children[0];
+  assert.equal(maskSnap.id, '216:11987');
+  assert.equal(maskSnap.isFlat, undefined, '受支持的布尔蒙版不能被自动贴图');
+  assert.equal(maskSnap.isMask, true);
+  assert.equal(maskSnap.maskType, 'ALPHA');
+  assert.deepEqual(maskSnap.maskShape, {
+    kind: 'boolean',
+    operation: 'SUBTRACT',
+    children: [
+      { x: 0, y: 0, w: 581, h: 465, shape: { kind: 'paths', paths: [{ windingRule: 'NONZERO', data: outerPath }] } },
+      { x: 7.5, y: 9.5, w: 565.5, h: 448, shape: { kind: 'paths', paths: [{ windingRule: 'NONZERO', data: innerPath }] } }
+    ]
+  });
+
+  const pivotSnap = groupSnap.children[1];
+  assert.equal(pivotSnap.id, '215:765');
+  assert.equal(pivotSnap.children[0].blendMode, 'COLOR_DODGE');
+  assert.equal(pivotSnap.children[1].blendMode, 'COLOR_DODGE');
+  assert.equal(pivotSnap.children[0].fill.type, 'GRADIENT_RADIAL');
+  assert.equal(pivotSnap.children[0].fill.stops[1].color.a, 0);
+  assert.deepEqual(env.writes, []);
+});
+
+test('#105 含非矢量子层的布尔蒙版报 compatIssues，且不吞掉同组受保护的 COLOR_DODGE 子树', async () => {
+  const writes = [];
+  const exports = [];
+  const textChild = makeNode({
+    type: 'TEXT', id: '40:2', name: '文字子层', x: 0, y: 0, width: 100, height: 40,
+    characters: 'HI', fontName: { family: 'Inter', style: 'Regular' }, fontSize: 16
+  }, writes);
+  const badBoolMask = makeNode({
+    type: 'BOOLEAN_OPERATION', id: '40:1', name: '含文本的布尔蒙版',
+    x: 0, y: 0, width: 200, height: 100,
+    fills: [solid(1, 1, 1)],
+    booleanOperation: 'SUBTRACT',
+    isMask: true, maskType: 'ALPHA'
+  }, writes, [textChild]);
+  textChild.parent = badBoolMask;
+  stubExport(badBoolMask, exports);
+
+  const glow = makeNode({
+    id: '40:3', name: '光效', x: 10, y: 10, width: 80, height: 80,
+    blendMode: 'COLOR_DODGE', fills: [solid(1, 0.8, 0.4)]
+  }, writes);
+  const group = makeNode({
+    type: 'GROUP', id: '40:0', name: '边框组', x: 0, y: 0, width: 200, height: 100
+  }, writes, [badBoolMask, glow]);
+  badBoolMask.parent = group;
+  glow.parent = group;
+
+  const frame = makeNode({
+    type: 'FRAME', id: '1:1', name: '主界面', x: 0, y: 0, width: 400, height: 300,
+    fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [group]);
+  group.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.isFlat, undefined, '根帧不能被不支持的布尔蒙版吞掉');
+  assert.equal(root.children[0].isFlat, undefined, '含 COLOR_DODGE 光效的组不能被吞掉');
+  assert.equal(root.children[0].children[1].blendMode, 'COLOR_DODGE', '受保护的光效保持 DOM');
+  assert.ok(snapshot.compatIssues.some(i => i.id === '40:1' && /布尔组合蒙版/.test(i.reason)));
+  assert.deepEqual(env.writes, []);
+});
+
+test('#105 同屏联合回归：宝箱光效 + 开奖门蒙版 + 自动购买边框布尔蒙版同在选区帧内，不被普通布尔图标吞掉', async () => {
+  const writes = [];
+  const exports = [];
+
+  // 1. 宝箱光效
+  const chestGlow = makeNode({
+    id: 'I157:7705;200:4162;192:5417', name: '特效1', blendMode: 'COLOR_DODGE', fills: [solid(0.8, 0.7, 0.3)]
+  }, writes);
+  const chest = makeNode({
+    type: 'FRAME', id: '157:7705', name: '可领取宝箱', x: 40, y: 40, width: 180, height: 150, fills: [solid(0.2, 0.2, 0.2)]
+  }, writes, [chestGlow]);
+  chestGlow.parent = chest;
+
+  // 2. 开奖门矢量 Alpha 蒙版
+  const doorMask = makeNode({
+    type: 'VECTOR', id: '218:11990', name: 'Vector 2', x: 12.5, y: 9.5, width: 565.5, height: 448,
+    isMask: true, maskType: 'ALPHA', vectorPaths: [{ windingRule: 'NONE', data: 'M 0 0 L 565.5 0 L 565.5 448 L 0 448 Z' }]
+  }, writes);
+  const doorLeft = makeNode({ id: '218:12636', name: '门左', x: 0, y: 0, width: 280, height: 448, fills: [solid(0, 0.5, 1)] }, writes);
+  const doorGroup = makeNode({
+    type: 'GROUP', id: '218:12010', name: '开奖动画', x: 12.5, y: 9.5, width: 565.5, height: 448
+  }, writes, [doorMask, doorLeft]);
+  doorMask.parent = doorGroup;
+  doorLeft.parent = doorGroup;
+
+  // 3. 自动购买边框布尔 SUBTRACT Alpha 蒙版 + 旋转点 COLOR_DODGE
+  const outerVec = makeNode({
+    type: 'VECTOR', id: '216:11988', name: 'Rectangle 6 (angle)', x: 0, y: 0, width: 581, height: 465,
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 581 0 L 581 465 L 0 465 Z' }]
+  }, writes);
+  const innerVec = makeNode({
+    type: 'VECTOR', id: '216:11989', name: 'Vector 1', x: 7.5, y: 9.5, width: 565.5, height: 448,
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 565.5 0 L 565.5 448 L 0 448 Z' }]
+  }, writes);
+  const borderMask = makeNode({
+    type: 'BOOLEAN_OPERATION', id: '216:11987', name: '范围', x: 0, y: 0, width: 581, height: 465,
+    booleanOperation: 'SUBTRACT', isMask: true, maskType: 'ALPHA'
+  }, writes, [outerVec, innerVec]);
+  outerVec.parent = borderMask;
+  innerVec.parent = borderMask;
+  const borderGlow = makeNode({
+    id: '215:746', name: 'Rectangle 5', x: -250, y: -180, width: 376, height: 376, blendMode: 'COLOR_DODGE',
+    fills: [solid(1, 0.9, 0.5)]
+  }, writes);
+  const pivot = makeNode({
+    type: 'FRAME', id: '215:765', name: '旋转点', x: 103, y: 45, width: 376, height: 376, fills: []
+  }, writes, [borderGlow]);
+  borderGlow.parent = pivot;
+  const borderGroup = makeNode({
+    type: 'GROUP', id: '215:763', name: '自动购买边框特效遮罩', x: 0, y: 0, width: 581, height: 465
+  }, writes, [borderMask, pivot]);
+  borderMask.parent = borderGroup;
+  pivot.parent = borderGroup;
+
+  // 4. 非蒙版普通布尔图标（应单独贴图，不吞掉根帧）+ 不兼容效果混合层
+  const plainBoolIcon = makeNode({
+    type: 'BOOLEAN_OPERATION', id: '208:340', name: 'Union', x: 600, y: 10, width: 49, height: 28,
+    booleanOperation: 'UNION', fills: [solid(1, 1, 1)]
+  }, writes);
+  stubExport(plainBoolIcon, exports);
+  const coin = makeNode({
+    id: 'I157:7984;12:244', name: '床币', x: 660, y: 10, width: 36, height: 36, fills: [solid(0.7, 0.6, 0.5)],
+    effects: [{ type: 'DROP_SHADOW', visible: true, blendMode: 'LINEAR_DODGE', color: { r: 0.7, g: 0.6, b: 0.5, a: 1 }, offset: { x: 0, y: 0 }, radius: 12, spread: 2 }]
+  }, writes);
+
+  const frame = makeNode({
+    type: 'FRAME', id: '157:7632', name: '召唤秘阵／开池前', x: 0, y: 0, width: 1280, height: 720,
+    fills: [solid(0.1, 0.1, 0.15)]
+  }, writes, [chest, doorGroup, borderGroup, plainBoolIcon, coin]);
+  for (const child of frame.children) child.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+
+  const delivered = JSON.parse(JSON.stringify(snapshot));
+  const root = delivered.root;
+  assert.equal(root.isFlat, undefined, '根帧不被普通布尔图标吞掉');
+  assert.equal(root.children[0].isFlat, undefined, '宝箱保持 DOM');
+  assert.equal(root.children[1].isFlat, undefined, '开奖门组保持 DOM');
+  assert.equal(root.children[2].isFlat, undefined, '自动购买边框组保持 DOM');
+  assert.equal(root.children[2].children[0].maskShape.kind, 'boolean');
+  assert.equal(root.children[3].isFlat, true, '只有非蒙版普通布尔图标被单独整块贴图');
+  assert.deepEqual(exports.map(e => e.id), ['208:340']);
+  assert.equal(root.children[4].compatIssues.length, 1, '床币的不兼容效果混合按层上报');
   assert.deepEqual(env.writes, []);
 });
