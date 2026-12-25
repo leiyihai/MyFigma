@@ -1416,24 +1416,51 @@ async function renderModelToCanvas(
   let animTime = startTime;
   let lastTs = 0;
   let stopped = false;
+  let scheduled = false;
   let pendingSync: WebGLSync | null = null;
   const hasSync = typeof gl.fenceSync === 'function';
+  const isScreenHidden = (): boolean => Boolean(canvas.closest('.screen[hidden]'));
+  const schedule = (): void => {
+    if (stopped || scheduled || !canvas.isConnected) return;
+    if (document.hidden || isScreenHidden()) return;
+    scheduled = true;
+    window.requestAnimationFrame(step);
+  };
+  const onVisibilityOrScreen = (): void => {
+    if (stopped || !canvas.isConnected) {
+      document.removeEventListener('visibilitychange', onVisibilityOrScreen);
+      document.removeEventListener('screenchange', onVisibilityOrScreen);
+      return;
+    }
+    if (!document.hidden && !isScreenHidden()) {
+      lastTs = 0;
+      schedule();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityOrScreen);
+  document.addEventListener('screenchange', onVisibilityOrScreen);
   const step = (ts: number): void => {
+    scheduled = false;
     if (stopped || !canvas.isConnected) {
       if (pendingSync) { gl.deleteSync(pendingSync); pendingSync = null; }
       return;
     }
     try {
-      // 隐藏层或后台标签页暂停绘制，重新显示时立刻恢复播放
-      if (document.hidden || (canvas.clientWidth === 0 && canvas.clientHeight === 0)) {
+      // 非当前屏或后台标签页完全暂停 rAF，切回时由 screenchange / visibilitychange 唤醒
+      if (document.hidden || isScreenHidden()) {
         lastTs = 0;
-        window.requestAnimationFrame(step);
+        return;
+      }
+      // 图层自身或祖先 data-hidden 隐藏时跳过绘制，重新显示时立刻恢复播放
+      if (canvas.clientWidth === 0 && canvas.clientHeight === 0) {
+        lastTs = 0;
+        schedule();
         return;
       }
       // 防止软件渲染或低速 GPU 命令队列积压：上一帧未栅格化完时不叠帧
       if (pendingSync) {
         if (gl.getSyncParameter(pendingSync, gl.SYNC_STATUS) === gl.UNSIGNALED) {
-          window.requestAnimationFrame(step);
+          schedule();
           return;
         }
         gl.deleteSync(pendingSync);
@@ -1460,14 +1487,14 @@ async function renderModelToCanvas(
         }
       }
       lastTs = ts;
-      window.requestAnimationFrame(step);
+      schedule();
     } catch (error) {
       stopped = true;
       if (pendingSync) { gl.deleteSync(pendingSync); pendingSync = null; }
       onRuntimeError(error);
     }
   };
-  window.requestAnimationFrame(step);
+  schedule();
 
   return {
     state: 'playing',

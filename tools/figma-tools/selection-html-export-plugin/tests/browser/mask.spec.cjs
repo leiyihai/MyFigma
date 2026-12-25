@@ -229,6 +229,8 @@ test.describe('面板兼容缺项回报', () => {
 
     await expect(page.locator('#result')).toBeVisible();
     await expect(page.locator('#report-completeness')).toContainText('有缺项导出');
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-missing-row')).toBeVisible();
     await expect(page.locator('#report-missing')).toContainText('范围');
     await expect(page.locator('#status')).toContainText('1 项兼容缺项');

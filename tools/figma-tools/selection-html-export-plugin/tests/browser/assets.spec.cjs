@@ -225,9 +225,11 @@ test.describe('面板素材', () => {
 
     await expect(page.locator('#result')).toBeVisible();
     await expect(page.locator('#report-assets')).toHaveText('1');
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-downscaled-row')).toBeHidden();
     await expect(page.locator('#report-missing-row')).toBeHidden();
-    await expect(page.locator('#status')).toContainText('导出完成');
+    await expect(page.locator('#status')).toContainText('已自动触发下载（完整导出）');
 
     const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
     const saved = await readFile(await file.path(), 'utf8');
@@ -259,6 +261,8 @@ test.describe('面板素材', () => {
     await postToUI(page, { type: 'assets-done', missing: [] });
 
     await expect(page.locator('#result')).toBeVisible();
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-downscaled-row')).toBeVisible();
     await expect(page.locator('#report-downscaled')).toContainText('4200×8');
     await expect(page.locator('#report-downscaled')).toContainText('4096×8');
@@ -317,6 +321,8 @@ test.describe('面板素材', () => {
     await expect(page.locator('#result')).toBeVisible();
     await expect(page.locator('#report-assets')).toHaveText('1', '好图照常内嵌，素材数只算成功的一张');
     await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 1 项');
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-missing-row')).toBeVisible();
     await expect(page.locator('#report-missing')).toContainText('坏图');
     await expect(page.locator('#status')).toContainText('素材缺失');
@@ -345,6 +351,8 @@ test.describe('面板素材', () => {
 
     await expect(page.locator('#result')).toBeVisible();
     await expect(page.locator('#report-assets')).toHaveText('0');
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-missing-row')).toBeVisible();
     await expect(page.locator('#report-missing')).toContainText('缺图');
     await expect(page.locator('#status')).toContainText('素材缺失');

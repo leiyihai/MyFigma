@@ -366,6 +366,8 @@ test('面板导出时展示混合兼容缺项并忽略隐藏层的不兼容混�
 
   await expect(page.locator('#result')).toBeVisible();
   await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 2 项');
+  await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+  await page.locator('#report-details > summary').click();
   await expect(page.locator('#report-dynamic-row')).toBeVisible();
   await expect(page.locator('#report-dynamic')).toHaveText('混合 1');
   expect(await page.locator('#report-dynamic').getAttribute('title')).toContain('混合｜宝箱光效（COLOR_DODGE → color-dodge）');
@@ -632,6 +634,8 @@ test('面板同时区分展示保留动态层（混合／蒙版／3D 模型）�
   await postToUI(page, { type: 'assets-done', missing: [] });
 
   await expect(page.locator('#result')).toBeVisible();
+  await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+  await page.locator('#report-details > summary').click();
   await expect(page.locator('#report-dynamic-row')).toBeVisible();
   await expect(page.locator('#report-dynamic')).toHaveText('混合 1 · 蒙版 1 · 3D 模型 1');
   const dynTitle = await page.locator('#report-dynamic').getAttribute('title');

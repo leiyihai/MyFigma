@@ -410,11 +410,13 @@ test.describe('面板', () => {
     await expect(page.locator('#report-layers')).toHaveText(String(LAYERS));
     await expect(page.locator('#report-assets')).toHaveText('0');
     await expect(page.locator('#report-bytes')).toHaveText(/\d+(\.\d)? (B|KB)/);
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-frame')).toHaveText('主界面 · 800 × 600');
     // 构建产物里没有字体包时，面板说明用系统字体名渲染。
     await expect(page.locator('#report-fonts')).toHaveText('未放置字体，使用系统字体名');
     await expect(page.locator('#report-missing-row')).toBeHidden();
-    await expect(page.locator('#status')).toContainText('导出完成');
+    await expect(page.locator('#status')).toContainText('已自动触发下载（完整导出）');
     await expect(runButton).toBeEnabled();
 
     const download = page.locator('#download');
@@ -469,10 +471,12 @@ test.describe('面板', () => {
     await expect(page.locator('#report-layers')).toHaveText(String(LAYERS));
     await expect(page.locator('#report-completeness')).toHaveText('完整导出');
     await expect(page.locator('#report-completeness')).toHaveClass(/\bok\b/);
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-missing-row')).toBeHidden();
     await expect(page.locator('#report-hidden-row')).toBeHidden();
     await expect(page.locator('#report-skipped-row')).toBeHidden();
-    await expect(page.locator('#status')).toContainText('导出完成（完整）');
+    await expect(page.locator('#status')).toContainText('已自动触发下载（完整导出）');
 
     const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
     const saved = await readFile(await file.path(), 'utf8');
@@ -518,6 +522,8 @@ test.describe('面板', () => {
     // 只有素材缺项算缺项；未匹配字族单独列在「未匹配字族」行，不算「有缺项」。
     await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 1 项');
     await expect(page.locator('#report-completeness')).toHaveClass(/\bwarn\b/);
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-missing-row')).toBeVisible();
     await expect(page.locator('#report-missing')).toContainText('背景图');
     await expect(page.locator('#report-missing')).not.toContainText('Microsoft YaHei');

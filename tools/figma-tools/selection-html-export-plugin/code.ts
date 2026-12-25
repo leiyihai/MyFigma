@@ -56,9 +56,11 @@ import { PROMPT_VERSION } from './src/prompt';
 
 type PluginMessage = { type?: string };
 
+type SelectionFrameInfo = { id: string; name: string; width: number; height: number };
+
 type SelectionState =
-  | { state: 'ready'; frame: { id: string; name: string; width: number; height: number } }
-  | { state: 'invalid'; reason: 'empty' | 'multiple' | 'group' | 'not-frame'; message: string };
+  | { state: 'ready'; frame: SelectionFrameInfo; frames: SelectionFrameInfo[] }
+  | { state: 'invalid'; reason: 'empty' | 'group' | 'not-frame' | 'mixed'; message: string };
 
 type FillInfo = {
   fills: SnapshotFill[];
@@ -103,7 +105,7 @@ type MissingAssetMessage = {
 const ASSET_BATCH_BYTES = 2 * 1024 * 1024;
 const ASSET_BATCH_ITEMS = 16;
 
-const INVALID_SELECTION = '请只选一个 Frame';
+const INVALID_SELECTION = '请选择一个或多个 Frame';
 
 /** Pigma 3D 共享插件数据的命名空间与键（#106，只读）。 */
 const PIGMA_NAMESPACE = 'ligma';
@@ -955,34 +957,85 @@ function snapshotNode(
   return snapshot;
 }
 
+/**
+ * 多选 Frame 按画布坐标从左到右、从上到下排序：
+ * 先按 y 升序分桶成行（y 落在当前行高度一半容差内归为同一行），行内再按 x 升序，保证严格传递性。
+ */
+function sortFramesByCanvas(nodes: readonly SceneNode[]): SceneNode[] {
+  if (nodes.length <= 1) return [...nodes];
+  const byY = [...nodes].sort((a, b) => {
+    const dy = finite(a.y) - finite(b.y);
+    if (Math.abs(dy) > 0.01) return dy;
+    const dx = finite(a.x) - finite(b.x);
+    if (Math.abs(dx) > 0.01) return dx;
+    return a.id.localeCompare(b.id);
+  });
+  const rows: { anchorY: number; minH: number; items: SceneNode[] }[] = [];
+  for (const node of byY) {
+    const y = finite(node.y);
+    const h = Math.max(1, finite(node.height));
+    const last = rows[rows.length - 1];
+    if (last && y - last.anchorY <= Math.min(last.minH, h) * 0.5) {
+      last.items.push(node);
+      if (h < last.minH) last.minH = h;
+    } else {
+      rows.push({ anchorY: y, minH: h, items: [node] });
+    }
+  }
+  const result: SceneNode[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => {
+      const dx = finite(a.x) - finite(b.x);
+      if (Math.abs(dx) > 0.01) return dx;
+      const dy = finite(a.y) - finite(b.y);
+      if (Math.abs(dy) > 0.01) return dy;
+      return a.id.localeCompare(b.id);
+    });
+    result.push(...row.items);
+  }
+  return result;
+}
+
 function inspectSelection(): SelectionState {
   const selection = figma.currentPage.selection;
   if (selection.length === 0) {
     return { state: 'invalid', reason: 'empty', message: `${INVALID_SELECTION}。当前没有选中任何对象。` };
   }
-  if (selection.length > 1) {
+  if (selection.length === 1) {
+    const node = selection[0];
+    if (node.type === 'GROUP') {
+      return {
+        state: 'invalid', reason: 'group',
+        message: `${INVALID_SELECTION}。当前选中的是组「${node.name}」，请在组内选中 Frame 再导出。`
+      };
+    }
+    if (node.type !== 'FRAME') {
+      return {
+        state: 'invalid', reason: 'not-frame',
+        message: `${INVALID_SELECTION}。当前选中的是「${node.name}」，它不是 Frame。`
+      };
+    }
+    const frame: SelectionFrameInfo = { id: node.id, name: node.name, width: finite(node.width), height: finite(node.height) };
+    return { state: 'ready', frame, frames: [frame] };
+  }
+  const nonFrames = selection.filter(node => node.type !== 'FRAME');
+  if (nonFrames.length > 0) {
+    const previewNames = nonFrames.slice(0, 3).map(node => `「${node.name}」`).join('、');
+    const suffix = nonFrames.length > 3 ? ` 等 ${nonFrames.length} 个对象` : '';
     return {
-      state: 'invalid', reason: 'multiple',
-      message: `${INVALID_SELECTION}。当前选中了 ${selection.length} 个对象，请只保留一个 Frame。`
+      state: 'invalid',
+      reason: 'mixed',
+      message: `${INVALID_SELECTION}。当前选区混入了非 Frame 对象：${previewNames}${suffix}，请取消它们后再导出。`
     };
   }
-  const node = selection[0];
-  if (node.type === 'GROUP') {
-    return {
-      state: 'invalid', reason: 'group',
-      message: `${INVALID_SELECTION}。当前选中的是组「${node.name}」，请在组内选中一个 Frame 再导出。`
-    };
-  }
-  if (node.type !== 'FRAME') {
-    return {
-      state: 'invalid', reason: 'not-frame',
-      message: `${INVALID_SELECTION}。当前选中的是「${node.name}」，它不是 Frame。`
-    };
-  }
-  return {
-    state: 'ready',
-    frame: { id: node.id, name: node.name, width: finite(node.width), height: finite(node.height) }
-  };
+  const sorted = sortFramesByCanvas(selection);
+  const frames: SelectionFrameInfo[] = sorted.map(node => ({
+    id: node.id,
+    name: node.name,
+    width: finite(node.width),
+    height: finite(node.height)
+  }));
+  return { state: 'ready', frame: frames[0], frames };
 }
 
 function postSelection(): void {
@@ -1002,7 +1055,7 @@ function exportMeta(): ExportMeta {
  * 主线程取素材字节：图片按 hash 去重、分批发给 UI；整块贴图的位图在这里用
  * `exportAsync` 现场导出（#65）。单张失败只记缺项，不中断整次导出。
  */
-async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAssetTask>): Promise<void> {
+async function postImageAssets(roots: NodeSnapshot[], flatTasks: Map<string, FlatAssetTask>): Promise<void> {
   const missing: MissingAssetMessage[] = [];
   let batch: AssetMessageItem[] = [];
   let batchBytes = 0;
@@ -1018,7 +1071,19 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
     if (batchBytes >= ASSET_BATCH_BYTES || batch.length >= ASSET_BATCH_ITEMS) flush();
   };
 
-  for (const usage of collectImageUsages(root)) {
+  const combinedRoot: NodeSnapshot = {
+    id: '__roots__',
+    name: '',
+    kind: 'GROUP',
+    x: 0,
+    y: 0,
+    w: 0,
+    h: 0,
+    visible: true,
+    fill: null,
+    children: roots
+  };
+  for (const usage of collectImageUsages(combinedRoot)) {
     const flat = flatTasks.get(usage.hash);
     if (flat) {
       try {
@@ -1162,51 +1227,63 @@ async function exportSelection(): Promise<void> {
     return;
   }
   const selection = figma.currentPage.selection;
-  const node = selection.length === 1 ? selection[0] : null;
-  if (!node || node.type !== 'FRAME' || node.id !== preview.frame.id) {
+  const sortedNodes = selection.length > 0 && selection.every(item => item.type === 'FRAME')
+    ? sortFramesByCanvas(selection)
+    : null;
+  const selectionMatches =
+    sortedNodes !== null &&
+    sortedNodes.length === preview.frames.length &&
+    sortedNodes.every((item, idx) => item.id === preview.frames[idx].id);
+  if (!sortedNodes || !selectionMatches) {
     figma.ui.postMessage({
       type: 'export-failed',
-      message: `${INVALID_SELECTION}。选区在导出前发生了变化，请重新选择一个 Frame。`
+      message: `${INVALID_SELECTION}。选区在导出前发生了变化，请重新选择后再导出。`
     });
     return;
   }
-  let snapshot: NodeSnapshot;
+  const snapshots: NodeSnapshot[] = [];
   const flatTasks = new Map<string, FlatAssetTask>();
+  const screenFlatReasons: Map<string, string>[] = [];
   try {
-    // 先抽判定事实、跑纯函数规则，再拍快照：命中的子树收成 FLAT 节点，不再递归子层。
-    const nodesById = new Map<string, SceneNode>();
-    const facts = collectFlatFacts(node, nodesById);
-    const plan = planFlatten(facts);
-    const flatReasons = new Map<string, string>();
-    for (const target of plan.targets) {
-      const targetNode = nodesById.get(target.id);
-      if (!targetNode) {
-        flatReasons.set(target.id, target.reason);
-        continue;
+    for (const node of sortedNodes) {
+      // 先抽判定事实、跑纯函数规则，再拍快照：命中的子树收成 FLAT 节点，不再递归子层。
+      const nodesById = new Map<string, SceneNode>();
+      const facts = collectFlatFacts(node, nodesById);
+      const plan = planFlatten(facts);
+      const flatReasons = new Map<string, string>();
+      for (const target of plan.targets) {
+        const targetNode = nodesById.get(target.id);
+        if (!targetNode) {
+          flatReasons.set(target.id, target.reason);
+          continue;
+        }
+        const hash = `${FLAT_HASH_PREFIX}${target.id}`;
+        // 合成底色从 boundary 自身填充推导；无可见填充的透明子树保留透明通道，不铺不透明底。
+        const background = flatBackground(targetNode);
+        const task: FlatAssetTask = { hash, node: targetNode };
+        if (background.color) task.background = background.color;
+        flatTasks.set(hash, task);
+        flatReasons.set(
+          target.id,
+          background.approximate && background.color
+            ? `${target.reason}；背景为近似色（图层自身不是不透明纯色，用 ${background.color} 铺底）`
+            : target.reason
+        );
       }
-      const hash = `${FLAT_HASH_PREFIX}${target.id}`;
-      // 合成底色从 boundary 自身填充推导；无可见填充的透明子树保留透明通道，不铺不透明底。
-      const background = flatBackground(targetNode);
-      const task: FlatAssetTask = { hash, node: targetNode };
-      if (background.color) task.background = background.color;
-      flatTasks.set(hash, task);
-      flatReasons.set(
-        target.id,
-        background.approximate && background.color
-          ? `${target.reason}；背景为近似色（图层自身不是不透明纯色，用 ${background.color} 铺底）`
-          : target.reason
-      );
+      snapshots.push(snapshotNode(node, flatReasons));
+      screenFlatReasons.push(flatReasons);
     }
-    snapshot = snapshotNode(node, flatReasons);
-    figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta() });
-    postModels(node, flatReasons);
+    figma.ui.postMessage({ type: 'snapshot', root: snapshots[0], roots: snapshots, meta: exportMeta() });
+    for (let i = 0; i < sortedNodes.length; i += 1) {
+      postModels(sortedNodes[i], screenFlatReasons[i]);
+    }
   } catch (error) {
     const reason = errorMessage(error);
     figma.ui.postMessage({ type: 'export-failed', message: `读取图层时出错：${reason}` });
     return;
   }
   // 快照之后单独发素材字节：UI 收到 assets-done 才开始拼 HTML。
-  await postImageAssets(snapshot, flatTasks);
+  await postImageAssets(snapshots, flatTasks);
 }
 
 figma.on('selectionchange', () => { postSelection(); });

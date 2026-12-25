@@ -36,15 +36,15 @@
   }
   button, a { font: inherit; }
   :is(button, a):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
-  .head { flex: none; padding: 12px var(--gutter) 8px; border-bottom: 1px solid var(--line); }
+  .head { flex: none; padding: 10px var(--gutter) 8px; border-bottom: 1px solid var(--line); }
   .head h1 { margin: 0; font-size: 13px; font-weight: 650; }
-  .head-note { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .head-note { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
   #app-scroll {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-height: 0;
     display: grid;
     align-content: start;
-    gap: 10px;
+    gap: 8px;
     overflow: auto;
     padding: 10px var(--gutter);
     scrollbar-width: thin;
@@ -54,7 +54,7 @@
     align-items: center;
     gap: 8px;
     margin: 0;
-    padding: 8px 10px;
+    padding: 7px 10px;
     border-radius: var(--radius);
     background: var(--surface);
     color: var(--muted);
@@ -64,8 +64,8 @@
   .hint::before {
     content: '';
     flex: none;
-    width: 13px;
-    height: 13px;
+    width: 12px;
+    height: 12px;
     border: 1px dashed currentColor;
     border-radius: 2px;
   }
@@ -75,7 +75,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 36px;
+    min-height: 34px;
     padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -83,29 +83,64 @@
     color: var(--ink);
     text-decoration: none;
     cursor: pointer;
+    font-size: 12px;
   }
   button:hover:not(:disabled), .button:hover { background: var(--surface-hover); }
   button:disabled { cursor: not-allowed; opacity: .5; }
   .primary:not(:disabled) { border-color: var(--action); background: var(--action); color: var(--on-action); font-weight: 650; }
   .primary:hover:not(:disabled) { background: var(--action-hover); }
-  #run-export { width: 100%; }
-  #result { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  #run-export { width: 100%; min-height: 36px; font-size: 13px; }
+  #result { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
   #result[hidden] { display: none; }
-  #result h2 { margin: 0; font-size: 12px; font-weight: 650; }
-  .report { display: grid; gap: 6px; margin: 0; }
-  .report > div { display: flex; justify-content: space-between; gap: 8px; }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .metric {
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .metric-label { display: block; color: var(--muted); font-size: 11px; line-height: 1.3; }
+  .metric-value { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .metric-value.warn { color: var(--danger); }
+  .metric-value.ok { color: var(--ok); }
+  .details-box {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .details-box > summary {
+    padding: 7px 10px;
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .details-box > summary::-webkit-details-marker { display: none; }
+  .details-box > summary::after { content: '展开'; font-size: 11px; color: var(--action); }
+  .details-box[open] > summary::after { content: '收起'; }
+  .details-box[open] > summary { border-bottom: 1px solid var(--line); }
+  .report { display: grid; gap: 6px; margin: 0; padding: 8px 10px; }
+  .report > div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
   .report > div[hidden] { display: none; }
-  .report dt { color: var(--muted); font-size: 12px; }
-  .report dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
-  #download { width: 100%; }
+  .report dt { flex: none; color: var(--muted); font-size: 11px; }
+  .report dd { margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
   .report dd.warn { color: var(--danger); }
   .report dd.ok { color: var(--ok); }
+  #download { width: 100%; }
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .actions > * { width: 100%; }
   #status {
     flex: none;
     margin: 0;
-    padding: 8px var(--gutter);
+    padding: 7px var(--gutter);
     border-top: 1px solid var(--line);
     color: var(--muted);
     font-size: 12px;
@@ -118,33 +153,48 @@
 <body>
 <header class="head">
   <h1>选区导出 HTML</h1>
-  <p class="head-note">选中一个 Frame，导出可双击打开的单文件 HTML。</p>
+  <p class="head-note">选中一个或多个 Frame，一键导出单文件离线 HTML。</p>
 </header>
 <main id="app-scroll">
   <p class="hint" id="hint">正在读取选区…</p>
-  <button type="button" class="primary" id="run-export" disabled>导出</button>
+  <button type="button" class="primary" id="run-export" disabled>导出 HTML</button>
   <section id="result" hidden>
-    <h2>导出完成</h2>
-    <dl class="report">
-      <div><dt>屏数</dt><dd id="report-screens">—</dd></div>
-      <div><dt>图层数</dt><dd id="report-layers">—</dd></div>
-      <div><dt>素材数</dt><dd id="report-assets">—</dd></div>
-      <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
-      <div><dt>完整性</dt><dd id="report-completeness">—</dd></div>
-      <div id="report-dynamic-row" hidden><dt>保留动态层</dt><dd id="report-dynamic">—</dd></div>
-      <div id="report-flat-row" hidden><dt>整块贴图</dt><dd id="report-flat">—</dd></div>
-      <div id="report-downscaled-row" hidden><dt>降采样</dt><dd id="report-downscaled">—</dd></div>
-      <div id="report-font-missing-row" hidden><dt>未匹配字族</dt><dd id="report-font-missing">—</dd></div>
-      <div id="report-missing-row" hidden><dt>缺项清单</dt><dd id="report-missing">—</dd></div>
-      <div id="report-hidden-row" hidden><dt>隐藏图层</dt><dd id="report-hidden">—</dd></div>
-      <div id="report-skipped-row" hidden><dt>跳过图层</dt><dd id="report-skipped">—</dd></div>
-      <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
-      <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
-    </dl>
+    <div class="summary-grid">
+      <div class="metric">
+        <span class="metric-label">完整性</span>
+        <span class="metric-value" id="report-completeness">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">文件体积</span>
+        <span class="metric-value" id="report-bytes">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">屏数 / 图层</span>
+        <span class="metric-value"><span id="report-screens">—</span> 屏 · <span id="report-layers">—</span> 层</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">内嵌素材</span>
+        <span class="metric-value"><span id="report-assets">—</span> 张</span>
+      </div>
+    </div>
     <div class="actions">
-      <a id="download" class="button primary" download>下载 HTML</a>
+      <a id="download" class="button" download>再次下载</a>
       <button type="button" id="copy-prompt">复制提示词</button>
     </div>
+    <details class="details-box" id="report-details">
+      <summary id="report-details-summary">查看导出明细</summary>
+      <dl class="report">
+        <div id="report-missing-row" hidden><dt>缺项清单</dt><dd id="report-missing" class="warn">—</dd></div>
+        <div id="report-dynamic-row" hidden><dt>保留动态层</dt><dd id="report-dynamic">—</dd></div>
+        <div id="report-flat-row" hidden><dt>整块贴图</dt><dd id="report-flat">—</dd></div>
+        <div id="report-downscaled-row" hidden><dt>降采样</dt><dd id="report-downscaled">—</dd></div>
+        <div id="report-font-missing-row" hidden><dt>未匹配字族</dt><dd id="report-font-missing">—</dd></div>
+        <div id="report-hidden-row" hidden><dt>隐藏图层</dt><dd id="report-hidden">—</dd></div>
+        <div id="report-skipped-row" hidden><dt>跳过图层</dt><dd id="report-skipped">—</dd></div>
+        <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
+        <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
+      </dl>
+    </details>
   </section>
 </main>
 <p id="status" role="status" aria-live="polite">等待选区。</p>
@@ -178,6 +228,8 @@
   var reportFonts = document.getElementById('report-fonts');
   var reportFontMissing = document.getElementById('report-font-missing');
   var reportFontMissingRow = document.getElementById('report-font-missing-row');
+  var reportDetails = document.getElementById('report-details');
+  var reportDetailsSummary = document.getElementById('report-details-summary');
   var download = document.getElementById('download');
   var copyPromptButton = document.getElementById('copy-prompt');
   var status = document.getElementById('status');
@@ -213,10 +265,11 @@
     return (bytes / 1024).toFixed(1) + ' KB';
   }
 
-  /** 下载文件名取 Frame 名，去掉文件系统不允许的字符。 */
-  function fileNameFor(name) {
-    var safe = String(name || '').replace(/[\\/:*?"<>|]/g, '_').trim();
-    return (safe || '选区') + '-导出稿.html';
+  /** 下载文件名：单选为 `<Frame名>-导出稿.html`，多选为 `<首屏名>等N屏-导出稿.html`。 */
+  function fileNameFor(name, screenCount) {
+    var safe = String(name || '').replace(/[\\/:*?"<>|]/g, '_').trim() || '选区';
+    if (screenCount && screenCount > 1) return safe + '等' + screenCount + '屏-导出稿.html';
+    return safe + '-导出稿.html';
   }
 
   function clearResult() {
@@ -238,23 +291,44 @@
     // 选区一变，旧的导出文件就过时了：直接收起，避免下载到上一次的结果。
     clearResult();
     if (message.state === 'ready') {
-      var frame = message.frame;
+      var frames = Array.isArray(message.frames) && message.frames.length > 0
+        ? message.frames
+        : (message.frame ? [message.frame] : []);
+      var first = frames[0];
       hint.className = 'hint ready';
-      hint.textContent = '已选中 Frame「' + frame.name + '」 · ' + frame.width + ' × ' + frame.height;
+      if (frames.length <= 1 && first) {
+        hint.textContent = '已选中 Frame「' + first.name + '」 · ' + first.width + ' × ' + first.height;
+        hint.title = '';
+        runButton.textContent = '导出 HTML';
+      } else {
+        var preview = frames.slice(0, 3).map(function (f) { return f.name; }).join('、');
+        if (frames.length > 3) preview += ' 等';
+        hint.textContent = '已选中 ' + frames.length + ' 个 Frame（合屏）：' + preview;
+        hint.title = frames.map(function (f, idx) {
+          return (idx + 1) + '. ' + f.name + '（' + f.width + ' × ' + f.height + '）';
+        }).join('\n');
+        runButton.textContent = '导出合并 HTML（' + frames.length + ' 屏）';
+      }
       setStatus('可以导出。', '');
       setReady(true);
       return;
     }
     hint.className = 'hint';
-    hint.textContent = message.message || '请只选一个 Frame。';
-    setStatus(message.message || '请只选一个 Frame。', 'error');
+    hint.title = '';
+    hint.textContent = message.message || '请选择一个或多个 Frame。';
+    runButton.textContent = '导出 HTML';
+    setStatus(message.message || '请选择一个或多个 Frame。', 'error');
     setReady(false);
   }
 
   function applySnapshot(message) {
     // 快照先到；模型分块与图片字节随后分批到，收到 assets-done 才开始拼 HTML。
+    var roots = Array.isArray(message.roots) && message.roots.length > 0
+      ? message.roots
+      : [message.root];
     pending = {
-      root: message.root,
+      root: roots[0],
+      roots: roots,
       meta: message.meta,
       compatIssues: message.compatIssues || [],
       items: [],
@@ -402,13 +476,14 @@
     };
   }
 
-  function showResult(generated, root, fontInfo, meta) {
+  function showResult(generated, roots, fontInfo, meta) {
     var api = window.SelectionHtmlExport;
+    var root = roots[0];
     var blob = new Blob([generated.html], { type: 'text/html;charset=utf-8' });
     clearResult();
     downloadUrl = URL.createObjectURL(blob);
     download.href = downloadUrl;
-    download.download = fileNameFor(root.name);
+    download.download = fileNameFor(root.name, roots.length);
     var report = generated.report;
     var issues = report.issues || [];
     // 复制内容与文件里固化的提示词来自同一个 promptText，版本也取同一条消息。
@@ -418,12 +493,14 @@
     reportLayers.textContent = String(report.layers);
     reportAssets.textContent = String(report.assets);
     reportBytes.textContent = formatBytes(report.bytes);
-    reportFrame.textContent = root.name + ' · ' + root.w + ' × ' + root.h;
+    reportFrame.textContent = roots.length <= 1
+      ? root.name + ' · ' + root.w + ' × ' + root.h
+      : roots.length + ' 屏 · ' + roots.map(function (r) { return r.name; }).join('、');
     // 完整性放在最前面：一眼看出这次是完整导出还是有缺项，不用自己汇总下面几行。
     reportCompleteness.textContent = report.complete
       ? '完整导出'
       : '有缺项导出 · ' + issues.length + ' 项';
-    reportCompleteness.className = report.complete ? 'ok' : 'warn';
+    reportCompleteness.className = 'metric-value ' + (report.complete ? 'ok' : 'warn');
 
     // 保留动态层清单：与整块贴图、缺项清单并列区分，列出混合模式、蒙版与正常保留的 3D 模型。
     var blendLayers = report.blendLayers || [];
@@ -514,6 +591,17 @@
       .map(function (entry) { return entry.family + '：' + entry.usedBy; })
       .join('\n');
 
+    if (reportDetails) reportDetails.open = false;
+    if (reportDetailsSummary) {
+      var detailBadges = [];
+      if (issues.length > 0) detailBadges.push(issues.length + ' 项缺项');
+      if (dynamicSummary.length > 0) detailBadges.push(dynamicSummary.join(' / '));
+      if (flatLayers.length > 0) detailBadges.push('整块 ' + flatLayers.length);
+      reportDetailsSummary.textContent = detailBadges.length > 0
+        ? '导出明细（' + detailBadges.join(' · ') + '）'
+        : '查看导出明细';
+    }
+
     result.hidden = false;
     // 状态栏用生成器算好的分类计数，不在面板里按 kind 重新过滤一遍（#67 评审修复）。
     var counts = report.issueCounts || {};
@@ -526,10 +614,12 @@
     if (counts.model > 0) problems.push(counts.model + ' 个 3D 模型异常');
     setStatus(
       problems.length === 0
-        ? '导出完成（完整），可以下载。'
-        : '导出完成，但有缺项：' + problems.join('；') + '。',
+        ? '已自动触发下载（完整导出）。'
+        : '已自动触发下载，但有缺项：' + problems.join('；') + '。',
       problems.length === 0 ? 'ok' : 'error'
     );
+    // 一键导出：生成完成后自动触发浏览器保存，同时保留「再次下载」按钮兜底。
+    download.click();
   }
 
   /** 复制固化提示词：与导出稿顶部注释里的正文逐字一致，失败时退回临时 textarea。 */
@@ -582,12 +672,15 @@
       }
     }
 
-    // 字体：按本屏实际用到的字符子集化，再把「family/style → base64」交给纯函数生成器。
+    // 字体：按本批选区帧实际用到的字符跨屏子集化，再把「family/style → base64」交给纯函数生成器。
     var fonts = [];
     var failures = [];
     try {
       if (fontPack.faces.length > 0 && window.SelectionHtmlFontRuntime) {
-        var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(job.root, fontPack);
+        var fontRoot = job.roots.length === 1
+          ? job.root
+          : { id: '__screens__', name: '', kind: 'GROUP', x: 0, y: 0, w: 0, h: 0, visible: true, fill: null, children: job.roots };
+        var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(fontRoot, fontPack);
         fonts = prepared.fonts;
         failures = prepared.failures;
       }
@@ -625,6 +718,7 @@
     try {
       generated = api.generateExport({
         root: job.root,
+        roots: job.roots,
         meta: job.meta,
         assets: assets,
         missingAssets: missing,
@@ -643,7 +737,7 @@
     }
     busy = false;
     setReady(true);
-    showResult(generated, job.root, { count: fonts.length }, job.meta);
+    showResult(generated, job.roots, { count: fonts.length }, job.meta);
   }
 
   function applyFailure(message) {

@@ -318,6 +318,8 @@ export type ExportMeta = {
 
 export type GenerateInput = {
   root: NodeSnapshot;
+  /** 多选 Frame 合并单文件导出时的全部选区帧（按画布排序）；缺省时按 `[root]` 处理。 */
+  roots?: NodeSnapshot[];
   meta: ExportMeta;
   /** 运行时注入的内嵌字体：family/style + 已按本屏字符子集化的 base64 字节。 */
   fonts?: EmbeddedFont[];
@@ -1630,6 +1632,7 @@ function renderPromptComment(version: string): string {
 
 type MetadataInput = {
   root: NodeSnapshot;
+  roots: NodeSnapshot[];
   meta: ExportMeta;
   layers: number;
   fonts: EmbeddedFont[];
@@ -1650,6 +1653,7 @@ type MetadataInput = {
 function renderMetadata(input: MetadataInput): string {
   const {
     root,
+    roots,
     meta,
     layers,
     fonts,
@@ -1671,6 +1675,13 @@ function renderMetadata(input: MetadataInput): string {
     sourceName: meta.sourceName,
     pageName: meta.pageName,
     frame: { name: root.name, width: root.w, height: root.h },
+    screens: roots.map((screen, index) => ({
+      index: index + 1,
+      id: screen.id,
+      name: screen.name,
+      width: screen.w,
+      height: screen.h
+    })),
     exportedAt: meta.exportedAt,
     // 接手文件的人不用回 Figma 也能知道这次导出是不是完整、哪些层没画出来。
     complete,
@@ -1795,6 +1806,7 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
     display: flex; overflow: hidden; padding: 16px;
   }
   .screen { position: relative; flex: none; margin: auto; }
+  .screen[hidden] { display: none; }
   /* 画布：按当前比例变换尺寸；设计稿在画布内居中，多出来的部分就是画布底色。 */
   .canvas {
     position: absolute; top: 0; left: 0; transform-origin: 0 0;
@@ -1849,6 +1861,8 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   .rail button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .ratio-group { display: flex; gap: 6px; flex-wrap: wrap; }
   .ratio-group button { flex: 1 1 0; }
+  .screen-tabs { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
+  .screen-tab { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rail-prompt-toggle { text-align: left; }
   .rail-prompt-toggle[aria-expanded="true"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   .rail-prompt-body {
@@ -1881,36 +1895,50 @@ const SCRIPT = `
   function cssNumber(name) {
     return parseFloat(rootStyle.getPropertyValue(name)) || 0;
   }
-  var DESIGN_W = cssNumber('--design-width');
-  var DESIGN_H = cssNumber('--design-height');
-  var PORTRAIT = DESIGN_W > 0 && DESIGN_H > 0 && DESIGN_W < DESIGN_H;
 
   var viewport = document.getElementById('viewport');
   var screens = Array.prototype.slice.call(document.querySelectorAll('.screen'));
+  var screenTabs = Array.prototype.slice.call(document.querySelectorAll('.screen-tab'));
   var ratioButtons = Array.prototype.slice.call(document.querySelectorAll('.ratio'));
+  var activeScreenIndex = 0;
   var activeRatio = null;
 
+  function designSizeOf(screen) {
+    if (!screen) return { w: cssNumber('--design-width'), h: cssNumber('--design-height') };
+    var w = parseFloat(screen.getAttribute('data-design-width')) || cssNumber('--design-width');
+    var h = parseFloat(screen.getAttribute('data-design-height')) || cssNumber('--design-height');
+    return { w: w, h: h };
+  }
+
+  function currentDesign() {
+    return designSizeOf(screens[activeScreenIndex] || screens[0]);
+  }
+
+  function isPortrait(design) {
+    return design.w > 0 && design.h > 0 && design.w < design.h;
+  }
+
   // 比例按钮写的是横向比例，竖屏设计稿自动镜像（16:9 → 9:16）。
-  function ratioValue(name) {
+  function ratioValue(name, design) {
     var parts = String(name).split(':');
     var value = Number(parts[0]) / Number(parts[1]);
     if (!Number.isFinite(value) || value <= 0) return 0;
-    return PORTRAIT ? 1 / value : value;
+    return isPortrait(design) ? 1 / value : value;
   }
 
-  function ratioLabel(name) {
-    if (!PORTRAIT) return name;
+  function ratioLabel(name, design) {
+    if (!isPortrait(design)) return name;
     var parts = String(name).split(':');
     return parts[1] + ':' + parts[0];
   }
 
   // 画布尺寸：保证设计稿完整显示，向所需方向补齐。
-  function canvasFor(ratio) {
-    if (!ratio || DESIGN_W <= 0 || DESIGN_H <= 0) return { w: DESIGN_W, h: DESIGN_H };
-    var designRatio = DESIGN_W / DESIGN_H;
+  function canvasFor(ratio, design) {
+    if (!ratio || design.w <= 0 || design.h <= 0) return { w: design.w, h: design.h };
+    var designRatio = design.w / design.h;
     return designRatio > ratio
-      ? { w: DESIGN_W, h: DESIGN_W / ratio }
-      : { w: DESIGN_H * ratio, h: DESIGN_H };
+      ? { w: design.w, h: design.w / ratio }
+      : { w: design.h * ratio, h: design.h };
   }
 
   function availableSize() {
@@ -1924,6 +1952,7 @@ const SCRIPT = `
   function layout() {
     var available = availableSize();
     screens.forEach(function (screen) {
+      if (screen.hidden) return;
       var canvas = screen.querySelector('.canvas');
       if (!canvas) return;
       var width = canvas.offsetWidth || 1;
@@ -2012,28 +2041,72 @@ const SCRIPT = `
     });
   }
 
-  /** 切到目标画布：画布与 stage 一起变成目标尺寸，内容按约束重排。 */
+  /** 切到目标画布：画布与当前屏 stage 一起变成目标尺寸，内容按约束重排。 */
   function applyCanvas(width, height) {
+    var design = currentDesign();
+    document.documentElement.style.setProperty('--design-width', design.w + 'px');
+    document.documentElement.style.setProperty('--design-height', design.h + 'px');
     document.documentElement.style.setProperty('--canvas-width', width + 'px');
     document.documentElement.style.setProperty('--canvas-height', height + 'px');
-    screens.forEach(function (screen) {
+    var screen = screens[activeScreenIndex] || screens[0];
+    if (screen) {
       var stage = screen.querySelector('.stage');
-      if (!stage) return;
-      stage.style.width = width + 'px';
-      stage.style.height = height + 'px';
-      // stage 已经等于画布大小，不能再按「画布比设计稿大」去居中，否则会整体偏移半个差值。
-      stage.style.left = '0px';
-      stage.style.top = '0px';
-      relayout(stage, width - DESIGN_W, height - DESIGN_H, DESIGN_W > 0 ? width / DESIGN_W : 1, DESIGN_H > 0 ? height / DESIGN_H : 1);
-    });
+      if (stage) {
+        stage.style.width = width + 'px';
+        stage.style.height = height + 'px';
+        // stage 已经等于画布大小，不能再按「画布比设计稿大」去居中，否则会整体偏移半个差值。
+        stage.style.left = '0px';
+        stage.style.top = '0px';
+        relayout(stage, width - design.w, height - design.h, design.w > 0 ? width / design.w : 1, design.h > 0 ? height / design.h : 1);
+      }
+    }
     layout();
   }
 
   function syncRatioButtons() {
+    var design = currentDesign();
     ratioButtons.forEach(function (button) {
       var name = button.getAttribute('data-ratio');
-      button.textContent = ratioLabel(name);
+      button.textContent = ratioLabel(name, design);
       button.setAttribute('aria-pressed', String(activeRatio === name));
+    });
+  }
+
+  function setActiveScreen(index) {
+    if (screens.length === 0) return;
+    var next = ((index % screens.length) + screens.length) % screens.length;
+    activeScreenIndex = next;
+    screens.forEach(function (screen, idx) {
+      screen.hidden = idx !== next;
+    });
+    screenTabs.forEach(function (tab, idx) {
+      tab.setAttribute('aria-pressed', String(idx === next));
+    });
+    var design = currentDesign();
+    var canvas = canvasFor(activeRatio ? ratioValue(activeRatio, design) : 0, design);
+    syncRatioButtons();
+    applyCanvas(canvas.w, canvas.h);
+    document.dispatchEvent(new CustomEvent('screenchange', { detail: { index: next + 1 } }));
+  }
+
+  screenTabs.forEach(function (tab, idx) {
+    tab.addEventListener('click', function () { setActiveScreen(idx); });
+  });
+
+  if (screens.length > 1) {
+    window.addEventListener('keydown', function (event) {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      var target = event.target;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setActiveScreen(activeScreenIndex - 1);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        setActiveScreen(activeScreenIndex + 1);
+      }
     });
   }
 
@@ -2042,7 +2115,8 @@ const SCRIPT = `
       var name = button.getAttribute('data-ratio');
       // 再点当前档位 = 回到原始尺寸。
       activeRatio = activeRatio === name ? null : name;
-      var canvas = canvasFor(activeRatio ? ratioValue(activeRatio) : 0);
+      var design = currentDesign();
+      var canvas = canvasFor(activeRatio ? ratioValue(activeRatio, design) : 0, design);
       syncRatioButtons();
       applyCanvas(canvas.w, canvas.h);
     });
@@ -2134,7 +2208,7 @@ function renderModelPayload(models: PreparedModel[]): string[] {
  * - `data-rail="meta"`：插件自带的比例切换与说明；
  * - `data-rail="tools"`：留给 AI 与后续交互的落点，新增控件一律写在这里。
  */
-function renderToolRail(version: string): string {
+function renderToolRail(version: string, roots: NodeSnapshot[]): string {
   const sections = PROMPT_SECTIONS.map(section =>
     [
       '          <section>',
@@ -2145,6 +2219,18 @@ function renderToolRail(version: string): string {
       '          </section>'
     ].join('\n')
   );
+  const screenSwitcher =
+    roots.length > 1
+      ? [
+          `      <h2>屏切换（${roots.length} 屏）</h2>`,
+          '      <div class="screen-tabs" role="group" aria-label="屏切换">',
+          ...roots.map(
+            (screen, idx) =>
+              `        <button type="button" class="screen-tab" data-screen-target="${idx + 1}" aria-pressed="${idx === 0 ? 'true' : 'false'}" title="${escapeHtml(screen.name)} · ${px(screen.w)} × ${px(screen.h)}">${idx + 1}. ${escapeHtml(screen.name)}</button>`
+          ),
+          '      </div>'
+        ]
+      : [];
   return [
     '  <aside class="rail" id="tool-rail" aria-label="工具区">',
     '    <div class="rail-head">',
@@ -2152,6 +2238,7 @@ function renderToolRail(version: string): string {
     '      <button type="button" id="rail-collapse">收起</button>',
     '    </div>',
     '    <section class="rail-block" data-rail="meta">',
+    ...screenSwitcher,
     '      <h2>画布比例</h2>',
     '      <div class="ratio-group" role="group" aria-label="画布比例">',
     '        <button type="button" class="ratio" data-ratio="16:9" aria-pressed="false">16:9</button>',
@@ -2170,9 +2257,26 @@ function renderToolRail(version: string): string {
 }
 
 export function generateExport(input: GenerateInput): GeneratedExport {
-  const { root, meta } = input;
-  const fontPlan = planFonts(root, input.fonts ?? []);
-  const assets = buildAssetTable(root, input.assets, input.missingAssets);
+  const roots = input.roots && input.roots.length > 0 ? input.roots : [input.root];
+  const root = roots[0];
+  const { meta } = input;
+  const combinedRoot: NodeSnapshot =
+    roots.length === 1
+      ? root
+      : {
+          id: '__screens__',
+          name: '',
+          kind: 'GROUP',
+          x: 0,
+          y: 0,
+          w: root.w,
+          h: root.h,
+          visible: true,
+          fill: null,
+          children: roots
+        };
+  const fontPlan = planFonts(combinedRoot, input.fonts ?? []);
+  const assets = buildAssetTable(combinedRoot, input.assets, input.missingAssets);
   const modelsById = new Map<string, PreparedModel>();
   for (const model of input.models ?? []) modelsById.set(model.nodeId, model);
   const modelFailuresById = new Map<string, ModelIssue>();
@@ -2199,8 +2303,46 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   };
   const version = meta.promptVersion || PROMPT_VERSION;
 
-  // 先渲染图层：颜色变量、蒙版变量、字体变量、填充降级与 3D 模型都在渲染过程中收集。
-  const stageHtml = renderStage(root, state);
+  // 逐屏渲染：颜色、蒙版、字体与素材变量跨屏共享去重；多屏明细自动带上屏名前缀。
+  const multiScreen = roots.length > 1;
+  const screenSections: string[] = [];
+  for (let i = 0; i < roots.length; i += 1) {
+    const screenRoot = roots[i];
+    const hiddenStart = state.hiddenLayers.length;
+    const skippedStart = state.skippedLayers.length;
+    const flatStart = state.flatLayers.length;
+    const degradedStart = state.degradedPaints.length;
+    const blendStart = state.blendLayers.length;
+    const compatStart = state.compatIssues.length;
+    const maskStart = state.maskLayers.length;
+    const modelLayerStart = state.modelLayers.length;
+    const modelFailStart = state.visibleModelFailures.length;
+
+    const stageHtml = renderStage(screenRoot, state);
+
+    if (multiScreen) {
+      const prefix = `${screenRoot.name} / `;
+      for (let j = hiddenStart; j < state.hiddenLayers.length; j += 1) state.hiddenLayers[j] = prefix + state.hiddenLayers[j];
+      for (let j = skippedStart; j < state.skippedLayers.length; j += 1) state.skippedLayers[j] = prefix + state.skippedLayers[j];
+      for (let j = flatStart; j < state.flatLayers.length; j += 1) state.flatLayers[j].name = prefix + state.flatLayers[j].name;
+      for (let j = degradedStart; j < state.degradedPaints.length; j += 1) state.degradedPaints[j].name = prefix + state.degradedPaints[j].name;
+      for (let j = blendStart; j < state.blendLayers.length; j += 1) state.blendLayers[j].name = prefix + state.blendLayers[j].name;
+      for (let j = compatStart; j < state.compatIssues.length; j += 1) state.compatIssues[j].name = prefix + state.compatIssues[j].name;
+      for (let j = maskStart; j < state.maskLayers.length; j += 1) state.maskLayers[j].name = prefix + state.maskLayers[j].name;
+      for (let j = modelLayerStart; j < state.modelLayers.length; j += 1) state.modelLayers[j].name = prefix + state.modelLayers[j].name;
+      for (let j = modelFailStart; j < state.visibleModelFailures.length; j += 1) state.visibleModelFailures[j].name = prefix + state.visibleModelFailures[j].name;
+    }
+
+    const canvasIdAttr = i === 0 ? ' id="canvas"' : '';
+    const hiddenAttr = i === 0 ? '' : ' hidden';
+    screenSections.push(
+      `    <section class="screen" data-screen-name="${escapeHtml(screenRoot.name)}" data-screen-index="${i + 1}" data-design-width="${px(screenRoot.w)}" data-design-height="${px(screenRoot.h)}"${hiddenAttr}>`,
+      `      <div class="canvas"${canvasIdAttr}>`,
+      stageHtml,
+      '      </div>',
+      '    </section>'
+    );
+  }
 
   // 未挂在图层节点上的独立模型失败（例如调用方直接传入）：同样记入失败清单。
   const recordedFailureIds = new Set(state.visibleModelFailures.map(item => item.nodeId));
@@ -2260,6 +2402,9 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   const usedFamilies = new Set([...state.fontVariables.values()].map(entry => entry.family.trim().toLowerCase()));
   const usedFonts = (input.fonts ?? []).filter(font => usedFamilies.has(font.family.trim().toLowerCase()));
   const style = styleSheet(root.w, root.h, state.colors, state.fontVariables, usedFonts, assets.declarations, state.masks);
+  const docTitle = multiScreen
+    ? `${escapeHtml(root.name)} 等 ${roots.length} 屏 · 选区导出 HTML`
+    : `${escapeHtml(root.name)} · 选区导出 HTML`;
 
   const html = [
     '<!DOCTYPE html>',
@@ -2267,25 +2412,22 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${escapeHtml(root.name)} · 选区导出 HTML</title>`,
+    `<title>${docTitle}</title>`,
     renderPromptComment(version),
     `<style>\n${style}\n</style>`,
     ...(assets.payload.length > 0 ? renderAssetPayload(assets.payload) : []),
     '</head>',
     '<body>',
     '  <main class="viewport" id="viewport">',
-    `    <section class="screen" data-screen-name="${escapeHtml(root.name)}" data-screen-index="1">`,
-    '      <div class="canvas" id="canvas">',
-    stageHtml,
-    '      </div>',
-    '    </section>',
+    ...screenSections,
     '  </main>',
-    renderToolRail(version),
+    renderToolRail(version, roots),
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,
     renderMetadata({
       root,
+      roots,
       meta,
       layers: state.layers,
       fonts: usedFonts,
@@ -2310,7 +2452,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   return {
     html,
     report: {
-      screens: 1,
+      screens: roots.length,
       layers: state.layers,
       assets: assets.count,
       bytes: new TextEncoder().encode(html).length,

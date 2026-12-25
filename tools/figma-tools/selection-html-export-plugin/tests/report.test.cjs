@@ -293,7 +293,7 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
 
   // 面板「复制提示词」复用的就是这个函数，而 HTML 注释也是它的原样输出。
   assert.equal(body, promptText('v1'));
-  assert.equal(PROMPT_VERSION, 'v4');
+  assert.equal(PROMPT_VERSION, 'v5');
   assert.equal(promptText(), promptText(PROMPT_VERSION));
   for (const title of PROMPT_TITLES) {
     assert.ok(body.includes(`【${title}】`), `提示词正文缺少「${title}」`);
@@ -342,4 +342,46 @@ test('共享夹具的导出上下文保持固定，报告可复现', () => {
   assert.equal(META.promptVersion, 'v1');
   const { report } = exportWith({ children: [layer({ fill: solid(1, 0, 0) })] });
   assert.equal(report.screens, 1);
+});
+
+test('多屏 generateExport 输出多屏结构、屏切换器、screens 元数据，并在报告清单加屏名前缀', () => {
+  const { generateExport } = require('../dist/generator.cjs');
+  const { root } = require('./fixtures.cjs');
+  const screen1 = root([
+    layer({ id: '1:3', name: '隐藏角标', visible: false, fill: solid(1, 0, 0) }),
+    layer({ id: '1:4', name: '空占位', kind: 'FRAME', fill: null })
+  ], { id: '1:0', name: '开池前', w: 800, h: 600 });
+  const screen2 = root([
+    flatLayer({ id: '2:5', name: '特效面板' }),
+    layer({ id: '2:6', name: '降级层', fill: solid(0, 1, 0), fillDegraded: '角度／菱形渐变已近似' })
+  ], { id: '2:0', name: '开池后', w: 600, h: 800 });
+
+  const { html, report } = generateExport({
+    root: screen1,
+    roots: [screen1, screen2],
+    meta: META,
+    assets: [pngAsset('flat:2:5')]
+  });
+
+  assert.equal(report.screens, 2);
+  assert.match(html, /<section class="screen" data-screen-name="开池前" data-screen-index="1" data-design-width="800" data-design-height="600">/);
+  assert.match(html, /<section class="screen" data-screen-name="开池后" data-screen-index="2" data-design-width="600" data-design-height="800" hidden>/);
+  assert.match(html, /class="screen-tab" data-screen-target="1" aria-pressed="true"/);
+  assert.match(html, /class="screen-tab" data-screen-target="2" aria-pressed="false"/);
+  assert.match(html, /屏切换（2 屏）/);
+
+  const metadata = JSON.parse(
+    html.match(/<script type="application\/json" id="export-metadata">([\s\S]*?)<\/script>/)[1]
+  );
+  assert.deepEqual(metadata.screens, [
+    { index: 1, id: '1:0', name: '开池前', width: 800, height: 600 },
+    { index: 2, id: '2:0', name: '开池后', width: 600, height: 800 }
+  ]);
+
+  assert.deepEqual(report.hiddenLayers, ['开池前 / 隐藏角标']);
+  assert.deepEqual(report.skippedLayers, ['开池前 / 空占位']);
+  assert.deepEqual(report.flatLayers, [{ name: '开池后 / 特效面板', reason: '图层混合模式「MULTIPLY」' }]);
+  assert.deepEqual(report.degradedPaints, [{ name: '开池后 / 降级层', reason: '角度／菱形渐变已近似' }]);
+  assert.deepEqual(report.issues, [{ kind: 'paint', name: '开池后 / 降级层', reason: '角度／菱形渐变已近似' }]);
+  assert.equal(report.complete, false);
 });

@@ -7,7 +7,7 @@
  */
 export type PromptSection = { title: string; lines: string[] };
 
-export const PROMPT_VERSION = 'v4';
+export const PROMPT_VERSION = 'v5';
 
 /**
  * 固化提示词的纯文本形态：面板「复制提示词」与导出稿顶部注释都直接用它，
@@ -27,9 +27,9 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
   {
     title: '1. 这是什么',
     lines: [
-      '这是一份从 Figma 选区导出的单文件静态还原稿：一屏设计稿，位置与尺寸按设计稿像素写死。',
+      '这是一份从 Figma 选区导出的单文件静态还原稿：包含一个或多个选区帧，位置与尺寸按设计稿像素写死。',
       '样式、缩放脚本与这份说明全部内联在文件里，没有任何外部请求；双击即可打开，不需要联网，也不需要本地服务器。',
-      '它是这一屏的视觉基准：可以发给别人看效果，也可以交给 AI 在这个静态稿上补交互与动画。'
+      '它是视觉基准：可以发给别人看效果，也可以交给 AI 在这个静态稿上补交互与动画。'
     ]
   },
   {
@@ -46,7 +46,7 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
   {
     title: '3. 结构怎么读',
     lines: [
-      '一屏一个 section.screen；当前只有一屏，屏切换器只在存在多屏时才渲染。',
+      '一屏一个 section.screen（带 data-screen-index 与 data-screen-name）；多屏导出稿在右侧工具区顶部渲染屏切换器，并支持键盘左右方向键切屏（工具区收起时同样生效），非当前屏带 hidden 属性且默认暂停 3D 模型渲染。',
       '每个 screen 里是 canvas：宽高由 canvas 的两个 CSS 变量（canvas-width、canvas-height）决定，代表当前比例下的画布；canvas 里是 stage，承载这一屏的全部图层。',
       '工具区的比例按钮会把 canvas 与 stage 一起改成目标尺寸，并按每个图层自己的约束重排子层，等价于在设计稿里改根节点尺寸。',
       '约束写在图层的 data-ch／data-cv 上：MIN 保持左边距、CENTER 保持中心、MAX 保持右边距、STRETCH 跟着拉伸、SCALE 按比例缩放；没有这两个属性的图层按左上对齐，位置与尺寸不变。',
@@ -89,7 +89,7 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
   {
     title: '7. 元数据指引',
     lines: [
-      '文件末尾的 JSON 元数据（id 为 export-metadata）记录源文件显示名、页面名、Frame 名称与尺寸、导出时间、图层数与提示词版本。',
+      '文件末尾的 JSON 元数据（id 为 export-metadata）记录源文件显示名、页面名、Frame 名称与尺寸、screens 多屏清单、导出时间、图层数与提示词版本。',
       '元数据同时列出 blendLayers、maskLayers、modelLayers、flatLayers 与按层 compatIssues／issues，接手前先核对哪些动态层已保留、哪些已整块贴图或存在兼容缺项。',
       '元数据里没有 Figma 链接：拿到文件的人通常没有源文件权限，链接对他们没有意义。',
       '追溯旧文件时先看元数据里的导出时间与提示词版本，再对照文末的变更记录。'

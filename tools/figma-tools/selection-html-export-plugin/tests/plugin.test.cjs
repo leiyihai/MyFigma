@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const { builtPath, PANEL_SIZE } = require('./built-plugin.cjs');
 
-const INVALID = '请只选一个 Frame';
+const INVALID = '请选择一个或多个 Frame';
 
 /** 记录写操作：导出只读画布，任何 setter 被调用都算违约。 */
 function guardWrites(node, writes) {
@@ -161,7 +161,7 @@ test('面板以工具箱尺寸打开，并把 UI 的 HTML 交给 Figma', async (
   assert.deepEqual({ width: env.uiOptions.width, height: env.uiOptions.height }, PANEL_SIZE);
 });
 
-test('空选区提示请只选一个 Frame，导出时不产生任何快照', async () => {
+test('空选区提示请选择一个或多个 Frame，导出时不产生任何快照', async () => {
   const env = setup({ selection: [] });
   const selection = await ready(env);
   assert.equal(selection.state, 'invalid');
@@ -174,21 +174,23 @@ test('空选区提示请只选一个 Frame，导出时不产生任何快照', as
   assert.match(failed.message, new RegExp(INVALID));
 });
 
-test('多选对象时提示请只选一个 Frame，不做包围盒合成', async () => {
+test('多选混入非 Frame 对象时提示请选择一个或多个 Frame，不做包围盒合成', async () => {
+  const writes = [];
   const env = setup();
-  const second = makeFrame([], { id: '1:9', name: '另一个 Frame' });
-  env.page.selection = [env.frame, second];
+  const rect = makeNode({ id: '1:9', name: '混入矩形' }, writes);
+  env.page.selection = [env.frame, rect];
   const selection = await ready(env);
   assert.equal(selection.state, 'invalid');
-  assert.equal(selection.reason, 'multiple');
+  assert.equal(selection.reason, 'mixed');
   assert.match(selection.message, new RegExp(INVALID));
-  assert.match(selection.message, /2 个对象/);
+  assert.match(selection.message, /混入矩形/);
 
-  const { snapshot } = await exportOnce(env);
+  const { snapshot, failed } = await exportOnce(env);
   assert.equal(snapshot, undefined);
+  assert.match(failed.message, new RegExp(INVALID));
 });
 
-test('选中 Group 时提示请只选一个 Frame，不递归找里面的 Frame', async () => {
+test('选中 Group 时提示请选择一个或多个 Frame，不递归找里面的 Frame', async () => {
   const writes = [];
   const inner = makeFrame(writes, { id: '1:11' });
   const group = makeNode({ type: 'GROUP', id: '1:10', name: '一组按钮' }, writes, [inner]);
@@ -203,7 +205,7 @@ test('选中 Group 时提示请只选一个 Frame，不递归找里面的 Frame'
   assert.equal(snapshot, undefined);
 });
 
-test('选中普通图层时提示请只选一个 Frame', async () => {
+test('选中普通图层时提示请选择一个或多个 Frame', async () => {
   const writes = [];
   const rectangle = makeNode({ id: '1:12', name: '按钮底图' }, writes);
   const env = setup({ selection: [rectangle] });
@@ -365,7 +367,7 @@ test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，�
 
   assert.equal(delivered.meta.sourceName, '示例文件');
   assert.equal(delivered.meta.pageName, '主页面');
-  assert.equal(delivered.meta.promptVersion, 'v4');
+  assert.equal(delivered.meta.promptVersion, 'v5');
   assert.match(delivered.meta.exportedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
   // 导出只读画布：没有写图层、没有改选区。
@@ -1889,5 +1891,76 @@ test('#105 同屏联合回归：宝箱光效 + 开奖门蒙版 + 自动购买边
   assert.equal(root.children[3].isFlat, true, '只有非蒙版普通布尔图标被单独整块贴图');
   assert.deepEqual(exports.map(e => e.id), ['208:340']);
   assert.equal(root.children[4].compatIssues.length, 1, '床币的不兼容效果混合按层上报');
+  assert.deepEqual(env.writes, []);
+});
+
+test('多选多个 Frame 按画布从左到右、从上到下排序，快照发送 roots 与首屏 root', async () => {
+  const writes = [];
+  const row2Right = makeNode({ type: 'FRAME', id: 'f:4', name: '第二行右', x: 900, y: 700, width: 400, height: 300, fills: [solid(0.4, 0.4, 0.4)] }, writes);
+  const row1Right = makeNode({ type: 'FRAME', id: 'f:2', name: '第一行右', x: 900, y: 20, width: 400, height: 300, fills: [solid(0.2, 0.2, 0.2)] }, writes);
+  const row2Left = makeNode({ type: 'FRAME', id: 'f:3', name: '第二行左', x: 100, y: 680, width: 400, height: 300, fills: [solid(0.3, 0.3, 0.3)] }, writes);
+  const row1Left = makeNode({ type: 'FRAME', id: 'f:1', name: '第一行左', x: 100, y: 0, width: 400, height: 300, fills: [solid(0.1, 0.1, 0.1)] }, writes);
+
+  const env = setup({ frame: row2Right, selection: [row2Right, row1Right, row2Left, row1Left] });
+  const selection = await ready(env);
+  assert.equal(selection.state, 'ready');
+  assert.deepEqual(Array.from(selection.frames, f => f.name), ['第一行左', '第一行右', '第二行左', '第二行右']);
+  assert.equal(selection.frame.name, '第一行左');
+
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  const delivered = JSON.parse(JSON.stringify(snapshot));
+  assert.equal(delivered.roots.length, 4);
+  assert.deepEqual(delivered.roots.map(r => r.name), ['第一行左', '第一行右', '第二行左', '第二行右']);
+  assert.equal(delivered.root.id, delivered.roots[0].id);
+  assert.deepEqual(env.writes, []);
+});
+
+test('多屏导出跨屏按 hash 去重图片素材，不重复发送字节', async () => {
+  const writes = [];
+  const pic1Shared = makeNode({
+    id: 's1:1', name: '首屏共享图', x: 0, y: 0, width: 100, height: 100,
+    fills: [{ type: 'IMAGE', imageHash: 'hash-shared', scaleMode: 'FILL' }]
+  }, writes);
+  const pic1Only = makeNode({
+    id: 's1:2', name: '首屏独有图', x: 100, y: 0, width: 100, height: 100,
+    fills: [{ type: 'IMAGE', imageHash: 'hash-s1', scaleMode: 'FILL' }]
+  }, writes);
+  const frame1 = makeNode({
+    type: 'FRAME', id: 's1:0', name: '首屏', x: 0, y: 0, width: 400, height: 300, fills: []
+  }, writes, [pic1Shared, pic1Only]);
+  pic1Shared.parent = frame1;
+  pic1Only.parent = frame1;
+
+  const pic2Shared = makeNode({
+    id: 's2:1', name: '次屏共享图', x: 0, y: 0, width: 100, height: 100,
+    fills: [{ type: 'IMAGE', imageHash: 'hash-shared', scaleMode: 'FILL' }]
+  }, writes);
+  const pic2Only = makeNode({
+    id: 's2:2', name: '次屏独有图', x: 100, y: 0, width: 100, height: 100,
+    fills: [{ type: 'IMAGE', imageHash: 'hash-s2', scaleMode: 'FILL' }]
+  }, writes);
+  const frame2 = makeNode({
+    type: 'FRAME', id: 's2:0', name: '次屏', x: 500, y: 0, width: 400, height: 300, fills: []
+  }, writes, [pic2Shared, pic2Only]);
+  pic2Shared.parent = frame2;
+  pic2Only.parent = frame2;
+
+  const env = setup({
+    frame: frame1,
+    selection: [frame1, frame2],
+    images: {
+      'hash-shared': { bytes: Uint8Array.from([1, 2, 3]), width: 64, height: 64 },
+      'hash-s1': { bytes: Uint8Array.from([4, 5]), width: 32, height: 32 },
+      'hash-s2': { bytes: Uint8Array.from([6, 7]), width: 32, height: 32 }
+    }
+  });
+
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  assert.equal(snapshot.roots.length, 2);
+  const items = assetItems(env);
+  assert.deepEqual(items.map(i => i.hash), ['hash-shared', 'hash-s1', 'hash-s2'], '跨屏共享图片只发一次');
+  assert.deepEqual(Array.from(latest(env, 'assets-done').missing), []);
   assert.deepEqual(env.writes, []);
 });

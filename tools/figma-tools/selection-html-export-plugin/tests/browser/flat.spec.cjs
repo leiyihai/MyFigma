@@ -166,11 +166,13 @@ test.describe('面板整块贴图', () => {
     await postToUI(page, { type: 'assets-done', missing: [] });
 
     await expect(page.locator('#result')).toBeVisible();
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-flat-row')).toBeVisible();
     await expect(page.locator('#report-flat')).toContainText('1 个');
     await expect(page.locator('#report-flat')).toContainText('叠加面板');
     await expect(page.locator('#report-assets')).toHaveText('1');
-    await expect(page.locator('#status')).toContainText('导出完成');
+    await expect(page.locator('#status')).toContainText('已自动触发下载（完整导出）');
 
     const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
     const saved = await readFile(await file.path(), 'utf8');

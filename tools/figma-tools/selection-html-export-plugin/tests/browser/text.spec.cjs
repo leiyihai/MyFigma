@@ -196,6 +196,8 @@ test.describe('面板', () => {
     }, textRoot());
 
     await expect(page.locator('#result')).toBeVisible();
+    await expect(page.locator('#report-details')).not.toHaveAttribute('open', '');
+    await page.locator('#report-details > summary').click();
     await expect(page.locator('#report-fonts')).toHaveText('未放置字体，使用系统字体名');
     await expect(page.locator('#report-font-missing-row')).toBeVisible();
     await expect(page.locator('#report-font-missing')).toHaveText('Microsoft YaHei（标题文本）');
