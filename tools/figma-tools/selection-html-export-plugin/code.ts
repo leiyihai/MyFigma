@@ -86,8 +86,8 @@ type AssetMessageItem = {
   background?: string;
 };
 
-/** 一次整块贴图导出任务：目标节点、假 hash 与合成底色（#65）。 */
-type FlatAssetTask = { hash: string; node: SceneNode; background: string };
+/** 一次整块贴图导出任务：目标节点、假 hash 与合成底色（无可见填充的透明子树不铺底）。 */
+type FlatAssetTask = { hash: string; node: SceneNode; background?: string };
 /**
  * 缺项消息（#66）：素材取字节失败与节点位图导出失败分开标，
  * 让面板与报告能说清「缺的是一张图」还是「这个节点没导出成功」。
@@ -206,18 +206,20 @@ function paintHexColor(paint: Paint): string | null {
 /** 角度／菱形渐变被近似成纯色时，报告里必须写明的降级原因。 */
 const GRADIENT_DEGRADED_REASON = '角度／菱形渐变无法用 CSS 还原，已按首个色标近似为纯色';
 
-/** 整块贴图的合成底色，以及它是不是近似色。 */
-type FlatBackground = { color: string; approximate: boolean };
+/** 整块贴图的合成底色，以及它是不是近似色；color 为 null 表示透明子树保留透明通道。 */
+type FlatBackground = { color: string | null; approximate: boolean };
 
 /**
  * 整块贴图的合成底色：**从 boundary 节点自身的填充推导**，不再取父级链的第一个填充色。
  *
- * 整块位图连同节点自身的背景一起导出，位图圆角／旋转外侧露出的就是这一层自己的底色；
- * 父级的颜色由导出稿的父元素负责，混进来反而会让四周颜色出错。自身不是不透明纯色时，
- * 取可解析的近似色并标记出来，报告里写明「背景为近似色」，不静默。
+ * - 自身有不透明纯色填充：直接用该纯色。
+ * - 自身有渐变等其它可见填充：取可解析近似色并标记「背景为近似色」。
+ * - 自身无可见填充（透明子树，如被动态层保护降级后的独立图标／宝箱项）：返回 `color: null`，
+ *   导出透明 PNG，避免把画布背后无关背景烤进位图或铺出黑块残影。
  */
 function flatBackground(node: SceneNode): FlatBackground {
   const paints = visibleFills(node);
+  if (paints.length === 0) return { color: null, approximate: false };
   for (const paint of paints) {
     if (paint.type === 'SOLID' && (paint.opacity ?? 1) >= 0.999) {
       return { color: hexColor(paint.color), approximate: false };
@@ -227,7 +229,7 @@ function flatBackground(node: SceneNode): FlatBackground {
     const color = paintHexColor(paint);
     if (color) return { color, approximate: true };
   }
-  return { color: DEFAULT_FLAT_BACKGROUND, approximate: true };
+  return { color: null, approximate: false };
 }
 
 /** 这一层的填充能否完全不透明地铺满自身，用来判断它能不能当整块贴图边界。 */
@@ -958,28 +960,29 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
     const flat = flatTasks.get(usage.hash);
     if (flat) {
       try {
-        // contentsOnly: false 让 Figma 连同同一区域的重叠图层一起导出；
-        // useAbsoluteBounds: true 保证界外投影／外扩描边不被裁掉（#67 评审修复）。
-        // 混合模式在透明位图上无法还原，因此位图最后还要由 UI 铺不透明底（#65）。
+        // contentsOnly: true 只导出该节点自身子树，不把画布背后无关图层烤进位图
+        // （否则带约束或动态定位的透明子树移动时会产生背景残影与硬切边）；
+        // useAbsoluteBounds: true 保持导出像素严格对齐节点 width × height。
         const bytes = await flat.node.exportAsync({
           format: 'PNG',
           constraint: { type: 'SCALE', value: 1 },
-          contentsOnly: false,
+          contentsOnly: true,
           useAbsoluteBounds: true
         });
         if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength === 0) {
           missing.push({ hash: usage.hash, name: usage.name, reason: '整块贴图导出结果为空', kind: 'node' });
           continue;
         }
-        enqueue({
+        const assetItem: AssetMessageItem = {
           hash: usage.hash,
           name: usage.name,
           width: finite(flat.node.width),
           height: finite(flat.node.height),
           bytes,
-          flat: true,
-          background: flat.background
-        });
+          flat: true
+        };
+        if (flat.background) assetItem.background = flat.background;
+        enqueue(assetItem);
       } catch (error) {
         missing.push({
           hash: usage.hash,
@@ -1116,12 +1119,14 @@ async function exportSelection(): Promise<void> {
         continue;
       }
       const hash = `${FLAT_HASH_PREFIX}${target.id}`;
-      // 合成底色从 boundary 自身填充推导；不是不透明纯色时，原因里必须写明「背景为近似色」。
+      // 合成底色从 boundary 自身填充推导；无可见填充的透明子树保留透明通道，不铺不透明底。
       const background = flatBackground(targetNode);
-      flatTasks.set(hash, { hash, node: targetNode, background: background.color });
+      const task: FlatAssetTask = { hash, node: targetNode };
+      if (background.color) task.background = background.color;
+      flatTasks.set(hash, task);
       flatReasons.set(
         target.id,
-        background.approximate
+        background.approximate && background.color
           ? `${target.reason}；背景为近似色（图层自身不是不透明纯色，用 ${background.color} 铺底）`
           : target.reason
       );

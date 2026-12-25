@@ -321,9 +321,8 @@
   }
 
   /**
-   * 整块贴图的位图（#65）：先铺不透明底、再画位图，保证导出稿里没有半透明贴图层。
-   * 混合模式在透明底上无法还原，这一步是「不透明位图」要求的落点；
-   * 基底颜色由主线程按 boundary 自身填充算好（不是不透明纯色时是近似色），缺省用画布底色。
+   * 整块贴图的位图（#65）：当主线程提供了 boundary 自身底色时先铺底再画位图；
+   * 透明子树（background 为空）保留 PNG 透明通道，避免在背景上出现黑块或残影。
    */
   async function prepareFlatAsset(item, bytes, api) {
     var bitmap = await decodeImage(bytes);
@@ -335,8 +334,10 @@
       canvas.width = width;
       canvas.height = height;
       var context = canvas.getContext('2d');
-      context.fillStyle = item.background || '#17171a';
-      context.fillRect(0, 0, width, height);
+      if (item.background) {
+        context.fillStyle = item.background;
+        context.fillRect(0, 0, width, height);
+      }
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
       context.drawImage(bitmap, 0, 0, width, height);
