@@ -326,6 +326,55 @@ function buildCubeGlb(options = {}) {
       channels: [{ sampler: 0, target: { node: 0, path: 'rotation' } }]
     }];
   }
+  if (options.multiClip) {
+    const tAcc = json.accessors.length;
+    json.accessors.push({ bufferView: json.bufferViews.length, componentType: 5126, count: 3, type: 'SCALAR', min: [0], max: [1] });
+    json.bufferViews.push(addView(floatView([0, 0.5, 1])));
+
+    // clip 0: walk — STEP scale
+    const sAcc = json.accessors.length;
+    json.accessors.push({ bufferView: json.bufferViews.length, componentType: 5126, count: 3, type: 'VEC3' });
+    json.bufferViews.push(addView(floatView([1, 1, 1, 0.6, 0.6, 0.6, 1, 1, 1])));
+
+    // clip 1: hero_idle — CUBICSPLINE translation + LINEAR rotation + STEP scale
+    const trAcc = json.accessors.length;
+    // 3 keyframes × 3 (inTangent, value, outTangent) × 3 (vec3) = 27 floats
+    json.accessors.push({ bufferView: json.bufferViews.length, componentType: 5126, count: 9, type: 'VEC3' });
+    json.bufferViews.push(addView(floatView([
+      0, 0, 0,  -0.5, 0, 0,  0, 0, 0,
+      0, 0, 0,   0.5, 0.3, 0,  0, 0, 0,
+      0, 0, 0,  -0.5, 0, 0,  0, 0, 0
+    ])));
+
+    const rotAcc = json.accessors.length;
+    json.accessors.push({ bufferView: json.bufferViews.length, componentType: 5126, count: 3, type: 'VEC4' });
+    json.bufferViews.push(addView(floatView([
+      0, 0, 0, 1,
+      0, Math.sin(Math.PI / 4), 0, Math.cos(Math.PI / 4),
+      0, 0, 0, 1
+    ])));
+
+    json.animations = [
+      {
+        name: 'walk',
+        samplers: [{ input: tAcc, output: sAcc, interpolation: 'STEP' }],
+        channels: [{ sampler: 0, target: { node: 0, path: 'scale' } }]
+      },
+      {
+        name: 'hero_idle',
+        samplers: [
+          { input: tAcc, output: trAcc, interpolation: 'CUBICSPLINE' },
+          { input: tAcc, output: rotAcc, interpolation: 'LINEAR' },
+          { input: tAcc, output: sAcc, interpolation: 'STEP' }
+        ],
+        channels: [
+          { sampler: 0, target: { node: 0, path: 'translation' } },
+          { sampler: 1, target: { node: 0, path: 'rotation' } },
+          { sampler: 2, target: { node: 0, path: 'scale' } }
+        ]
+      }
+    ];
+  }
   json.buffers[0].byteLength = byteLength;
   const bin = Buffer.concat(chunks);
   return composeGlb(json, bin);

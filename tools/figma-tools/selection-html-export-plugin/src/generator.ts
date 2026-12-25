@@ -4,7 +4,7 @@ import { borderRadiusCss } from './css';
 import { isAbnormalBlendMode, layerBlendCss } from './paint';
 import { buildAssetTable, imageFillMarkup } from './assets';
 import type { AssetInput, AssetTable, MissingAsset } from './assets';
-import type { ModelAnimationSummary, ModelIssue, PreparedModel } from './models';
+import { chooseAnimation, type ModelAnimationSummary, type ModelIssue, type PreparedModel } from './models';
 
 declare const __GLB_RUNTIME_SOURCE__: string;
 
@@ -212,14 +212,15 @@ export type NodeSnapshot = {
   children: NodeSnapshot[];
 };
 
-/** 3D 模型层在报告与元数据里的状态摘要（#106）。 */
+/** 3D 模型层在报告与元数据里的状态摘要（#106／#107）。 */
 export type ModelLayerReport = {
   id: string;
   name: string;
   file?: string;
-  /** static = 确无内置动画且静态渲染；unplayed = 含动画但本票未自动播放；playing = #107 播放中；error = 降级失败。 */
+  /** static = 确无内置动画且静态渲染；playing = #107 自动播放；error = 降级失败。 */
   state: 'static' | 'unplayed' | 'playing' | 'error';
   hasAnimations: boolean;
+  animation?: { index: number; name: string; duration: number } | null;
   animations: ModelAnimationSummary[];
   reason?: string;
 };
@@ -1154,19 +1155,26 @@ function prepareModelLayer(
   const indent = '  '.repeat(depth + 1);
   if (prepared) {
     const hasAnimations = prepared.animations.length > 0;
+    const selectedIndex = chooseAnimation(prepared.animations, prepared.settings.animation);
+    const chosen = selectedIndex >= 0 ? prepared.animations[selectedIndex] : null;
+    const animation = chosen ? { index: chosen.index, name: chosen.name, duration: chosen.duration } : null;
     state.usedModels.push(prepared);
     state.modelLayers.push({
       id: node.id,
       name: node.name,
       file: prepared.file,
-      state: hasAnimations ? 'unplayed' : 'static',
+      state: animation ? 'playing' : 'static',
       hasAnimations,
+      animation,
       animations: prepared.animations
     });
     const fileAttr = prepared.file ? ` data-model-file="${escapeHtml(prepared.file)}"` : '';
+    const animAttr = animation
+      ? ` data-model-animation-index="${animation.index}" data-model-animation="${escapeHtml(animation.name)}"`
+      : '';
     const attributes =
       ` data-model="1" data-model-state="pending" data-model-has-animations="${hasAnimations ? '1' : '0'}"` +
-      ` data-model-animations="${prepared.animations.length}"${fileAttr}`;
+      ` data-model-animations="${prepared.animations.length}"${animAttr}${fileAttr}`;
     const extraInner = [
       `${indent}<canvas class="model-canvas" data-width="${px(node.w)}" data-height="${px(node.h)}" hidden></canvas>`,
       `${indent}<div class="model-diagnostic" role="status" hidden></div>`
@@ -1186,6 +1194,7 @@ function prepareModelLayer(
     file: node.model?.file,
     state: 'error',
     hasAnimations: false,
+    animation: null,
     animations: [],
     reason: issue.reason
   });
@@ -1348,13 +1357,14 @@ function renderMetadata(
     compatIssues: compatIssues.map(issue => ({ ...issue })),
     issues: issues.map(issue => ({ ...issue })),
     issueCounts: { ...issueCounts },
-    // 3D 模型层（#106）：记录每个模型的渲染状态与动画摘要；运行期失败会就地回写。
+    // 3D 模型层（#106／#107）：记录每个模型的渲染状态与动画摘要；运行期失败会就地回写。
     modelLayers: modelLayers.map(layer => ({
       id: layer.id,
       name: layer.name,
       ...(layer.file ? { file: layer.file } : {}),
       state: layer.state,
       hasAnimations: layer.hasAnimations,
+      animation: layer.animation ?? null,
       animations: layer.animations.map(anim => ({ index: anim.index, name: anim.name, duration: anim.duration })),
       ...(layer.reason ? { reason: layer.reason } : {})
     })),
@@ -1767,7 +1777,7 @@ function renderAssetPayload(payload: { variable: string; mime: string; base64: s
   ];
 }
 
-/** 3D 模型的离线载荷与 WebGL2 运行时（#106）；仅当本屏有已验证的模型时内嵌。 */
+/** 3D 模型的离线载荷与 WebGL2 运行时（#106／#107）；仅当本屏有已验证的模型时内嵌。 */
 function renderModelPayload(models: PreparedModel[]): string[] {
   const payload = models.map(model => ({
     nodeId: model.nodeId,
@@ -1776,6 +1786,7 @@ function renderModelPayload(models: PreparedModel[]): string[] {
     glbBase64: model.glbBase64,
     files: model.files,
     settings: model.settings,
+    selectedAnimation: chooseAnimation(model.animations, model.settings.animation),
     animations: model.animations.map(anim => ({ index: anim.index, name: anim.name, duration: anim.duration }))
   }));
   const json = JSON.stringify(payload).replace(/</g, '\\u003c');
@@ -1873,6 +1884,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
         name: failure.name,
         state: 'error',
         hasAnimations: false,
+        animation: null,
         animations: [],
         reason: failure.reason
       });

@@ -12,6 +12,8 @@ const {
   realModelSource,
   packModel,
   stripAnimations,
+  rewriteGlb,
+  realGlb,
   buildCubeGlb,
   testPng
 } = require('../model-fixtures.cjs');
@@ -90,7 +92,38 @@ async function sampleCanvas(page, nodeId) {
   });
 }
 
-test('无动画的真实蒙皮 GLB（去动画版）离线 WebGL2 渲染：位置/尺寸/可见性正确且零外部请求', async ({ page }) => {
+/** 抓一帧 canvas 的 RGBA 像素数组（降采样到 96×96，方便比较两帧差异）。 */
+async function captureCanvasPixels(page, nodeId) {
+  return page.locator(`[data-node-id="${nodeId}"] canvas.model-canvas`).evaluate(canvas => {
+    const w = 96;
+    const h = 96;
+    const probe = document.createElement('canvas');
+    probe.width = w;
+    probe.height = h;
+    const ctx = probe.getContext('2d');
+    ctx.drawImage(canvas, 0, 0, w, h);
+    return Array.from(ctx.getImageData(0, 0, w, h).data);
+  });
+}
+
+function diffPixelCount(a, b, threshold = 8) {
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const d = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]);
+    if (d > threshold) diff += 1;
+  }
+  return diff;
+}
+
+test('无动画的真实蒙皮 GLB（去动画版）离线 WebGL2 静态渲染：位置/尺寸/可见性正确、像素稳定、不启动 rAF 且零外部请求', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__rafCount = 0;
+    const orig = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = cb => {
+      window.__rafCount += 1;
+      return orig(cb);
+    };
+  });
   const requests = [];
   page.on('request', req => requests.push(req.url()));
 
@@ -105,7 +138,7 @@ test('无动画的真实蒙皮 GLB（去动画版）离线 WebGL2 渲染：位�
   const root = makeFrameWithModels([
     {
       id: '188:206',
-      name: '英雄模型',
+      name: 'g1108_role_beeguardian_idle',
       kind: 'IMAGE',
       x: 80,
       y: 40,
@@ -169,9 +202,14 @@ test('无动画的真实蒙皮 GLB（去动画版）离线 WebGL2 渲染：位�
   await expect(layer.locator('.fill-image')).toBeHidden();
   await expect(layer.locator('.model-diagnostic')).toBeHidden();
 
-  // 真实 3D 像素存在
+  // 真实 3D 像素存在且随时间保持静止、不启动 rAF
   const pixels = await sampleCanvas(page, '188:206');
   expect(pixels.nonTransparent).toBeGreaterThan(2000);
+  const frameA = await captureCanvasPixels(page, '188:206');
+  await page.waitForTimeout(300);
+  const frameB = await captureCanvasPixels(page, '188:206');
+  expect(diffPixelCount(frameA, frameB, 2)).toBe(0);
+  expect(await page.evaluate(() => window.__rafCount)).toBe(0);
 
   // 隐藏模型层保持不可见
   await expect(page.locator('[data-node-id="188:207"]')).toBeHidden();
@@ -234,20 +272,169 @@ test('视角（ry）与灯光强弱会真实影响 3D 渲染像素（贴图立�
   expect(s1.avgR).toBeGreaterThan(s3.avgR + 40);
 });
 
-test('含内置动画的真实 GLB：渲染出 3D 模型但明确标 unplayed（区分真正无动画）', async ({ page }) => {
+test('含内置动画的真实蜂卫 GLB：自动播放 idle 动画、姿势随时间变化、外观有效且零外部请求', async ({ page }) => {
+  const requests = [];
+  page.on('request', req => requests.push(req.url()));
+
   const prepared = await prepareModelSource(realModelSource());
   expect(prepared.ok).toBe(true);
   const root = makeFrameWithModels([
-    { id: '188:206', name: '带动画英雄', kind: 'IMAGE', x: 60, y: 40, w: 360, h: 420, visible: true, fill: null, fills: [], imageHash: 'preview-hash', imageScaleMode: 'FILL', model: { file: 'g1108_role_beeguardian_idle.glb' }, children: [] }
+    { id: '188:206', name: 'g1108_role_beeguardian_idle', kind: 'IMAGE', x: 60, y: 40, w: 360, h: 420, visible: true, fill: null, fills: [], imageHash: 'preview-hash', imageScaleMode: 'FILL', model: { file: 'g1108_role_beeguardian_idle.glb' }, children: [] }
   ]);
   const { html } = generateExport({ root, meta: META, assets: [previewAsset()], models: [prepared.model] });
-  await page.goto(await writeHtml('animated-unplayed.html', html));
+  await page.goto(await writeHtml('animated-beeguardian.html', html));
+
+  for (const reqUrl of requests) {
+    expect(reqUrl.startsWith('file:') || reqUrl.startsWith('data:') || reqUrl.startsWith('blob:')).toBe(true);
+  }
 
   const layer = page.locator('[data-node-id="188:206"]');
-  await expect(layer).toHaveAttribute('data-model-state', 'unplayed', { timeout: 10000 });
+  await expect(layer).toHaveAttribute('data-model-state', 'playing', { timeout: 10000 });
   await expect(layer).toHaveAttribute('data-model-has-animations', '1');
+  await expect(layer).toHaveAttribute('data-model-animation', 'g1108_role_beeguardian_idle');
+  await expect(layer.locator('canvas.model-canvas')).toBeVisible();
+  await expect(layer.locator('.fill-image')).toBeHidden();
+  await expect(layer.locator('.model-diagnostic')).toBeHidden();
+
   const pixels = await sampleCanvas(page, '188:206');
   expect(pixels.nonTransparent).toBeGreaterThan(2000);
+  expect(pixels.avgR + pixels.avgG + pixels.avgB).toBeGreaterThan(60);
+
+  const frameA = await captureCanvasPixels(page, '188:206');
+  await page.waitForTimeout(550);
+  const frameB = await captureCanvasPixels(page, '188:206');
+  expect(diffPixelCount(frameA, frameB, 8)).toBeGreaterThan(20);
+
+  const meta = await page.locator('#export-metadata').evaluate(el => JSON.parse(el.textContent));
+  expect(meta.complete).toBe(true);
+  expect(meta.modelLayers[0].state).toBe('playing');
+  expect(meta.modelLayers[0].animation.name).toBe('g1108_role_beeguardian_idle');
+});
+
+test('多片段与全通道（CUBICSPLINE translation / LINEAR rotation / STEP scale）：确定性选待机片段并随时间播放', async ({ page }) => {
+  const multiGlb = buildCubeGlb({ multiClip: true, withTexture: true });
+  const packed = packModel('multi.glb', { 'multi.glb': multiGlb });
+  const prepared = await prepareModelSource({
+    nodeId: 'multi-1',
+    name: '多片段模型',
+    settings: { ...REAL_SETTINGS, file: 'multi.glb', animation: -1, animTime: 0, animSpeed: 1, fov: 40, scale: 100, fitScale: 100 },
+    chunks: packed.chunks,
+    chunkCount: packed.chunks.length
+  });
+  expect(prepared.ok).toBe(true);
+
+  const root = makeFrameWithModels([
+    { id: 'multi-1', name: '多片段模型', kind: 'IMAGE', x: 60, y: 60, w: 300, h: 300, visible: true, fill: null, fills: [], imageHash: 'preview-hash', imageScaleMode: 'FILL', model: { file: 'multi.glb' }, children: [] }
+  ]);
+  const { html } = generateExport({ root, meta: META, assets: [previewAsset()], models: [prepared.model] });
+  await page.goto(await writeHtml('multi-clip.html', html));
+
+  const layer = page.locator('[data-node-id="multi-1"]');
+  await expect(layer).toHaveAttribute('data-model-state', 'playing', { timeout: 10000 });
+  await expect(layer).toHaveAttribute('data-model-animation', 'hero_idle');
+
+  const frameA = await captureCanvasPixels(page, 'multi-1');
+  await page.waitForTimeout(400);
+  const frameB = await captureCanvasPixels(page, 'multi-1');
+  expect(diffPixelCount(frameA, frameB, 8)).toBeGreaterThan(30);
+});
+
+test('默认隐藏的动画 GLB 层（自身隐藏与祖先隐藏）不提前显示', async ({ page }) => {
+  const prepared = await prepareModelSource(realModelSource());
+  expect(prepared.ok).toBe(true);
+
+  const root = makeFrameWithModels([
+    {
+      id: '188:206',
+      name: '自身隐藏动画模型',
+      kind: 'IMAGE',
+      x: 40,
+      y: 40,
+      w: 300,
+      h: 300,
+      visible: false,
+      fill: null,
+      fills: [],
+      imageHash: 'preview-hash',
+      imageScaleMode: 'FILL',
+      model: { file: 'g1108_role_beeguardian_idle.glb' },
+      children: []
+    },
+    {
+      id: 'hidden-group',
+      name: '隐藏父容器',
+      kind: 'FRAME',
+      x: 380,
+      y: 40,
+      w: 320,
+      h: 320,
+      visible: false,
+      fill: null,
+      fills: [],
+      children: [
+        {
+          id: '188:208',
+          name: '祖先隐藏动画模型',
+          kind: 'IMAGE',
+          x: 10,
+          y: 10,
+          w: 300,
+          h: 300,
+          visible: true,
+          fill: null,
+          fills: [],
+          imageHash: 'preview-hash',
+          imageScaleMode: 'FILL',
+          model: { file: 'g1108_role_beeguardian_idle.glb' },
+          children: []
+        }
+      ]
+    }
+  ]);
+
+  const { html } = generateExport({
+    root,
+    meta: META,
+    assets: [previewAsset()],
+    models: [prepared.model, { ...prepared.model, nodeId: '188:208', name: '祖先隐藏动画模型' }]
+  });
+  await page.goto(await writeHtml('hidden-animated.html', html));
+
+  await expect(page.locator('[data-node-id="188:206"]')).toHaveAttribute('data-model-state', 'playing', { timeout: 10000 });
+  await expect(page.locator('[data-node-id="188:208"]')).toHaveAttribute('data-model-state', 'playing', { timeout: 10000 });
+  await expect(page.locator('[data-node-id="188:206"]')).toBeHidden();
+  await expect(page.locator('[data-node-id="188:208"]')).toBeHidden();
+});
+
+test('运行期动画解析/通道不支持失败：显式报 error 与诊断、不伪装成 static、不影响兄弟层', async ({ page }) => {
+  const prepared = await prepareModelSource(realModelSource());
+  expect(prepared.ok).toBe(true);
+
+  // 模拟载荷里的 GLB 包含不支持的动画目标通道（weights），检验运行期兜底不伪装成 static
+  const brokenGlb = rewriteGlb(realGlb(), json => {
+    json.animations[0].channels[0].target.path = 'weights';
+  });
+  const tamperedModel = { ...prepared.model, glbBase64: brokenGlb.toString('base64') };
+
+  const root = makeFrameWithModels([
+    { id: '188:206', name: '坏动画模型', kind: 'IMAGE', x: 40, y: 40, w: 300, h: 300, visible: true, fill: null, fills: [], imageHash: 'preview-hash', imageScaleMode: 'FILL', model: { file: 'g1108_role_beeguardian_idle.glb' }, children: [] },
+    { id: 'sibling', name: '普通兄弟层', kind: 'VECTOR', x: 400, y: 40, w: 120, h: 80, visible: true, fill: { type: 'SOLID', color: { r: 0.2, g: 0.7, b: 0.3 }, opacity: 1 }, fills: [{ type: 'SOLID', color: { r: 0.2, g: 0.7, b: 0.3 }, opacity: 1 }], children: [] }
+  ]);
+  const { html } = generateExport({ root, meta: META, assets: [previewAsset()], models: [tamperedModel] });
+  await page.goto(await writeHtml('broken-anim-runtime.html', html));
+
+  const layer = page.locator('[data-node-id="188:206"]');
+  await expect(layer).toHaveAttribute('data-model-state', 'error', { timeout: 10000 });
+  await expect(layer.locator('canvas.model-canvas')).toBeHidden();
+  await expect(layer.locator('.fill-image')).toBeVisible();
+  await expect(layer.locator('.model-diagnostic')).toBeVisible();
+  await expect(layer.locator('.model-diagnostic')).toContainText('weights');
+  await expect(page.locator('[data-node-id="sibling"]')).toBeVisible();
+
+  const meta = await page.locator('#export-metadata').evaluate(el => JSON.parse(el.textContent));
+  expect(meta.complete).toBe(false);
+  expect(meta.modelLayers[0].state).toBe('error');
+  expect(meta.runtimeIssues.length).toBeGreaterThan(0);
 });
 
 test('运行期 WebGL2 不可用或 GLB 失败：隐藏 canvas、保留预览图并显示可见诊断、回写 complete=false', async ({ page }) => {
