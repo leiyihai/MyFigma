@@ -316,3 +316,27 @@ test('不可见图层不触发整块贴图，也不能当位图边界', () => {
   const second = frame('1:1', '根', [hiddenPanel]);
   assert.equal(plan(second).targets[0].id, '1:1');
 });
+
+test('3D 模型层受保护：自动整块贴图不能选含模型的祖先把它吞掉，显式 #flat 仍遵守', () => {
+  const model = node({ id: '1:10', name: '英雄模型', hasModel: true });
+  const blend = node({ id: '1:11', name: '叠加光效', blendMode: 'MULTIPLY' });
+  const panel = frame('1:2', '英雄展示', [model, blend]);
+  const root = frame('1:0', '根', [panel]);
+
+  const result = plan(root);
+  assert.equal(result.targets.length, 1);
+  assert.equal(result.targets[0].id, '1:11', '边界停在不含模型的子树，不能吞掉英雄展示或根');
+  assert.ok(!result.targets.some(t => t.id === '1:2' || t.id === '1:0' || t.id === '1:10'));
+
+  // 含模型的超限实例也不会被自动整块吞掉。
+  const filler = Array.from({ length: 400 }, (_, i) => node({ id: `2:${i + 1}`, name: `子 ${i}` }));
+  const bigWithModel = node({ id: '2:0', name: '含模型大实例', type: 'INSTANCE', children: [model, ...filler] });
+  const root2 = frame('1:0', '根', [bigWithModel]);
+  assert.deepEqual(plan(root2).targets, []);
+
+  // 显式 #flat 仍遵守。
+  const forcedModel = node({ id: '1:20', name: '强制贴图 #flat', hasModel: true });
+  const root3 = frame('1:0', '根', [forcedModel]);
+  assert.equal(plan(root3).targets.length, 1);
+  assert.equal(plan(root3).targets[0].id, '1:20');
+});

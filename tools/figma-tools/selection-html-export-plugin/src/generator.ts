@@ -3,11 +3,15 @@ import { PROMPT_SECTIONS, PROMPT_VERSION, promptText } from './prompt';
 import { borderRadiusCss } from './css';
 import { buildAssetTable, imageFillMarkup } from './assets';
 import type { AssetInput, AssetTable, MissingAsset } from './assets';
+import type { ModelAnimationSummary, ModelIssue, PreparedModel } from './models';
+
+declare const __GLB_RUNTIME_SOURCE__: string;
 
 export { PROMPT_SECTIONS, PROMPT_VERSION, promptText };
 export type { PromptSection } from './prompt';
 export type { AssetInput, MissingAsset } from './assets';
 export type { FontFailure } from './fonts';
+export type { ModelAnimationSummary, ModelIssue, PreparedModel } from './models';
 // 素材的纯函数助手也对外导出：UI 线程用同一份实现做 base64／降采样判断，Node 测试直接调用。
 export {
   MAX_IMAGE_DIMENSION,
@@ -103,6 +107,11 @@ export type SnapshotText = {
   autoResize?: 'NONE' | 'WIDTH_AND_HEIGHT' | 'HEIGHT' | 'TRUNCATE';
 };
 
+/** 3D 模型层在快照里的最小引用（#106）；GLB 与渲染设置由 GenerateInput.models 传入。 */
+export type SnapshotModelRef = {
+  file?: string;
+};
+
 /**
  * 一个图层及其子树的可序列化快照（#59 数据契约）。
  * 本票只填 id／name／kind／x／y／w／h／visible／fill／imageHash／children，
@@ -153,7 +162,21 @@ export type NodeSnapshot = {
   cornerRadii?: [number, number, number, number];
   effects?: SnapshotEffect[];
   text?: SnapshotText | null;
+  /** Pigma 3D 模型标记（#106）；图层仍保留 Figma 预览图填充作降级。 */
+  model?: SnapshotModelRef;
   children: NodeSnapshot[];
+};
+
+/** 3D 模型层在报告与元数据里的状态摘要（#106）。 */
+export type ModelLayerReport = {
+  id: string;
+  name: string;
+  file?: string;
+  /** static = 确无内置动画且静态渲染；unplayed = 含动画但本票未自动播放；playing = #107 播放中；error = 降级失败。 */
+  state: 'static' | 'unplayed' | 'playing' | 'error';
+  hasAnimations: boolean;
+  animations: ModelAnimationSummary[];
+  reason?: string;
 };
 
 /**
@@ -187,13 +210,17 @@ export type ExportReport = {
   nodeExportFailures: { name: string; reason: string }[];
   /** 填充降级：CSS 还原不了的渐变被近似成纯色时逐层点名（#67）。 */
   degradedPaints: { name: string; reason: string }[];
+  /** 3D 模型层清单（#106）：区分真正无动画（static）、含动画未播放（unplayed）与失败降级（error）。 */
+  modelLayers: ModelLayerReport[];
+  /** 3D 模型读取/解包/校验失败（#106）：可见层的失败会进入 issues 并置 complete=false。 */
+  modelFailures: ModelIssue[];
   hiddenLayers: string[];
   /** 没有任何可见内容、因此不写进导出稿的空容器图层（#66）。 */
   skippedLayers: string[];
 };
 
-/** 缺项的种类（#66／#67）：素材、节点导出、填充降级、字体，四类都让导出变成「有缺项」。 */
-export type ReportIssueKind = 'asset' | 'node' | 'paint' | 'font';
+/** 缺项的种类（#66／#67／#106）：素材、节点导出、填充降级、字体、3D 模型，都会让导出变成「有缺项」。 */
+export type ReportIssueKind = 'asset' | 'node' | 'paint' | 'font' | 'model';
 
 export type ReportIssue = { kind: ReportIssueKind; name: string; reason: string };
 
@@ -216,6 +243,10 @@ export type GenerateInput = {
   missingAssets?: MissingAsset[];
   /** UI 线程字体子集化失败的字面，用于报告字体缺项（#66）。 */
   fontFailures?: FontFailure[];
+  /** UI 线程解包校验通过的 Pigma 3D 模型（#106）。 */
+  models?: PreparedModel[];
+  /** 3D 模型读取/解包/校验失败清单（#106）。 */
+  modelFailures?: ModelIssue[];
 };
 
 export type GeneratedExport = { html: string; report: ExportReport };
@@ -802,6 +833,16 @@ type RenderState = {
   fontVariables: FontRegistry;
   /** 这一屏内嵌的图片素材表（#63）。 */
   assets: AssetTable;
+  /** 按 nodeId 索引的已校验 3D 模型（#106）。 */
+  modelsById: Map<string, PreparedModel>;
+  /** 按 nodeId 索引的 3D 模型失败原因（#106）。 */
+  modelFailuresById: Map<string, ModelIssue>;
+  /** 实际挂在 DOM 图层上的模型（按渲染顺序收集，写入 #model-payload）。 */
+  usedModels: PreparedModel[];
+  /** 报告与元数据里的模型层清单（#106）。 */
+  modelLayers: ModelLayerReport[];
+  /** 可见模型层的失败清单（进入 issues 并置 complete=false）。 */
+  visibleModelFailures: ModelIssue[];
 };
 
 /**
@@ -817,7 +858,7 @@ function isEmptyContainer(node: NodeSnapshot): boolean {
   if (node.isFlat) return false;
   if (node.children.length > 0) return false;
   if (node.fill || (node.fills && node.fills.length > 0)) return false;
-  if (node.imageHash || node.stroke || node.text) return false;
+  if (node.imageHash || node.stroke || node.text || node.model) return false;
   return !(node.effects && node.effects.length > 0);
 }
 
@@ -893,6 +934,66 @@ function recordDegradedFill(node: NodeSnapshot, state: RenderState): void {
   state.degradedPaints.push({ name: node.name, reason: node.fillDegraded });
 }
 
+/** 3D 模型层的属性、canvas 与可见诊断占位（#106）。 */
+function prepareModelLayer(
+  node: NodeSnapshot,
+  depth: number,
+  state: RenderState
+): { attributes: string; extraInner: string[]; classSuffix: string } | null {
+  if (node.isFlat) return null;
+  const prepared = state.modelsById.get(node.id);
+  const failure = state.modelFailuresById.get(node.id);
+  if (!prepared && !failure && !node.model) return null;
+
+  const indent = '  '.repeat(depth + 1);
+  if (prepared) {
+    const hasAnimations = prepared.animations.length > 0;
+    state.usedModels.push(prepared);
+    state.modelLayers.push({
+      id: node.id,
+      name: node.name,
+      file: prepared.file,
+      state: hasAnimations ? 'unplayed' : 'static',
+      hasAnimations,
+      animations: prepared.animations
+    });
+    const fileAttr = prepared.file ? ` data-model-file="${escapeHtml(prepared.file)}"` : '';
+    const attributes =
+      ` data-model="1" data-model-state="pending" data-model-has-animations="${hasAnimations ? '1' : '0'}"` +
+      ` data-model-animations="${prepared.animations.length}"${fileAttr}`;
+    const extraInner = [
+      `${indent}<canvas class="model-canvas" data-width="${px(node.w)}" data-height="${px(node.h)}" hidden></canvas>`,
+      `${indent}<div class="model-diagnostic" role="status" hidden></div>`
+    ];
+    return { attributes, extraInner, classSuffix: ' layer-model' };
+  }
+
+  const issue: ModelIssue = failure ?? {
+    nodeId: node.id,
+    name: node.name,
+    category: 'missing',
+    reason: '模型数据未提供，已降级为预览图'
+  };
+  state.modelLayers.push({
+    id: node.id,
+    name: node.name,
+    file: node.model?.file,
+    state: 'error',
+    hasAnimations: false,
+    animations: [],
+    reason: issue.reason
+  });
+  if (node.visible) state.visibleModelFailures.push(issue);
+  const fileAttr = node.model?.file ? ` data-model-file="${escapeHtml(node.model.file)}"` : '';
+  const attributes =
+    ` data-model="1" data-model-state="error" data-model-has-animations="0" data-model-animations="0"` +
+    `${fileAttr} data-model-error="${escapeHtml(issue.reason)}"`;
+  const extraInner = [
+    `${indent}<div class="model-diagnostic" role="status">3D 模型降级（预览图）：${escapeHtml(issue.reason)}</div>`
+  ];
+  return { attributes, extraInner, classSuffix: ' layer-model' };
+}
+
 function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
   // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
   if (isEmptyContainer(node)) {
@@ -906,12 +1007,16 @@ function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): str
   state.layers += 1;
   recordDegradedFill(node, state);
   const background = backgroundFor(node, state.colors, '  '.repeat(depth + 1));
+  const modelPart = prepareModelLayer(node, depth, state);
+  const inner = elementInnerMarkup(node, depth, state, background);
+  if (modelPart) inner.push(...modelPart.extraInner);
   return renderElement({
     node,
     depth,
-    className: layerClass(node, 'layer'),
+    className: `${layerClass(node, 'layer')}${modelPart ? modelPart.classSuffix : ''}`,
     style: layerStyle(node, state.colors, { background }),
-    inner: elementInnerMarkup(node, depth, state, background)
+    attributes: modelPart?.attributes,
+    inner
   });
 }
 
@@ -964,6 +1069,7 @@ function renderMetadata(
   fonts: EmbeddedFont[],
   assets: number,
   flatLayers: { name: string; reason: string }[],
+  modelLayers: ModelLayerReport[],
   hiddenLayers: string[],
   skippedLayers: string[],
   complete: boolean
@@ -981,6 +1087,16 @@ function renderMetadata(
     assets,
     // 整块贴图层：告诉接手的人哪些元素内部不可拆，以及为什么。
     flatLayers: flatLayers.map(layer => ({ name: layer.name, reason: layer.reason })),
+    // 3D 模型层（#106）：记录每个模型的渲染状态与动画摘要；运行期失败会就地回写。
+    modelLayers: modelLayers.map(layer => ({
+      id: layer.id,
+      name: layer.name,
+      ...(layer.file ? { file: layer.file } : {}),
+      state: layer.state,
+      hasAnimations: layer.hasAnimations,
+      animations: layer.animations.map(anim => ({ index: anim.index, name: anim.name, duration: anim.duration })),
+      ...(layer.reason ? { reason: layer.reason } : {})
+    })),
     // 隐藏层保留结构但默认不显示；跳过层是没有可见输出、根本没写进稿子的空容器。
     hiddenLayers,
     skippedLayers,
@@ -1092,6 +1208,16 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   /* 图片填充层铺满所属图层：图层靠行内绝对定位，填充层没有尺寸就会整张不可见。
      旋转或矩阵填充的内层元素自带行内定位，这里只管外层。 */
   .fill-image { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .fill-image[hidden] { display: none; }
+  /* 3D 模型层（#106）：canvas 铺满原图层框；失败降级时显示可见诊断条。 */
+  .model-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  .model-canvas[hidden] { display: none; }
+  .model-diagnostic {
+    position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 6px 8px;
+    border-radius: 6px; background: rgba(189, 41, 21, 0.92); color: #fff;
+    font-size: 12px; line-height: 1.4; pointer-events: none; overflow-wrap: anywhere;
+  }
+  .model-diagnostic[hidden] { display: none; }
   /* 右侧工具区：只放调试辅助，不参与设计展示。 */
   .rail {
     flex: 0 0 var(--rail-width); height: 100%;
@@ -1370,6 +1496,26 @@ function renderAssetPayload(payload: { variable: string; mime: string; base64: s
   ];
 }
 
+/** 3D 模型的离线载荷与 WebGL2 运行时（#106）；仅当本屏有已验证的模型时内嵌。 */
+function renderModelPayload(models: PreparedModel[]): string[] {
+  const payload = models.map(model => ({
+    nodeId: model.nodeId,
+    name: model.name,
+    file: model.file,
+    glbBase64: model.glbBase64,
+    files: model.files,
+    settings: model.settings,
+    animations: model.animations.map(anim => ({ index: anim.index, name: anim.name, duration: anim.duration }))
+  }));
+  const json = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const runtime = (typeof __GLB_RUNTIME_SOURCE__ === 'string' ? __GLB_RUNTIME_SOURCE__ : '')
+    .replace(/<\/script/gi, '<\\/script');
+  return [
+    `  <script type="application/json" id="model-payload">${json}</script>`,
+    `  <script>\n${runtime}\n  </script>`
+  ];
+}
+
 /**
  * 右侧工具区（#68）：只放调试辅助，不参与设计展示。
  *
@@ -1416,6 +1562,10 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   const { root, meta } = input;
   const fontPlan = planFonts(root, input.fonts ?? []);
   const assets = buildAssetTable(root, input.assets, input.missingAssets);
+  const modelsById = new Map<string, PreparedModel>();
+  for (const model of input.models ?? []) modelsById.set(model.nodeId, model);
+  const modelFailuresById = new Map<string, ModelIssue>();
+  for (const failure of input.modelFailures ?? []) modelFailuresById.set(failure.nodeId, failure);
   const state: RenderState = {
     layers: 0,
     hiddenLayers: [],
@@ -1425,16 +1575,38 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     colors: new Map(),
     fontPlan,
     fontVariables: new Map(),
-    assets
+    assets,
+    modelsById,
+    modelFailuresById,
+    usedModels: [],
+    modelLayers: [],
+    visibleModelFailures: []
   };
   const version = meta.promptVersion || PROMPT_VERSION;
 
-  // 先渲染图层：颜色变量、字体变量与填充降级都在渲染过程中收集。
+  // 先渲染图层：颜色变量、字体变量、填充降级与 3D 模型都在渲染过程中收集。
   const stageHtml = renderStage(root, state);
 
-  // 缺项由四份清单一次性派生：素材、节点导出、填充降级、字体子集化失败。
+  // 未挂在图层节点上的独立模型失败（例如调用方直接传入）：同样记入失败清单。
+  const recordedFailureIds = new Set(state.visibleModelFailures.map(item => item.nodeId));
+  const recordedLayerIds = new Set(state.modelLayers.map(item => item.id));
+  for (const failure of input.modelFailures ?? []) {
+    if (!recordedLayerIds.has(failure.nodeId) && !recordedFailureIds.has(failure.nodeId)) {
+      state.visibleModelFailures.push(failure);
+      state.modelLayers.push({
+        id: failure.nodeId,
+        name: failure.name,
+        state: 'error',
+        hasAnimations: false,
+        animations: [],
+        reason: failure.reason
+      });
+    }
+  }
+
+  // 缺项由五份清单一次性派生：素材、节点导出、填充降级、字体子集化失败、3D 模型失败。
   // 「未匹配字族」只在面板报告里列出（#59），不算缺项；同一批数据不再反复过滤。
-  const issueCounts: Record<ReportIssueKind, number> = { asset: 0, node: 0, paint: 0, font: 0 };
+  const issueCounts: Record<ReportIssueKind, number> = { asset: 0, node: 0, paint: 0, font: 0, model: 0 };
   const issues: ReportIssue[] = [];
   const addIssue = (kind: ReportIssueKind, name: string, reason: string): void => {
     issues.push({ kind, name, reason });
@@ -1450,6 +1622,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       `字体子集化失败，已降级为系统字体：${failure.reason}`
     );
   }
+  for (const failure of state.visibleModelFailures) addIssue('model', failure.name, failure.reason);
   const complete = issues.length === 0;
 
   const usedFamilies = new Set([...state.fontVariables.values()].map(entry => entry.family.trim().toLowerCase()));
@@ -1486,10 +1659,12 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       usedFonts,
       assets.count,
       state.flatLayers,
+      state.modelLayers,
       state.hiddenLayers,
       state.skippedLayers,
       complete
     ),
+    ...(state.usedModels.length > 0 ? renderModelPayload(state.usedModels) : []),
     '</body>',
     '</html>',
     ''
@@ -1512,6 +1687,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       missingAssets: assets.missingAssets,
       nodeExportFailures: assets.nodeExportFailures,
       degradedPaints: state.degradedPaints,
+      modelLayers: state.modelLayers,
+      modelFailures: state.visibleModelFailures,
       hiddenLayers: state.hiddenLayers,
       skippedLayers: state.skippedLayers
     }

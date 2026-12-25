@@ -6,11 +6,13 @@ import type {
   SnapshotEffect,
   SnapshotFill,
   SnapshotGradientFill,
+  SnapshotModelRef,
   SnapshotRGBA,
   SnapshotStroke,
   SnapshotText,
   SnapshotTransform
 } from './src/generator';
+import type { ModelIssue, ModelSource } from './src/models';
 import { styleWeight } from './src/fonts';
 import { collectImageUsages } from './src/assets';
 import { planFlatten, type FlatEffectFacts, type FlatNodeFacts, type FlatPaintFacts } from './src/flat';
@@ -96,6 +98,44 @@ const ASSET_BATCH_BYTES = 2 * 1024 * 1024;
 const ASSET_BATCH_ITEMS = 16;
 
 const INVALID_SELECTION = '请只选一个 Frame';
+
+/** Pigma 3D 共享插件数据的命名空间与键（#106，只读）。 */
+const PIGMA_NAMESPACE = 'ligma';
+const PIGMA_KEY_SETTINGS = '3d';
+const PIGMA_KEY_MODEL_COUNT = '3d-model';
+const PIGMA_KEY_MODEL_PREFIX = '3d-model-';
+const MAX_MODEL_CHUNKS = 4096;
+
+/** 只读读取共享插件数据；节点不支持或读取异常时返回空串，绝不写入源稿。 */
+function readSharedData(node: SceneNode, namespace: string, key: string): string {
+  const getter = (node as Partial<{ getSharedPluginData: (ns: string, k: string) => string }>).getSharedPluginData;
+  if (typeof getter !== 'function') return '';
+  try {
+    const value = getter.call(node, namespace, key);
+    return typeof value === 'string' ? value : '';
+  } catch {
+    return '';
+  }
+}
+
+function hasPigmaModel(node: SceneNode): boolean {
+  return readSharedData(node, PIGMA_NAMESPACE, PIGMA_KEY_SETTINGS).trim().length > 0;
+}
+
+/** 快照上的最小模型引用：只标明它是模型层与文件名（若可读），大块字节单独发给 UI。 */
+function readModelRef(node: SceneNode): SnapshotModelRef | undefined {
+  const raw = readSharedData(node, PIGMA_NAMESPACE, PIGMA_KEY_SETTINGS).trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as { file?: unknown } | null;
+    if (parsed && typeof parsed === 'object' && typeof parsed.file === 'string' && parsed.file.length > 0) {
+      return { file: parsed.file };
+    }
+  } catch {
+    // JSON 损坏会在 postModels 里记为 parse 失败；快照仍标记 model，避免被当成普通图片静默通过。
+  }
+  return {};
+}
 
 /** 整块贴图位图的假 hash 前缀；真实图片 hash 不会带这个前缀。 */
 const FLAT_HASH_PREFIX = 'flat:';
@@ -240,6 +280,7 @@ function collectFlatFacts(node: SceneNode, nodesById: Map<string, SceneNode>): F
     opaque: hasOpaqueBackground(node),
     children: childrenOf(node).map(child => collectFlatFacts(child, nodesById))
   };
+  if (hasPigmaModel(node)) facts.hasModel = true;
   const blendMode = (node as Partial<BlendMixin>).blendMode;
   if (typeof blendMode === 'string') facts.blendMode = blendMode;
   if ((node as { isMask?: unknown }).isMask === true) facts.isMask = true;
@@ -653,6 +694,9 @@ function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSn
   const effects = readEffects(node);
   if (effects.length > 0) snapshot.effects = effects;
 
+  const modelRef = readModelRef(node);
+  if (modelRef) snapshot.model = modelRef;
+
   return snapshot;
 }
 
@@ -788,6 +832,62 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
   figma.ui.postMessage({ type: 'assets-done', missing });
 }
 
+/**
+ * 主线程只读提取 Pigma 3D 模型分块（#106），发给 UI 线程解包校验。
+ * 单个模型设置损坏或分块计数无效时只记入失败清单，不抛出、不阻断其他图层。
+ */
+function postModels(root: SceneNode, flatReasons: Map<string, string>): void {
+  const failures: ModelIssue[] = [];
+  const walk = (node: SceneNode): void => {
+    if (flatReasons.has(node.id)) return;
+    const rawSettings = readSharedData(node, PIGMA_NAMESPACE, PIGMA_KEY_SETTINGS).trim();
+    if (rawSettings) {
+      let settings: unknown;
+      try {
+        settings = JSON.parse(rawSettings);
+      } catch (error) {
+        failures.push({
+          nodeId: node.id,
+          name: node.name,
+          category: 'parse',
+          reason: `模型设置（ligma/3d）JSON 无法解析：${errorMessage(error)}`
+        });
+        settings = null;
+      }
+      if (settings !== null) {
+        const rawCount = readSharedData(node, PIGMA_NAMESPACE, PIGMA_KEY_MODEL_COUNT).trim();
+        const chunkCount = Number(rawCount);
+        if (!rawCount || !Number.isInteger(chunkCount) || chunkCount <= 0 || chunkCount > MAX_MODEL_CHUNKS) {
+          failures.push({
+            nodeId: node.id,
+            name: node.name,
+            category: 'missing',
+            reason: `模型分块数量（ligma/3d-model）缺失或无效${rawCount ? `：${rawCount}` : ''}`
+          });
+        } else {
+          const chunks: string[] = [];
+          for (let i = 0; i < chunkCount; i += 1) {
+            chunks.push(readSharedData(node, PIGMA_NAMESPACE, `${PIGMA_KEY_MODEL_PREFIX}${i}`));
+          }
+          const model: ModelSource = {
+            nodeId: node.id,
+            name: node.name,
+            settings,
+            chunks,
+            chunkCount
+          };
+          figma.ui.postMessage({ type: 'model', model });
+        }
+      }
+    }
+    for (const child of childrenOf(node)) walk(child);
+  };
+  walk(root);
+  if (failures.length > 0) {
+    figma.ui.postMessage({ type: 'model-failures', failures });
+  }
+}
+
 async function exportSelection(): Promise<void> {
   const preview = inspectSelection();
   if (preview.state !== 'ready') {
@@ -837,6 +937,7 @@ async function exportSelection(): Promise<void> {
     }
     snapshot = snapshotNode(node, flatReasons);
     figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta() });
+    postModels(node, flatReasons);
   } catch (error) {
     const reason = errorMessage(error);
     figma.ui.postMessage({ type: 'export-failed', message: `读取图层时出错：${reason}` });
