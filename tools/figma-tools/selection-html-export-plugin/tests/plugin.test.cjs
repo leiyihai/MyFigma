@@ -19,6 +19,11 @@ function guardWrites(node, writes) {
   }
   node.setPluginData = () => writes.push('setPluginData');
   node.getPluginData = () => '';
+  node.setSharedPluginData = () => writes.push('setSharedPluginData');
+  if (typeof node.getSharedPluginData !== 'function') {
+    const shared = node._sharedPluginData ?? {};
+    node.getSharedPluginData = (ns, key) => (shared[ns] && typeof shared[ns][key] === 'string' ? shared[ns][key] : '');
+  }
   node.appendChild = () => writes.push('appendChild');
   node.remove = () => writes.push('remove');
   node.resize = () => writes.push('resize');
@@ -951,6 +956,105 @@ test('角度渐变被 #dom 覆盖时不再静默降级：快照带降级原因�
     color: { r: 1, g: 0.5, b: 0, a: 1 },
     opacity: 1
   });
+});
+
+test('主线程只读读取 Pigma 共享插件数据（ligma/3d 与分块），保护模型层不被自动整块吞掉', async () => {
+  const { REAL_SETTINGS, packModel, buildCubeGlb } = require('./model-fixtures.cjs');
+  const packed = packModel('cube.glb', { 'cube.glb': buildCubeGlb() }, 250);
+  const shared = {
+    ligma: {
+      '3d': JSON.stringify({ ...REAL_SETTINGS, file: 'cube.glb' }),
+      '3d-model': String(packed.chunks.length)
+    }
+  };
+  packed.chunks.forEach((chunk, i) => { shared.ligma[`3d-model-${i}`] = chunk; });
+
+  const writes = [];
+  const exports = [];
+  const modelNode = makeNode({
+    id: '188:206', name: '英雄模型', x: 10, y: 20, width: 300, height: 320,
+    fills: [{ type: 'IMAGE', imageHash: 'preview-hash', scaleMode: 'FILL' }],
+    _sharedPluginData: shared
+  }, writes);
+  const blendSibling = makeNode({
+    id: '188:207', name: '叠加光效', x: 0, y: 0, width: 50, height: 50,
+    blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)]
+  }, writes);
+  stubExport(blendSibling, exports);
+  const panel = makeNode({
+    id: '157:7638', type: 'FRAME', name: '英雄展示', x: 0, y: 0, width: 508, height: 590,
+    fills: [solid(0.1, 0.1, 0.1)], children: [modelNode, blendSibling]
+  }, writes);
+  modelNode.parent = panel;
+  blendSibling.parent = panel;
+  const frame = makeNode({
+    id: '157:7632', type: 'FRAME', name: '召唤秘阵', x: 0, y: 0, width: 1280, height: 720,
+    fills: [solid(0, 0, 0)], children: [panel]
+  }, writes);
+  panel.parent = frame;
+
+  const env = setup({
+    frame,
+    selection: [frame],
+    images: { 'preview-hash': { bytes: Uint8Array.from([0x89, 0x50, 0x4e, 0x47]), width: 300, height: 320 } }
+  });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+  const heroPanel = root.children[0];
+  assert.equal(heroPanel.isFlat, undefined, '含模型的祖先不能被自动整块吞掉');
+  const exportedModel = heroPanel.children[0];
+  assert.equal(exportedModel.id, '188:206');
+  assert.equal(exportedModel.imageHash, 'preview-hash', '预览图仍保留用于降级');
+  assert.deepEqual(exportedModel.model, { file: 'cube.glb' });
+
+  const modelMessages = JSON.parse(JSON.stringify(env.messages.filter(m => m.type === 'model')));
+  assert.equal(modelMessages.length, 1);
+  assert.equal(modelMessages[0].model.nodeId, '188:206');
+  assert.equal(modelMessages[0].model.chunkCount, packed.chunks.length);
+  assert.deepEqual(modelMessages[0].model.chunks, packed.chunks);
+  assert.equal(modelMessages[0].model.settings.file, 'cube.glb');
+
+  // 严格只读：不能有任何写操作或 setSharedPluginData。
+  assert.deepEqual(writes, []);
+});
+
+test('主线程读取损坏的 ligma/3d 或缺失分块计数：记录失败但不阻断其它图层', async () => {
+  const writes = [];
+  const badJsonNode = makeNode({
+    id: '2:1', name: '损坏设置模型', x: 0, y: 0, width: 100, height: 100,
+    fills: [{ type: 'IMAGE', imageHash: 'p1', scaleMode: 'FILL' }],
+    _sharedPluginData: { ligma: { '3d': '{not-json' } }
+  }, writes);
+  const missingCountNode = makeNode({
+    id: '2:2', name: '缺分块模型', x: 120, y: 0, width: 100, height: 100,
+    fills: [{ type: 'IMAGE', imageHash: 'p2', scaleMode: 'FILL' }],
+    _sharedPluginData: { ligma: { '3d': JSON.stringify({ model: 'm2', file: 'm2.glb' }) } }
+  }, writes);
+  const normalNode = makeNode({
+    id: '2:3', name: '正常卡片', x: 240, y: 0, width: 100, height: 100,
+    fills: [solid(0.2, 0.4, 0.8)]
+  }, writes);
+  const frame = makeNode({
+    id: '2:0', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
+    fills: [solid(0, 0, 0)], children: [badJsonNode, missingCountNode, normalNode]
+  }, writes);
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot, failed } = await exportOnce(env);
+  assert.equal(failed, undefined);
+  assert.equal(snapshot.root.children.length, 3, '所有图层照常导出');
+  assert.equal(snapshot.root.children[2].name, '正常卡片');
+
+  const failureMsg = env.messages.find(m => m.type === 'model-failures');
+  assert.ok(failureMsg, '应上报模型读取失败');
+  assert.equal(failureMsg.failures.length, 2);
+  assert.equal(failureMsg.failures[0].nodeId, '2:1');
+  assert.equal(failureMsg.failures[0].category, 'parse');
+  assert.equal(failureMsg.failures[1].nodeId, '2:2');
+  assert.equal(failureMsg.failures[1].category, 'missing');
+  assert.deepEqual(writes, []);
 });
 
 function closeTo(actual, expected, message) {

@@ -67,6 +67,8 @@ export type FlatNodeFacts = {
   rotation?: number;
   /** 这一层的可见填充能完全不透明地铺满自身，可以当位图底。 */
   opaque?: boolean;
+  /** 这一层是否挂了 Pigma 3D 模型（#106）；自动整块不能把模型或含模型的祖先吞掉。 */
+  hasModel?: boolean;
   /** 只列可见填充。 */
   paints?: FlatPaintFacts[];
   /** 只列可见效果。 */
@@ -185,16 +187,23 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
   const orderIndex = new Map<string, number>();
   const order: FlatNodeFacts[] = [];
   const counts = new Map<string, number>();
+  const containsModel = new Set<string>();
 
-  const collect = (node: FlatNodeFacts, depth: number, parent: FlatNodeFacts | null): number => {
+  const collect = (node: FlatNodeFacts, depth: number, parent: FlatNodeFacts | null): { total: number; hasModel: boolean } => {
     parents.set(node.id, parent);
     depths.set(node.id, depth);
     orderIndex.set(node.id, order.length);
     order.push(node);
     let total = 1;
-    for (const child of node.children ?? []) total += collect(child, depth + 1, node);
+    let hasModel = node.hasModel === true;
+    for (const child of node.children ?? []) {
+      const sub = collect(child, depth + 1, node);
+      total += sub.total;
+      if (sub.hasModel) hasModel = true;
+    }
     counts.set(node.id, total);
-    return total;
+    if (hasModel) containsModel.add(node.id);
+    return { total, hasModel };
   };
   collect(root, 0, null);
 
@@ -249,8 +258,10 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
       continue;
     }
 
-    // 规模保护优先：实例自身整块，避免把更大的祖先拖进位图。
-    if (oversized) hardTargets.set(node.id, { node, reasons: unique([sizeReason, ...own]) });
+    // 规模保护优先：实例自身整块，避免把更大的祖先拖进位图；但含 3D 模型的实例不能被自动吞掉。
+    if (oversized && !containsModel.has(node.id)) {
+      hardTargets.set(node.id, { node, reasons: unique([sizeReason, ...own]) });
+    }
   }
 
   const entries: FlatEntry[] = [...hardTargets.values()].map(({ node, reasons }) => ({
@@ -263,11 +274,12 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
   for (const node of order) {
     if (hardTargets.has(node.id)) continue;
     if (isForcedDom(node.name)) continue;
+    if (containsModel.has(node.id)) continue;
     const own = flatReasonsOf(node);
     if (own.length === 0) continue;
 
     let boundary = root;
-    // below 始终是「当前 cursor 的下一层」：遇到 #dom 祖先时，它就是路径上最高的允许贴图祖先。
+    // below 始终是「当前 cursor 的下一层」：遇到 #dom 或含 3D 模型的祖先时，它就是路径上最高的允许贴图祖先。
     let below: FlatNodeFacts = node;
     let domAncestor: FlatNodeFacts | null = null;
     let cursor = parents.get(node.id) ?? null;
@@ -284,8 +296,8 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
         domAncestor = cursor;
         break;
       }
-      if (protectedAncestors.has(cursor.id)) {
-        // 祖先包含受保护的动态结构（如支持的蒙版），不能把整棵子树吞进位图，停在它的下一层。
+      if (containsModel.has(cursor.id) || protectedAncestors.has(cursor.id)) {
+        // 祖先包含受保护的动态结构（如 3D 模型或支持的蒙版），不能把整棵子树吞进位图，停在它的下一层。
         boundary = below;
         break;
       }

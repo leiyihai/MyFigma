@@ -102,16 +102,23 @@ async function main() {
 
   await build({ entryPoints: ['code.ts'], bundle: true, outfile: `${DIST_DIR}/code.js`, target: 'es2020' });
 
+  // 离线 WebGL2 GLB 渲染运行时（#106）：打成 IIFE 字符串注入生成器，仅在含模型时内嵌进导出 HTML。
+  const glbRuntime = await build({
+    entryPoints: ['src/glb-runtime.ts'],
+    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020'
+  });
+  const glbRuntimeDefine = { __GLB_RUNTIME_SOURCE__: JSON.stringify(glbRuntime.outputFiles[0].text.trim()) };
+
   // 生成器是插件唯一的 HTML 拼装入口：同一份源码打两份——
   // 一份 IIFE 注入 ui.html（UI 线程拼 HTML），一份 CJS 给 Node 测试直接调用。
   const core = await build({
     entryPoints: ['src/generator.ts'],
     bundle: true, write: false, format: 'iife', globalName: 'SelectionHtmlExport',
-    platform: 'neutral', target: 'es2020'
+    platform: 'neutral', target: 'es2020', define: glbRuntimeDefine
   });
   const forNode = await build({
     entryPoints: ['src/generator.ts'],
-    bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2020'
+    bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2020', define: glbRuntimeDefine
   });
   await writeFile(`${DIST_DIR}/generator.cjs`, forNode.outputFiles[0].text);
 
@@ -136,6 +143,19 @@ async function main() {
   });
   await writeFile(`${DIST_DIR}/paint.cjs`, paintForNode.outputFiles[0].text);
 
+  // Pigma GLB 模型包的纯校验/解析（#106）：UI 与 Node 测试共用同一份实现。
+  // 用 browser 构建：gzip 解压走 DecompressionStream，不读 node:fs。
+  const modelsForNode = await build({
+    entryPoints: ['src/models.ts'],
+    bundle: true, write: false, format: 'cjs', platform: 'browser', target: 'es2020'
+  });
+  await writeFile(`${DIST_DIR}/models.cjs`, modelsForNode.outputFiles[0].text);
+  const modelRuntime = await build({
+    entryPoints: ['src/models.ts'],
+    bundle: true, write: false, format: 'iife', globalName: 'SelectionHtmlModels',
+    platform: 'browser', target: 'es2020'
+  });
+
   // 字体子集化与运行时只在 UI 线程执行；各给 Node 测试一份 CJS。
   // 用 browser 构建（fontkit 的 unicode 数据内联，不读 node:fs），保证测试跑的就是 UI 里那份代码。
   const subsetForNode = await build({
@@ -157,7 +177,7 @@ async function main() {
   });
 
   const source = await readFile('ui.html', 'utf8');
-  const placeholders = ['<!--__EXPORT_CORE__-->', '<!--__FONT_RUNTIME__-->', '<!--__FONT_PACKS__-->'];
+  const placeholders = ['<!--__EXPORT_CORE__-->', '<!--__FONT_RUNTIME__-->', '<!--__FONT_PACKS__-->', '<!--__MODEL_RUNTIME__-->'];
   for (const placeholder of placeholders) {
     if (!source.includes(placeholder)) throw new BuildError(`ui.html 缺少占位符 ${placeholder}`);
   }
@@ -165,11 +185,13 @@ async function main() {
   // Figma 只加载一个 HTML 字符串，因此把脚本全部内联；先转义闭合标签，避免提前结束脚本。
   const inline = core.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
   const runtimeInline = fontRuntime.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+  const modelRuntimeInline = modelRuntime.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
   // 字体包 JSON 里的 < 转义，避免出现 </script> 提前结束标签；base64 本身不含 <。
   const packJson = JSON.stringify(fontPack).replace(/</g, '\\u003c');
   const html = source
     .replace('<!--__FONT_PACKS__-->', () => `<script type="application/json" id="font-packs">${packJson}</script>`)
     .replace('<!--__FONT_RUNTIME__-->', () => `<script>${runtimeInline}</script>`)
+    .replace('<!--__MODEL_RUNTIME__-->', () => `<script>${modelRuntimeInline}</script>`)
     .replace('<!--__EXPORT_CORE__-->', () => `<script>${inline}</script>`);
   await writeFile(`${DIST_DIR}/ui.html`, html);
 
