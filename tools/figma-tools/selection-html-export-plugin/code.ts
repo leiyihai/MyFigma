@@ -4,6 +4,7 @@ import type {
   ExportMeta,
   NodeKind,
   NodeSnapshot,
+  SnapshotCompatIssue,
   SnapshotEffect,
   SnapshotFill,
   SnapshotGradientFill,
@@ -20,6 +21,7 @@ import { styleWeight } from './src/fonts';
 import { collectImageUsages } from './src/assets';
 import { planFlatten, type FlatEffectFacts, type FlatNodeFacts, type FlatPaintFacts } from './src/flat';
 import {
+  isAbnormalBlendMode,
   isCssGradient,
   isGradientCategory,
   isNormalBlendMode,
@@ -494,15 +496,23 @@ function readCorners(node: SceneNode): { cornerRadius?: number; cornerRadii?: [n
 }
 
 /**
- * 效果：投影、内阴影与普通模糊转快照。
+ * 效果：投影、内阴影与普通模糊转快照；同时检查可见效果自身是否带非普通混合模式（#103）。
  * 噪点、纹理、玻璃与渐进模糊无法用 CSS 表达，本票不还原：#65 会让它们整块贴图。
  */
-function readEffects(node: SceneNode): SnapshotEffect[] {
+function readEffects(node: SceneNode): { effects: SnapshotEffect[]; compatIssues: SnapshotCompatIssue[] } {
   const effects = (node as Partial<BlendMixin>).effects;
-  if (!Array.isArray(effects)) return [];
+  if (!Array.isArray(effects)) return { effects: [], compatIssues: [] };
   const result: SnapshotEffect[] = [];
+  const compatIssues: SnapshotCompatIssue[] = [];
   for (const effect of effects) {
     if (effect.visible === false) continue;
+    const effectBlend = (effect as { blendMode?: unknown }).blendMode;
+    if (isAbnormalBlendMode(effectBlend) && typeof effectBlend === 'string') {
+      compatIssues.push({
+        reason: `效果「${effect.type}」的混合模式「${effectBlend}」无法用 CSS 单独还原，已按普通混合渲染`,
+        feature: 'blend'
+      });
+    }
     if (effect.type === 'DROP_SHADOW' || effect.type === 'INNER_SHADOW') {
       result.push({
         type: effect.type,
@@ -519,7 +529,7 @@ function readEffects(node: SceneNode): SnapshotEffect[] {
       result.push({ type: effect.type, radius: finite(effect.radius) });
     }
   }
-  return result;
+  return { effects: result, compatIssues };
 }
 
 function kindOf(node: SceneNode, imageHash?: string): NodeKind {
@@ -792,11 +802,15 @@ function snapshotNode(
   if (corners.cornerRadii) snapshot.cornerRadii = corners.cornerRadii;
   if (corners.cornerRadius !== undefined) snapshot.cornerRadius = corners.cornerRadius;
 
+  const blendMode = (node as Partial<BlendMixin>).blendMode;
+  if (isAbnormalBlendMode(blendMode) && typeof blendMode === 'string') snapshot.blendMode = blendMode;
+
   const stroke = readStroke(node);
   if (stroke) snapshot.stroke = stroke;
 
-  const effects = readEffects(node);
+  const { effects, compatIssues } = readEffects(node);
   if (effects.length > 0) snapshot.effects = effects;
+  if (compatIssues.length > 0) snapshot.compatIssues = compatIssues;
 
   const modelRef = readModelRef(node);
   if (modelRef) snapshot.model = modelRef;

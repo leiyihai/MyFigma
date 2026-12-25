@@ -56,8 +56,56 @@ test('没有命中任何条件时不产生整块贴图', () => {
   assert.equal(result.nodeLimit, 400);
 });
 
-test('混合模式非普通时向上取最近的不透明 Frame，而不是只贴出问题层', () => {
-  const leaf = node({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY' });
+test('图层混合模式不再是整块贴图触发条件（首批支持与不支持的都保持 DOM）', () => {
+  for (const blendMode of ['COLOR_DODGE', 'SCREEN', 'LINEAR_DODGE', 'MULTIPLY', 'DARKEN', 'OVERLAY']) {
+    const leaf = node({ id: '1:3', name: '混合层', blendMode });
+    const panel = frame('1:2', '面板', [leaf]);
+    const root = frame('1:0', '根', [panel]);
+    assert.deepEqual(plan(root).targets, [], `${blendMode} 不应触发整块贴图`);
+  }
+});
+
+test('普通模糊叠加混合模式也不再触发整块贴图（两个旧触发都拆开：模糊不触发、混合不触发）', () => {
+  for (const blendMode of ['SCREEN', 'MULTIPLY']) {
+    const blurWithBlend = node({
+      id: '1:4',
+      name: '模糊叠加',
+      blendMode,
+      effects: [{ type: 'LAYER_BLUR', blurType: 'NORMAL' }]
+    });
+    const result = plan(frame('1:1', '根', [frame('1:2', '面板', [blurWithBlend])]));
+    assert.deepEqual(result.targets, [], `${blendMode} + 普通模糊不应触发整块贴图`);
+  }
+});
+
+test('混合模式 Frame 仍不能当整块贴图边界：不支持的混合向上找根，支持的混合停在内部不吞掉混合层', () => {
+  const noise = node({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE' }] });
+  const unsupportedPanel = frame('1:2', '正片叠底面板', [noise], { blendMode: 'MULTIPLY' });
+  const root = frame('1:0', '根', [unsupportedPanel]);
+  const result = plan(root);
+  assert.equal(result.targets.length, 1);
+  assert.equal(result.targets[0].id, '1:0', '不支持的混合模式 Frame 不作边界，继续向上找根');
+
+  // 受保护的支持混合模式（COLOR_DODGE）不能被祖先吞掉：噪点层停在混合面板内部。
+  const innerNoise = node({ id: '1:5', name: '内部噪点', effects: [{ type: 'NOISE' }] });
+  const protectedPanel = frame('1:4', '颜色减淡面板', [innerNoise], { blendMode: 'COLOR_DODGE' });
+  const protectedRoot = frame('1:1', '根', [protectedPanel]);
+  const protectedResult = plan(protectedRoot);
+  assert.equal(protectedResult.targets.length, 1);
+  assert.equal(protectedResult.targets[0].id, '1:5', '受保护混合面板与根都保持 DOM');
+});
+
+test('显式 #flat 仍可强制整块贴图带混合模式的图层（设计者覆盖优先）', () => {
+  const leaf = node({ id: '1:3', name: '光效 #flat', blendMode: 'COLOR_DODGE' });
+  const root = frame('1:0', '根', [leaf]);
+  const result = plan(root);
+  assert.equal(result.targets.length, 1);
+  assert.equal(result.targets[0].id, '1:3');
+  assert.match(result.targets[0].reason, /#flat/);
+});
+
+test('其它触发条件仍向上取最近的不透明 Frame，而不是只贴出问题层', () => {
+  const leaf = node({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE' }] });
   const panel = frame('1:2', '面板', [leaf]);
   const root = frame('1:0', '根', [panel]);
 
@@ -65,11 +113,11 @@ test('混合模式非普通时向上取最近的不透明 Frame，而不是只�
   assert.equal(result.targets.length, 1);
   assert.equal(result.targets[0].id, '1:2');
   assert.equal(result.targets[0].name, '面板');
-  assert.match(result.targets[0].reason, /MULTIPLY/);
+  assert.match(result.targets[0].reason, /噪点效果/);
 });
 
 test('没有不透明 Frame 可当边界时退到根；不透明 Frame 才成为边界', () => {
-  const leaf = node({ id: '1:3', name: '叠加层', blendMode: 'SCREEN' });
+  const leaf = node({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE' }] });
   const translucent = frame('1:2', '半透明面板', [leaf], { opaque: false });
   const root = frame('1:0', '根', [translucent]);
 
@@ -84,7 +132,7 @@ test('没有不透明 Frame 可当边界时退到根；不透明 Frame 才成为
 });
 
 test('旋转的 Frame 不作为整块边界，继续向上找', () => {
-  const leaf = node({ id: '1:3', name: '叠加层', blendMode: 'DARKEN' });
+  const leaf = node({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE' }] });
   const rotated = frame('1:2', '旋转面板', [leaf], { rotation: -30 });
   const root = frame('1:0', '根', [rotated]);
 
@@ -116,7 +164,7 @@ test('噪点、纹理与玻璃效果触发整块贴图', () => {
   }
 });
 
-test('普通模糊不触发；模糊与混合模式或蒙版叠加时才触发；渐进模糊单独触发', () => {
+test('普通模糊不触发；模糊与蒙版叠加、渐进模糊单独触发', () => {
   // #62 已经把普通图层模糊与背景模糊还原成 filter／backdrop-filter，不要因为模糊本身贴图。
   const blurred = node({
     id: '1:3',
@@ -125,15 +173,6 @@ test('普通模糊不触发；模糊与混合模式或蒙版叠加时才触发�
   });
   const root = frame('1:0', '根', [frame('1:2', '面板', [blurred])]);
   assert.deepEqual(plan(root).targets, []);
-
-  const blurWithBlend = node({
-    id: '1:4',
-    name: '模糊叠加',
-    blendMode: 'MULTIPLY',
-    effects: [{ type: 'LAYER_BLUR', blurType: 'NORMAL' }]
-  });
-  const blendResult = plan(frame('1:1', '根', [frame('1:2', '面板', [blurWithBlend])]));
-  assert.match(blendResult.targets[0].reason, /模糊与混合模式叠加/);
 
   const blurWithMask = node({
     id: '1:5',
@@ -203,7 +242,7 @@ test('#flat 强制整块把目标设为图层自身，并在原因里说明覆�
 });
 
 test('#dom 取消本层的整块触发，并记录被忽略的原因', () => {
-  const forcedDom = node({ id: '1:3', name: '叠加卡片 #dom', blendMode: 'MULTIPLY' });
+  const forcedDom = node({ id: '1:3', name: '噪点卡片 #dom', effects: [{ type: 'NOISE' }] });
   const panel = frame('1:2', '面板', [forcedDom]);
   const root = frame('1:0', '根', [panel]);
 
@@ -212,13 +251,13 @@ test('#dom 取消本层的整块触发，并记录被忽略的原因', () => {
   assert.equal(result.skipped.length, 1);
   assert.equal(result.skipped[0].id, '1:3');
   assert.match(result.skipped[0].reason, /#dom/);
-  assert.match(result.skipped[0].reason, /MULTIPLY/);
+  assert.match(result.skipped[0].reason, /噪点效果/);
 });
 
 test('#dom 祖先保持 DOM：以它的下一层（子树）为位图边界，而不是只贴问题那一层', () => {
-  // 路径：#dom 面板 → 卡片（GROUP，不能当边界）→ 混合模式图层。
-  // 边界必须是 #dom 面板的下一层「卡片」，整棵子树一起贴图，否则叠加效果仍会错。
-  const leaf = node({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY' });
+  // 路径：#dom 面板 → 卡片（GROUP，不能当边界）→ 噪点图层。
+  // 边界必须是 #dom 面板的下一层「卡片」，整棵子树一起贴图，否则噪点效果仍会错。
+  const leaf = node({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE' }] });
   const card = node({ id: '1:4', name: '卡片', type: 'GROUP', children: [leaf] });
   const panel = frame('1:2', '面板 #dom', [card]);
   const root = frame('1:0', '根', [panel]);
@@ -227,11 +266,11 @@ test('#dom 祖先保持 DOM：以它的下一层（子树）为位图边界，�
   assert.equal(result.targets.length, 1);
   assert.equal(result.targets[0].id, '1:4', '贴图粒度取 #dom 祖先的下一层');
   assert.equal(result.targets[0].name, '卡片');
-  assert.match(result.targets[0].reason, /MULTIPLY/);
+  assert.match(result.targets[0].reason, /噪点效果/);
   assert.match(result.targets[0].reason, /#dom 祖先迫使以子树为单位贴图/);
 
   // 问题层直接挂在 #dom 祖先下时退无可退，边界就是它自己（不是它的祖先）。
-  const direct = node({ id: '1:5', name: '直接叠加', blendMode: 'SCREEN' });
+  const direct = node({ id: '1:5', name: '直接噪点', effects: [{ type: 'NOISE' }] });
   const directPanel = frame('1:6', '直接面板 #dom', [direct]);
   const directResult = plan(frame('1:7', '根', [directPanel]));
   assert.equal(directResult.targets.length, 1);
@@ -257,8 +296,8 @@ test('超过 400 个节点的实例子树整块贴图，400 及以下不触发',
   assert.deepEqual(plan(edgeRoot).targets, []);
 });
 
-test('实例节点数超阈值时优先贴实例本身，即使内部还有混合模式', () => {
-  const mixedChild = node({ id: '2:500', name: '叠加子层', blendMode: 'MULTIPLY' });
+test('实例节点数超阈值时优先贴实例本身，即使内部还有噪点触发', () => {
+  const mixedChild = node({ id: '2:500', name: '噪点子层', effects: [{ type: 'NOISE' }] });
   const children = [mixedChild, ...Array.from({ length: 399 }, (_, index) =>
     node({ id: `2:${index + 1}`, name: `子层 ${index + 1}` })
   )];
@@ -269,12 +308,12 @@ test('实例节点数超阈值时优先贴实例本身，即使内部还有混�
   assert.equal(result.targets.length, 1);
   assert.equal(result.targets[0].id, '2:0');
   assert.match(result.targets[0].reason, /401 个节点/);
-  assert.match(result.targets[0].reason, /MULTIPLY/);
+  assert.match(result.targets[0].reason, /噪点效果/);
 });
 
 test('多个问题落到同一个祖先时合并成一次贴图，原因去重并按文档顺序输出', () => {
-  const first = node({ id: '1:4', name: '叠加一', blendMode: 'MULTIPLY' });
-  const second = node({ id: '1:5', name: '叠加二', blendMode: 'MULTIPLY' });
+  const first = node({ id: '1:4', name: '图案一', paints: [{ type: 'PATTERN' }] });
+  const second = node({ id: '1:5', name: '图案二', paints: [{ type: 'PATTERN' }] });
   const third = node({ id: '1:6', name: '噪点层', effects: [{ type: 'NOISE' }] });
   const panel = frame('1:2', '面板', [first, second, third]);
   const root = frame('1:0', '根', [panel]);
@@ -283,44 +322,78 @@ test('多个问题落到同一个祖先时合并成一次贴图，原因去重�
   assert.equal(result.targets.length, 1);
   assert.equal(result.targets[0].id, '1:2');
   // 同一个原因只写一次。
-  assert.equal(result.targets[0].reason.split('图层混合模式「MULTIPLY」').length - 1, 1);
+  assert.equal(result.targets[0].reason.split('图案填充').length - 1, 1);
+  assert.match(result.targets[0].reason, /图案填充/);
   assert.match(result.targets[0].reason, /噪点效果/);
 });
 
 test('祖先目标吸收后代目标，只保留最外层一次贴图', () => {
-  const blend = node({ id: '1:4', name: '内层叠加', blendMode: 'SCREEN' });
-  const inner = frame('1:3', '内层不透明面板', [blend]);
+  const noise = node({ id: '1:4', name: '内层噪点', effects: [{ type: 'NOISE' }] });
+  const inner = frame('1:3', '内层不透明面板', [noise]);
   const forced = node({ id: '1:5', name: '强制贴图 #flat' });
-  const direct = node({ id: '1:6', name: '外层叠加', blendMode: 'DARKEN' });
+  const direct = node({ id: '1:6', name: '外层图案', paints: [{ type: 'PATTERN' }] });
   const outer = frame('1:2', '外层不透明面板', [inner, forced, direct]);
   const root = frame('1:0', '根', [outer]);
 
   const result = plan(root);
-  // 外层叠加直接命中外层面板；内层叠加命中内层面板、强制贴图命中自身，
+  // 外层图案直接命中外层面板；内层噪点命中内层面板、强制贴图命中自身，
   // 但两者都在外层目标里，应合并成外层一次贴图。
   assert.equal(result.targets.length, 1);
   assert.equal(result.targets[0].id, '1:2');
-  assert.match(result.targets[0].reason, /SCREEN/);
-  assert.match(result.targets[0].reason, /DARKEN/);
+  assert.match(result.targets[0].reason, /图案填充/);
+  assert.match(result.targets[0].reason, /噪点效果/);
   assert.match(result.targets[0].reason, /#flat/);
 });
-test('不可见图层不触发整块贴图，也不能当位图边界', () => {
-  const hiddenBlend = node({ id: '1:3', name: '隐藏叠加', blendMode: 'MULTIPLY', visible: false });
-  const panel = frame('1:2', '面板', [hiddenBlend]);
+test('不可见图层及其子孙都不触发整块贴图', () => {
+  const hiddenNoise = node({ id: '1:3', name: '隐藏噪点', effects: [{ type: 'NOISE' }], visible: false });
+  const panel = frame('1:2', '面板', [hiddenNoise]);
   const root = frame('1:0', '根', [panel]);
   assert.deepEqual(plan(root).targets, [], '隐藏层没有需要保真的观感');
 
-  // 隐藏的 Frame 不能当边界：可见的混合层要继续向上找。
-  const blend = node({ id: '1:4', name: '可见叠加', blendMode: 'MULTIPLY' });
-  const hiddenPanel = frame('1:5', '隐藏面板', [blend], { visible: false });
+  // 隐藏容器下的子层实际不可见，不能反向把可见的根帧整块贴图（例如 198:363 内的双图光效）。
+  const childTrigger = node({
+    id: '1:4',
+    name: '隐藏组里的双图光效',
+    blendMode: 'LINEAR_DODGE',
+    paints: [{ type: 'IMAGE' }, { type: 'IMAGE' }]
+  });
+  const hiddenPanel = frame('1:5', '隐藏面板', [childTrigger], { visible: false });
   const second = frame('1:1', '根', [hiddenPanel]);
-  assert.equal(plan(second).targets[0].id, '1:1');
+  assert.deepEqual(plan(second).targets, [], '隐藏祖先下的子层不触发自动整块贴图');
+});
+
+test('受保护的动态混合图层及其祖先不被其它触发静默整块贴图', () => {
+  const boolIcon = node({ id: '2:3', name: '宝箱券图标', type: 'BOOLEAN_OPERATION' });
+  const iconWrap = frame('2:2', '图标容器', [boolIcon], { opaque: false });
+  const chestBody = node({ id: '2:4', name: '箱体' });
+  const glow = node({ id: '2:5', name: '特效1', blendMode: 'COLOR_DODGE' });
+  const chest = frame('2:1', '可领取宝箱', [iconWrap, chestBody, glow], { opaque: true });
+  const root = frame('2:0', '召唤秘阵', [chest], { opaque: true });
+
+  const result = plan(root);
+  // 可领取宝箱虽然是不透明 Frame，但包含受保护的 COLOR_DODGE 光效，不能被选作贴图边界；
+  // 布尔图标停在它上面最高的非受保护子树（图标容器），宝箱、箱体与光效都保持 DOM。
+  assert.equal(result.targets.length, 1);
+  assert.equal(result.targets[0].id, '2:2');
+  assert.match(result.targets[0].reason, /布尔组合形状/);
+  assert.match(result.targets[0].reason, /动态/);
+});
+
+test('显式 #flat 仍可强制整块贴图包含动态混合图层的祖先（设计者覆盖优先）', () => {
+  const glow = node({ id: '3:2', name: '特效1', blendMode: 'COLOR_DODGE' });
+  const chest = frame('3:1', '宝箱 #flat', [glow], { opaque: true });
+  const root = frame('3:0', '根', [chest], { opaque: true });
+
+  const result = plan(root);
+  assert.equal(result.targets.length, 1);
+  assert.equal(result.targets[0].id, '3:1');
+  assert.match(result.targets[0].reason, /#flat/);
 });
 
 test('3D 模型层受保护：自动整块贴图不能选含模型的祖先把它吞掉，显式 #flat 仍遵守', () => {
   const model = node({ id: '1:10', name: '英雄模型', hasModel: true });
-  const blend = node({ id: '1:11', name: '叠加光效', blendMode: 'MULTIPLY' });
-  const panel = frame('1:2', '英雄展示', [model, blend]);
+  const noise = node({ id: '1:11', name: '噪点装饰', effects: [{ type: 'NOISE' }] });
+  const panel = frame('1:2', '英雄展示', [model, noise]);
   const root = frame('1:0', '根', [panel]);
 
   const result = plan(root);

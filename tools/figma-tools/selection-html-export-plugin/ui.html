@@ -183,7 +183,7 @@
   var downloadUrl = null;
   // 最近一次导出固化的提示词正文：复制按钮直接用它，和 HTML 顶部注释同源。
   var lastPromptText = null;
-  // 缺项种类 → 面板上的中文标签；新增填充降级（#67）、兼容性（#104）与 3D 模型（#106）。
+  // 缺项种类 → 面板上的中文标签；新增填充降级（#67）、兼容性（#103／#104）与 3D 模型（#106）。
   var ISSUE_KINDS = { asset: '素材', node: '节点导出', paint: '填充降级', font: '字体', compat: '兼容性', model: '3D 模型' };
   // 一次导出要等两段消息：先快照，再素材字节，最后 assets-done 才开始拼 HTML。
   var pending = null;

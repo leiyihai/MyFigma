@@ -1,6 +1,7 @@
 import { planFonts, styleWeight, type EmbeddedFont, type FontFailure, type FontPlan } from './fonts';
 import { PROMPT_SECTIONS, PROMPT_VERSION, promptText } from './prompt';
 import { borderRadiusCss } from './css';
+import { isAbnormalBlendMode, layerBlendCss } from './paint';
 import { buildAssetTable, imageFillMarkup } from './assets';
 import type { AssetInput, AssetTable, MissingAsset } from './assets';
 import type { ModelAnimationSummary, ModelIssue, PreparedModel } from './models';
@@ -98,7 +99,17 @@ export type SnapshotMaskShape = {
   paths: SnapshotVectorPath[];
 };
 
-/** 主线程或生成器发现的兼容性缺项（如暂不支持的蒙版类型、布尔蒙版等）。 */
+/**
+ * 主线程在这一层发现的兼容缺项（#103）：例如投影／模糊效果的 `blendMode` 不是普通模式，
+ * CSS 无法逐效果还原。主线程只记「这一层有什么已知缺项」，隐藏层是否计入由生成器按
+ * 实际可见性决定。
+ */
+export type SnapshotCompatIssue = {
+  reason: string;
+  feature?: 'blend' | 'mask' | 'model';
+};
+
+/** 主线程或生成器发现的兼容性缺项（混合模式、蒙版类型、模型等）。 */
 export type CompatIssue = {
   id?: string;
   name: string;
@@ -164,6 +175,13 @@ export type NodeSnapshot = {
    * 纯色时必须带这段原因，报告会把它列进「填充降级」缺项，不许静默。
    */
   fillDegraded?: string;
+  /**
+   * 图层混合模式（#103）：只记非 NORMAL／PASS_THROUGH 的原始 Figma 枚举。
+   * 生成器把首批支持的三种映射成 `mix-blend-mode`，其余按普通混合保留 DOM 并记 compat 缺项。
+   */
+  blendMode?: string;
+  /** 主线程在这一层发现的兼容缺项；隐藏层（含隐藏祖先）不进 issues（#103）。 */
+  compatIssues?: SnapshotCompatIssue[];
   rotation?: number;
   /** Power-Slice 造出来的九宫格切片：切比例时图片要跟着切片一起缩放。 */
   nineSlice?: boolean;
@@ -220,10 +238,12 @@ export type ExportReport = {
   bytes: number;
   /** 这次导出是否完整：没有缺项为 true，有缺项为 false（#66）。 */
   complete: boolean;
-  /** 缺项清单：素材、节点导出、填充降级、字体四类，逐项带原因（#66／#67）。 */
+  /** 缺项清单：素材、节点导出、填充降级、字体与混合兼容（#103），逐项带原因。 */
   issues: ReportIssue[];
   /** 各类缺项的条数；与 `issues` 同一次构建，面板的状态栏不再自己过滤。 */
   issueCounts: Record<ReportIssueKind, number>;
+  /** 已逐层保留的混合模式图层（#103）：写进 DOM 的 mix-blend-mode 与原始 Figma 枚举。 */
+  blendLayers: { id: string; name: string; mode: string; css: string }[];
   flatLayers: { name: string; reason: string }[];
   downscaled: { name: string; from: string; to: string }[];
   /**
@@ -250,7 +270,7 @@ export type ExportReport = {
   skippedLayers: string[];
 };
 
-/** 缺项的种类（#66／#67／#104／#106）：素材、节点导出、填充降级、字体、兼容性、3D 模型，都会让导出变成「有缺项」。 */
+/** 缺项的种类（#66／#67／#103／#104／#106）：素材、节点导出、填充降级、字体、兼容性、3D 模型，都会让导出变成「有缺项」。 */
 export type ReportIssueKind = 'asset' | 'node' | 'paint' | 'font' | 'compat' | 'model';
 
 export type ReportIssue = { kind: ReportIssueKind; name: string; reason: string };
@@ -680,7 +700,13 @@ function clipParts(node: NodeSnapshot): string[] {
   return parts;
 }
 
-/** 普通图层的行内样式：几何、圆角／裁剪、旋转、背景、描边投影与模糊。 */
+/** 已支持的图层混合模式写成 CSS；不支持的模式不写（由 recordBlendAndCompat 逐层报缺项）。 */
+function blendModeParts(node: NodeSnapshot): string[] {
+  const css = layerBlendCss(node.blendMode);
+  return css ? [`mix-blend-mode:${css}`] : [];
+}
+
+/** 普通图层的行内样式：几何、圆角／裁剪、旋转、混合模式、背景、描边投影与模糊。 */
 function layerStyle(
   node: NodeSnapshot,
   colors: ColorRegistry,
@@ -690,6 +716,7 @@ function layerStyle(
     ...positionParts(node),
     ...clipParts(node),
     ...rotationParts(node, options),
+    ...blendModeParts(node),
     ...(options.background ?? backgroundFor(node, colors)).parts,
     ...boxShadowParts(node, colors),
     ...filterParts(node)
@@ -784,10 +811,16 @@ function isSingleLineText(node: NodeSnapshot, text: SnapshotText): boolean {
 }
 
 /** 文本图层：渲染成真实可选文本。 */
-function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
+function renderTextLayer(
+  node: NodeSnapshot,
+  depth: number,
+  state: RenderState,
+  effectivelyVisible = true
+): string {
   if (!node.visible) state.hiddenLayers.push(node.name);
   state.layers += 1;
   recordDegradedFill(node, state);
+  recordBlendAndCompat(node, state, effectivelyVisible);
   const text = node.text as SnapshotText;
   const assignment = state.fontPlan.assignments[node.id];
   // 宽度随文字走的节点在 Figma 里不换行：字体比设计稿宽时必须溢出而不是折行。
@@ -801,7 +834,8 @@ function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState):
     'overflow:visible',
     nowrap ? 'white-space:pre' : 'white-space:pre-wrap',
     ...(autoWidth ? ['width:auto'] : []),
-    ...rotationParts(node)
+    ...rotationParts(node),
+    ...blendModeParts(node)
   ];
   if (truncate) {
     parts.push('overflow:hidden');
@@ -907,6 +941,10 @@ type RenderState = {
   flatLayers: { name: string; reason: string }[];
   /** CSS 还原不了的填充被近似时逐层点名（#67）。 */
   degradedPaints: { name: string; reason: string }[];
+  /** 已逐层保留的混合模式图层（#103），按文档顺序。 */
+  blendLayers: { id: string; name: string; mode: string; css: string }[];
+  /** 逐层兼容缺项（#103）；隐藏层（含隐藏祖先）不计。 */
+  compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[];
   /** 已保留为静态 CSS mask wrapper 的蒙版（#104）。 */
   maskLayers: { id: string; name: string; maskType: string }[];
   /** 渲染过程中登记的颜色变量。 */
@@ -959,6 +997,12 @@ function flatAttributes(node: NodeSnapshot): string {
   return ` data-flat="1" data-flat-reason="${escapeHtml(flatReasonOf(node))}"`;
 }
 
+/** 已支持的图层混合模式标记（#103）：便于脚本与 AI 定位动效光效层。 */
+function blendAttribute(node: NodeSnapshot): string {
+  const css = layerBlendCss(node.blendMode);
+  return css ? ` data-blend="${escapeHtml(css)}"` : '';
+}
+
 function layerClass(node: NodeSnapshot, base: string): string {
   return node.isFlat ? `${base} ${base}-flat` : base;
 }
@@ -987,7 +1031,7 @@ function renderElement(options: {
   rawText?: string;
 }): string {
   const indent = '  '.repeat(options.depth);
-  const opening = `${indent}<div class="${options.className}" data-layer="${escapeHtml(options.node.name)}" data-node-id="${escapeHtml(options.node.id)}"${hiddenAttribute(options.node)}${flatAttributes(options.node)}${constraintAttributes(options.node)}${options.attributes ?? ''} style="${options.style}">`;
+  const opening = `${indent}<div class="${options.className}" data-layer="${escapeHtml(options.node.name)}" data-node-id="${escapeHtml(options.node.id)}"${hiddenAttribute(options.node)}${flatAttributes(options.node)}${blendAttribute(options.node)}${constraintAttributes(options.node)}${options.attributes ?? ''} style="${options.style}">`;
   if (options.rawText !== undefined) return `${opening}${options.rawText}</div>`;
   const inner = options.inner ?? [];
   if (inner.length === 0) return `${opening}</div>`;
@@ -1001,7 +1045,12 @@ function renderElement(options: {
  *   直到父级结束或遇到下一个可见蒙版；
  * - 隐藏蒙版不生效，照常保留隐藏结构。
  */
-function renderChildren(parent: NodeSnapshot, depth: number, state: RenderState): string[] {
+function renderChildren(
+  parent: NodeSnapshot,
+  depth: number,
+  state: RenderState,
+  effectivelyVisible = true
+): string[] {
   const output: string[] = [];
   let active: { mask: NodeSnapshot; targets: NodeSnapshot[] } | null = null;
 
@@ -1009,7 +1058,9 @@ function renderChildren(parent: NodeSnapshot, depth: number, state: RenderState)
     if (!active) return;
     const { mask, targets } = active;
     active = null;
-    const rendered = targets.map(target => renderLayer(target, depth + 1, state)).filter(Boolean);
+    const rendered = targets
+      .map(target => renderLayer(target, depth + 1, state, effectivelyVisible))
+      .filter(Boolean);
     if (rendered.length === 0) return;
     const { svg, posX, posY, sizeW, sizeH } = buildMaskSvg(mask, parent.w, parent.h);
     const variable = maskVariable(state.masks, svg);
@@ -1053,7 +1104,7 @@ function renderChildren(parent: NodeSnapshot, depth: number, state: RenderState)
     if (active) {
       active.targets.push(child);
     } else {
-      const rendered = renderLayer(child, depth, state);
+      const rendered = renderLayer(child, depth, state, effectivelyVisible);
       if (rendered) output.push(rendered);
     }
   }
@@ -1066,13 +1117,14 @@ function elementInnerMarkup(
   node: NodeSnapshot,
   depth: number,
   state: RenderState,
-  background: Background
+  background: Background,
+  effectivelyVisible = true
 ): string[] {
   const indent = '  '.repeat(depth + 1);
   const image = imageFillMarkup(node, state.assets, indent);
   // 整块贴图的子树已经烘进位图；虚线描边对整块贴图层没有意义（位图里已经画好）。
   const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
-  const children = node.isFlat ? [] : renderChildren(node, depth + 1, state);
+  const children = node.isFlat ? [] : renderChildren(node, depth + 1, state, effectivelyVisible);
   return [
     ...(background.markup ? [background.markup] : []),
     ...(image ? [image] : []),
@@ -1091,7 +1143,8 @@ function recordDegradedFill(node: NodeSnapshot, state: RenderState): void {
 function prepareModelLayer(
   node: NodeSnapshot,
   depth: number,
-  state: RenderState
+  state: RenderState,
+  effectivelyVisible = true
 ): { attributes: string; extraInner: string[]; classSuffix: string } | null {
   if (node.isFlat) return null;
   const prepared = state.modelsById.get(node.id);
@@ -1136,7 +1189,7 @@ function prepareModelLayer(
     animations: [],
     reason: issue.reason
   });
-  if (node.visible) state.visibleModelFailures.push(issue);
+  if (effectivelyVisible) state.visibleModelFailures.push(issue);
   const fileAttr = node.model?.file ? ` data-model-file="${escapeHtml(node.model.file)}"` : '';
   const attributes =
     ` data-model="1" data-model-state="error" data-model-has-animations="0" data-model-animations="0"` +
@@ -1147,21 +1200,61 @@ function prepareModelLayer(
   return { attributes, extraInner, classSuffix: ' layer-model' };
 }
 
-function renderLayer(node: NodeSnapshot, depth: number, state: RenderState): string {
+/**
+ * 登记一个渲染层的混合模式事实（#103）。
+ *
+ * - 支持的模式写进了 `mix-blend-mode`，无论可见与否都记入 blendLayers（隐藏层可随时打开）；
+ * - 不支持的模式保持 DOM 普通渲染，只有该层「有效可见」（自己与祖先都可见）才记 compat；
+ * - 主线程发现的该层兼容缺项（例如效果 blendMode）同样只在有效可见时计入。
+ * 这里不往任何祖先加 isolation／transform／opacity：那会切断子层对外部 backdrop 的混合。
+ */
+function recordBlendAndCompat(
+  node: NodeSnapshot,
+  state: RenderState,
+  effectivelyVisible: boolean
+): void {
+  const mode = node.blendMode;
+  if (isAbnormalBlendMode(mode) && typeof mode === 'string') {
+    const css = layerBlendCss(mode);
+    if (css) {
+      state.blendLayers.push({ id: node.id, name: node.name, mode, css });
+    } else if (effectivelyVisible) {
+      state.compatIssues.push({
+        id: node.id,
+        name: node.name,
+        reason: `图层混合模式「${mode}」暂不支持，已按普通混合渲染`,
+        kind: 'compat'
+      });
+    }
+  }
+  if (!effectivelyVisible) return;
+  for (const issue of node.compatIssues ?? []) {
+    state.compatIssues.push({ id: node.id, name: node.name, reason: issue.reason, kind: 'compat' });
+  }
+}
+
+function renderLayer(
+  node: NodeSnapshot,
+  depth: number,
+  state: RenderState,
+  inheritedVisible = true
+): string {
   // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
   if (isEmptyContainer(node)) {
     state.skippedLayers.push(node.name);
     return '';
   }
+  const effectivelyVisible = inheritedVisible && node.visible;
   // 真实文本是 #64 的主路径；整块贴图优先于逐层还原（#65）。
-  if (!node.isFlat && node.text) return renderTextLayer(node, depth, state);
+  if (!node.isFlat && node.text) return renderTextLayer(node, depth, state, effectivelyVisible);
   if (!node.visible) state.hiddenLayers.push(node.name);
   if (node.isFlat) state.flatLayers.push({ name: node.name, reason: flatReasonOf(node) });
   state.layers += 1;
   recordDegradedFill(node, state);
+  recordBlendAndCompat(node, state, effectivelyVisible);
   const background = backgroundFor(node, state.colors, '  '.repeat(depth + 1));
-  const modelPart = prepareModelLayer(node, depth, state);
-  const inner = elementInnerMarkup(node, depth, state, background);
+  const modelPart = prepareModelLayer(node, depth, state, effectivelyVisible);
+  const inner = elementInnerMarkup(node, depth, state, background, effectivelyVisible);
   if (modelPart) inner.push(...modelPart.extraInner);
   return renderElement({
     node,
@@ -1181,6 +1274,8 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
   // stage 的位置固定为 0,0，其余字段（名字、节点 ID、可见性、整块贴图）与选区帧一致。
   const stage = { ...root, x: 0, y: 0 };
   const depth = 4;
+  // 根帧自己的混合模式（若有）与兼容缺项也按根帧可见性登记，避免根层漏报。
+  recordBlendAndCompat(stage, state, root.visible);
   const background = backgroundFor(stage, state.colors, '  '.repeat(depth + 1));
   // 位置与尺寸交给 CSS 变量：画布切比例时只改 --canvas-*，这里的图层坐标一律不动。
   const place = [
@@ -1194,7 +1289,7 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
     depth,
     className: layerClass(root, 'stage'),
     style: `${layerStyle(stage, state.colors, { stage: true, background })};${place}`,
-    inner: elementInnerMarkup(stage, depth, state, background)
+    inner: elementInnerMarkup(stage, depth, state, background, root.visible)
   });
 }
 
@@ -1222,9 +1317,12 @@ function renderMetadata(
   fonts: EmbeddedFont[],
   assets: number,
   flatLayers: { name: string; reason: string }[],
+  blendLayers: { id: string; name: string; mode: string; css: string }[],
   maskLayers: { id: string; name: string; maskType: string }[],
   compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[],
   modelLayers: ModelLayerReport[],
+  issues: ReportIssue[],
+  issueCounts: Record<ReportIssueKind, number>,
   hiddenLayers: string[],
   skippedLayers: string[],
   complete: boolean
@@ -1242,10 +1340,14 @@ function renderMetadata(
     assets,
     // 整块贴图层：告诉接手的人哪些元素内部不可拆，以及为什么。
     flatLayers: flatLayers.map(layer => ({ name: layer.name, reason: layer.reason })),
+    // 已逐层保留的混合模式：#103 写进 mix-blend-mode 的图层（id／name／原模式／CSS 值）。
+    blendLayers: blendLayers.map(layer => ({ ...layer })),
     // 已保留的蒙版：蒙版节点自身不在 DOM 前景，而是作为静态 .layer-mask 裁切后续同级。
     maskLayers,
-    // 兼容性缺项：暂不支持的蒙版类型等。
-    compatIssues,
+    // 兼容缺项：按层点名，和报告 issues 里的 compat 项是同一批事实。
+    compatIssues: compatIssues.map(issue => ({ ...issue })),
+    issues: issues.map(issue => ({ ...issue })),
+    issueCounts: { ...issueCounts },
     // 3D 模型层（#106）：记录每个模型的渲染状态与动画摘要；运行期失败会就地回写。
     modelLayers: modelLayers.map(layer => ({
       id: layer.id,
@@ -1741,6 +1843,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     skippedLayers: [],
     flatLayers: [],
     degradedPaints: [],
+    blendLayers: [],
+    compatIssues: [],
     maskLayers: [],
     colors: new Map(),
     masks: new Map(),
@@ -1794,6 +1898,10 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     );
   }
   const compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[] = [];
+  for (const item of state.compatIssues) {
+    compatIssues.push(item);
+    addIssue('compat', item.name, item.reason);
+  }
   for (const item of input.compatIssues ?? []) {
     const kind = item.kind === 'model' ? 'model' : 'compat';
     const entry: { id?: string; name: string; reason: string; kind: 'compat' | 'model' } = {
@@ -1842,9 +1950,12 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       usedFonts,
       assets.count,
       state.flatLayers,
+      state.blendLayers,
       state.maskLayers,
       compatIssues,
       state.modelLayers,
+      issues,
+      issueCounts,
       state.hiddenLayers,
       state.skippedLayers,
       complete
@@ -1865,6 +1976,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       complete,
       issues,
       issueCounts,
+      blendLayers: state.blendLayers,
       flatLayers: state.flatLayers,
       downscaled: assets.downscaled,
       // 未匹配字族只在面板报告里列出，不算缺项（#59 口径）。

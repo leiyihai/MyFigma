@@ -7,9 +7,11 @@
  * `flatReason`，不调 Figma API。
  *
  * 判定规则（与 README 的「整块贴图判定规则」一节逐条对应）：
- * - 触发：图层混合模式非 PASS_THROUGH／NORMAL；图层蒙版、布尔组合形状；噪点、纹理、
- *   玻璃效果；图案／视频填充、角度／菱形渐变、图片滤镜、图片与其它填充叠加、填充混合
- *   模式；渐进模糊；普通模糊与混合模式或蒙版叠加。
+ * - 触发：图层蒙版、布尔组合形状；噪点、纹理、玻璃效果；图案／视频填充、角度／菱形
+ *   渐变、图片滤镜、图片与其它填充叠加、填充混合模式；渐进模糊；普通模糊与蒙版叠加。
+ * - 图层自身的混合模式（无论首批是否支持，含 SCREEN／COLOR_DODGE／LINEAR_DODGE 与
+ *   MULTIPLY 等）不是触发条件（#103）：生成器逐层写 mix-blend-mode 或记 compat 缺项。
+ *   混合模式图层仍不能当整块贴图边界，免得其它触发把它连同外部 backdrop 一起烘掉。
  * - 普通图层模糊／背景模糊本身不触发：#62 已经用 filter／backdrop-filter 还原。
  * - 粒度：问题图层的最近祖先里，第一个「不旋转、混合模式普通、不是蒙版、且有不透明
  *   背景」的 Frame；找不到就用选区帧（根）。路径上有 `#dom` 祖先时，边界取该祖先的
@@ -19,7 +21,7 @@
  * - 实例：单棵子树节点数超过 400 时整块贴图（实例自身为目标，保住规模上限）。
  * - 多个问题落到同一祖先时合并成一次贴图，原因去重。
  */
-import { isAbnormalBlendMode, isUnsupportedGradient, paintCategory } from './paint';
+import { isAbnormalBlendMode, isSupportedLayerBlend, isUnsupportedGradient, paintCategory } from './paint';
 
 /** 单棵实例子树的节点数上限；超过就整块贴图，避免一屏生成上万个元素。 */
 export const FLAT_INSTANCE_NODE_LIMIT = 400;
@@ -120,7 +122,6 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
     if (reasons.indexOf(reason) === -1) reasons.push(reason);
   };
 
-  if (isAbnormalBlendMode(node.blendMode)) add(`图层混合模式「${node.blendMode}」`);
   if (node.isMask === true && node.supportedMask !== true) add('图层蒙版');
   if (node.type === 'BOOLEAN_OPERATION') add('布尔组合形状');
 
@@ -134,7 +135,6 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
     else if (effect.type === 'GLASS') add('玻璃效果');
   }
   if (blurs.length > 0) {
-    if (isAbnormalBlendMode(node.blendMode)) add('模糊与混合模式叠加');
     if (node.isMask === true) add('模糊与蒙版叠加');
   }
 
@@ -153,7 +153,10 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
   return reasons;
 }
 
-/** 能否作为「最小可完整渲染的祖先」：不透明、不旋转、混合模式普通、不是蒙版的 Frame。 */
+/**
+ * 能否作为「最小可完整渲染的祖先」：不透明、不旋转、混合模式普通、不是蒙版的 Frame。
+ * 混合模式图层虽然不再触发贴图，但仍不能被选作边界（其它触发向上找）。
+ */
 function canBeBoundary(node: FlatNodeFacts): boolean {
   if (node.type !== 'FRAME') return false;
   if (node.visible === false) return false;
@@ -187,37 +190,40 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
   const orderIndex = new Map<string, number>();
   const order: FlatNodeFacts[] = [];
   const counts = new Map<string, number>();
+  const effectiveVisible = new Map<string, boolean>();
+  const protectedAncestors = new Set<string>();
   const containsModel = new Set<string>();
 
-  const collect = (node: FlatNodeFacts, depth: number, parent: FlatNodeFacts | null): { total: number; hasModel: boolean } => {
+  const collect = (
+    node: FlatNodeFacts,
+    depth: number,
+    parent: FlatNodeFacts | null,
+    inheritedVisible: boolean
+  ): { total: number; hasModel: boolean; hasProtected: boolean } => {
+    const visible = inheritedVisible && node.visible !== false;
     parents.set(node.id, parent);
     depths.set(node.id, depth);
     orderIndex.set(node.id, order.length);
     order.push(node);
+    effectiveVisible.set(node.id, visible);
     let total = 1;
     let hasModel = node.hasModel === true;
+    let hasProtected =
+      hasModel ||
+      isSupportedLayerBlend(node.blendMode) ||
+      (visible && (node.supportedMask === true || node.protectDom === true));
     for (const child of node.children ?? []) {
-      const sub = collect(child, depth + 1, node);
+      const sub = collect(child, depth + 1, node, visible);
       total += sub.total;
       if (sub.hasModel) hasModel = true;
+      if (sub.hasProtected) hasProtected = true;
     }
     counts.set(node.id, total);
     if (hasModel) containsModel.add(node.id);
-    return { total, hasModel };
+    if (hasProtected) protectedAncestors.add(node.id);
+    return { total, hasModel, hasProtected };
   };
-  collect(root, 0, null);
-
-  // 含受保护动态结构（如支持蒙版）的祖先不能被自动整块贴图选中吞掉；显式 #flat 仍在第一遍优先。
-  const protectedAncestors = new Set<string>();
-  for (const node of order) {
-    if (node.visible === false) continue;
-    if (node.supportedMask !== true && node.protectDom !== true) continue;
-    let cursor: FlatNodeFacts | null = node;
-    while (cursor) {
-      protectedAncestors.add(cursor.id);
-      cursor = parents.get(cursor.id) ?? null;
-    }
-  }
+  collect(root, 0, null, true);
 
   const skipped: FlatSkip[] = [];
   const skip = (node: FlatNodeFacts, reason: string): void => {
@@ -234,9 +240,10 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
   for (const node of order) {
     const forcedFlat = isForcedFlat(node.name);
     const forcedDom = isForcedDom(node.name);
-    const own = flatReasonsOf(node);
+    const visible = effectiveVisible.get(node.id) !== false;
+    const own = visible ? flatReasonsOf(node) : [];
     const nodeCount = counts.get(node.id) ?? 1;
-    const oversized = node.visible !== false && node.type === 'INSTANCE' && nodeCount > FLAT_INSTANCE_NODE_LIMIT;
+    const oversized = visible && node.type === 'INSTANCE' && nodeCount > FLAT_INSTANCE_NODE_LIMIT;
     const sizeReason = oversized
       ? `实例子树 ${nodeCount} 个节点超过 ${FLAT_INSTANCE_NODE_LIMIT} 阈值`
       : '';
@@ -274,14 +281,19 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
   for (const node of order) {
     if (hardTargets.has(node.id)) continue;
     if (isForcedDom(node.name)) continue;
+    if (effectiveVisible.get(node.id) === false) continue;
     if (containsModel.has(node.id)) continue;
+    // 受保护的动态混合图层自身不因其它触发被自动贴图（显式 #flat 已在第一遍处理）。
+    if (isSupportedLayerBlend(node.blendMode)) continue;
     const own = flatReasonsOf(node);
     if (own.length === 0) continue;
 
     let boundary = root;
-    // below 始终是「当前 cursor 的下一层」：遇到 #dom 或含 3D 模型的祖先时，它就是路径上最高的允许贴图祖先。
+    // below 始终是「当前 cursor 的下一层」：遇到 #dom 或受动态保护（含 3D 模型／混合／蒙版）的祖先时，
+    // 它就是路径上最高的允许贴图祖先。
     let below: FlatNodeFacts = node;
     let domAncestor: FlatNodeFacts | null = null;
+    let protectedAncestor: FlatNodeFacts | null = null;
     let cursor = parents.get(node.id) ?? null;
     while (cursor) {
       if (hardTargets.has(cursor.id)) {
@@ -297,8 +309,9 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
         break;
       }
       if (containsModel.has(cursor.id) || protectedAncestors.has(cursor.id)) {
-        // 祖先包含受保护的动态结构（如 3D 模型或支持的蒙版），不能把整棵子树吞进位图，停在它的下一层。
+        // 祖先包含受保护的动态结构（3D 模型／支持的混合模式／蒙版等），不能把整棵子树吞进位图，停在下一层。
         boundary = below;
+        protectedAncestor = cursor;
         break;
       }
       if (canBeBoundary(cursor)) {
@@ -311,6 +324,8 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
     const reasons = unique(own);
     if (domAncestor) {
       reasons.push(`#dom 祖先迫使以子树为单位贴图（${domAncestor.name} 保持 DOM）`);
+    } else if (protectedAncestor) {
+      reasons.push(`受动态图层保护以子树为单位贴图（${protectedAncestor.name} 保持 DOM）`);
     }
     entries.push({ node: boundary, reasons, index: depths.get(boundary.id) ?? 0 });
   }
