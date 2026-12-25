@@ -413,3 +413,21 @@ test('3D 模型层受保护：自动整块贴图不能选含模型的祖先把�
   assert.equal(plan(root3).targets.length, 1);
   assert.equal(plan(root3).targets[0].id, '1:20');
 });
+
+test('#105 受支持的布尔 Alpha 蒙版不触发「布尔组合形状」贴图，也不被祖先吞掉', () => {
+  const boolMask = node({
+    id: '216:11987',
+    name: '范围',
+    type: 'BOOLEAN_OPERATION',
+    isMask: true,
+    supportedMask: true
+  });
+  const glow = node({ id: '215:746', name: 'Rectangle 5', blendMode: 'COLOR_DODGE' });
+  const pivot = frame('215:765', '旋转点', [glow], { opaque: false });
+  const group = node({ id: '215:763', name: '自动购买边框特效遮罩', type: 'GROUP', children: [boolMask, pivot] });
+  const nonMaskBool = node({ id: '208:340', name: '普通布尔图标', type: 'BOOLEAN_OPERATION' });
+  const root = frame('157:7632', '召唤秘阵／开池前', [group, nonMaskBool], { opaque: true });
+
+  const result = plan(root);
+  assert.deepEqual(result.targets.map(t => t.id), ['208:340'], '只贴非蒙版布尔图标，不能吞掉受支持的布尔蒙版或根帧');
+});
