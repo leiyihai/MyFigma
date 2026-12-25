@@ -131,6 +131,7 @@
       <div><dt>素材数</dt><dd id="report-assets">—</dd></div>
       <div><dt>文件体积</dt><dd id="report-bytes">—</dd></div>
       <div><dt>完整性</dt><dd id="report-completeness">—</dd></div>
+      <div id="report-dynamic-row" hidden><dt>保留动态层</dt><dd id="report-dynamic">—</dd></div>
       <div id="report-flat-row" hidden><dt>整块贴图</dt><dd id="report-flat">—</dd></div>
       <div id="report-downscaled-row" hidden><dt>降采样</dt><dd id="report-downscaled">—</dd></div>
       <div id="report-font-missing-row" hidden><dt>未匹配字族</dt><dd id="report-font-missing">—</dd></div>
@@ -160,6 +161,8 @@
   var reportLayers = document.getElementById('report-layers');
   var reportAssets = document.getElementById('report-assets');
   var reportCompleteness = document.getElementById('report-completeness');
+  var reportDynamic = document.getElementById('report-dynamic');
+  var reportDynamicRow = document.getElementById('report-dynamic-row');
   var reportFlat = document.getElementById('report-flat');
   var reportFlatRow = document.getElementById('report-flat-row');
   var reportDownscaled = document.getElementById('report-downscaled');
@@ -420,6 +423,41 @@
       ? '完整导出'
       : '有缺项导出 · ' + issues.length + ' 项';
     reportCompleteness.className = report.complete ? 'ok' : 'warn';
+
+    // 保留动态层清单：与整块贴图、缺项清单并列区分，列出混合模式、蒙版与正常保留的 3D 模型。
+    var blendLayers = report.blendLayers || [];
+    var maskLayers = report.maskLayers || [];
+    var preservedModels = (report.modelLayers || []).filter(function (entry) { return entry.state !== 'error'; });
+    var dynamicSummary = [];
+    var dynamicDetails = [];
+    if (blendLayers.length > 0) {
+      dynamicSummary.push('混合 ' + blendLayers.length);
+      for (var bi = 0; bi < blendLayers.length; bi += 1) {
+        var b = blendLayers[bi];
+        dynamicDetails.push('混合｜' + b.name + '（' + b.mode + ' → ' + b.css + '）');
+      }
+    }
+    if (maskLayers.length > 0) {
+      dynamicSummary.push('蒙版 ' + maskLayers.length);
+      for (var mi = 0; mi < maskLayers.length; mi += 1) {
+        var mk = maskLayers[mi];
+        var mkDesc = (mk.booleanOperation ? mk.booleanOperation + ' ' : '') + mk.maskType + (mk.blendMode ? ' · ' + mk.blendMode : '');
+        dynamicDetails.push('蒙版｜' + mk.name + '（' + mkDesc + '）');
+      }
+    }
+    if (preservedModels.length > 0) {
+      dynamicSummary.push('3D 模型 ' + preservedModels.length);
+      for (var mdi = 0; mdi < preservedModels.length; mdi += 1) {
+        var md = preservedModels[mdi];
+        var mdState = md.state === 'playing'
+          ? '动画播放' + (md.animation && md.animation.name ? '：' + md.animation.name : '')
+          : '静态';
+        dynamicDetails.push('3D 模型｜' + md.name + '（' + mdState + '）');
+      }
+    }
+    reportDynamicRow.hidden = dynamicSummary.length === 0;
+    reportDynamic.textContent = dynamicSummary.length === 0 ? '—' : dynamicSummary.join(' · ');
+    reportDynamic.title = dynamicDetails.join('\n');
 
     // 整块贴图清单：面板只列数量与图层名，触发原因放进 title 供悬停核对。
     var flatLayers = report.flatLayers || [];

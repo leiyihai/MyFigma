@@ -54,7 +54,7 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
       '每个图层是一个绝对定位元素，带 data-layer（Figma 图层名）与 data-node-id（Figma 节点 ID）；子图层坐标相对父图层。',
       '混合模式图层带 data-blend（如 color-dodge、screen、plus-lighter）与对应 mix-blend-mode；不要随意在祖先元素加 isolation、opacity 或 transform，以免切断子层对外部底图的混合。',
       '矢量与布尔 Alpha 蒙版以静态容器 .layer-mask（带 data-mask-id、data-mask-layer、data-mask-type，布尔组合或混合提升时另带 data-mask-op／data-mask-blend）包住后续同级；蒙版节点自身不画成前景，也不带 data-node-id。',
-      '3D 模型层带 data-model="1" 与 data-model-state（pending／playing／static／unplayed／error），内含 .model-canvas 与降级预览图／.model-diagnostic；加载失败层会明确标 error，不当成正常静态模型。',
+      '3D 模型层带 data-model="1" 与 data-model-state（pending／playing／static／error），内含 .model-canvas 与降级预览图／.model-diagnostic；加载失败层会明确标 error，不当成正常静态模型。',
       '位置与尺寸一律写死的 px，不用流式布局，也不要换成百分比。',
       '根元素上声明了设计宽度与设计高度两个 CSS 自定义属性，缩放脚本按它们换算。'
     ]

@@ -1,5 +1,4 @@
 import type {
-  CompatIssue,
   CssMatrix,
   ExportMeta,
   NodeKind,
@@ -377,8 +376,7 @@ function inspectMask(node: SceneNode): MaskInspection | null {
  */
 function collectFlatFacts(
   node: SceneNode,
-  nodesById: Map<string, SceneNode>,
-  compatIssues: CompatIssue[]
+  nodesById: Map<string, SceneNode>
 ): FlatNodeFacts {
   nodesById.set(node.id, node);
 
@@ -409,15 +407,6 @@ function collectFlatFacts(
   }
 
   const mask = inspectMask(node);
-  if (mask && !mask.supported && node.visible !== false && mask.compatReason) {
-    compatIssues.push({
-      id: node.id,
-      name: node.name,
-      reason: mask.compatReason,
-      kind: 'compat',
-      feature: 'mask'
-    });
-  }
 
   const facts: FlatNodeFacts = {
     id: node.id,
@@ -427,7 +416,7 @@ function collectFlatFacts(
     paints,
     effects,
     opaque: hasOpaqueBackground(node),
-    children: childrenOf(node).map(child => collectFlatFacts(child, nodesById, compatIssues))
+    children: childrenOf(node).map(child => collectFlatFacts(child, nodesById))
   };
   if (hasPigmaModel(node)) facts.hasModel = true;
   const blendMode = (node as Partial<BlendMixin>).blendMode;
@@ -849,15 +838,24 @@ function snapshotNode(
   if (imageRotation !== undefined) snapshot.imageRotation = imageRotation;
   if (fillDegraded) snapshot.fillDegraded = fillDegraded;
 
+  const compatIssues: SnapshotCompatIssue[] = [];
   const mask = inspectMask(node);
   if (mask) {
     snapshot.isMask = true;
     snapshot.maskType = mask.maskType;
     if (mask.maskShape) snapshot.maskShape = mask.maskShape;
+    if (!mask.supported && mask.compatReason) {
+      compatIssues.push({ reason: mask.compatReason, feature: 'mask' });
+    }
   }
 
   const text = readText(node);
   if (text) snapshot.text = text;
+
+  const opacity = (node as Partial<BlendMixin>).opacity;
+  if (typeof opacity === 'number' && Number.isFinite(opacity) && opacity < 1) {
+    snapshot.opacity = Math.max(0, opacity);
+  }
 
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
@@ -872,13 +870,19 @@ function snapshotNode(
   if (corners.cornerRadius !== undefined) snapshot.cornerRadius = corners.cornerRadius;
 
   const blendMode = (node as Partial<BlendMixin>).blendMode;
-  if (isAbnormalBlendMode(blendMode) && typeof blendMode === 'string') snapshot.blendMode = blendMode;
+  if (
+    typeof blendMode === 'string' &&
+    (isAbnormalBlendMode(blendMode) || (blendMode === 'NORMAL' && snapshot.children.length > 0))
+  ) {
+    snapshot.blendMode = blendMode;
+  }
 
   const stroke = readStroke(node);
   if (stroke) snapshot.stroke = stroke;
 
-  const { effects, compatIssues } = readEffects(node);
+  const { effects, compatIssues: effectCompatIssues } = readEffects(node);
   if (effects.length > 0) snapshot.effects = effects;
+  compatIssues.push(...effectCompatIssues);
   if (compatIssues.length > 0) snapshot.compatIssues = compatIssues;
 
   const modelRef = readModelRef(node);
@@ -1102,8 +1106,7 @@ async function exportSelection(): Promise<void> {
   try {
     // 先抽判定事实、跑纯函数规则，再拍快照：命中的子树收成 FLAT 节点，不再递归子层。
     const nodesById = new Map<string, SceneNode>();
-    const compatIssues: CompatIssue[] = [];
-    const facts = collectFlatFacts(node, nodesById, compatIssues);
+    const facts = collectFlatFacts(node, nodesById);
     const plan = planFlatten(facts);
     const flatReasons = new Map<string, string>();
     for (const target of plan.targets) {
@@ -1124,7 +1127,7 @@ async function exportSelection(): Promise<void> {
       );
     }
     snapshot = snapshotNode(node, flatReasons);
-    figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta(), compatIssues });
+    figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta() });
     postModels(node, flatReasons);
   } catch (error) {
     const reason = errorMessage(error);

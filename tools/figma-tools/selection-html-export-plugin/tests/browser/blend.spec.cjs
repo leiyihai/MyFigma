@@ -366,9 +366,282 @@ test('面板导出时展示混合兼容缺项并忽略隐藏层的不兼容混�
 
   await expect(page.locator('#result')).toBeVisible();
   await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 2 项');
+  await expect(page.locator('#report-dynamic-row')).toBeVisible();
+  await expect(page.locator('#report-dynamic')).toHaveText('混合 1');
+  expect(await page.locator('#report-dynamic').getAttribute('title')).toContain('混合｜宝箱光效（COLOR_DODGE → color-dodge）');
   await expect(page.locator('#status')).toContainText('2 项兼容缺项');
   const title = await page.locator('#report-missing').getAttribute('title');
   expect(title).toContain('兼容性｜正片叠底层');
   expect(title).toContain('兼容性｜床币');
   expect(title).not.toContain('隐藏变暗层');
+});
+
+test('节点级 opacity 与 NORMAL vs PASS_THROUGH 容器隔离在 Chromium 像素级生效', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  const root = {
+    id: '400:0',
+    name: '隔离与透明对照',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 600,
+    h: 300,
+    visible: true,
+    fill: solid(100, 80, 60),
+    children: [
+      {
+        id: '400:1',
+        name: '穿透组',
+        kind: 'GROUP',
+        x: 20,
+        y: 20,
+        w: 140,
+        h: 140,
+        visible: true,
+        blendMode: 'PASS_THROUGH',
+        fill: null,
+        children: [
+          {
+            id: '400:2',
+            name: '穿透减淡',
+            kind: 'VECTOR',
+            x: 0,
+            y: 0,
+            w: 140,
+            h: 140,
+            visible: true,
+            blendMode: 'COLOR_DODGE',
+            fill: solid(128, 128, 128),
+            children: []
+          }
+        ]
+      },
+      {
+        id: '400:3',
+        name: '隔离容器',
+        kind: 'FRAME',
+        x: 200,
+        y: 20,
+        w: 140,
+        h: 140,
+        visible: true,
+        blendMode: 'NORMAL',
+        fill: null,
+        children: [
+          {
+            id: '400:4',
+            name: '隔离减淡',
+            kind: 'VECTOR',
+            x: 0,
+            y: 0,
+            w: 140,
+            h: 140,
+            visible: true,
+            blendMode: 'COLOR_DODGE',
+            fill: solid(128, 128, 128),
+            children: []
+          }
+        ]
+      },
+      {
+        id: '400:5',
+        name: '半透明块',
+        kind: 'VECTOR',
+        x: 380,
+        y: 20,
+        w: 140,
+        h: 140,
+        visible: true,
+        opacity: 0.5,
+        fill: solid(200, 160, 120),
+        children: []
+      },
+      {
+        id: '400:6',
+        name: '半透明文本',
+        kind: 'TEXT',
+        x: 380,
+        y: 180,
+        w: 140,
+        h: 40,
+        visible: true,
+        opacity: 0.4,
+        text: {
+          characters: '半透明文案',
+          fontFamily: 'Microsoft YaHei',
+          fontStyle: 'Regular',
+          fontWeight: 400,
+          fontSize: 18,
+          color: { r: 1, g: 1, b: 1, a: 1 }
+        },
+        children: []
+      }
+    ]
+  };
+
+  const { html, report } = generateExport({ root, meta: META });
+  expect(report.complete).toBe(true);
+  const file = writeTempHtml(html, 'opacity-isolation.html');
+  await page.goto(pathToFileURL(file).href);
+
+  expect(await page.locator('[data-node-id="400:1"]').evaluate(el => getComputedStyle(el).isolation)).toBe('auto');
+  expect(await page.locator('[data-node-id="400:3"]').evaluate(el => getComputedStyle(el).isolation)).toBe('isolate');
+  expect(await page.locator('[data-node-id="400:6"]').evaluate(el => getComputedStyle(el).opacity)).toBe('0.4');
+
+  // 1) PASS_THROUGH 容器里的 COLOR_DODGE 能穿透并与外部底色 (100,80,60) 混合 → ≈ (201, 161, 120)
+  expectRgbClose(await samplePixel(page, '[data-node-id="400:2"]'), [201, 161, 120]);
+  // 2) NORMAL 隔离容器里的 COLOR_DODGE 无法穿透到外部底色，在透明容器内直接呈现自身 (128, 128, 128)
+  expectRgbClose(await samplePixel(page, '[data-node-id="400:4"]'), [128, 128, 128]);
+  // 3) 节点级 opacity:0.5 与底色 (100,80,60) 合成：(200*0.5 + 100*0.5, 160*0.5 + 80*0.5, 120*0.5 + 60*0.5) = (150, 120, 90)
+  expectRgbClose(await samplePixel(page, '[data-node-id="400:5"]'), [150, 120, 90]);
+});
+
+test('面板同时区分展示保留动态层（混合／蒙版／3D 模型）、整块贴图与缺项清单', async ({ page }) => {
+  const { REAL_SETTINGS, packModel, buildCubeGlb } = require('../model-fixtures.cjs');
+  const packed = packModel('cube.glb', { 'cube.glb': buildCubeGlb({ animate: true }) });
+
+  await openPanelWithFontPack(page, EMPTY_FONT_PACK);
+  await postToUI(page, {
+    type: 'selection',
+    state: 'ready',
+    frame: { id: '500:0', name: '全要素屏', width: 600, height: 400 }
+  });
+
+  const snapshotRoot = {
+    id: '500:0',
+    name: '全要素屏',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 600,
+    h: 400,
+    visible: true,
+    fill: solid(20, 20, 30),
+    children: [
+      {
+        id: '500:1',
+        name: '光效层',
+        kind: 'VECTOR',
+        x: 10,
+        y: 10,
+        w: 80,
+        h: 80,
+        visible: true,
+        fill: solid(200, 160, 80),
+        blendMode: 'COLOR_DODGE',
+        children: []
+      },
+      {
+        id: '500:2',
+        name: '门蒙版组',
+        kind: 'GROUP',
+        x: 100,
+        y: 10,
+        w: 100,
+        h: 100,
+        visible: true,
+        fill: null,
+        children: [
+          {
+            id: '500:3',
+            name: '门矢量蒙版',
+            kind: 'VECTOR',
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 100,
+            visible: true,
+            isMask: true,
+            maskType: 'ALPHA',
+            maskShape: { kind: 'paths', paths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 100 0 L 100 100 L 0 100 Z' }] },
+            children: []
+          },
+          {
+            id: '500:4',
+            name: '门内容',
+            kind: 'VECTOR',
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 100,
+            visible: true,
+            fill: solid(40, 120, 220),
+            children: []
+          }
+        ]
+      },
+      {
+        id: '500:5',
+        name: '英雄3D模型',
+        kind: 'IMAGE',
+        x: 220,
+        y: 10,
+        w: 120,
+        h: 120,
+        visible: true,
+        fill: null,
+        model: { file: 'cube.glb' },
+        children: []
+      },
+      {
+        id: '500:6',
+        name: '静态整块装饰',
+        kind: 'FLAT',
+        x: 360,
+        y: 10,
+        w: 80,
+        h: 80,
+        visible: true,
+        fill: null,
+        isFlat: true,
+        flatReason: '噪点效果',
+        children: []
+      },
+      {
+        id: '500:7',
+        name: '损坏模型',
+        kind: 'IMAGE',
+        x: 460,
+        y: 10,
+        w: 80,
+        h: 80,
+        visible: true,
+        fill: null,
+        model: { file: 'bad.glb' },
+        children: []
+      }
+    ]
+  };
+
+  await postToUI(page, { type: 'snapshot', root: snapshotRoot, meta: META });
+  await postToUI(page, {
+    type: 'model',
+    model: {
+      nodeId: '500:5',
+      name: '英雄3D模型',
+      settings: { ...REAL_SETTINGS, file: 'cube.glb' },
+      chunks: packed.chunks,
+      chunkCount: packed.chunks.length
+    }
+  });
+  await postToUI(page, {
+    type: 'model-failures',
+    failures: [{ nodeId: '500:7', name: '损坏模型', category: 'missing', reason: '缺少模型分块' }]
+  });
+  await postToUI(page, { type: 'assets-done', missing: [] });
+
+  await expect(page.locator('#result')).toBeVisible();
+  await expect(page.locator('#report-dynamic-row')).toBeVisible();
+  await expect(page.locator('#report-dynamic')).toHaveText('混合 1 · 蒙版 1 · 3D 模型 1');
+  const dynTitle = await page.locator('#report-dynamic').getAttribute('title');
+  expect(dynTitle).toContain('混合｜光效层（COLOR_DODGE → color-dodge）');
+  expect(dynTitle).toContain('蒙版｜门矢量蒙版（ALPHA）');
+  expect(dynTitle).toContain('3D 模型｜英雄3D模型（动画播放');
+  expect(dynTitle).not.toContain('损坏模型');
+
+  await expect(page.locator('#report-flat-row')).toBeVisible();
+  await expect(page.locator('#report-flat')).toContainText('静态整块装饰');
+  await expect(page.locator('#report-missing-row')).toBeVisible();
+  await expect(page.locator('#report-missing')).toContainText('损坏模型');
 });

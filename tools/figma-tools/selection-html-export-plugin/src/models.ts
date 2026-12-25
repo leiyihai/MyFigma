@@ -281,7 +281,25 @@ export type ParsedModel = {
   counts: ParsedModelCounts;
 };
 
-const COMPONENT_SIZE: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const GLTF_BYTE = 5120;
+const GLTF_UNSIGNED_BYTE = 5121;
+const GLTF_SHORT = 5122;
+const GLTF_UNSIGNED_SHORT = 5123;
+const GLTF_UNSIGNED_INT = 5125;
+const GLTF_FLOAT = 5126;
+
+const GLTF_TRIANGLES = 4;
+const GLTF_TRIANGLE_STRIP = 5;
+const GLTF_TRIANGLE_FAN = 6;
+
+const COMPONENT_SIZE: Record<number, number> = {
+  [GLTF_BYTE]: 1,
+  [GLTF_UNSIGNED_BYTE]: 1,
+  [GLTF_SHORT]: 2,
+  [GLTF_UNSIGNED_SHORT]: 2,
+  [GLTF_UNSIGNED_INT]: 4,
+  [GLTF_FLOAT]: 4
+};
 const ACCESSOR_COMPONENTS: Record<string, number> = {
   SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16
 };
@@ -570,7 +588,7 @@ export function parseGlb(bytes: Uint8Array, options: GlbOptions = {}): ParsedMod
         const indices = sparse.indices;
         const values = sparse.values;
         if (!isObject(indices) || !isObject(values)) throw new ModelError('parse', `accessors[${i}].sparse 缺少 indices/values`);
-        if (![5121, 5123, 5125].includes(indices.componentType)) throw new ModelError('parse', `accessors[${i}].sparse.indices 类型无效`);
+        if (![GLTF_UNSIGNED_BYTE, GLTF_UNSIGNED_SHORT, GLTF_UNSIGNED_INT].includes(indices.componentType)) throw new ModelError('parse', `accessors[${i}].sparse.indices 类型无效`);
         const iv = views[indexOf(indices.bufferView, views.length, `accessors[${i}].sparse.indices.bufferView`)];
         const vv = views[indexOf(values.bufferView, views.length, `accessors[${i}].sparse.values.bufferView`)];
         const isize = COMPONENT_SIZE[indices.componentType];
@@ -585,7 +603,7 @@ export function parseGlb(bytes: Uint8Array, options: GlbOptions = {}): ParsedMod
   const readFloats = (accessorIndex: number): Float32Array => {
     const item = accessors[accessorIndex];
     const info = accessorInfos[accessorIndex];
-    if (info.componentType !== 5126) throw new ModelError('parse', `accessors[${accessorIndex}] 不是 FLOAT`);
+    if (info.componentType !== GLTF_FLOAT) throw new ModelError('parse', `accessors[${accessorIndex}] 不是 FLOAT`);
     const out = new Float32Array(info.count * info.components);
     if (item.bufferView === undefined) return out;
     const viewInfo = views[item.bufferView];
@@ -716,43 +734,43 @@ export function parseGlb(bytes: Uint8Array, options: GlbOptions = {}): ParsedMod
       const attributes = primitive.attributes;
       if (attributes.POSITION === undefined) throw new ModelError('parse', `${what} 缺少 POSITION`);
       const position = attrType(attributes.POSITION, `${what}.attributes.POSITION`);
-      if (position.type !== 'VEC3' || position.componentType !== 5126) throw new ModelError('parse', `${what} 的 POSITION 不是 FLOAT VEC3`);
+      if (position.type !== 'VEC3' || position.componentType !== GLTF_FLOAT) throw new ModelError('parse', `${what} 的 POSITION 不是 FLOAT VEC3`);
       if (attributes.NORMAL !== undefined) {
         const normal = attrType(attributes.NORMAL, `${what}.attributes.NORMAL`);
-        if (normal.type !== 'VEC3' || normal.componentType !== 5126) throw new ModelError('parse', `${what} 的 NORMAL 不是 FLOAT VEC3`);
+        if (normal.type !== 'VEC3' || normal.componentType !== GLTF_FLOAT) throw new ModelError('parse', `${what} 的 NORMAL 不是 FLOAT VEC3`);
         if (normal.count !== position.count) throw new ModelError('parse', `${what} 的 NORMAL 数量与 POSITION 不一致`);
       }
       if (attributes.TEXCOORD_0 !== undefined) {
         const uv = attrType(attributes.TEXCOORD_0, `${what}.attributes.TEXCOORD_0`);
         if (uv.type !== 'VEC2') throw new ModelError('parse', `${what} 的 TEXCOORD_0 不是 VEC2`);
-        if (![5126, 5121, 5123].includes(uv.componentType)) throw new ModelError('parse', `${what} 的 TEXCOORD_0 组件类型不支持`);
+        if (![GLTF_FLOAT, GLTF_UNSIGNED_BYTE, GLTF_UNSIGNED_SHORT].includes(uv.componentType)) throw new ModelError('parse', `${what} 的 TEXCOORD_0 组件类型不支持`);
       }
       if (attributes.JOINTS_0 !== undefined) {
         const joints = attrType(attributes.JOINTS_0, `${what}.attributes.JOINTS_0`);
-        if (joints.type !== 'VEC4' || ![5121, 5123].includes(joints.componentType)) throw new ModelError('parse', `${what} 的 JOINTS_0 类型不支持`);
+        if (joints.type !== 'VEC4' || ![GLTF_UNSIGNED_BYTE, GLTF_UNSIGNED_SHORT].includes(joints.componentType)) throw new ModelError('parse', `${what} 的 JOINTS_0 类型不支持`);
       }
       if (attributes.WEIGHTS_0 !== undefined) {
         const weights = attrType(attributes.WEIGHTS_0, `${what}.attributes.WEIGHTS_0`);
-        if (weights.type !== 'VEC4' || ![5126, 5121, 5123].includes(weights.componentType)) throw new ModelError('parse', `${what} 的 WEIGHTS_0 类型不支持`);
+        if (weights.type !== 'VEC4' || ![GLTF_FLOAT, GLTF_UNSIGNED_BYTE, GLTF_UNSIGNED_SHORT].includes(weights.componentType)) throw new ModelError('parse', `${what} 的 WEIGHTS_0 类型不支持`);
       }
       if (primitive.material !== undefined) indexOf(primitive.material, materialsJson.length, `${what}.material`);
-      const mode = primitive.mode ?? 4;
-      if (mode !== 4 && mode !== 5 && mode !== 6) {
+      const mode = primitive.mode ?? GLTF_TRIANGLES;
+      if (mode !== GLTF_TRIANGLES && mode !== GLTF_TRIANGLE_STRIP && mode !== GLTF_TRIANGLE_FAN) {
         throw new ModelError('resource', `${what} 的图元模式 ${String(mode)} 不是三角形（仅支持 TRIANGLES/STRIP/FAN）`);
       }
       let count = position.count;
       if (primitive.indices !== undefined) {
         const indices = attrType(primitive.indices, `${what}.indices`);
-        if (indices.type !== 'SCALAR' || ![5121, 5123, 5125].includes(indices.componentType)) {
+        if (indices.type !== 'SCALAR' || ![GLTF_UNSIGNED_BYTE, GLTF_UNSIGNED_SHORT, GLTF_UNSIGNED_INT].includes(indices.componentType)) {
           throw new ModelError('parse', `${what} 的 indices 不是无符号整型标量`);
         }
         count = indices.count;
-        if (mode === 4 && count % 3 !== 0) throw new ModelError('parse', `${what} 的索引数 ${count} 不是 3 的倍数`);
+        if (mode === GLTF_TRIANGLES && count % 3 !== 0) throw new ModelError('parse', `${what} 的索引数 ${count} 不是 3 的倍数`);
       } else {
-        if (mode === 4 && count % 3 !== 0) throw new ModelError('parse', `${what} 的顶点数 ${count} 不是 3 的倍数`);
+        if (mode === GLTF_TRIANGLES && count % 3 !== 0) throw new ModelError('parse', `${what} 的顶点数 ${count} 不是 3 的倍数`);
       }
       if (count < 3) throw new ModelError('parse', `${what} 没有三角形`);
-      if (mode === 4) triangles += count / 3;
+      if (mode === GLTF_TRIANGLES) triangles += count / 3;
       else triangles += Math.max(0, count - 2);
       if (triangles > limits.maxTriangles) throw new ModelError('resource', '三角形总数超过上限');
     }
@@ -798,7 +816,7 @@ export function parseGlb(bytes: Uint8Array, options: GlbOptions = {}): ParsedMod
     for (const joint of skin.joints) indexOf(joint, nodesJson.length, `skins[${i}].joints`);
     if (skin.inverseBindMatrices !== undefined) {
       const info = attrType(skin.inverseBindMatrices, `skins[${i}].inverseBindMatrices`);
-      if (info.type !== 'MAT4' || info.componentType !== 5126) throw new ModelError('parse', `skins[${i}].inverseBindMatrices 不是 FLOAT MAT4`);
+      if (info.type !== 'MAT4' || info.componentType !== GLTF_FLOAT) throw new ModelError('parse', `skins[${i}].inverseBindMatrices 不是 FLOAT MAT4`);
       if (info.count < skin.joints.length) throw new ModelError('parse', `skins[${i}].inverseBindMatrices 数量不足`);
     }
   }
@@ -845,11 +863,11 @@ export function parseGlb(bytes: Uint8Array, options: GlbOptions = {}): ParsedMod
         throw new ModelError('parse', `${what} 的插值方式无效：${String(interpolation)}`);
       }
       const input = attrType(sampler.input, `${what}.sampler.input`);
-      if (input.type !== 'SCALAR' || input.componentType !== 5126) throw new ModelError('parse', `${what} 的时间轴不是 FLOAT SCALAR`);
+      if (input.type !== 'SCALAR' || input.componentType !== GLTF_FLOAT) throw new ModelError('parse', `${what} 的时间轴不是 FLOAT SCALAR`);
       if (input.count === 0) throw new ModelError('parse', `${what} 的时间轴为空`);
       const output = attrType(sampler.output, `${what}.sampler.output`);
       const wantedType = path === 'rotation' ? 'VEC4' : 'VEC3';
-      if (output.type !== wantedType || output.componentType !== 5126) throw new ModelError('parse', `${what} 的输出不是 FLOAT ${wantedType}`);
+      if (output.type !== wantedType || output.componentType !== GLTF_FLOAT) throw new ModelError('parse', `${what} 的输出不是 FLOAT ${wantedType}`);
       if (output.count !== input.count * (interpolation === 'CUBICSPLINE' ? 3 : 1)) {
         throw new ModelError('parse', `${what} 的输出数量与输入时间点不匹配`);
       }

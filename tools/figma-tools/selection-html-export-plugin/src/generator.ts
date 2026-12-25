@@ -195,10 +195,12 @@ export type NodeSnapshot = {
    */
   fillDegraded?: string;
   /**
-   * 图层混合模式（#103）：只记非 NORMAL／PASS_THROUGH 的原始 Figma 枚举。
-   * 生成器把首批支持的三种映射成 `mix-blend-mode`，其余按普通混合保留 DOM 并记 compat 缺项。
+   * 图层混合模式（#103）：非普通混合模式原样保留；容器显式设为 NORMAL（区别于 PASS_THROUGH）
+   * 时也会保留，以便生成器写 `isolation:isolate` 对齐 Figma 组隔离语义。
    */
   blendMode?: string;
+  /** 图层级不透明度，0–1，仅在小于 1 时记录；缺省为 1。 */
+  opacity?: number;
   /** 主线程在这一层发现的兼容缺项；隐藏层（含隐藏祖先）不进 issues（#103）。 */
   compatIssues?: SnapshotCompatIssue[];
   rotation?: number;
@@ -246,7 +248,7 @@ export type ModelLayerReport = {
   name: string;
   file?: string;
   /** static = 确无内置动画且静态渲染；playing = #107 自动播放；error = 降级失败。 */
-  state: 'static' | 'unplayed' | 'playing' | 'error';
+  state: 'static' | 'playing' | 'error';
   hasAnimations: boolean;
   animation?: { index: number; name: string; duration: number } | null;
   animations: ModelAnimationSummary[];
@@ -286,7 +288,7 @@ export type ExportReport = {
   nodeExportFailures: { name: string; reason: string }[];
   /** 填充降级：CSS 还原不了的渐变被近似成纯色时逐层点名（#67）。 */
   degradedPaints: { name: string; reason: string }[];
-  /** 3D 模型层清单（#106）：区分真正无动画（static）、含动画未播放（unplayed）与失败降级（error）。 */
+  /** 3D 模型层清单（#106／#107）：区分真正无动画（static）、自动播放动画（playing）与失败降级（error）。 */
   modelLayers: ModelLayerReport[];
   /** 3D 模型读取/解包/校验失败（#106）：可见层的失败会进入 issues 并置 complete=false。 */
   modelFailures: ModelIssue[];
@@ -736,7 +738,23 @@ function blendModeParts(node: NodeSnapshot, liftedBlend?: string): string[] {
   return [`mix-blend-mode:${css}`];
 }
 
-/** 普通图层的行内样式：几何、圆角／裁剪、旋转、混合模式、背景、描边投影与模糊。 */
+/** 图层级不透明度：仅在小于 1 时写出，避免给全不透明图层额外创建 stacking context。 */
+function opacityParts(node: NodeSnapshot): string[] {
+  if (typeof node.opacity === 'number' && Number.isFinite(node.opacity) && node.opacity < 1) {
+    return [`opacity:${fixed(clampAlpha(node.opacity), 3)}`];
+  }
+  return [];
+}
+
+/** 容器显式设为 NORMAL（区别于 PASS_THROUGH 或缺省）时隔离内部混合，与 Figma 语义一致。 */
+function isolationParts(node: NodeSnapshot): string[] {
+  if (node.blendMode === 'NORMAL' && node.children.length > 0 && !node.isFlat) {
+    return ['isolation:isolate'];
+  }
+  return [];
+}
+
+/** 普通图层的行内样式：几何、圆角／裁剪、旋转、混合模式、隔离、不透明度、背景、描边投影与模糊。 */
 function layerStyle(
   node: NodeSnapshot,
   colors: ColorRegistry,
@@ -747,6 +765,8 @@ function layerStyle(
     ...clipParts(node),
     ...rotationParts(node, options),
     ...blendModeParts(node, options.liftedBlend),
+    ...isolationParts(node),
+    ...opacityParts(node),
     ...(options.background ?? backgroundFor(node, colors)).parts,
     ...boxShadowParts(node, colors),
     ...filterParts(node)
@@ -841,13 +861,8 @@ function isSingleLineText(node: NodeSnapshot, text: SnapshotText): boolean {
 }
 
 /** 文本图层：渲染成真实可选文本。 */
-function renderTextLayer(
-  node: NodeSnapshot,
-  depth: number,
-  state: RenderState,
-  effectivelyVisible = true,
-  liftedBlend?: string
-): string {
+function renderTextLayer(node: NodeSnapshot, ctx: RenderContext): string {
+  const { depth, state, effectivelyVisible, liftedBlend } = ctx;
   if (!node.visible) state.hiddenLayers.push(node.name);
   state.layers += 1;
   recordDegradedFill(node, state);
@@ -866,7 +881,8 @@ function renderTextLayer(
     nowrap ? 'white-space:pre' : 'white-space:pre-wrap',
     ...(autoWidth ? ['width:auto'] : []),
     ...rotationParts(node),
-    ...blendModeParts(node, liftedBlend)
+    ...blendModeParts(node, liftedBlend),
+    ...opacityParts(node)
   ];
   if (truncate) {
     parts.push('overflow:hidden');
@@ -1126,6 +1142,14 @@ type RenderState = {
   visibleModelFailures: ModelIssue[];
 };
 
+/** 递归渲染图层时共享的上下文，避免多层函数透传零散位置参数。 */
+type RenderContext = {
+  depth: number;
+  state: RenderState;
+  effectivelyVisible: boolean;
+  liftedBlend?: string;
+};
+
 /**
  * 空容器图层：FRAME／GROUP 没有任何子层，自己也没有填充、图片、描边、效果或文本，
  * 写进导出稿只会得到一个空 div，对观感没有任何贡献。
@@ -1253,13 +1277,8 @@ function analyzeMaskBlend(targets: NodeSnapshot[]): MaskBlendPlan {
  *   直到父级结束或遇到下一个可见蒙版；
  * - 隐藏蒙版不生效，照常保留隐藏结构。
  */
-function renderChildren(
-  parent: NodeSnapshot,
-  depth: number,
-  state: RenderState,
-  effectivelyVisible = true,
-  liftedBlend?: string
-): string[] {
+function renderChildren(parent: NodeSnapshot, ctx: RenderContext): string[] {
+  const { depth, state, effectivelyVisible, liftedBlend } = ctx;
   const output: string[] = [];
   let active: { mask: NodeSnapshot; targets: NodeSnapshot[] } | null = null;
 
@@ -1279,8 +1298,14 @@ function renderChildren(
         });
       }
     }
+    const childCtx: RenderContext = {
+      depth: depth + 1,
+      state,
+      effectivelyVisible,
+      liftedBlend: wrapperBlend ?? liftedBlend
+    };
     const rendered = targets
-      .map(target => renderLayer(target, depth + 1, state, effectivelyVisible, wrapperBlend ?? liftedBlend))
+      .map(target => renderLayer(target, childCtx))
       .filter(Boolean);
     if (rendered.length === 0) return;
 
@@ -1337,7 +1362,7 @@ function renderChildren(
     if (active) {
       active.targets.push(child);
     } else {
-      const rendered = renderLayer(child, depth, state, effectivelyVisible, liftedBlend);
+      const rendered = renderLayer(child, ctx);
       if (rendered) output.push(rendered);
     }
   }
@@ -1346,19 +1371,13 @@ function renderChildren(
 }
 
 /** 普通图层与 stage 共用的内部标记：背景、图片填充、虚线描边、子层。 */
-function elementInnerMarkup(
-  node: NodeSnapshot,
-  depth: number,
-  state: RenderState,
-  background: Background,
-  effectivelyVisible = true,
-  liftedBlend?: string
-): string[] {
+function elementInnerMarkup(node: NodeSnapshot, ctx: RenderContext, background: Background): string[] {
+  const { depth, state } = ctx;
   const indent = '  '.repeat(depth + 1);
   const image = imageFillMarkup(node, state.assets, indent);
   // 整块贴图的子树已经烘进位图；虚线描边对整块贴图层没有意义（位图里已经画好）。
   const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
-  const children = node.isFlat ? [] : renderChildren(node, depth + 1, state, effectivelyVisible, liftedBlend);
+  const children = node.isFlat ? [] : renderChildren(node, { ...ctx, depth: depth + 1 });
   return [
     ...(background.markup ? [background.markup] : []),
     ...(image ? [image] : []),
@@ -1376,10 +1395,9 @@ function recordDegradedFill(node: NodeSnapshot, state: RenderState): void {
 /** 3D 模型层的属性、canvas 与可见诊断占位（#106）。 */
 function prepareModelLayer(
   node: NodeSnapshot,
-  depth: number,
-  state: RenderState,
-  effectivelyVisible = true
+  ctx: RenderContext
 ): { attributes: string; extraInner: string[]; classSuffix: string } | null {
+  const { depth, state, effectivelyVisible } = ctx;
   if (node.isFlat) return null;
   const prepared = state.modelsById.get(node.id);
   const failure = state.modelFailuresById.get(node.id);
@@ -1475,29 +1493,27 @@ function recordBlendAndCompat(
   }
 }
 
-function renderLayer(
-  node: NodeSnapshot,
-  depth: number,
-  state: RenderState,
-  inheritedVisible = true,
-  liftedBlend?: string
-): string {
+function renderLayer(node: NodeSnapshot, ctx: RenderContext): string {
+  const { depth, state, liftedBlend } = ctx;
   // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
   if (isEmptyContainer(node)) {
     state.skippedLayers.push(node.name);
     return '';
   }
-  const effectivelyVisible = inheritedVisible && node.visible;
+  const nodeCtx: RenderContext = {
+    ...ctx,
+    effectivelyVisible: ctx.effectivelyVisible && node.visible
+  };
   // 真实文本是 #64 的主路径；整块贴图优先于逐层还原（#65）。
-  if (!node.isFlat && node.text) return renderTextLayer(node, depth, state, effectivelyVisible, liftedBlend);
+  if (!node.isFlat && node.text) return renderTextLayer(node, nodeCtx);
   if (!node.visible) state.hiddenLayers.push(node.name);
   if (node.isFlat) state.flatLayers.push({ name: node.name, reason: flatReasonOf(node) });
   state.layers += 1;
   recordDegradedFill(node, state);
-  recordBlendAndCompat(node, state, effectivelyVisible);
+  recordBlendAndCompat(node, state, nodeCtx.effectivelyVisible);
   const background = backgroundFor(node, state.colors, '  '.repeat(depth + 1));
-  const modelPart = prepareModelLayer(node, depth, state, effectivelyVisible);
-  const inner = elementInnerMarkup(node, depth, state, background, effectivelyVisible, liftedBlend);
+  const modelPart = prepareModelLayer(node, nodeCtx);
+  const inner = elementInnerMarkup(node, nodeCtx, background);
   if (modelPart) inner.push(...modelPart.extraInner);
   return renderElement({
     node,
@@ -1527,12 +1543,13 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
     'width:var(--design-width)',
     'height:var(--design-height)'
   ].join(';');
+  const stageCtx: RenderContext = { depth, state, effectivelyVisible: root.visible };
   return renderElement({
     node: stage,
     depth,
     className: layerClass(root, 'stage'),
     style: `${layerStyle(stage, state.colors, { stage: true, background })};${place}`,
-    inner: elementInnerMarkup(stage, depth, state, background, root.visible)
+    inner: elementInnerMarkup(stage, stageCtx, background)
   });
 }
 
@@ -1552,24 +1569,43 @@ function renderPromptComment(version: string): string {
   ].join('\n');
 }
 
+type MetadataInput = {
+  root: NodeSnapshot;
+  meta: ExportMeta;
+  layers: number;
+  fonts: EmbeddedFont[];
+  assets: number;
+  flatLayers: { name: string; reason: string }[];
+  blendLayers: { id: string; name: string; mode: string; css: string }[];
+  maskLayers: MaskLayerReport[];
+  compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[];
+  modelLayers: ModelLayerReport[];
+  issues: ReportIssue[];
+  issueCounts: Record<ReportIssueKind, number>;
+  hiddenLayers: string[];
+  skippedLayers: string[];
+  complete: boolean;
+};
+
 /** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
-function renderMetadata(
-  root: NodeSnapshot,
-  meta: ExportMeta,
-  layers: number,
-  fonts: EmbeddedFont[],
-  assets: number,
-  flatLayers: { name: string; reason: string }[],
-  blendLayers: { id: string; name: string; mode: string; css: string }[],
-  maskLayers: MaskLayerReport[],
-  compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[],
-  modelLayers: ModelLayerReport[],
-  issues: ReportIssue[],
-  issueCounts: Record<ReportIssueKind, number>,
-  hiddenLayers: string[],
-  skippedLayers: string[],
-  complete: boolean
-): string {
+function renderMetadata(input: MetadataInput): string {
+  const {
+    root,
+    meta,
+    layers,
+    fonts,
+    assets,
+    flatLayers,
+    blendLayers,
+    maskLayers,
+    compatIssues,
+    modelLayers,
+    issues,
+    issueCounts,
+    hiddenLayers,
+    skippedLayers,
+    complete
+  } = input;
   const metadata = {
     schemaVersion: 1,
     promptVersion: meta.promptVersion,
@@ -2157,7 +2193,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     };
     if (item.id) entry.id = item.id;
     compatIssues.push(entry);
-    addIssue('compat', item.name, item.reason);
+    addIssue(kind, item.name, item.reason);
   }
   for (const failure of state.visibleModelFailures) addIssue('model', failure.name, failure.reason);
   const complete = issues.length === 0;
@@ -2189,23 +2225,23 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     `<script>\n${SCRIPT}\n</script>`,
-    renderMetadata(
+    renderMetadata({
       root,
       meta,
-      state.layers,
-      usedFonts,
-      assets.count,
-      state.flatLayers,
-      state.blendLayers,
-      state.maskLayers,
+      layers: state.layers,
+      fonts: usedFonts,
+      assets: assets.count,
+      flatLayers: state.flatLayers,
+      blendLayers: state.blendLayers,
+      maskLayers: state.maskLayers,
       compatIssues,
-      state.modelLayers,
+      modelLayers: state.modelLayers,
       issues,
       issueCounts,
-      state.hiddenLayers,
-      state.skippedLayers,
+      hiddenLayers: state.hiddenLayers,
+      skippedLayers: state.skippedLayers,
       complete
-    ),
+    }),
     ...(state.usedModels.length > 0 ? renderModelPayload(state.usedModels) : []),
     '</body>',
     '</html>',

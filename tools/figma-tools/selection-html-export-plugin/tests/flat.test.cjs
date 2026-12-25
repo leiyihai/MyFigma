@@ -431,3 +431,52 @@ test('#105 受支持的布尔 Alpha 蒙版不触发「布尔组合形状」贴�
   const result = plan(root);
   assert.deepEqual(result.targets.map(t => t.id), ['208:340'], '只贴非蒙版布尔图标，不能吞掉受支持的布尔蒙版或根帧');
 });
+
+test('超限实例包含受保护的混合／蒙版／#dom 后代时，不能被规模保护自动吞掉', () => {
+  const filler = prefix => Array.from({ length: 400 }, (_, i) => node({ id: `${prefix}:${i + 1}`, name: `子 ${i}` }));
+
+  const blendChild = node({ id: '9:1', name: '光效', blendMode: 'COLOR_DODGE' });
+  const bigWithBlend = node({ id: '9:0', name: '含光效大实例', type: 'INSTANCE', children: [blendChild, ...filler('9a')] });
+  assert.deepEqual(plan(frame('1:0', '根', [bigWithBlend])).targets, [], '含支持混合的超限实例不自动整块');
+
+  const maskChild = node({ id: '10:1', name: '蒙版', isMask: true, supportedMask: true });
+  const bigWithMask = node({ id: '10:0', name: '含蒙版大实例', type: 'INSTANCE', children: [maskChild, ...filler('10a')] });
+  assert.deepEqual(plan(frame('1:0', '根', [bigWithMask])).targets, [], '含支持蒙版的超限实例不自动整块');
+
+  const domChild = node({ id: '11:1', name: '关键按钮 #dom' });
+  const bigWithDom = node({ id: '11:0', name: '含 #dom 大实例', type: 'INSTANCE', children: [domChild, ...filler('11a')] });
+  assert.deepEqual(plan(frame('1:0', '根', [bigWithDom])).targets, [], '含 #dom 后代的超限实例不自动整块');
+});
+
+test('含受保护后代的容器自身带触发条件，或受支持蒙版自身带模糊触发时，Pass 2 均不自动吞掉', () => {
+  const glow = node({ id: '12:2', name: '光效', blendMode: 'SCREEN' });
+  const noisyContainer = frame('12:1', '带噪点的受保护容器', [glow], { effects: [{ type: 'NOISE' }] });
+  assert.deepEqual(
+    plan(frame('12:0', '根', [noisyContainer])).targets,
+    [],
+    '含受保护光效的容器即使自身带噪点也不自动贴图吞掉子层'
+  );
+
+  const blurredSupportedMask = node({
+    id: '13:1',
+    name: '带模糊的矢量蒙版',
+    isMask: true,
+    supportedMask: true,
+    effects: [{ type: 'LAYER_BLUR', blurType: 'NORMAL' }]
+  });
+  assert.deepEqual(
+    plan(frame('13:0', '根', [blurredSupportedMask])).targets,
+    [],
+    '受支持蒙版自身带模糊触发时不能自动贴图'
+  );
+
+  // 显式 #flat 仍优先于受保护状态。
+  const forcedMask = node({
+    id: '13:2',
+    name: '强制整块蒙版 #flat',
+    isMask: true,
+    supportedMask: true,
+    effects: [{ type: 'LAYER_BLUR', blurType: 'NORMAL' }]
+  });
+  assert.deepEqual(plan(frame('13:0', '根', [forcedMask])).targets.map(t => t.id), ['13:2']);
+});

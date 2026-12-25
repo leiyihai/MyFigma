@@ -1369,52 +1369,126 @@ test('支持的矢量 Alpha 蒙版保留 DOM，含蒙版的祖先不会被其它
   assert.deepEqual(env.writes, []);
 });
 
-test('不支持的蒙版或读不到轮廓的可见蒙版：按层记入 compatIssues，隐藏层不记', async () => {
+test('不支持的蒙版或读不到轮廓的可见蒙版：按层挂在 snapshot.compatIssues，隐藏祖先与 #flat 子树不泄漏', async () => {
+  const { generateExport } = require('../dist/generator.cjs');
   const writes = [];
+  const exports = [];
   const vectorChild = makeNode({
     type: 'VECTOR', id: '216:11988', name: 'Rectangle 6 (angle)',
     x: 0, y: 0, width: 100, height: 80, fills: [solid(1, 1, 1)]
   }, writes);
   const boolMask = makeNode({
-    type: 'BOOLEAN_OPERATION', id: '216:11987', name: '范围',
+    type: 'BOOLEAN_OPERATION', id: '216:11987', name: '范围 #dom',
     x: 20, y: 20, width: 100, height: 80, fills: [solid(1, 1, 1)],
     booleanOperation: 'SUBTRACT', isMask: true, maskType: 'ALPHA', children: [vectorChild]
   }, writes, [vectorChild]);
   vectorChild.parent = boolMask;
   const luminanceMask = makeNode({
-    type: 'VECTOR', id: '30:2', name: '亮度蒙版',
+    type: 'VECTOR', id: '30:2', name: '亮度蒙版 #dom',
     x: 200, y: 20, width: 60, height: 60, fills: [solid(1, 1, 1)],
     isMask: true, maskType: 'LUMINANCE',
     vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 60 0 L 60 60 L 0 60 Z' }]
   }, writes);
   const hiddenMask = makeNode({
-    type: 'BOOLEAN_OPERATION', id: '30:3', name: '隐藏蒙版',
+    type: 'BOOLEAN_OPERATION', id: '30:3', name: '隐藏蒙版 #dom',
     x: 300, y: 20, width: 60, height: 60, visible: false,
     fills: [solid(1, 1, 1)], booleanOperation: 'UNION',
     isMask: true, maskType: 'ALPHA'
   }, writes);
+  const hiddenAncestorMask = makeNode({
+    type: 'VECTOR', id: '30:5', name: '隐藏祖先里的亮度蒙版',
+    x: 0, y: 0, width: 40, height: 40, visible: true,
+    fills: [solid(1, 1, 1)], isMask: true, maskType: 'LUMINANCE',
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 40 0 L 40 40 L 0 40 Z' }]
+  }, writes);
+  const hiddenGroup = makeNode({
+    type: 'GROUP', id: '30:6', name: '隐藏容器',
+    x: 0, y: 200, width: 80, height: 80, visible: false
+  }, writes, [hiddenAncestorMask]);
+  hiddenAncestorMask.parent = hiddenGroup;
+  const flatSubtreeMask = makeNode({
+    type: 'VECTOR', id: '30:7', name: '整块子树里的亮度蒙版',
+    x: 0, y: 0, width: 40, height: 40, visible: true,
+    fills: [solid(1, 1, 1)], isMask: true, maskType: 'LUMINANCE',
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 40 0 L 40 40 L 0 40 Z' }]
+  }, writes);
+  const flatGroup = makeNode({
+    type: 'FRAME', id: '30:8', name: '整块容器 #flat',
+    x: 100, y: 200, width: 80, height: 80, fills: [solid(0.2, 0.2, 0.2)]
+  }, writes, [flatSubtreeMask]);
+  flatSubtreeMask.parent = flatGroup;
+  stubExport(flatGroup, exports);
   const target = makeNode({ id: '30:4', name: '蒙版后的内容', x: 20, y: 120, width: 100, height: 80, fills: [solid(0, 1, 0)] }, writes);
   const frame = makeNode({
     type: 'FRAME', id: '1:1', name: '主界面', x: 0, y: 0, width: 800, height: 600,
     fills: [solid(0.1, 0.1, 0.1)]
-  }, writes, [boolMask, luminanceMask, target, hiddenMask]);
+  }, writes, [boolMask, luminanceMask, target, hiddenMask, hiddenGroup, flatGroup]);
   for (const child of frame.children) child.parent = frame;
-  stubExport(frame, []);
 
   const env = setup({ frame, selection: [frame] });
   const { snapshot } = await exportOnce(env);
   assert.ok(snapshot, '兼容缺项不能阻断快照');
-  const issues = snapshot.compatIssues;
-  assert.ok(Array.isArray(issues), '快照消息要带 compatIssues 供生成器汇总');
-  const byId = Object.fromEntries(issues.map(issue => [issue.id, issue]));
-  assert.match(byId['216:11987'].reason, /布尔组合蒙版/);
-  assert.match(byId['30:2'].reason, /LUMINANCE/);
-  assert.equal(byId['30:3'], undefined, '隐藏层不记缺项');
-  assert.equal(issues.some(issue => issue.id === '30:4'), false);
-  // 隐藏蒙版仍保留可序列化字段，但 visible=false 由生成器默认隐藏。
-  const hidden = JSON.parse(JSON.stringify(snapshot)).root.children.find(child => child.id === '30:3');
-  if (hidden) assert.equal(hidden.visible, false);
+  assert.equal(snapshot.compatIssues, undefined, '不再在顶层 snapshot.compatIssues 泄露绕过可见性的缺项');
+
+  const delivered = JSON.parse(JSON.stringify(snapshot));
+  const byId = Object.fromEntries(delivered.root.children.map(child => [child.id, child]));
+  assert.match(byId['216:11987'].compatIssues[0].reason, /布尔组合蒙版/);
+  assert.match(byId['30:2'].compatIssues[0].reason, /LUMINANCE/);
+  assert.equal(byId['30:4'].compatIssues, undefined);
+  assert.equal(byId['30:8'].isFlat, true);
+  assert.equal(byId['30:8'].compatIssues, undefined, '#flat 子树收成位图后不带内部蒙版缺项');
+
+  const { report } = generateExport({ root: delivered.root, meta: delivered.meta });
+  assert.equal(report.complete, false);
+  assert.deepEqual(report.compatIssues.map(issue => issue.id), ['216:11987', '30:2'], '仅有效可见且未整块的不支持蒙版进入 issues');
   assert.deepEqual(env.writes, []);
+});
+
+test('隐藏祖先或 #flat 子树里的不支持蒙版不影响导出完整性', async () => {
+  const { generateExport } = require('../dist/generator.cjs');
+  const writes = [];
+  const exports = [];
+  const hiddenMask = makeNode({
+    type: 'VECTOR', id: '31:1', name: '隐藏组里的亮度蒙版',
+    x: 0, y: 0, width: 40, height: 40, visible: true,
+    fills: [solid(1, 1, 1)], isMask: true, maskType: 'LUMINANCE',
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 40 0 L 40 40 L 0 40 Z' }]
+  }, writes);
+  const hiddenGroup = makeNode({
+    type: 'GROUP', id: '31:2', name: '隐藏组',
+    x: 0, y: 0, width: 40, height: 40, visible: false
+  }, writes, [hiddenMask]);
+  hiddenMask.parent = hiddenGroup;
+  const flatMask = makeNode({
+    type: 'VECTOR', id: '31:3', name: '整块里的亮度蒙版',
+    x: 0, y: 0, width: 40, height: 40, visible: true,
+    fills: [solid(1, 1, 1)], isMask: true, maskType: 'LUMINANCE',
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M 0 0 L 40 0 L 40 40 L 0 40 Z' }]
+  }, writes);
+  const flatBox = makeNode({
+    type: 'FRAME', id: '31:4', name: '整块盒 #flat',
+    x: 60, y: 0, width: 40, height: 40, fills: [solid(0.2, 0.2, 0.2)]
+  }, writes, [flatMask]);
+  flatMask.parent = flatBox;
+  stubExport(flatBox, exports);
+  const frame = makeNode({
+    type: 'FRAME', id: '31:0', name: '主界面', x: 0, y: 0, width: 400, height: 300,
+    fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [hiddenGroup, flatBox]);
+  hiddenGroup.parent = frame;
+  flatBox.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const delivered = JSON.parse(JSON.stringify(snapshot));
+  const { report } = generateExport({
+    root: delivered.root,
+    meta: delivered.meta,
+    assets: [{ hash: 'flat:31:4', mime: 'image/png', base64: 'AA==', width: 40, height: 40, sourceWidth: 40, sourceHeight: 40 }]
+  });
+  assert.equal(report.complete, true);
+  assert.deepEqual(report.issues, []);
+  assert.deepEqual(report.compatIssues, []);
 });
 
 test('#105 布尔 Alpha 蒙版从子矢量路径提取 maskShape，保留旋转点与 COLOR_DODGE 高光不被整块吞掉', async () => {
@@ -1493,7 +1567,7 @@ test('#105 布尔 Alpha 蒙版从子矢量路径提取 maskShape，保留旋转�
   const { snapshot, failed } = await exportOnce(env);
   assert.equal(failed, undefined);
   const delivered = JSON.parse(JSON.stringify(snapshot));
-  assert.deepEqual(delivered.compatIssues, [], '受支持的布尔 Alpha 蒙版不报兼容缺项');
+  assert.equal(delivered.compatIssues, undefined);
 
   const root = delivered.root;
   assert.equal(root.isFlat, undefined);
@@ -1504,6 +1578,7 @@ test('#105 布尔 Alpha 蒙版从子矢量路径提取 maskShape，保留旋转�
   const maskSnap = groupSnap.children[0];
   assert.equal(maskSnap.id, '216:11987');
   assert.equal(maskSnap.isFlat, undefined, '受支持的布尔蒙版不能被自动贴图');
+  assert.equal(maskSnap.compatIssues, undefined, '受支持的布尔 Alpha 蒙版不报兼容缺项');
   assert.equal(maskSnap.isMask, true);
   assert.equal(maskSnap.maskType, 'ALPHA');
   assert.deepEqual(maskSnap.maskShape, {
@@ -1563,8 +1638,54 @@ test('#105 含非矢量子层的布尔蒙版报 compatIssues，且不吞掉同�
 
   assert.equal(root.isFlat, undefined, '根帧不能被不支持的布尔蒙版吞掉');
   assert.equal(root.children[0].isFlat, undefined, '含 COLOR_DODGE 光效的组不能被吞掉');
+  assert.equal(root.children[0].children[0].isFlat, true, '未标 #dom 时不支持的布尔蒙版自身降级整块贴图');
   assert.equal(root.children[0].children[1].blendMode, 'COLOR_DODGE', '受保护的光效保持 DOM');
-  assert.ok(snapshot.compatIssues.some(i => i.id === '40:1' && /布尔组合蒙版/.test(i.reason)));
+  assert.deepEqual(env.writes, []);
+
+  // 标 #dom 强制保留 DOM 时，节点自身带 compatIssues 供生成器上报。
+  badBoolMask.name = '含文本的布尔蒙版 #dom';
+  const envDom = setup({ frame, selection: [frame] });
+  const { snapshot: domSnapshot } = await exportOnce(envDom);
+  const domRoot = JSON.parse(JSON.stringify(domSnapshot)).root;
+  const domMask = domRoot.children[0].children[0];
+  assert.equal(domMask.isFlat, undefined);
+  assert.ok(domMask.compatIssues.some(i => /布尔组合蒙版/.test(i.reason)));
+});
+
+test('主线程拍入节点级 opacity（<1），并区分容器 NORMAL 与 PASS_THROUGH', async () => {
+  const writes = [];
+  const childA = makeNode({ id: '50:2', name: '半透明子层', opacity: 0.4, blendMode: 'NORMAL', fills: [solid(1, 0, 0)] }, writes);
+  const childB = makeNode({ id: '50:3', name: '全不透明子层', opacity: 1, blendMode: 'PASS_THROUGH', fills: [solid(0, 1, 0)] }, writes);
+  const isolatedBox = makeNode({
+    type: 'FRAME', id: '50:1', name: '隔离容器', blendMode: 'NORMAL', opacity: 0.8, fills: []
+  }, writes, [childA]);
+  childA.parent = isolatedBox;
+  const passBox = makeNode({
+    type: 'GROUP', id: '50:4', name: '穿透组', blendMode: 'PASS_THROUGH'
+  }, writes, [childB]);
+  childB.parent = passBox;
+  const frame = makeNode({
+    type: 'FRAME', id: '50:0', name: '主界面', x: 0, y: 0, width: 400, height: 300,
+    blendMode: 'PASS_THROUGH', fills: [solid(0.1, 0.1, 0.1)]
+  }, writes, [isolatedBox, passBox]);
+  isolatedBox.parent = frame;
+  passBox.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.blendMode, undefined, 'PASS_THROUGH 容器不写 blendMode');
+  assert.equal(root.opacity, undefined, '未设置或 1 不写 opacity');
+
+  const [snapIso, snapPass] = root.children;
+  assert.equal(snapIso.blendMode, 'NORMAL', '带子层的 NORMAL 容器保留 NORMAL 以区分 PASS_THROUGH');
+  assert.equal(snapIso.opacity, 0.8);
+  assert.equal(snapIso.children[0].opacity, 0.4);
+  assert.equal(snapIso.children[0].blendMode, undefined, '叶子节点 NORMAL 不需要写 blendMode');
+
+  assert.equal(snapPass.blendMode, undefined, 'PASS_THROUGH 组不写 blendMode');
+  assert.equal(snapPass.children[0].opacity, undefined, 'opacity=1 不写');
   assert.deepEqual(env.writes, []);
 });
 

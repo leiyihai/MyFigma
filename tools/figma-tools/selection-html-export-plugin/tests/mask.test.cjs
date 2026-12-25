@@ -339,3 +339,60 @@ test('#105 同一蒙版子树内混用普通层与混合层无法统一提升时
   assert.equal(report.issueCounts.compat, 1);
   assert.ok(report.compatIssues.some(i => i.id === '1:4' && /蒙版/.test(i.reason)));
 });
+
+test('隐藏祖先或已整块节点上的蒙版 compatIssues 不进入 issues，且 input.compatIssues 保留 kind', () => {
+  const root = {
+    id: '1:0',
+    name: '可见性过滤',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 300,
+    h: 200,
+    visible: true,
+    fill: { type: 'SOLID', color: { r: 0.1, g: 0.1, b: 0.1 } },
+    children: [
+      {
+        id: '1:1',
+        name: '隐藏组',
+        kind: 'GROUP',
+        x: 0,
+        y: 0,
+        w: 100,
+        h: 100,
+        visible: false,
+        fill: null,
+        children: [
+          {
+            id: '1:2',
+            name: '隐藏组里的亮度蒙版',
+            kind: 'VECTOR',
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 100,
+            visible: true,
+            isMask: true,
+            maskType: 'LUMINANCE',
+            compatIssues: [{ reason: '蒙版类型「LUMINANCE」暂不支持', feature: 'mask' }],
+            children: []
+          }
+        ]
+      }
+    ]
+  };
+  const clean = generateExport({ root, meta: maskMeta() });
+  assert.equal(clean.report.complete, true);
+  assert.deepEqual(clean.report.issues, []);
+  assert.deepEqual(clean.report.compatIssues, []);
+
+  // 向后兼容 input.compatIssues 时，kind:'model' 应计入 model 而不是硬编码 compat。
+  const withModelCompat = generateExport({
+    root,
+    meta: maskMeta(),
+    compatIssues: [{ id: '9:1', name: '模型层', reason: '模型兼容提示', kind: 'model' }]
+  });
+  assert.equal(withModelCompat.report.issueCounts.model, 1);
+  assert.equal(withModelCompat.report.issueCounts.compat, 0);
+  assert.equal(withModelCompat.report.issues[0].kind, 'model');
+});

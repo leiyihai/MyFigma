@@ -180,3 +180,57 @@ test('兼容缺项不会顶替或改变旧的 issueCounts 分类，旧四类仍�
   for (const issue of report.issues) counted[issue.kind] += 1;
   assert.deepEqual(counted, report.issueCounts);
 });
+
+test('节点级 opacity（<1）写入普通层与文本层；NORMAL 容器写 isolation:isolate 而 PASS_THROUGH 不写', () => {
+  const isoContainer = layer({
+    id: '16:1',
+    name: '隔离容器',
+    kind: 'FRAME',
+    blendMode: 'NORMAL',
+    opacity: 0.75,
+    children: [
+      layer({ id: '16:2', name: '内部光效', blendMode: 'COLOR_DODGE', fill: solid(1, 0.8, 0.4) })
+    ]
+  });
+  const passContainer = layer({
+    id: '16:3',
+    name: '穿透容器',
+    kind: 'GROUP',
+    blendMode: 'PASS_THROUGH',
+    children: [
+      layer({ id: '16:4', name: '穿透光效', blendMode: 'SCREEN', opacity: 0.5, fill: solid(0.5, 0.5, 1) })
+    ]
+  });
+  const translucentText = textLayer({
+    id: '16:5',
+    name: '半透明文字',
+    opacity: 0.4,
+    fill: solid(1, 1, 1)
+  });
+  const opaqueLeaf = layer({
+    id: '16:6',
+    name: '普通叶子',
+    blendMode: 'NORMAL',
+    opacity: 1,
+    fill: solid(0.2, 0.2, 0.2)
+  });
+
+  const { html, report } = exportWith({ children: [isoContainer, passContainer, translucentText, opaqueLeaf] });
+
+  assert.match(tagOf(html, '16:1'), /isolation:isolate/);
+  assert.match(tagOf(html, '16:1'), /opacity:0\.75/);
+  assert.doesNotMatch(tagOf(html, '16:1'), /mix-blend-mode/);
+
+  assert.doesNotMatch(tagOf(html, '16:3'), /isolation:isolate/);
+  assert.doesNotMatch(tagOf(html, '16:3'), /opacity:/);
+  assert.match(tagOf(html, '16:4'), /opacity:0\.5/);
+
+  assert.match(tagOf(html, '16:5'), /opacity:0\.4/);
+
+  assert.doesNotMatch(tagOf(html, '16:6'), /isolation:isolate/, '无子层的叶子节点不写 isolation');
+  assert.doesNotMatch(tagOf(html, '16:6'), /opacity:/, 'opacity=1 不写');
+
+  assert.equal(report.complete, true);
+  assert.deepEqual(report.blendLayers.map(b => b.id), ['16:2', '16:4']);
+  assert.deepEqual(report.compatIssues, []);
+});

@@ -381,21 +381,66 @@ async function decodeImageBytes(bytes: Uint8Array, mime: string): Promise<ImageB
 
 // ---------- glTF 2.0 解析与网格准备 ----------
 
+const GLTF_BYTE = 5120;
+const GLTF_UNSIGNED_BYTE = 5121;
+const GLTF_SHORT = 5122;
+const GLTF_UNSIGNED_SHORT = 5123;
+const GLTF_UNSIGNED_INT = 5125;
+const GLTF_FLOAT = 5126;
+
+const GLTF_TRIANGLES = 4;
+const GLTF_TRIANGLE_STRIP = 5;
+const GLTF_TRIANGLE_FAN = 6;
+
 const ACCESSOR_COMPONENTS: Record<string, number> = {
   SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16
 };
-const COMPONENT_BYTES: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const COMPONENT_BYTES: Record<number, number> = {
+  [GLTF_BYTE]: 1,
+  [GLTF_UNSIGNED_BYTE]: 1,
+  [GLTF_SHORT]: 2,
+  [GLTF_UNSIGNED_SHORT]: 2,
+  [GLTF_UNSIGNED_INT]: 4,
+  [GLTF_FLOAT]: 4
+};
 
 function readComponent(view: DataView, offset: number, componentType: number, normalized: boolean): number {
   switch (componentType) {
-    case 5120: { const v = view.getInt8(offset); return normalized ? Math.max(v / 127, -1) : v; }
-    case 5121: { const v = view.getUint8(offset); return normalized ? v / 255 : v; }
-    case 5122: { const v = view.getInt16(offset, true); return normalized ? Math.max(v / 32767, -1) : v; }
-    case 5123: { const v = view.getUint16(offset, true); return normalized ? v / 65535 : v; }
-    case 5125: return view.getUint32(offset, true);
-    case 5126: return view.getFloat32(offset, true);
+    case GLTF_BYTE: { const v = view.getInt8(offset); return normalized ? Math.max(v / 127, -1) : v; }
+    case GLTF_UNSIGNED_BYTE: { const v = view.getUint8(offset); return normalized ? v / 255 : v; }
+    case GLTF_SHORT: { const v = view.getInt16(offset, true); return normalized ? Math.max(v / 32767, -1) : v; }
+    case GLTF_UNSIGNED_SHORT: { const v = view.getUint16(offset, true); return normalized ? v / 65535 : v; }
+    case GLTF_UNSIGNED_INT: return view.getUint32(offset, true);
+    case GLTF_FLOAT: return view.getFloat32(offset, true);
     default: throw new Error(`不支持的 accessor componentType: ${componentType}`);
   }
+}
+
+function triangulateIndices(raw: Uint32Array | null, vertexCount: number, mode: number): Uint32Array {
+  const count = raw ? raw.length : vertexCount;
+  const at = (index: number): number => (raw ? raw[index] : index);
+  if (mode === GLTF_TRIANGLES) {
+    if (raw) return raw;
+    const out = new Uint32Array(count);
+    for (let k = 0; k < count; k += 1) out[k] = k;
+    return out;
+  }
+  if (mode === GLTF_TRIANGLE_STRIP) {
+    const out = new Uint32Array(Math.max(0, count - 2) * 3);
+    for (let k = 0; k + 2 < count; k += 1) {
+      const base = k * 3;
+      if (k % 2 === 0) { out[base] = at(k); out[base + 1] = at(k + 1); out[base + 2] = at(k + 2); }
+      else { out[base] = at(k + 1); out[base + 1] = at(k); out[base + 2] = at(k + 2); }
+    }
+    return out;
+  }
+  const out = new Uint32Array(Math.max(0, count - 2) * 3);
+  const first = at(0);
+  for (let k = 1; k + 1 < count; k += 1) {
+    const base = (k - 1) * 3;
+    out[base] = first; out[base + 1] = at(k); out[base + 2] = at(k + 1);
+  }
+  return out;
 }
 
 function readAccessorFloat(gltf: any, buffers: Uint8Array[], index: number): Float32Array {
@@ -877,11 +922,11 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
       }
       const inAcc = accessors[sampler.input];
       const outAcc = accessors[sampler.output];
-      if (!inAcc || inAcc.type !== 'SCALAR' || inAcc.componentType !== 5126 || inAcc.count <= 0) {
+      if (!inAcc || inAcc.type !== 'SCALAR' || inAcc.componentType !== GLTF_FLOAT || inAcc.count <= 0) {
         throw new Error(`animations[${a}].channels[${c}] 的时间轴 accessor 无效`);
       }
       const wantedType = path === 'rotation' ? 'VEC4' : 'VEC3';
-      if (!outAcc || outAcc.type !== wantedType || outAcc.componentType !== 5126) {
+      if (!outAcc || outAcc.type !== wantedType || outAcc.componentType !== GLTF_FLOAT) {
         throw new Error(`animations[${a}].channels[${c}] 的输出 accessor 不是 FLOAT ${wantedType}`);
       }
       const expectedOutCount = inAcc.count * (interpolation === 'CUBICSPLINE' ? 3 : 1);
@@ -940,41 +985,9 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
       const rawPositions = readAccessorFloat(gltf, buffers, attrs.POSITION);
       const vertexCount = rawPositions.length / 3;
 
-      let indices: Uint32Array;
-      const mode = prim.mode ?? 4;
-      if (prim.indices !== undefined) {
-        const rawIdx = readAccessorUint32(gltf, buffers, prim.indices);
-        if (mode === 4) {
-          indices = rawIdx;
-        } else if (mode === 5) {
-          const list: number[] = [];
-          for (let k = 0; k + 2 < rawIdx.length; k += 1) {
-            if (k % 2 === 0) list.push(rawIdx[k], rawIdx[k + 1], rawIdx[k + 2]);
-            else list.push(rawIdx[k + 1], rawIdx[k], rawIdx[k + 2]);
-          }
-          indices = new Uint32Array(list);
-        } else {
-          const list: number[] = [];
-          for (let k = 1; k + 1 < rawIdx.length; k += 1) list.push(rawIdx[0], rawIdx[k], rawIdx[k + 1]);
-          indices = new Uint32Array(list);
-        }
-      } else {
-        if (mode === 4) {
-          indices = new Uint32Array(vertexCount);
-          for (let k = 0; k < vertexCount; k += 1) indices[k] = k;
-        } else if (mode === 5) {
-          const list: number[] = [];
-          for (let k = 0; k + 2 < vertexCount; k += 1) {
-            if (k % 2 === 0) list.push(k, k + 1, k + 2);
-            else list.push(k + 1, k, k + 2);
-          }
-          indices = new Uint32Array(list);
-        } else {
-          const list: number[] = [];
-          for (let k = 1; k + 1 < vertexCount; k += 1) list.push(0, k, k + 1);
-          indices = new Uint32Array(list);
-        }
-      }
+      const mode = prim.mode ?? GLTF_TRIANGLES;
+      const rawIdx = prim.indices !== undefined ? readAccessorUint32(gltf, buffers, prim.indices) : null;
+      const indices = triangulateIndices(rawIdx, vertexCount, mode);
 
       const rawNormals = attrs.NORMAL !== undefined
         ? readAccessorFloat(gltf, buffers, attrs.NORMAL)

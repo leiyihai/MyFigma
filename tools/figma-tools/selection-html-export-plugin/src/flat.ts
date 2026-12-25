@@ -210,6 +210,7 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
     let hasModel = node.hasModel === true;
     let hasProtected =
       hasModel ||
+      isForcedDom(node.name) ||
       isSupportedLayerBlend(node.blendMode) ||
       (visible && (node.supportedMask === true || node.protectDom === true));
     for (const child of node.children ?? []) {
@@ -265,8 +266,8 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
       continue;
     }
 
-    // 规模保护优先：实例自身整块，避免把更大的祖先拖进位图；但含 3D 模型的实例不能被自动吞掉。
-    if (oversized && !containsModel.has(node.id)) {
+    // 规模保护优先：实例自身整块，避免把更大的祖先拖进位图；但含受保护动态层／#dom 的实例不能被自动吞掉。
+    if (oversized && !protectedAncestors.has(node.id)) {
       hardTargets.set(node.id, { node, reasons: unique([sizeReason, ...own]) });
     }
   }
@@ -282,9 +283,8 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
     if (hardTargets.has(node.id)) continue;
     if (isForcedDom(node.name)) continue;
     if (effectiveVisible.get(node.id) === false) continue;
-    if (containsModel.has(node.id)) continue;
-    // 受保护的动态混合图层自身不因其它触发被自动贴图（显式 #flat 已在第一遍处理）。
-    if (isSupportedLayerBlend(node.blendMode)) continue;
+    // 受保护节点自身及包含受保护后代的容器不因普通触发自动贴图（显式 #flat 已在第一遍处理）。
+    if (protectedAncestors.has(node.id)) continue;
     const own = flatReasonsOf(node);
     if (own.length === 0) continue;
 

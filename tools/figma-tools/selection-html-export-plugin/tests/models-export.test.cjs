@@ -1,4 +1,4 @@
-// #106：生成器与报告在 3D 模型层上的接缝测试（无动画 static / 有动画 unplayed / 失败降级 / 隐藏层）。
+// #106／#107：生成器与报告在 3D 模型层上的接缝测试（无动画 static / 有动画 playing / 失败降级 / 隐藏层）。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { generateExport } = require('../dist/generator.cjs');
