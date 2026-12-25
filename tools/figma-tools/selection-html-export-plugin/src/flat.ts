@@ -59,6 +59,10 @@ export type FlatNodeFacts = {
   type: string;
   blendMode?: string;
   isMask?: boolean;
+  /** 该蒙版已被生成器支持为 DOM 蒙版（如矢量 Alpha 蒙版），不触发整块贴图且受祖先保护。 */
+  supportedMask?: boolean;
+  /** 保护子树不被祖先的自动整块贴图吞掉（如支持蒙版／混合／模型层）；显式 #flat 仍优先。 */
+  protectDom?: boolean;
   /** 图层是否可见；不可见图层既不需要保真，也不能当位图边界。 */
   visible?: boolean;
   /** Figma 的 rotation（度，逆时针为正）。 */
@@ -116,7 +120,7 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
     if (reasons.indexOf(reason) === -1) reasons.push(reason);
   };
 
-  if (node.isMask === true) add('图层蒙版');
+  if (node.isMask === true && node.supportedMask !== true) add('图层蒙版');
   if (node.type === 'BOOLEAN_OPERATION') add('布尔组合形状');
 
   const effects = node.effects ?? [];
@@ -185,7 +189,7 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
   const order: FlatNodeFacts[] = [];
   const counts = new Map<string, number>();
   const effectiveVisible = new Map<string, boolean>();
-  const protectedIds = new Set<string>();
+  const protectedAncestors = new Set<string>();
 
   const collect = (
     node: FlatNodeFacts,
@@ -200,14 +204,16 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
     order.push(node);
     effectiveVisible.set(node.id, visible);
     let total = 1;
-    let hasProtected = isSupportedLayerBlend(node.blendMode);
+    let hasProtected =
+      isSupportedLayerBlend(node.blendMode) ||
+      (visible && (node.supportedMask === true || node.protectDom === true));
     for (const child of node.children ?? []) {
       const sub = collect(child, depth + 1, node, visible);
       total += sub.total;
       if (sub.hasProtected) hasProtected = true;
     }
     counts.set(node.id, total);
-    if (hasProtected) protectedIds.add(node.id);
+    if (hasProtected) protectedAncestors.add(node.id);
     return { total, hasProtected };
   };
   collect(root, 0, null, true);
@@ -292,8 +298,8 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
         domAncestor = cursor;
         break;
       }
-      if (protectedIds.has(cursor.id)) {
-        // 祖先包含受保护的动态图层（如支持的混合模式）：不能把它整块吞掉，停在下一层。
+      if (protectedAncestors.has(cursor.id)) {
+        // 祖先包含受保护的动态结构（支持的混合模式／蒙版等），不能把整棵子树吞进位图，停在下一层。
         boundary = below;
         protectedAncestor = cursor;
         break;

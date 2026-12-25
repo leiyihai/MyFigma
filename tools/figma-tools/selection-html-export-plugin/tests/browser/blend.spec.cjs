@@ -366,9 +366,9 @@ test('面板导出时展示混合兼容缺项并忽略隐藏层的不兼容混�
 
   await expect(page.locator('#result')).toBeVisible();
   await expect(page.locator('#report-completeness')).toHaveText('有缺项导出 · 2 项');
-  await expect(page.locator('#status')).toContainText('2 项混合兼容缺项');
+  await expect(page.locator('#status')).toContainText('2 项兼容缺项');
   const title = await page.locator('#report-missing').getAttribute('title');
-  expect(title).toContain('混合兼容｜正片叠底层');
-  expect(title).toContain('混合兼容｜床币');
+  expect(title).toContain('兼容性｜正片叠底层');
+  expect(title).toContain('兼容性｜床币');
   expect(title).not.toContain('隐藏变暗层');
 });
