@@ -1,5 +1,5 @@
 /**
- * 离线 WebGL2 GLB 渲染运行时（#106）。
+ * 离线 WebGL2 GLB 渲染与动画播放运行时（#106／#107）。
  *
  * 构建期由 esbuild 打成 IIFE 字符串注入 `src/generator.ts`，仅当导出稿包含至少一个
  * 已验证的 3D 模型时才内嵌进单文件 HTML。
@@ -8,10 +8,11 @@
  * - 零外部请求：所有 GLB 字节与附件来自 `#model-payload` 的 base64，贴图经 Blob /
  *   createImageBitmap 离线解码，绝不发起 http/https 请求；
  * - 相机、缩放与灯光按 Pigma `three_d.js` 的口径还原；
- * - 支持静态网格与蒙皮网格（rest-pose 蒙皮与节点世界矩阵），#107 可在此基础上接骨骼动画；
- * - 任何运行期异常（无 WebGL2、编译失败、贴图解码失败、GLB 损坏）都隐藏 canvas、保留预览图
+ * - 支持静态网格、蒙皮网格与内置骨骼/节点动画（translation/rotation/scale，LINEAR/STEP/CUBICSPLINE）；
+ * - 确认无内置动画时仅静态绘制一次、不启动 rAF；有动画时按 `animTime`/`animSpeed` 自动循环播放；
+ * - 任何运行期异常（无 WebGL2、编译失败、贴图解码失败、GLB/动画损坏）都隐藏 canvas、保留预览图
  *   降级、显示可见诊断信息、置 `data-model-state="error"` 并回写 `#export-metadata` 的
- *   `complete=false`，绝不把预览图当成成功。
+ *   `complete=false`，绝不把预览图当成成功，也不伪装成静态模型。
  */
 
 type RuntimeLight = {
@@ -61,6 +62,7 @@ type RuntimeModelEntry = {
   glbBase64: string;
   files: Record<string, string>;
   settings: RuntimeSettings;
+  selectedAnimation?: number;
   animations: { index: number; name: string; duration: number }[];
 };
 
@@ -180,8 +182,7 @@ function mat4Identity(): Float32Array {
   return m;
 }
 
-function mat4Multiply(a: Float32Array, b: Float32Array): Float32Array {
-  const out = new Float32Array(16);
+function mat4MultiplyInto(out: Float32Array, a: Float32Array, b: Float32Array): void {
   for (let col = 0; col < 4; col += 1) {
     const b0 = b[col * 4];
     const b1 = b[col * 4 + 1];
@@ -192,6 +193,11 @@ function mat4Multiply(a: Float32Array, b: Float32Array): Float32Array {
     out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
     out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
   }
+}
+
+function mat4Multiply(a: Float32Array, b: Float32Array): Float32Array {
+  const out = new Float32Array(16);
+  mat4MultiplyInto(out, a, b);
   return out;
 }
 
@@ -218,15 +224,69 @@ function mat4Rotation(axis: 'x' | 'y' | 'z', degrees: number): Float32Array {
   return m;
 }
 
-function mat4FromTRS(t: number[] = [0, 0, 0], q: number[] = [0, 0, 0, 1], s: number[] = [1, 1, 1]): Float32Array {
-  const [x, y, z, w] = q;
-  const [sx, sy, sz] = s;
-  return new Float32Array([
-    (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
-    2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
-    2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0,
-    t[0], t[1], t[2], 1
-  ]);
+function mat4FromTRSInto(
+  out: Float32Array,
+  t: ArrayLike<number> = [0, 0, 0],
+  q: ArrayLike<number> = [0, 0, 0, 1],
+  s: ArrayLike<number> = [1, 1, 1]
+): void {
+  const x = q[0], y = q[1], z = q[2], w = q[3];
+  const sx = s[0], sy = s[1], sz = s[2];
+  out[0] = (1 - 2 * (y * y + z * z)) * sx;
+  out[1] = 2 * (x * y + z * w) * sx;
+  out[2] = 2 * (x * z - y * w) * sx;
+  out[3] = 0;
+  out[4] = 2 * (x * y - z * w) * sy;
+  out[5] = (1 - 2 * (x * x + z * z)) * sy;
+  out[6] = 2 * (y * z + x * w) * sy;
+  out[7] = 0;
+  out[8] = 2 * (x * z + y * w) * sz;
+  out[9] = 2 * (y * z - x * w) * sz;
+  out[10] = (1 - 2 * (x * x + y * y)) * sz;
+  out[11] = 0;
+  out[12] = t[0];
+  out[13] = t[1];
+  out[14] = t[2];
+  out[15] = 1;
+}
+
+function normalizeQuatInPlace(out: Float32Array): void {
+  const len = Math.hypot(out[0], out[1], out[2], out[3]);
+  if (len > 1e-12) {
+    out[0] /= len; out[1] /= len; out[2] /= len; out[3] /= len;
+  } else {
+    out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 1;
+  }
+}
+
+function slerpQuat(
+  ax: number, ay: number, az: number, aw: number,
+  bx: number, by: number, bz: number, bw: number,
+  u: number,
+  out: Float32Array
+): void {
+  let dot = ax * bx + ay * by + az * bz + aw * bw;
+  if (dot < 0) {
+    dot = -dot;
+    bx = -bx; by = -by; bz = -bz; bw = -bw;
+  }
+  if (dot > 0.9995) {
+    out[0] = ax + (bx - ax) * u;
+    out[1] = ay + (by - ay) * u;
+    out[2] = az + (bz - az) * u;
+    out[3] = aw + (bw - aw) * u;
+    normalizeQuatInPlace(out);
+    return;
+  }
+  const theta = Math.acos(clamp(dot, -1, 1));
+  const sinTheta = Math.sin(theta);
+  const w0 = Math.sin((1 - u) * theta) / sinTheta;
+  const w1 = Math.sin(u * theta) / sinTheta;
+  out[0] = ax * w0 + bx * w1;
+  out[1] = ay * w0 + by * w1;
+  out[2] = az * w0 + bz * w1;
+  out[3] = aw * w0 + bw * w1;
+  normalizeQuatInPlace(out);
 }
 
 function mat4Perspective(fovRad: number, aspect: number, near: number, far: number): Float32Array {
@@ -412,7 +472,44 @@ function computeFlatNormals(positions: Float32Array, indices: Uint32Array): Floa
   return normals;
 }
 
+type AnimPath = 'translation' | 'rotation' | 'scale';
+type AnimInterpolation = 'LINEAR' | 'STEP' | 'CUBICSPLINE';
+
+type ParsedAnimChannel = {
+  node: number;
+  path: AnimPath;
+  interpolation: AnimInterpolation;
+  times: Float32Array;
+  values: Float32Array;
+};
+
+type ParsedAnimation = {
+  index: number;
+  name: string;
+  duration: number;
+  channels: ParsedAnimChannel[];
+};
+
+type SceneNodeInfo = {
+  children: number[];
+  fixedMatrix: Float32Array | null;
+  baseT: [number, number, number];
+  baseR: [number, number, number, number];
+  baseS: [number, number, number];
+};
+
+type SceneSkinInfo = {
+  joints: number[];
+  inverseBindMatrices: Float32Array | null;
+};
+
 type RenderPart = {
+  nodeIndex: number;
+  skinIndex: number;
+  rawPositions: Float32Array;
+  rawNormals: Float32Array;
+  joints: Uint16Array | null;
+  weights: Float32Array | null;
   positions: Float32Array;
   normals: Float32Array;
   uvs: Float32Array;
@@ -426,11 +523,239 @@ type RenderPart = {
 };
 
 type ParsedRuntimeScene = {
+  nodes: SceneNodeInfo[];
+  sceneRoots: number[];
+  skins: SceneSkinInfo[];
+  animations: ParsedAnimation[];
   parts: RenderPart[];
   imageBytes: { bytes: Uint8Array; mime: string }[];
   center: [number, number, number];
   radius: number;
+  // 每帧复用的工作区，避免动画循环产生多余 GC
+  curT: Float32Array[];
+  curR: Float32Array[];
+  curS: Float32Array[];
+  touched: Uint8Array;
+  visited: Uint8Array;
+  localMatrices: Float32Array[];
+  worldMatrices: Float32Array[];
+  skinJointMatrices: Float32Array[][];
 };
+
+function sampleChannel(ch: ParsedAnimChannel, time: number, out: Float32Array): void {
+  const times = ch.times;
+  const values = ch.values;
+  const n = times.length;
+  const stride = ch.path === 'rotation' ? 4 : 3;
+  const isCubic = ch.interpolation === 'CUBICSPLINE';
+
+  const copyKeyframe = (kf: number): void => {
+    const base = isCubic ? (kf * 3 + 1) * stride : kf * stride;
+    for (let c = 0; c < stride; c += 1) out[c] = values[base + c];
+    if (stride === 4) normalizeQuatInPlace(out);
+  };
+
+  if (n === 1 || time <= times[0]) {
+    copyKeyframe(0);
+    return;
+  }
+  if (time >= times[n - 1]) {
+    copyKeyframe(n - 1);
+    return;
+  }
+
+  let lo = 0;
+  let hi = n - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] <= time) lo = mid;
+    else hi = mid;
+  }
+  const i0 = lo;
+  const i1 = lo + 1;
+
+  if (ch.interpolation === 'STEP') {
+    copyKeyframe(i0);
+    return;
+  }
+
+  const dt = times[i1] - times[i0];
+  const u = dt > 0 ? (time - times[i0]) / dt : 0;
+
+  if (ch.interpolation === 'LINEAR') {
+    const b0 = i0 * stride;
+    const b1 = i1 * stride;
+    if (stride === 4) {
+      slerpQuat(
+        values[b0], values[b0 + 1], values[b0 + 2], values[b0 + 3],
+        values[b1], values[b1 + 1], values[b1 + 2], values[b1 + 3],
+        u,
+        out
+      );
+    } else {
+      for (let c = 0; c < stride; c += 1) {
+        out[c] = values[b0 + c] + (values[b1 + c] - values[b0 + c]) * u;
+      }
+    }
+    return;
+  }
+
+  // CUBICSPLINE: [inTangent, value, outTangent] × stride
+  const s = u;
+  const s2 = s * s;
+  const s3 = s2 * s;
+  const h00 = 2 * s3 - 3 * s2 + 1;
+  const h10 = s3 - 2 * s2 + s;
+  const h01 = -2 * s3 + 3 * s2;
+  const h11 = s3 - s2;
+  const v0Base = (i0 * 3 + 1) * stride;
+  const b0Base = (i0 * 3 + 2) * stride;
+  const a1Base = (i1 * 3) * stride;
+  const v1Base = (i1 * 3 + 1) * stride;
+  for (let c = 0; c < stride; c += 1) {
+    out[c] =
+      h00 * values[v0Base + c] +
+      h10 * dt * values[b0Base + c] +
+      h01 * values[v1Base + c] +
+      h11 * dt * values[a1Base + c];
+  }
+  if (stride === 4) normalizeQuatInPlace(out);
+}
+
+function evaluatePose(scene: ParsedRuntimeScene, clip: ParsedAnimation | null, timeSec: number): void {
+  const nodeCount = scene.nodes.length;
+  scene.touched.fill(0);
+
+  for (let i = 0; i < nodeCount; i += 1) {
+    const node = scene.nodes[i];
+    if (node.fixedMatrix) {
+      scene.localMatrices[i].set(node.fixedMatrix);
+    } else {
+      const t = scene.curT[i];
+      const r = scene.curR[i];
+      const s = scene.curS[i];
+      t[0] = node.baseT[0]; t[1] = node.baseT[1]; t[2] = node.baseT[2];
+      r[0] = node.baseR[0]; r[1] = node.baseR[1]; r[2] = node.baseR[2]; r[3] = node.baseR[3];
+      s[0] = node.baseS[0]; s[1] = node.baseS[1]; s[2] = node.baseS[2];
+      mat4FromTRSInto(scene.localMatrices[i], t, r, s);
+    }
+  }
+
+  if (clip) {
+    const animT = clip.duration > 0
+      ? ((timeSec % clip.duration) + clip.duration) % clip.duration
+      : 0;
+    for (let c = 0; c < clip.channels.length; c += 1) {
+      const ch = clip.channels[c];
+      if (ch.path === 'translation') sampleChannel(ch, animT, scene.curT[ch.node]);
+      else if (ch.path === 'rotation') sampleChannel(ch, animT, scene.curR[ch.node]);
+      else sampleChannel(ch, animT, scene.curS[ch.node]);
+      scene.touched[ch.node] = 1;
+    }
+    for (let i = 0; i < nodeCount; i += 1) {
+      if (scene.touched[i]) {
+        mat4FromTRSInto(scene.localMatrices[i], scene.curT[i], scene.curR[i], scene.curS[i]);
+      }
+    }
+  }
+
+  scene.visited.fill(0);
+  const traverse = (nodeIndex: number, parentWorld: Float32Array): void => {
+    const world = scene.worldMatrices[nodeIndex];
+    mat4MultiplyInto(world, parentWorld, scene.localMatrices[nodeIndex]);
+    scene.visited[nodeIndex] = 1;
+    const children = scene.nodes[nodeIndex].children;
+    for (let i = 0; i < children.length; i += 1) traverse(children[i], world);
+  };
+  const rootId = mat4Identity();
+  for (let i = 0; i < scene.sceneRoots.length; i += 1) traverse(scene.sceneRoots[i], rootId);
+  for (let i = 0; i < nodeCount; i += 1) {
+    if (!scene.visited[i]) scene.worldMatrices[i].set(scene.localMatrices[i]);
+  }
+
+  for (let s = 0; s < scene.skins.length; s += 1) {
+    const skin = scene.skins[s];
+    const mats = scene.skinJointMatrices[s];
+    for (let j = 0; j < skin.joints.length; j += 1) {
+      if (skin.inverseBindMatrices) {
+        mat4MultiplyInto(
+          mats[j],
+          scene.worldMatrices[skin.joints[j]],
+          skin.inverseBindMatrices.subarray(j * 16, j * 16 + 16)
+        );
+      } else {
+        mats[j].set(scene.worldMatrices[skin.joints[j]]);
+      }
+    }
+  }
+
+  for (let i = 0; i < scene.parts.length; i += 1) {
+    const part = scene.parts[i];
+    const rawPos = part.rawPositions;
+    const rawNorm = part.rawNormals;
+    const positions = part.positions;
+    const normals = part.normals;
+    const vertexCount = rawPos.length / 3;
+
+    if (part.skinIndex >= 0 && part.joints && part.weights) {
+      const skinMats = scene.skinJointMatrices[part.skinIndex];
+      const joints = part.joints;
+      const weights = part.weights;
+      for (let v = 0; v < vertexCount; v += 1) {
+        const px = rawPos[v * 3], py = rawPos[v * 3 + 1], pz = rawPos[v * 3 + 2];
+        const nx = rawNorm[v * 3], ny = rawNorm[v * 3 + 1], nz = rawNorm[v * 3 + 2];
+        let ox = 0, oy = 0, oz = 0;
+        let onx = 0, ony = 0, onz = 0;
+        for (let k = 0; k < 4; k += 1) {
+          const w = weights[v * 4 + k];
+          if (w <= 0) continue;
+          const m = skinMats[joints[v * 4 + k]];
+          if (!m) continue;
+          ox += (m[0] * px + m[4] * py + m[8] * pz + m[12]) * w;
+          oy += (m[1] * px + m[5] * py + m[9] * pz + m[13]) * w;
+          oz += (m[2] * px + m[6] * py + m[10] * pz + m[14]) * w;
+          onx += (m[0] * nx + m[4] * ny + m[8] * nz) * w;
+          ony += (m[1] * nx + m[5] * ny + m[9] * nz) * w;
+          onz += (m[2] * nx + m[6] * ny + m[10] * nz) * w;
+        }
+        positions[v * 3] = ox; positions[v * 3 + 1] = oy; positions[v * 3 + 2] = oz;
+        const nlen = Math.hypot(onx, ony, onz) || 1;
+        normals[v * 3] = onx / nlen; normals[v * 3 + 1] = ony / nlen; normals[v * 3 + 2] = onz / nlen;
+      }
+    } else {
+      const world = scene.worldMatrices[part.nodeIndex];
+      const worldNormal = normalMatrixOf(world);
+      for (let v = 0; v < vertexCount; v += 1) {
+        const px = rawPos[v * 3], py = rawPos[v * 3 + 1], pz = rawPos[v * 3 + 2];
+        positions[v * 3] = world[0] * px + world[4] * py + world[8] * pz + world[12];
+        positions[v * 3 + 1] = world[1] * px + world[5] * py + world[9] * pz + world[13];
+        positions[v * 3 + 2] = world[2] * px + world[6] * py + world[10] * pz + world[14];
+        const nx = rawNorm[v * 3], ny = rawNorm[v * 3 + 1], nz = rawNorm[v * 3 + 2];
+        const onx = worldNormal[0] * nx + worldNormal[3] * ny + worldNormal[6] * nz;
+        const ony = worldNormal[1] * nx + worldNormal[4] * ny + worldNormal[7] * nz;
+        const onz = worldNormal[2] * nx + worldNormal[5] * ny + worldNormal[8] * nz;
+        const nlen = Math.hypot(onx, ony, onz) || 1;
+        normals[v * 3] = onx / nlen; normals[v * 3 + 1] = ony / nlen; normals[v * 3 + 2] = onz / nlen;
+      }
+    }
+  }
+}
+
+function chooseRuntimeAnimation(
+  animations: ParsedAnimation[],
+  explicitIndex: number | undefined,
+  preferredIndex: number | undefined
+): ParsedAnimation | null {
+  if (animations.length === 0) return null;
+  if (typeof explicitIndex === 'number' && Number.isInteger(explicitIndex) && explicitIndex >= 0 && explicitIndex < animations.length) {
+    return animations[explicitIndex];
+  }
+  if (typeof preferredIndex === 'number' && Number.isInteger(preferredIndex) && preferredIndex >= 0 && preferredIndex < animations.length) {
+    return animations[preferredIndex];
+  }
+  const idle = animations.findIndex(anim => /idle|待机/i.test(anim.name));
+  return animations[idle >= 0 ? idle : 0];
+}
 
 function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): ParsedRuntimeScene {
   if (bytes.byteLength < 20) throw new Error('GLB 数据过短');
@@ -478,44 +803,108 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
     return resolveUri(buf.uri).subarray(0, buf.byteLength);
   });
 
-  // 节点世界矩阵
-  const nodes: any[] = gltf.nodes || [];
-  const localMatrices: Float32Array[] = nodes.map((node: any) => {
-    if (Array.isArray(node.matrix) && node.matrix.length === 16) return new Float32Array(node.matrix);
-    return mat4FromTRS(node.translation, node.rotation, node.scale);
+  // 节点与层级
+  const rawNodes: any[] = gltf.nodes || [];
+  const nodes: SceneNodeInfo[] = rawNodes.map((node: any) => {
+    const fixedMatrix = Array.isArray(node.matrix) && node.matrix.length === 16
+      ? new Float32Array(node.matrix)
+      : null;
+    const baseT: [number, number, number] = Array.isArray(node.translation) && node.translation.length === 3
+      ? [node.translation[0], node.translation[1], node.translation[2]]
+      : [0, 0, 0];
+    const baseR: [number, number, number, number] = Array.isArray(node.rotation) && node.rotation.length === 4
+      ? [node.rotation[0], node.rotation[1], node.rotation[2], node.rotation[3]]
+      : [0, 0, 0, 1];
+    const baseS: [number, number, number] = Array.isArray(node.scale) && node.scale.length === 3
+      ? [node.scale[0], node.scale[1], node.scale[2]]
+      : [1, 1, 1];
+    return {
+      children: Array.isArray(node.children) ? node.children.slice() : [],
+      fixedMatrix,
+      baseT,
+      baseR,
+      baseS
+    };
   });
-  const worldMatrices: Float32Array[] = nodes.map(() => mat4Identity());
-  const visited = new Uint8Array(nodes.length);
-
-  const traverse = (nodeIndex: number, parentWorld: Float32Array): void => {
-    const world = mat4Multiply(parentWorld, localMatrices[nodeIndex]);
-    worldMatrices[nodeIndex] = world;
-    visited[nodeIndex] = 1;
-    const children: number[] = nodes[nodeIndex].children || [];
-    for (let i = 0; i < children.length; i += 1) traverse(children[i], world);
-  };
 
   const sceneIndex = typeof gltf.scene === 'number' ? gltf.scene : 0;
   const sceneRoots: number[] = gltf.scenes && gltf.scenes[sceneIndex] && Array.isArray(gltf.scenes[sceneIndex].nodes)
     ? gltf.scenes[sceneIndex].nodes
-    : nodes.map((_: unknown, i: number) => i);
-  const rootId = mat4Identity();
-  for (let i = 0; i < sceneRoots.length; i += 1) traverse(sceneRoots[i], rootId);
-  for (let i = 0; i < nodes.length; i += 1) {
-    if (!visited[i]) worldMatrices[i] = localMatrices[i];
-  }
+    : rawNodes.map((_: unknown, i: number) => i);
 
-  // 预计算蒙皮关节矩阵
-  const skins: Float32Array[][] = (gltf.skins || []).map((skin: any) => {
-    const joints: number[] = skin.joints || [];
-    const invBinds = skin.inverseBindMatrices !== undefined
+  // 蒙皮定义
+  const skins: SceneSkinInfo[] = (gltf.skins || []).map((skin: any) => ({
+    joints: Array.isArray(skin.joints) ? skin.joints.slice() : [],
+    inverseBindMatrices: skin.inverseBindMatrices !== undefined
       ? readAccessorFloat(gltf, buffers, skin.inverseBindMatrices)
-      : null;
-    return joints.map((jointNode: number, j: number) => {
-      const inv = invBinds ? invBinds.subarray(j * 16, j * 16 + 16) : mat4Identity();
-      return mat4Multiply(worldMatrices[jointNode], inv);
+      : null
+  }));
+
+  // 解析并校验动画（任何损坏或不支持的通道都显式报错，不静默降级为 static）
+  const rawAnimations: any[] = Array.isArray(gltf.animations) ? gltf.animations : [];
+  const accessors: any[] = gltf.accessors || [];
+  const animations: ParsedAnimation[] = [];
+  for (let a = 0; a < rawAnimations.length; a += 1) {
+    const anim = rawAnimations[a];
+    if (!anim || typeof anim !== 'object' || !Array.isArray(anim.channels) || anim.channels.length === 0) {
+      throw new Error(`animations[${a}] 缺少有效的 channels`);
+    }
+    if (!Array.isArray(anim.samplers) || anim.samplers.length === 0) {
+      throw new Error(`animations[${a}] 缺少有效的 samplers`);
+    }
+    let duration = 0;
+    const channels: ParsedAnimChannel[] = [];
+    for (let c = 0; c < anim.channels.length; c += 1) {
+      const ch = anim.channels[c];
+      if (!ch || typeof ch !== 'object' || !ch.target || typeof ch.target !== 'object') {
+        throw new Error(`animations[${a}].channels[${c}] 结构无效`);
+      }
+      const nodeIdx = ch.target.node;
+      if (typeof nodeIdx !== 'number' || !Number.isInteger(nodeIdx) || nodeIdx < 0 || nodeIdx >= nodes.length) {
+        throw new Error(`animations[${a}].channels[${c}] 的目标节点索引无效：${String(nodeIdx)}`);
+      }
+      const path = ch.target.path;
+      if (path !== 'translation' && path !== 'rotation' && path !== 'scale') {
+        throw new Error(`animations[${a}].channels[${c}] 的动画路径「${String(path)}」暂不支持（仅 translation/rotation/scale）`);
+      }
+      const sampler = anim.samplers[ch.sampler];
+      if (!sampler || typeof sampler !== 'object') {
+        throw new Error(`animations[${a}].channels[${c}] 引用的 sampler 无效`);
+      }
+      const interpolation = sampler.interpolation ?? 'LINEAR';
+      if (interpolation !== 'LINEAR' && interpolation !== 'STEP' && interpolation !== 'CUBICSPLINE') {
+        throw new Error(`animations[${a}].channels[${c}] 的插值方式无效：${String(interpolation)}`);
+      }
+      const inAcc = accessors[sampler.input];
+      const outAcc = accessors[sampler.output];
+      if (!inAcc || inAcc.type !== 'SCALAR' || inAcc.componentType !== 5126 || inAcc.count <= 0) {
+        throw new Error(`animations[${a}].channels[${c}] 的时间轴 accessor 无效`);
+      }
+      const wantedType = path === 'rotation' ? 'VEC4' : 'VEC3';
+      if (!outAcc || outAcc.type !== wantedType || outAcc.componentType !== 5126) {
+        throw new Error(`animations[${a}].channels[${c}] 的输出 accessor 不是 FLOAT ${wantedType}`);
+      }
+      const expectedOutCount = inAcc.count * (interpolation === 'CUBICSPLINE' ? 3 : 1);
+      if (outAcc.count !== expectedOutCount) {
+        throw new Error(`animations[${a}].channels[${c}] 的输出关键帧数量与时间轴不匹配`);
+      }
+      const times = readAccessorFloat(gltf, buffers, sampler.input);
+      for (let k = 0; k < times.length; k += 1) {
+        if (!Number.isFinite(times[k]) || times[k] < 0) {
+          throw new Error(`animations[${a}].channels[${c}] 包含无效的时间值`);
+        }
+        if (times[k] > duration) duration = times[k];
+      }
+      const values = readAccessorFloat(gltf, buffers, sampler.output);
+      channels.push({ node: nodeIdx, path, interpolation, times, values });
+    }
+    animations.push({
+      index: a,
+      name: typeof anim.name === 'string' && anim.name.trim() ? anim.name : `动画 ${a + 1}`,
+      duration,
+      channels
     });
-  });
+  }
 
   // 图片字节
   const imageBytes: { bytes: Uint8Array; mime: string }[] = (gltf.images || []).map((img: any) => {
@@ -537,21 +926,19 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
   const meshes: any[] = gltf.meshes || [];
   const parts: RenderPart[] = [];
 
-  for (let n = 0; n < nodes.length; n += 1) {
-    const node = nodes[n];
+  for (let n = 0; n < rawNodes.length; n += 1) {
+    const node = rawNodes[n];
     if (node.mesh === undefined) continue;
     const mesh = meshes[node.mesh];
     if (!mesh || !Array.isArray(mesh.primitives)) continue;
-    const skinMats = node.skin !== undefined ? skins[node.skin] : null;
-    const world = worldMatrices[n];
-    const worldNormal = normalMatrixOf(world);
+    const skinIndex = typeof node.skin === 'number' && node.skin >= 0 && node.skin < skins.length ? node.skin : -1;
 
     for (let p = 0; p < mesh.primitives.length; p += 1) {
       const prim = mesh.primitives[p];
       const attrs = prim.attributes || {};
       if (attrs.POSITION === undefined) continue;
-      const rawPos = readAccessorFloat(gltf, buffers, attrs.POSITION);
-      const vertexCount = rawPos.length / 3;
+      const rawPositions = readAccessorFloat(gltf, buffers, attrs.POSITION);
+      const vertexCount = rawPositions.length / 3;
 
       let indices: Uint32Array;
       const mode = prim.mode ?? 4;
@@ -589,54 +976,20 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
         }
       }
 
-      const rawNorm = attrs.NORMAL !== undefined
+      const rawNormals = attrs.NORMAL !== undefined
         ? readAccessorFloat(gltf, buffers, attrs.NORMAL)
-        : computeFlatNormals(rawPos, indices);
+        : computeFlatNormals(rawPositions, indices);
       const uvs = attrs.TEXCOORD_0 !== undefined
         ? readAccessorFloat(gltf, buffers, attrs.TEXCOORD_0)
         : new Float32Array(vertexCount * 2);
 
-      const positions = new Float32Array(rawPos.length);
-      const normals = new Float32Array(rawNorm.length);
-
-      if (skinMats && attrs.JOINTS_0 !== undefined && attrs.WEIGHTS_0 !== undefined) {
-        const joints = readAccessorFloat(gltf, buffers, attrs.JOINTS_0);
-        const weights = readAccessorFloat(gltf, buffers, attrs.WEIGHTS_0);
-        for (let v = 0; v < vertexCount; v += 1) {
-          const px = rawPos[v * 3], py = rawPos[v * 3 + 1], pz = rawPos[v * 3 + 2];
-          const nx = rawNorm[v * 3], ny = rawNorm[v * 3 + 1], nz = rawNorm[v * 3 + 2];
-          let ox = 0, oy = 0, oz = 0;
-          let onx = 0, ony = 0, onz = 0;
-          for (let k = 0; k < 4; k += 1) {
-            const w = weights[v * 4 + k];
-            if (w <= 0) continue;
-            const jIdx = Math.round(joints[v * 4 + k]);
-            const m = skinMats[jIdx];
-            if (!m) continue;
-            ox += (m[0] * px + m[4] * py + m[8] * pz + m[12]) * w;
-            oy += (m[1] * px + m[5] * py + m[9] * pz + m[13]) * w;
-            oz += (m[2] * px + m[6] * py + m[10] * pz + m[14]) * w;
-            onx += (m[0] * nx + m[4] * ny + m[8] * nz) * w;
-            ony += (m[1] * nx + m[5] * ny + m[9] * nz) * w;
-            onz += (m[2] * nx + m[6] * ny + m[10] * nz) * w;
-          }
-          positions[v * 3] = ox; positions[v * 3 + 1] = oy; positions[v * 3 + 2] = oz;
-          const nlen = Math.hypot(onx, ony, onz) || 1;
-          normals[v * 3] = onx / nlen; normals[v * 3 + 1] = ony / nlen; normals[v * 3 + 2] = onz / nlen;
-        }
-      } else {
-        for (let v = 0; v < vertexCount; v += 1) {
-          const px = rawPos[v * 3], py = rawPos[v * 3 + 1], pz = rawPos[v * 3 + 2];
-          positions[v * 3] = world[0] * px + world[4] * py + world[8] * pz + world[12];
-          positions[v * 3 + 1] = world[1] * px + world[5] * py + world[9] * pz + world[13];
-          positions[v * 3 + 2] = world[2] * px + world[6] * py + world[10] * pz + world[14];
-          const nx = rawNorm[v * 3], ny = rawNorm[v * 3 + 1], nz = rawNorm[v * 3 + 2];
-          const onx = worldNormal[0] * nx + worldNormal[3] * ny + worldNormal[6] * nz;
-          const ony = worldNormal[1] * nx + worldNormal[4] * ny + worldNormal[7] * nz;
-          const onz = worldNormal[2] * nx + worldNormal[5] * ny + worldNormal[8] * nz;
-          const nlen = Math.hypot(onx, ony, onz) || 1;
-          normals[v * 3] = onx / nlen; normals[v * 3 + 1] = ony / nlen; normals[v * 3 + 2] = onz / nlen;
-        }
+      let joints: Uint16Array | null = null;
+      let weights: Float32Array | null = null;
+      if (skinIndex >= 0 && attrs.JOINTS_0 !== undefined && attrs.WEIGHTS_0 !== undefined) {
+        const rawJoints = readAccessorFloat(gltf, buffers, attrs.JOINTS_0);
+        joints = new Uint16Array(rawJoints.length);
+        for (let k = 0; k < rawJoints.length; k += 1) joints[k] = Math.round(rawJoints[k]);
+        weights = readAccessorFloat(gltf, buffers, attrs.WEIGHTS_0);
       }
 
       const mat = prim.material !== undefined ? materials[prim.material] : null;
@@ -655,8 +1008,14 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
       const alphaMode: 'OPAQUE' | 'MASK' | 'BLEND' =
         mat && (mat.alphaMode === 'MASK' || mat.alphaMode === 'BLEND') ? mat.alphaMode : 'OPAQUE';
       parts.push({
-        positions,
-        normals,
+        nodeIndex: n,
+        skinIndex,
+        rawPositions,
+        rawNormals,
+        joints,
+        weights,
+        positions: new Float32Array(rawPositions.length),
+        normals: new Float32Array(rawNormals.length),
         uvs,
         indices,
         baseColor: factor,
@@ -671,7 +1030,27 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
 
   if (parts.length === 0) throw new Error('GLB 没有可渲染的网格');
 
-  // 包围球（用于 Pigma 居中与相机距离公式）
+  const scene: ParsedRuntimeScene = {
+    nodes,
+    sceneRoots,
+    skins,
+    animations,
+    parts,
+    imageBytes,
+    center: [0, 0, 0],
+    radius: 1,
+    curT: nodes.map(() => new Float32Array(3)),
+    curR: nodes.map(() => new Float32Array(4)),
+    curS: nodes.map(() => new Float32Array(3)),
+    touched: new Uint8Array(nodes.length),
+    visited: new Uint8Array(nodes.length),
+    localMatrices: nodes.map(() => mat4Identity()),
+    worldMatrices: nodes.map(() => mat4Identity()),
+    skinJointMatrices: skins.map(skin => skin.joints.map(() => mat4Identity()))
+  };
+
+  // 先按 rest pose 求固定包围球（用于 Pigma 居中与相机距离，播放动画时不抖动）
+  evaluatePose(scene, null, 0);
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   for (let i = 0; i < parts.length; i += 1) {
@@ -695,8 +1074,9 @@ function parseGlbBinary(bytes: Uint8Array, files: Record<string, string>): Parse
       if (d2 > radiusSq) radiusSq = d2;
     }
   }
-  const radius = Math.sqrt(radiusSq) || 1;
-  return { parts, imageBytes, center: [cx, cy, cz], radius };
+  scene.center = [cx, cy, cz];
+  scene.radius = Math.sqrt(radiusSq) || 1;
+  return scene;
 }
 
 // ---------- WebGL2 编译与绘制 ----------
@@ -747,7 +1127,30 @@ function uploadTexture(gl: WebGL2RenderingContext, image: ImageBitmap | HTMLImag
   return tex;
 }
 
-async function renderModelToCanvas(canvas: HTMLCanvasElement, entry: RuntimeModelEntry): Promise<void> {
+type RenderResult = {
+  state: 'static' | 'playing';
+  animation: { index: number; name: string; duration: number } | null;
+};
+
+type GpuPart = {
+  part: RenderPart;
+  vao: WebGLVertexArrayObject | null;
+  posBuf: WebGLBuffer | null;
+  normBuf: WebGLBuffer | null;
+  uvBuf: WebGLBuffer | null;
+  idxBuf: WebGLBuffer | null;
+  tex: WebGLTexture | null;
+  baseColor: [number, number, number, number];
+  alphaMode: number;
+  alphaCutoff: number;
+  doubleSided: boolean;
+};
+
+async function renderModelToCanvas(
+  canvas: HTMLCanvasElement,
+  entry: RuntimeModelEntry,
+  onRuntimeError: (error: unknown) => void
+): Promise<RenderResult> {
   const gl = canvas.getContext('webgl2', {
     alpha: true,
     antialias: true,
@@ -758,6 +1161,7 @@ async function renderModelToCanvas(canvas: HTMLCanvasElement, entry: RuntimeMode
 
   const glbBytes = decodeBase64(entry.glbBase64);
   const scene = parseGlbBinary(glbBytes, entry.files || {});
+  const selectedClip = chooseRuntimeAnimation(scene.animations, entry.selectedAnimation, entry.settings.animation);
 
   // 解码 GLB 内嵌贴图 + settings.textures 选用的附件贴图
   const glTextures: (WebGLTexture | null)[] = [];
@@ -796,7 +1200,6 @@ async function renderModelToCanvas(canvas: HTMLCanvasElement, entry: RuntimeMode
   gl.clearColor(0, 0, 0, 0);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
   // Pigma 相机与模型变换公式
   const s = entry.settings;
@@ -879,11 +1282,18 @@ async function renderModelToCanvas(canvas: HTMLCanvasElement, entry: RuntimeMode
   const bareSet = new Set(s.bare || []);
   const globalAlpha = s.alpha === 'off' ? 0 : s.alpha === 'blend' ? 2 : 1;
 
+  // 若有动画，首帧直接按 settings.animTime 求值
+  const startTime = typeof s.animTime === 'number' && Number.isFinite(s.animTime) && s.animTime >= 0 ? s.animTime : 0;
+  const animSpeed = typeof s.animSpeed === 'number' && Number.isFinite(s.animSpeed) && s.animSpeed > 0 ? s.animSpeed : 1;
+  if (selectedClip) evaluatePose(scene, selectedClip, startTime);
+
   // 不透明/裁切先画，半透明后画
   const ordered = [
     ...scene.parts.filter(p => p.alphaMode !== 'BLEND'),
     ...scene.parts.filter(p => p.alphaMode === 'BLEND')
   ];
+  const usage = selectedClip ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
+  const gpuParts: GpuPart[] = [];
 
   for (let i = 0; i < ordered.length; i += 1) {
     const part = ordered[i];
@@ -892,13 +1302,13 @@ async function renderModelToCanvas(canvas: HTMLCanvasElement, entry: RuntimeMode
 
     const posBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, part.positions, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, part.positions, usage);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 
     const normBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, part.normals, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, part.normals, usage);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
 
@@ -911,6 +1321,7 @@ async function renderModelToCanvas(canvas: HTMLCanvasElement, entry: RuntimeMode
     const idxBuf = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, part.indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
 
     const chosenFile = settingsTextures[part.materialName] ?? settingsTextures['*'];
     let tex: WebGLTexture | null = null;
@@ -920,45 +1331,135 @@ async function renderModelToCanvas(canvas: HTMLCanvasElement, entry: RuntimeMode
       tex = glTextures[part.textureIndex] || null;
     }
 
-    if (tex) {
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.uniform1i(uHasTexture, 1);
-    } else {
-      gl.uniform1i(uHasTexture, 0);
-    }
+    const baseColor: [number, number, number, number] = chosenFile ? [1, 1, 1, 1] : part.baseColor;
+    let alphaMode = part.alphaMode === 'BLEND' ? 2 : part.alphaMode === 'MASK' ? 1 : 0;
+    if (globalAlpha === 0) alphaMode = 0;
+    else if (globalAlpha === 2 && alphaMode === 1) alphaMode = 2;
 
-    const bc = chosenFile ? [1, 1, 1, 1] : part.baseColor;
-    gl.uniform4f(uBaseColor, bc[0], bc[1], bc[2], bc[3]);
-
-    let mode = part.alphaMode === 'BLEND' ? 2 : part.alphaMode === 'MASK' ? 1 : 0;
-    if (globalAlpha === 0) mode = 0;
-    else if (globalAlpha === 2 && mode === 1) mode = 2;
-    gl.uniform1i(uAlphaMode, mode);
-    gl.uniform1f(uAlphaCutoff, part.alphaCutoff);
-
-    if (part.doubleSided) gl.disable(gl.CULL_FACE);
-    else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
-
-    if (mode === 2) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);
-    } else {
-      gl.disable(gl.BLEND);
-      gl.depthMask(true);
-    }
-
-    gl.drawElements(gl.TRIANGLES, part.indices.length, gl.UNSIGNED_INT, 0);
-
-    gl.bindVertexArray(null);
-    gl.deleteBuffer(posBuf);
-    gl.deleteBuffer(normBuf);
-    gl.deleteBuffer(uvBuf);
-    gl.deleteBuffer(idxBuf);
-    gl.deleteVertexArray(vao);
+    gpuParts.push({
+      part,
+      vao,
+      posBuf,
+      normBuf,
+      uvBuf,
+      idxBuf,
+      tex,
+      baseColor,
+      alphaMode,
+      alphaCutoff: part.alphaCutoff,
+      doubleSided: part.doubleSided
+    });
   }
+
+  const drawFrame = (): void => {
+    gl.useProgram(program);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    for (let i = 0; i < gpuParts.length; i += 1) {
+      const gp = gpuParts[i];
+      gl.bindVertexArray(gp.vao);
+      if (gp.tex) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, gp.tex);
+        gl.uniform1i(uHasTexture, 1);
+      } else {
+        gl.uniform1i(uHasTexture, 0);
+      }
+      gl.uniform4f(uBaseColor, gp.baseColor[0], gp.baseColor[1], gp.baseColor[2], gp.baseColor[3]);
+      gl.uniform1i(uAlphaMode, gp.alphaMode);
+      gl.uniform1f(uAlphaCutoff, gp.alphaCutoff);
+      if (gp.doubleSided) gl.disable(gl.CULL_FACE);
+      else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
+      if (gp.alphaMode === 2) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+      } else {
+        gl.disable(gl.BLEND);
+        gl.depthMask(true);
+      }
+      gl.drawElements(gl.TRIANGLES, gp.part.indices.length, gl.UNSIGNED_INT, 0);
+    }
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+  };
+
+  drawFrame();
   gl.flush();
+
+  if (!selectedClip) {
+    for (let i = 0; i < gpuParts.length; i += 1) {
+      const gp = gpuParts[i];
+      gl.deleteBuffer(gp.posBuf);
+      gl.deleteBuffer(gp.normBuf);
+      gl.deleteBuffer(gp.uvBuf);
+      gl.deleteBuffer(gp.idxBuf);
+      gl.deleteVertexArray(gp.vao);
+    }
+    return { state: 'static', animation: null };
+  }
+
+  let animTime = startTime;
+  let lastTs = 0;
+  let stopped = false;
+  let pendingSync: WebGLSync | null = null;
+  const hasSync = typeof gl.fenceSync === 'function';
+  const step = (ts: number): void => {
+    if (stopped || !canvas.isConnected) {
+      if (pendingSync) { gl.deleteSync(pendingSync); pendingSync = null; }
+      return;
+    }
+    try {
+      // 隐藏层或后台标签页暂停绘制，重新显示时立刻恢复播放
+      if (document.hidden || (canvas.clientWidth === 0 && canvas.clientHeight === 0)) {
+        lastTs = 0;
+        window.requestAnimationFrame(step);
+        return;
+      }
+      // 防止软件渲染或低速 GPU 命令队列积压：上一帧未栅格化完时不叠帧
+      if (pendingSync) {
+        if (gl.getSyncParameter(pendingSync, gl.SYNC_STATUS) === gl.UNSIGNALED) {
+          window.requestAnimationFrame(step);
+          return;
+        }
+        gl.deleteSync(pendingSync);
+        pendingSync = null;
+      }
+      if (lastTs > 0) {
+        const dt = Math.min(Math.max((ts - lastTs) / 1000, 0), 0.1);
+        animTime += dt * animSpeed;
+        if (selectedClip.duration > 0) {
+          animTime = ((animTime % selectedClip.duration) + selectedClip.duration) % selectedClip.duration;
+        }
+        evaluatePose(scene, selectedClip, animTime);
+        for (let i = 0; i < gpuParts.length; i += 1) {
+          const gp = gpuParts[i];
+          gl.bindBuffer(gl.ARRAY_BUFFER, gp.posBuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, gp.part.positions);
+          gl.bindBuffer(gl.ARRAY_BUFFER, gp.normBuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, gp.part.normals);
+        }
+        drawFrame();
+        if (hasSync) {
+          pendingSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+        }
+      }
+      lastTs = ts;
+      window.requestAnimationFrame(step);
+    } catch (error) {
+      stopped = true;
+      if (pendingSync) { gl.deleteSync(pendingSync); pendingSync = null; }
+      onRuntimeError(error);
+    }
+  };
+  window.requestAnimationFrame(step);
+
+  return {
+    state: 'playing',
+    animation: { index: selectedClip.index, name: selectedClip.name, duration: selectedClip.duration }
+  };
 }
 
 function recordRuntimeFailure(nodeId: string, name: string, reason: string): void {
@@ -1010,15 +1511,7 @@ async function bootModels(): Promise<void> {
     const preview = layer.querySelector('.fill-image') as HTMLElement | null;
     const diag = layer.querySelector('.model-diagnostic') as HTMLElement | null;
     if (!canvas) continue;
-    try {
-      await renderModelToCanvas(canvas, entry);
-      canvas.hidden = false;
-      if (preview) preview.hidden = true;
-      if (diag) diag.hidden = true;
-      const hasAnimations = Array.isArray(entry.animations) && entry.animations.length > 0;
-      layer.setAttribute('data-model-state', hasAnimations ? 'unplayed' : 'static');
-      layer.removeAttribute('data-model-error');
-    } catch (error) {
+    const markLayerError = (error: unknown): void => {
       const reason = error instanceof Error ? error.message : String(error);
       canvas.hidden = true;
       if (preview) preview.hidden = false;
@@ -1028,9 +1521,23 @@ async function bootModels(): Promise<void> {
       }
       layer.setAttribute('data-model-state', 'error');
       layer.setAttribute('data-model-error', reason);
-      if (layer.getAttribute('data-hidden') !== '1') {
+      if (!layer.closest('[data-hidden="1"]')) {
         recordRuntimeFailure(entry.nodeId, entry.name, reason);
       }
+    };
+    try {
+      const result = await renderModelToCanvas(canvas, entry, markLayerError);
+      canvas.hidden = false;
+      if (preview) preview.hidden = true;
+      if (diag) diag.hidden = true;
+      layer.setAttribute('data-model-state', result.state);
+      if (result.animation) {
+        layer.setAttribute('data-model-animation-index', String(result.animation.index));
+        layer.setAttribute('data-model-animation', result.animation.name);
+      }
+      layer.removeAttribute('data-model-error');
+    } catch (error) {
+      markLayerError(error);
     }
   }
 }
