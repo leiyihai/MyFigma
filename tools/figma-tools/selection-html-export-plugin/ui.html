@@ -182,8 +182,8 @@
   var downloadUrl = null;
   // 最近一次导出固化的提示词正文：复制按钮直接用它，和 HTML 顶部注释同源。
   var lastPromptText = null;
-  // 缺项种类 → 面板上的中文标签；新增填充降级（#67 评审修复）。
-  var ISSUE_KINDS = { asset: '素材', node: '节点导出', paint: '填充降级', font: '字体' };
+  // 缺项种类 → 面板上的中文标签；新增填充降级（#67）与兼容性（#104）。
+  var ISSUE_KINDS = { asset: '素材', node: '节点导出', paint: '填充降级', font: '字体', compat: '兼容性' };
   // 一次导出要等两段消息：先快照，再素材字节，最后 assets-done 才开始拼 HTML。
   var pending = null;
 
@@ -249,7 +249,13 @@
 
   function applySnapshot(message) {
     // 快照先到；图片字节随后分批到，收到 assets-done 才开始拼 HTML。
-    pending = { root: message.root, meta: message.meta, items: [], missing: [] };
+    pending = {
+      root: message.root,
+      meta: message.meta,
+      compatIssues: message.compatIssues || [],
+      items: [],
+      missing: []
+    };
     setStatus('正在读取图片素材…');
   }
 
@@ -464,6 +470,7 @@
     if (counts.node > 0) problems.push(counts.node + ' 个节点导出失败');
     if (counts.paint > 0) problems.push(counts.paint + ' 项填充降级');
     if (counts.font > 0) problems.push(counts.font + ' 项字体缺项');
+    if (counts.compat > 0) problems.push(counts.compat + ' 项兼容缺项');
     setStatus(
       problems.length === 0
         ? '导出完成（完整），可以下载。'
@@ -544,7 +551,8 @@
         missingAssets: missing,
         fonts: fonts,
         // 字体运行时与生成器共用同一个 FontFailure 类型，这里不再手工改字段名。
-        fontFailures: failures
+        fontFailures: failures,
+        compatIssues: job.compatIssues || []
       });
     } catch (error) {
       busy = false;

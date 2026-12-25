@@ -1,4 +1,5 @@
 import type {
+  CompatIssue,
   CssMatrix,
   ExportMeta,
   NodeKind,
@@ -6,10 +7,12 @@ import type {
   SnapshotEffect,
   SnapshotFill,
   SnapshotGradientFill,
+  SnapshotMaskShape,
   SnapshotRGBA,
   SnapshotStroke,
   SnapshotText,
-  SnapshotTransform
+  SnapshotTransform,
+  SnapshotVectorPath
 } from './src/generator';
 import { styleWeight } from './src/fonts';
 import { collectImageUsages } from './src/assets';
@@ -197,11 +200,75 @@ function hasOpaqueBackground(node: SceneNode): boolean {
   });
 }
 
+type MaskInspection = {
+  supported: boolean;
+  maskType: string;
+  maskShape?: SnapshotMaskShape;
+  compatReason?: string;
+};
+
+/** 读取矢量节点的 vectorPaths：跳过空路径，只保留纯数据以便跨线程序列化。 */
+function readVectorPaths(node: SceneNode): SnapshotVectorPath[] {
+  const raw = (node as Partial<{ vectorPaths: readonly { windingRule?: unknown; data?: unknown }[] }>).vectorPaths;
+  if (!Array.isArray(raw)) return [];
+  const paths: SnapshotVectorPath[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry.data !== 'string' || !entry.data.trim()) continue;
+    const rule = entry.windingRule;
+    const windingRule: SnapshotVectorPath['windingRule'] =
+      rule === 'EVENODD' || rule === 'NONE' || rule === 'NONZERO' ? rule : 'NONZERO';
+    paths.push({ windingRule, data: entry.data });
+  }
+  return paths;
+}
+
+/**
+ * 检查蒙版节点：#104 支持矢量 Alpha 蒙版（直接读 vectorPaths，不走会返回 1×1 透明图的 exportAsync）。
+ * 布尔组合蒙版、非 ALPHA 蒙版或缺少轮廓的蒙版记入 compatReason，由调用方按可见性决定是否报缺项。
+ */
+function inspectMask(node: SceneNode): MaskInspection | null {
+  if ((node as { isMask?: unknown }).isMask !== true) return null;
+  const rawType = (node as { maskType?: unknown }).maskType;
+  const maskType = typeof rawType === 'string' && rawType ? rawType : 'ALPHA';
+  if (node.type === 'BOOLEAN_OPERATION') {
+    const op = (node as Partial<BooleanOperationNode>).booleanOperation ?? 'UNKNOWN';
+    return {
+      supported: false,
+      maskType,
+      compatReason: `布尔组合蒙版（${op}）暂不支持，已降级处理`
+    };
+  }
+  if (maskType !== 'ALPHA') {
+    return {
+      supported: false,
+      maskType,
+      compatReason: `蒙版类型「${maskType}」暂不支持，仅支持 ALPHA 矢量蒙版`
+    };
+  }
+  const paths = readVectorPaths(node);
+  if (paths.length === 0) {
+    return {
+      supported: false,
+      maskType,
+      compatReason: '矢量 Alpha 蒙版缺少 vectorPaths 轮廓，无法还原'
+    };
+  }
+  return {
+    supported: true,
+    maskType,
+    maskShape: { kind: 'paths', paths }
+  };
+}
+
 /**
  * 把 Figma 节点压成整块贴图判定需要的最小事实树（#65）：填充有哪几种、效果有哪些、
  * 混合模式／蒙版／旋转／不透明背景。判定规则本身在 `src/flat.ts` 里，是纯函数。
  */
-function collectFlatFacts(node: SceneNode, nodesById: Map<string, SceneNode>): FlatNodeFacts {
+function collectFlatFacts(
+  node: SceneNode,
+  nodesById: Map<string, SceneNode>,
+  compatIssues: CompatIssue[]
+): FlatNodeFacts {
   nodesById.set(node.id, node);
 
   const paints: FlatPaintFacts[] = [];
@@ -230,6 +297,17 @@ function collectFlatFacts(node: SceneNode, nodesById: Map<string, SceneNode>): F
     }
   }
 
+  const mask = inspectMask(node);
+  if (mask && !mask.supported && node.visible !== false && mask.compatReason) {
+    compatIssues.push({
+      id: node.id,
+      name: node.name,
+      reason: mask.compatReason,
+      kind: 'compat',
+      feature: 'mask'
+    });
+  }
+
   const facts: FlatNodeFacts = {
     id: node.id,
     name: node.name,
@@ -238,11 +316,14 @@ function collectFlatFacts(node: SceneNode, nodesById: Map<string, SceneNode>): F
     paints,
     effects,
     opaque: hasOpaqueBackground(node),
-    children: childrenOf(node).map(child => collectFlatFacts(child, nodesById))
+    children: childrenOf(node).map(child => collectFlatFacts(child, nodesById, compatIssues))
   };
   const blendMode = (node as Partial<BlendMixin>).blendMode;
   if (typeof blendMode === 'string') facts.blendMode = blendMode;
-  if ((node as { isMask?: unknown }).isMask === true) facts.isMask = true;
+  if (mask) {
+    facts.isMask = true;
+    if (mask.supported) facts.supportedMask = true;
+  }
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) facts.rotation = rotation;
   return facts;
@@ -544,11 +625,18 @@ function applyConstraints(node: SceneNode, snapshot: NodeSnapshot): void {
 }
 
 /**
+ * Figma GROUP 的直接子层 x/y 与 relativeTransform 平移量是相对 GROUP 的父坐标系，
+ * 而不是相对 GROUP 自身。快照时对 GROUP 的直接子层减去 group.x/y，DOM 嵌套才不会双重偏移。
+ */
+type CoordOffset = { x: number; y: number };
+const ZERO_OFFSET: CoordOffset = { x: 0, y: 0 };
+
+/**
  * 图层的相对变换矩阵（#67 反馈）：Figma 把旋转、翻转与位移都放在 `relativeTransform` 里，
  * 只读 `rotation` 会丢掉水平／垂直翻转——被翻转过的实例 `rotation` 可能仍是 0，
  * 导出稿里方向就和设计稿对不上。返回 CSS `matrix(a, b, c, d, e, f)` 的顺序。
  */
-function readCssTransform(node: SceneNode): CssMatrix | undefined {
+function readCssTransform(node: SceneNode, offset: CoordOffset = ZERO_OFFSET): CssMatrix | undefined {
   const transform = (node as Partial<LayoutMixin>).relativeTransform as unknown;
   if (!Array.isArray(transform) || transform.length !== 2) return undefined;
   const [row0, row1] = transform as [[number, number, number], [number, number, number]];
@@ -557,16 +645,20 @@ function readCssTransform(node: SceneNode): CssMatrix | undefined {
   if (![t00, t01, tx, t10, t11, ty].every(value => typeof value === 'number' && Number.isFinite(value))) {
     return undefined;
   }
+  const normalizedX = finite(node.x) - offset.x;
+  const normalizedY = finite(node.y) - offset.y;
+  const normalizedTx = tx - offset.x;
+  const normalizedTy = ty - offset.y;
   // 恒等变换（位移等于 x／y）不需要矩阵，普通图层继续按 left／top 布局。
   const isIdentity =
     Math.abs(t00 - 1) < 1e-6 &&
     Math.abs(t01) < 1e-6 &&
     Math.abs(t10) < 1e-6 &&
     Math.abs(t11 - 1) < 1e-6 &&
-    Math.abs(tx - finite(node.x)) < 0.01 &&
-    Math.abs(ty - finite(node.y)) < 0.01;
+    Math.abs(normalizedTx - normalizedX) < 0.01 &&
+    Math.abs(normalizedTy - normalizedY) < 0.01;
   if (isIdentity) return undefined;
-  return [t00, t10, t01, t11, tx, ty];
+  return [t00, t10, t01, t11, normalizedTx, normalizedTy];
 }
 
 /**
@@ -574,13 +666,13 @@ function readCssTransform(node: SceneNode): CssMatrix | undefined {
  * 不保留填充与效果——它们已经烘进位图；圆角、旋转与裁剪仍保留，位图外侧露出的部分交给
  * 导出稿的父级背景。
  */
-function flatSnapshot(node: SceneNode, reason: string): NodeSnapshot {
+function flatSnapshot(node: SceneNode, reason: string, offset: CoordOffset = ZERO_OFFSET): NodeSnapshot {
   const snapshot: NodeSnapshot = {
     id: node.id,
     name: node.name,
     kind: 'FLAT',
-    x: finite(node.x),
-    y: finite(node.y),
+    x: finite(node.x) - offset.x,
+    y: finite(node.y) - offset.y,
     w: finite(node.width),
     h: finite(node.height),
     visible: node.visible !== false,
@@ -594,7 +686,7 @@ function flatSnapshot(node: SceneNode, reason: string): NodeSnapshot {
   };
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
-  const matrix = readCssTransform(node);
+  const matrix = readCssTransform(node, offset);
   applyConstraints(node, snapshot);
   markNineSliceChildren(snapshot);
   if (matrix) snapshot.transform = matrix;
@@ -606,24 +698,29 @@ function flatSnapshot(node: SceneNode, reason: string): NodeSnapshot {
 }
 
 /** 把一个图层拍成快照；坐标相对父图层，几何写死 px。命中整块贴图时只拍一层。 */
-function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSnapshot {
+function snapshotNode(
+  node: SceneNode,
+  flatReasons: Map<string, string>,
+  offset: CoordOffset = ZERO_OFFSET
+): NodeSnapshot {
   const flatReason = flatReasons.get(node.id);
-  if (flatReason !== undefined) return flatSnapshot(node, flatReason);
+  if (flatReason !== undefined) return flatSnapshot(node, flatReason, offset);
 
   const { fills, fill, imageHash, imageScaleMode, imageTransform, imageScalingFactor, imageRotation, fillDegraded } =
     readFills(node);
+  const childOffset: CoordOffset = node.type === 'GROUP' ? { x: finite(node.x), y: finite(node.y) } : ZERO_OFFSET;
   const snapshot: NodeSnapshot = {
     id: node.id,
     name: node.name,
     kind: kindOf(node, imageHash),
-    x: finite(node.x),
-    y: finite(node.y),
+    x: finite(node.x) - offset.x,
+    y: finite(node.y) - offset.y,
     w: finite(node.width),
     h: finite(node.height),
     visible: node.visible !== false,
     fill,
     fills,
-    children: childrenOf(node).map(child => snapshotNode(child, flatReasons))
+    children: childrenOf(node).map(child => snapshotNode(child, flatReasons, childOffset))
   };
   if (imageHash) snapshot.imageHash = imageHash;
   if (imageScaleMode) snapshot.imageScaleMode = imageScaleMode;
@@ -632,12 +729,19 @@ function snapshotNode(node: SceneNode, flatReasons: Map<string, string>): NodeSn
   if (imageRotation !== undefined) snapshot.imageRotation = imageRotation;
   if (fillDegraded) snapshot.fillDegraded = fillDegraded;
 
+  const mask = inspectMask(node);
+  if (mask) {
+    snapshot.isMask = true;
+    snapshot.maskType = mask.maskType;
+    if (mask.maskShape) snapshot.maskShape = mask.maskShape;
+  }
+
   const text = readText(node);
   if (text) snapshot.text = text;
 
   const rotation = finite((node as Partial<LayoutMixin>).rotation);
   if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
-  const matrix = readCssTransform(node);
+  const matrix = readCssTransform(node, offset);
   applyConstraints(node, snapshot);
   markNineSliceChildren(snapshot);
   if (matrix) snapshot.transform = matrix;
@@ -815,7 +919,8 @@ async function exportSelection(): Promise<void> {
   try {
     // 先抽判定事实、跑纯函数规则，再拍快照：命中的子树收成 FLAT 节点，不再递归子层。
     const nodesById = new Map<string, SceneNode>();
-    const facts = collectFlatFacts(node, nodesById);
+    const compatIssues: CompatIssue[] = [];
+    const facts = collectFlatFacts(node, nodesById, compatIssues);
     const plan = planFlatten(facts);
     const flatReasons = new Map<string, string>();
     for (const target of plan.targets) {
@@ -836,7 +941,7 @@ async function exportSelection(): Promise<void> {
       );
     }
     snapshot = snapshotNode(node, flatReasons);
-    figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta() });
+    figma.ui.postMessage({ type: 'snapshot', root: snapshot, meta: exportMeta(), compatIssues });
   } catch (error) {
     const reason = errorMessage(error);
     figma.ui.postMessage({ type: 'export-failed', message: `读取图层时出错：${reason}` });
