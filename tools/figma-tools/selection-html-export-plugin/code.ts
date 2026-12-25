@@ -772,20 +772,75 @@ function readCssTransform(node: SceneNode, offset: CoordOffset = ZERO_OFFSET): C
   return [t00, t10, t01, t11, normalizedTx, normalizedTy];
 }
 
+type RectBox = { x: number; y: number; width: number; height: number };
+
+function readRect(raw: unknown): RectBox | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<RectBox>;
+  if (
+    typeof r.x !== 'number' || !Number.isFinite(r.x) ||
+    typeof r.y !== 'number' || !Number.isFinite(r.y) ||
+    typeof r.width !== 'number' || !Number.isFinite(r.width) || r.width <= 0 ||
+    typeof r.height !== 'number' || !Number.isFinite(r.height) || r.height <= 0
+  ) {
+    return null;
+  }
+  return { x: r.x, y: r.y, width: r.width, height: r.height };
+}
+
+/**
+ * 计算整块贴图在父坐标系中的实际渲染框：
+ * `exportAsync({ contentsOnly: true, useAbsoluteBounds: false })` 会按 `absoluteRenderBounds`
+ * 导出未裁剪的溢出子层（如超出容器顶边的宝箱盖、角色耳朵）和界外投影；未旋转节点同步把
+ * 快照的 x/y/w/h 对齐到 `absoluteRenderBounds`，既不裁切溢出内容也不产生缩放偏移。
+ */
+function flatRenderFrame(
+  node: SceneNode,
+  offset: CoordOffset,
+  hasTransform: boolean
+): { x: number; y: number; w: number; h: number; expanded: boolean } {
+  const baseX = finite(node.x) - offset.x;
+  const baseY = finite(node.y) - offset.y;
+  const baseW = finite(node.width);
+  const baseH = finite(node.height);
+  if (hasTransform) return { x: baseX, y: baseY, w: baseW, h: baseH, expanded: false };
+  const box = readRect((node as Partial<{ absoluteBoundingBox: unknown }>).absoluteBoundingBox);
+  const render = readRect((node as Partial<{ absoluteRenderBounds: unknown }>).absoluteRenderBounds);
+  if (!box || !render) return { x: baseX, y: baseY, w: baseW, h: baseH, expanded: false };
+  const dx = render.x - box.x;
+  const dy = render.y - box.y;
+  const expanded =
+    Math.abs(dx) > 0.01 ||
+    Math.abs(dy) > 0.01 ||
+    Math.abs(render.width - baseW) > 0.01 ||
+    Math.abs(render.height - baseH) > 0.01;
+  return {
+    x: baseX + dx,
+    y: baseY + dy,
+    w: render.width,
+    h: render.height,
+    expanded
+  };
+}
+
 /**
  * 整块贴图节点的快照（#65）：子树收成一个 FLAT 节点，位图走 `flat:<id>` 的素材 hash。
- * 不保留填充与效果——它们已经烘进位图；圆角、旋转与裁剪仍保留，位图外侧露出的部分交给
- * 导出稿的父级背景。
+ * 不保留填充与效果——它们已经烘进位图；未外扩时仍保留圆角、旋转与裁剪，外扩到
+ * `absoluteRenderBounds` 时不再用原框圆角或裁剪切掉溢出部分。
  */
 function flatSnapshot(node: SceneNode, reason: string, offset: CoordOffset = ZERO_OFFSET): NodeSnapshot {
+  const rotation = finite((node as Partial<LayoutMixin>).rotation);
+  const hasRotation = Math.abs(rotation) > 0.001;
+  const matrix = readCssTransform(node, offset);
+  const frame = flatRenderFrame(node, offset, hasRotation || Boolean(matrix));
   const snapshot: NodeSnapshot = {
     id: node.id,
     name: node.name,
     kind: 'FLAT',
-    x: finite(node.x) - offset.x,
-    y: finite(node.y) - offset.y,
-    w: finite(node.width),
-    h: finite(node.height),
+    x: frame.x,
+    y: frame.y,
+    w: frame.w,
+    h: frame.h,
     visible: node.visible !== false,
     fill: null,
     fills: [],
@@ -795,16 +850,16 @@ function flatSnapshot(node: SceneNode, reason: string, offset: CoordOffset = ZER
     imageScaleMode: 'FILL',
     children: []
   };
-  const rotation = finite((node as Partial<LayoutMixin>).rotation);
-  if (Math.abs(rotation) > 0.001) snapshot.rotation = rotation;
-  const matrix = readCssTransform(node, offset);
+  if (hasRotation) snapshot.rotation = rotation;
   applyConstraints(node, snapshot);
   markNineSliceChildren(snapshot);
   if (matrix) snapshot.transform = matrix;
-  if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
-  const corners = readCorners(node);
-  if (corners.cornerRadii) snapshot.cornerRadii = corners.cornerRadii;
-  if (corners.cornerRadius !== undefined) snapshot.cornerRadius = corners.cornerRadius;
+  if (!frame.expanded) {
+    if ((node as Partial<BaseFrameMixin>).clipsContent === true) snapshot.clipsContent = true;
+    const corners = readCorners(node);
+    if (corners.cornerRadii) snapshot.cornerRadii = corners.cornerRadii;
+    if (corners.cornerRadius !== undefined) snapshot.cornerRadius = corners.cornerRadius;
+  }
   return snapshot;
 }
 
@@ -960,24 +1015,28 @@ async function postImageAssets(root: NodeSnapshot, flatTasks: Map<string, FlatAs
     const flat = flatTasks.get(usage.hash);
     if (flat) {
       try {
-        // contentsOnly: true 只导出该节点自身子树，不把画布背后无关图层烤进位图
-        // （否则带约束或动态定位的透明子树移动时会产生背景残影与硬切边）；
-        // useAbsoluteBounds: true 保持导出像素严格对齐节点 width × height。
+        // contentsOnly: true 只导出该节点自身子树，不把画布背后无关图层烤进位图；
+        // useAbsoluteBounds: false 按真实渲染包围盒导出，保留未裁剪的溢出子层（如宝箱盖、角色耳朵）与界外阴影，
+        // 快照几何已通过 flatRenderFrame 与 absoluteRenderBounds 对齐，不会缩放偏移。
+        const useAbsoluteBounds = Math.abs(finite((flat.node as Partial<LayoutMixin>).rotation)) > 0.001;
         const bytes = await flat.node.exportAsync({
           format: 'PNG',
           constraint: { type: 'SCALE', value: 1 },
           contentsOnly: true,
-          useAbsoluteBounds: true
+          useAbsoluteBounds
         });
         if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength === 0) {
           missing.push({ hash: usage.hash, name: usage.name, reason: '整块贴图导出结果为空', kind: 'node' });
           continue;
         }
+        const renderBox = !useAbsoluteBounds
+          ? readRect((flat.node as Partial<{ absoluteRenderBounds: unknown }>).absoluteRenderBounds)
+          : null;
         const assetItem: AssetMessageItem = {
           hash: usage.hash,
           name: usage.name,
-          width: finite(flat.node.width),
-          height: finite(flat.node.height),
+          width: renderBox ? renderBox.width : finite(flat.node.width),
+          height: renderBox ? renderBox.height : finite(flat.node.height),
           bytes,
           flat: true
         };

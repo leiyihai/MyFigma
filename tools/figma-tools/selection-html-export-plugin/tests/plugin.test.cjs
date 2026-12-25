@@ -680,12 +680,12 @@ test('噪点效果把最近的不透明 Frame 整块导出，并以不透明位�
   assert.deepEqual(flat.children, [], '整块贴图后不再展开子树');
   assert.equal(root.children.some(child => child.id === '1:3'), false);
 
-  // 导出设置：PNG、1x、仅导出节点自身子树（不把画布背后其他层烤进位图），并用绝对边界对齐尺寸。
+  // 导出设置：PNG、1x、仅导出节点自身子树（不把画布背后其他层烤进位图），未旋转时按渲染包围盒保留溢出子层与界外阴影。
   assert.deepEqual(JSON.parse(JSON.stringify(exports.map(entry => entry.settings))), [{
     format: 'PNG',
     constraint: { type: 'SCALE', value: 1 },
     contentsOnly: true,
-    useAbsoluteBounds: true
+    useAbsoluteBounds: false
   }]);
 
   const items = assetItems(env);
@@ -959,8 +959,50 @@ test('透明容器子树被整块贴图时不铺黑底、只导出自身子树�
   assert.doesNotMatch(flat.flatReason, /#17171a/, '透明子树不再强行用 #17171a 铺底');
   assert.equal(exports.length, 1);
   assert.equal(exports[0].settings.contentsOnly, true);
+  assert.equal(exports[0].settings.useAbsoluteBounds, false);
   const item = assetItems(env)[0];
   assert.equal(item.background, undefined, '透明子树不传不透明铺底色');
+});
+
+test('未裁剪子树内容超出框顶边时，整块贴图按 absoluteRenderBounds 扩展位置与尺寸，不裁切溢出内容', async () => {
+  const writes = [];
+  const exports = [];
+  const boolIcon = makeNode({ id: '1:4', type: 'BOOLEAN_OPERATION', name: '奖券布尔', fills: [solid(0.5, 0.2, 0.8)] }, writes);
+  const chestItem = makeNode({
+    id: '1:3', type: 'FRAME', name: '5 抽宝箱', x: 0, y: 0, width: 120, height: 64,
+    fills: [], children: [boolIcon],
+    absoluteBoundingBox: { x: 527, y: 163, width: 120, height: 64 },
+    absoluteRenderBounds: { x: 525, y: 155, width: 124, height: 72 }
+  }, writes);
+  boolIcon.parent = chestItem;
+  stubExport(chestItem, exports);
+  const glow = makeNode({
+    id: '1:5', type: 'RECTANGLE', name: '光效', blendMode: 'COLOR_DODGE', fills: [solid(1, 0.8, 0.2)]
+  }, writes);
+  const container = makeNode({
+    id: '1:2', type: 'FRAME', name: '累计宝箱', x: 527, y: 163, width: 120, height: 389,
+    fills: [], children: [chestItem, glow]
+  }, writes);
+  chestItem.parent = container;
+  glow.parent = container;
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '召唤秘阵', x: 0, y: 0, width: 1280, height: 720,
+    fills: [solid(0.1, 0.1, 0.2)], children: [container]
+  }, writes);
+  container.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const flat = JSON.parse(JSON.stringify(snapshot)).root.children[0].children[0];
+
+  assert.equal(flat.x, -2, '向左溢出 2px 应同步偏移 x');
+  assert.equal(flat.y, -8, '向上溢出 8px（宝箱盖／头像头顶）应同步偏移 y');
+  assert.equal(flat.w, 124);
+  assert.equal(flat.h, 72);
+  assert.equal(exports[0].settings.useAbsoluteBounds, false);
+  const item = assetItems(env)[0];
+  assert.equal(item.width, 124);
+  assert.equal(item.height, 72);
 });
 
 test('角度渐变被 #dom 覆盖时不再静默降级：快照带降级原因，颜色按首色标近似', async () => {
