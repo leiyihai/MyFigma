@@ -86,6 +86,27 @@ export type SnapshotBlurEffect = {
 
 export type SnapshotEffect = SnapshotShadowEffect | SnapshotBlurEffect;
 
+/** 矢量蒙版的单条路径：保留 Figma 的 windingRule 与 SVG path data。 */
+export type SnapshotVectorPath = {
+  windingRule: 'NONZERO' | 'EVENODD' | 'NONE';
+  data: string;
+};
+
+/** 蒙版形状快照：#104 支持矢量路径集合，后续 #105 可在此扩展布尔组合。 */
+export type SnapshotMaskShape = {
+  kind: 'paths';
+  paths: SnapshotVectorPath[];
+};
+
+/** 主线程或生成器发现的兼容性缺项（如暂不支持的蒙版类型、布尔蒙版等）。 */
+export type CompatIssue = {
+  id?: string;
+  name: string;
+  reason: string;
+  kind?: 'compat' | 'model';
+  feature?: 'blend' | 'mask' | 'model';
+};
+
 /** 文本节点的排版信息（#59 数据契约）；原文始终保留在 characters 里。 */
 export type SnapshotText = {
   characters: string;
@@ -153,6 +174,12 @@ export type NodeSnapshot = {
   transform?: CssMatrix;
   /** Frame 是否裁剪超出边界的内容（Figma 的 clipsContent）。 */
   clipsContent?: boolean;
+  /** 是否为 Figma 蒙版节点（isMask=true）；被支持的蒙版不会画成前景，而是裁切后续同级。 */
+  isMask?: boolean;
+  /** Figma 蒙版类型：ALPHA／VECTOR／LUMINANCE。 */
+  maskType?: string;
+  /** 可还原蒙版的矢量轮廓数据（纯对象，可跨线程序列化）。 */
+  maskShape?: SnapshotMaskShape;
   isFlat?: boolean;
   flatReason?: string;
   stroke?: SnapshotStroke | null;
@@ -214,13 +241,17 @@ export type ExportReport = {
   modelLayers: ModelLayerReport[];
   /** 3D 模型读取/解包/校验失败（#106）：可见层的失败会进入 issues 并置 complete=false。 */
   modelFailures: ModelIssue[];
+  /** 已保留为 DOM 蒙版的节点（蒙版自身不画成前景，#104）。 */
+  maskLayers: { id: string; name: string; maskType: string }[];
+  /** 兼容性缺项（如暂不支持的蒙版类型、布尔蒙版等，#104）。 */
+  compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[];
   hiddenLayers: string[];
   /** 没有任何可见内容、因此不写进导出稿的空容器图层（#66）。 */
   skippedLayers: string[];
 };
 
-/** 缺项的种类（#66／#67／#106）：素材、节点导出、填充降级、字体、3D 模型，都会让导出变成「有缺项」。 */
-export type ReportIssueKind = 'asset' | 'node' | 'paint' | 'font' | 'model';
+/** 缺项的种类（#66／#67／#104／#106）：素材、节点导出、填充降级、字体、兼容性、3D 模型，都会让导出变成「有缺项」。 */
+export type ReportIssueKind = 'asset' | 'node' | 'paint' | 'font' | 'compat' | 'model';
 
 export type ReportIssue = { kind: ReportIssueKind; name: string; reason: string };
 
@@ -243,6 +274,8 @@ export type GenerateInput = {
   missingAssets?: MissingAsset[];
   /** UI 线程字体子集化失败的字面，用于报告字体缺项（#66）。 */
   fontFailures?: FontFailure[];
+  /** 主线程收集的兼容性缺项（如暂不支持的蒙版类型，#104）。 */
+  compatIssues?: CompatIssue[];
   /** UI 线程解包校验通过的 Pigma 3D 模型（#106）。 */
   models?: PreparedModel[];
   /** 3D 模型读取/解包/校验失败清单（#106）。 */
@@ -814,6 +847,55 @@ function renderTextLayer(node: NodeSnapshot, depth: number, state: RenderState):
   });
 }
 
+type MaskRegistry = Map<string, { name: string; uri: string }>;
+
+function maskVariable(masks: MaskRegistry, svg: string): string {
+  const existing = masks.get(svg);
+  if (existing) return existing.name;
+  const name = `--mask-${String(masks.size + 1).padStart(2, '0')}`;
+  masks.set(svg, { name, uri: `url("data:image/svg+xml,${encodeURIComponent(svg)}")` });
+  return name;
+}
+
+/** 只有可见且带矢量路径轮廓的 ALPHA 蒙版才在生成器里生成 DOM 蒙版容器。 */
+function isActiveVectorMask(node: NodeSnapshot): boolean {
+  return (
+    node.visible === true &&
+    node.isMask === true &&
+    node.maskType === 'ALPHA' &&
+    node.maskShape?.kind === 'paths' &&
+    node.maskShape.paths.length > 0
+  );
+}
+
+/** 把矢量蒙版的路径集拼成白色填充的 SVG，供 CSS mask-image (mask-mode: alpha) 使用。 */
+function buildMaskSvg(
+  mask: NodeSnapshot,
+  parentW: number,
+  parentH: number
+): { svg: string; posX: number; posY: number; sizeW: number; sizeH: number } {
+  const paths = mask.maskShape?.paths ?? [];
+  const pathMarkup = paths
+    .map(entry => {
+      const fillRule = entry.windingRule === 'EVENODD' ? 'evenodd' : 'nonzero';
+      return `<path d="${escapeHtml(entry.data)}" fill="#fff" fill-rule="${fillRule}"/>`;
+    })
+    .join('');
+
+  if (mask.transform) {
+    const [a, b, c, d, e, f] = mask.transform.map(value => fixed(value, 4));
+    const vw = Math.max(0.001, parentW);
+    const vh = Math.max(0.001, parentH);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fixed(vw, 3)} ${fixed(vh, 3)}" width="${fixed(vw, 3)}" height="${fixed(vh, 3)}"><g transform="matrix(${a} ${b} ${c} ${d} ${e} ${f})">${pathMarkup}</g></svg>`;
+    return { svg, posX: 0, posY: 0, sizeW: vw, sizeH: vh };
+  }
+
+  const mw = Math.max(0.001, mask.w);
+  const mh = Math.max(0.001, mask.h);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fixed(mw, 3)} ${fixed(mh, 3)}" width="${fixed(mw, 3)}" height="${fixed(mh, 3)}">${pathMarkup}</svg>`;
+  return { svg, posX: mask.x, posY: mask.y, sizeW: mw, sizeH: mh };
+}
+
 type RenderState = {
   /** 实际写进 HTML 的图层元素数（含 stage 与隐藏层）。 */
   layers: number;
@@ -825,8 +907,12 @@ type RenderState = {
   flatLayers: { name: string; reason: string }[];
   /** CSS 还原不了的填充被近似时逐层点名（#67）。 */
   degradedPaints: { name: string; reason: string }[];
+  /** 已保留为静态 CSS mask wrapper 的蒙版（#104）。 */
+  maskLayers: { id: string; name: string; maskType: string }[];
   /** 渲染过程中登记的颜色变量。 */
   colors: ColorRegistry;
+  /** 渲染过程中登记的 SVG 蒙版变量（#104）。 */
+  masks: MaskRegistry;
   /** 文本节点的字面分配与未匹配字族（#64）。 */
   fontPlan: FontPlan;
   /** 渲染过程中登记的字体变量（#64）。 */
@@ -908,6 +994,73 @@ function renderElement(options: {
   return [opening, ...inner, `${indent}</div>`].join('\n');
 }
 
+/**
+ * 按 Figma 同级蒙版作用域渲染子层列表（#104）：
+ * - 蒙版前的兄弟不受影响；
+ * - 遇到可见矢量 Alpha 蒙版时，不把它画成前景，而是开启一个静态 `.layer-mask` 包住后续同级，
+ *   直到父级结束或遇到下一个可见蒙版；
+ * - 隐藏蒙版不生效，照常保留隐藏结构。
+ */
+function renderChildren(parent: NodeSnapshot, depth: number, state: RenderState): string[] {
+  const output: string[] = [];
+  let active: { mask: NodeSnapshot; targets: NodeSnapshot[] } | null = null;
+
+  const flushMask = (): void => {
+    if (!active) return;
+    const { mask, targets } = active;
+    active = null;
+    const rendered = targets.map(target => renderLayer(target, depth + 1, state)).filter(Boolean);
+    if (rendered.length === 0) return;
+    const { svg, posX, posY, sizeW, sizeH } = buildMaskSvg(mask, parent.w, parent.h);
+    const variable = maskVariable(state.masks, svg);
+    const wrapW = Math.max(parent.w, posX + sizeW);
+    const wrapH = Math.max(parent.h, posY + sizeH);
+    const style = [
+      'position:absolute',
+      'left:0px',
+      'top:0px',
+      `width:${px(wrapW)}px`,
+      `height:${px(wrapH)}px`,
+      `mask-image:var(${variable})`,
+      `-webkit-mask-image:var(${variable})`,
+      `mask-position:${px(posX)}px ${px(posY)}px`,
+      `-webkit-mask-position:${px(posX)}px ${px(posY)}px`,
+      `mask-size:${px(sizeW)}px ${px(sizeH)}px`,
+      `-webkit-mask-size:${px(sizeW)}px ${px(sizeH)}px`,
+      'mask-repeat:no-repeat',
+      '-webkit-mask-repeat:no-repeat',
+      'mask-mode:alpha',
+      '-webkit-mask-source-type:alpha'
+    ].join(';');
+    const indent = '  '.repeat(depth);
+    const maskType = mask.maskType || 'ALPHA';
+    output.push(
+      [
+        `${indent}<div class="layer-mask" data-mask-id="${escapeHtml(mask.id)}" data-mask-layer="${escapeHtml(mask.name)}" data-mask-type="${escapeHtml(maskType)}" style="${style}">`,
+        ...rendered,
+        `${indent}</div>`
+      ].join('\n')
+    );
+  };
+
+  for (const child of parent.children) {
+    if (isActiveVectorMask(child)) {
+      flushMask();
+      state.maskLayers.push({ id: child.id, name: child.name, maskType: child.maskType || 'ALPHA' });
+      active = { mask: child, targets: [] };
+      continue;
+    }
+    if (active) {
+      active.targets.push(child);
+    } else {
+      const rendered = renderLayer(child, depth, state);
+      if (rendered) output.push(rendered);
+    }
+  }
+  flushMask();
+  return output;
+}
+
 /** 普通图层与 stage 共用的内部标记：背景、图片填充、虚线描边、子层。 */
 function elementInnerMarkup(
   node: NodeSnapshot,
@@ -919,7 +1072,7 @@ function elementInnerMarkup(
   const image = imageFillMarkup(node, state.assets, indent);
   // 整块贴图的子树已经烘进位图；虚线描边对整块贴图层没有意义（位图里已经画好）。
   const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
-  const children = node.isFlat ? [] : node.children.map(child => renderLayer(child, depth + 1, state)).filter(Boolean);
+  const children = node.isFlat ? [] : renderChildren(node, depth + 1, state);
   return [
     ...(background.markup ? [background.markup] : []),
     ...(image ? [image] : []),
@@ -1069,6 +1222,8 @@ function renderMetadata(
   fonts: EmbeddedFont[],
   assets: number,
   flatLayers: { name: string; reason: string }[],
+  maskLayers: { id: string; name: string; maskType: string }[],
+  compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[],
   modelLayers: ModelLayerReport[],
   hiddenLayers: string[],
   skippedLayers: string[],
@@ -1087,6 +1242,10 @@ function renderMetadata(
     assets,
     // 整块贴图层：告诉接手的人哪些元素内部不可拆，以及为什么。
     flatLayers: flatLayers.map(layer => ({ name: layer.name, reason: layer.reason })),
+    // 已保留的蒙版：蒙版节点自身不在 DOM 前景，而是作为静态 .layer-mask 裁切后续同级。
+    maskLayers,
+    // 兼容性缺项：暂不支持的蒙版类型等。
+    compatIssues,
     // 3D 模型层（#106）：记录每个模型的渲染状态与动画摘要；运行期失败会就地回写。
     modelLayers: modelLayers.map(layer => ({
       id: layer.id,
@@ -1137,10 +1296,14 @@ function styleSheet(
   colors: ColorRegistry,
   fontVariables: FontRegistry,
   fonts: EmbeddedFont[],
-  assetDeclarations: string[] = []
+  assetDeclarations: string[] = [],
+  masks: MaskRegistry = new Map()
 ): string {
   const colorDeclarations = [...colors.values()]
     .map(({ name, css }) => `    ${name}: ${css};`)
+    .join('\n');
+  const maskDeclarations = [...masks.values()]
+    .map(({ name, uri }) => `    ${name}: ${uri};`)
     .join('\n');
   const fontDeclarations = [...fontVariables.values()]
     .map(({ name, family }) => `    ${name}: ${cssString(family)};`)
@@ -1160,6 +1323,7 @@ function styleSheet(
     --rail: #1d1d21;
     --rail-block: #242429;
 ${assetDeclarations.length > 0 ? `    /* 内嵌素材：同一张图只声明一次，元素只通过变量引用。 */\n${assetDeclarations.join('\n')}` : ''}
+${maskDeclarations ? `    /* 内嵌矢量蒙版：静态容器通过变量引用，蒙版节点自身不作为前景渲染。 */\n${maskDeclarations}` : ''}
     /* 设计稿颜色：同一颜色只声明一次，元素只通过变量引用。 */
 ${colorDeclarations ? colorDeclarations : '    /* 这屏没有用到需要变量化的颜色。 */'}
     /* 设计稿字体：文本图层只引用字体变量，变量指向内嵌的字体家族。 */
@@ -1374,7 +1538,12 @@ const SCRIPT = `
   function relayout(parent, dw, dh, scaleX, scaleY) {
     Array.prototype.forEach.call(parent.children, function (child) {
       var base = typeof child.__baseIndex === 'number' ? BASE[child.__baseIndex] : null;
-      if (!base) return;
+      if (!base) {
+        if (child.classList && child.classList.contains('layer-mask')) {
+          relayout(child, dw, dh, scaleX, scaleY);
+        }
+        return;
+      }
       var ch = child.getAttribute('data-ch') || 'MIN';
       var cv = child.getAttribute('data-cv') || 'MIN';
       var x = base.x;
@@ -1572,7 +1741,9 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     skippedLayers: [],
     flatLayers: [],
     degradedPaints: [],
+    maskLayers: [],
     colors: new Map(),
+    masks: new Map(),
     fontPlan,
     fontVariables: new Map(),
     assets,
@@ -1584,7 +1755,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
   };
   const version = meta.promptVersion || PROMPT_VERSION;
 
-  // 先渲染图层：颜色变量、字体变量、填充降级与 3D 模型都在渲染过程中收集。
+  // 先渲染图层：颜色变量、蒙版变量、字体变量、填充降级与 3D 模型都在渲染过程中收集。
   const stageHtml = renderStage(root, state);
 
   // 未挂在图层节点上的独立模型失败（例如调用方直接传入）：同样记入失败清单。
@@ -1604,9 +1775,9 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     }
   }
 
-  // 缺项由五份清单一次性派生：素材、节点导出、填充降级、字体子集化失败、3D 模型失败。
+  // 缺项由六份清单一次性派生：素材、节点导出、填充降级、字体子集化失败、兼容性缺项、3D 模型失败。
   // 「未匹配字族」只在面板报告里列出（#59），不算缺项；同一批数据不再反复过滤。
-  const issueCounts: Record<ReportIssueKind, number> = { asset: 0, node: 0, paint: 0, font: 0, model: 0 };
+  const issueCounts: Record<ReportIssueKind, number> = { asset: 0, node: 0, paint: 0, font: 0, compat: 0, model: 0 };
   const issues: ReportIssue[] = [];
   const addIssue = (kind: ReportIssueKind, name: string, reason: string): void => {
     issues.push({ kind, name, reason });
@@ -1622,12 +1793,24 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       `字体子集化失败，已降级为系统字体：${failure.reason}`
     );
   }
+  const compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[] = [];
+  for (const item of input.compatIssues ?? []) {
+    const kind = item.kind === 'model' ? 'model' : 'compat';
+    const entry: { id?: string; name: string; reason: string; kind: 'compat' | 'model' } = {
+      name: item.name,
+      reason: item.reason,
+      kind
+    };
+    if (item.id) entry.id = item.id;
+    compatIssues.push(entry);
+    addIssue('compat', item.name, item.reason);
+  }
   for (const failure of state.visibleModelFailures) addIssue('model', failure.name, failure.reason);
   const complete = issues.length === 0;
 
   const usedFamilies = new Set([...state.fontVariables.values()].map(entry => entry.family.trim().toLowerCase()));
   const usedFonts = (input.fonts ?? []).filter(font => usedFamilies.has(font.family.trim().toLowerCase()));
-  const style = styleSheet(root.w, root.h, state.colors, state.fontVariables, usedFonts, assets.declarations);
+  const style = styleSheet(root.w, root.h, state.colors, state.fontVariables, usedFonts, assets.declarations, state.masks);
 
   const html = [
     '<!DOCTYPE html>',
@@ -1659,6 +1842,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       usedFonts,
       assets.count,
       state.flatLayers,
+      state.maskLayers,
+      compatIssues,
       state.modelLayers,
       state.hiddenLayers,
       state.skippedLayers,
@@ -1687,6 +1872,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       missingAssets: assets.missingAssets,
       nodeExportFailures: assets.nodeExportFailures,
       degradedPaints: state.degradedPaints,
+      maskLayers: state.maskLayers,
+      compatIssues,
       modelLayers: state.modelLayers,
       modelFailures: state.visibleModelFailures,
       hiddenLayers: state.hiddenLayers,

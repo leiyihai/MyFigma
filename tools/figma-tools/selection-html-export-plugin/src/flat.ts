@@ -57,6 +57,10 @@ export type FlatNodeFacts = {
   type: string;
   blendMode?: string;
   isMask?: boolean;
+  /** 该蒙版已被生成器支持为 DOM 蒙版（如矢量 Alpha 蒙版），不触发整块贴图且受祖先保护。 */
+  supportedMask?: boolean;
+  /** 保护子树不被祖先的自动整块贴图吞掉（如支持蒙版／混合／模型层）；显式 #flat 仍优先。 */
+  protectDom?: boolean;
   /** 图层是否可见；不可见图层既不需要保真，也不能当位图边界。 */
   visible?: boolean;
   /** Figma 的 rotation（度，逆时针为正）。 */
@@ -117,7 +121,7 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
   };
 
   if (isAbnormalBlendMode(node.blendMode)) add(`图层混合模式「${node.blendMode}」`);
-  if (node.isMask === true) add('图层蒙版');
+  if (node.isMask === true && node.supportedMask !== true) add('图层蒙版');
   if (node.type === 'BOOLEAN_OPERATION') add('布尔组合形状');
 
   const effects = node.effects ?? [];
@@ -203,6 +207,18 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
   };
   collect(root, 0, null);
 
+  // 含受保护动态结构（如支持蒙版）的祖先不能被自动整块贴图选中吞掉；显式 #flat 仍在第一遍优先。
+  const protectedAncestors = new Set<string>();
+  for (const node of order) {
+    if (node.visible === false) continue;
+    if (node.supportedMask !== true && node.protectDom !== true) continue;
+    let cursor: FlatNodeFacts | null = node;
+    while (cursor) {
+      protectedAncestors.add(cursor.id);
+      cursor = parents.get(cursor.id) ?? null;
+    }
+  }
+
   const skipped: FlatSkip[] = [];
   const skip = (node: FlatNodeFacts, reason: string): void => {
     if (skipped.some(entry => entry.id === node.id)) return;
@@ -280,8 +296,8 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
         domAncestor = cursor;
         break;
       }
-      if (containsModel.has(cursor.id)) {
-        // 祖先子树里有 3D 模型层（#106）：自动整块不能选这个祖先把它吞掉。
+      if (containsModel.has(cursor.id) || protectedAncestors.has(cursor.id)) {
+        // 祖先包含受保护的动态结构（如 3D 模型或支持的蒙版），不能把整棵子树吞进位图，停在它的下一层。
         boundary = below;
         break;
       }
