@@ -219,6 +219,8 @@ export type NodeSnapshot = {
   maskType?: string;
   /** 可还原蒙版的矢量轮廓数据（纯对象，可跨线程序列化）。 */
   maskShape?: SnapshotMaskShape;
+  /** 非蒙版自定义矢量形状（VECTOR／STAR／POLYGON／LINE）的轮廓路径，导出为内联 SVG。 */
+  vectorPaths?: SnapshotVectorPath[];
   isFlat?: boolean;
   flatReason?: string;
   stroke?: SnapshotStroke | null;
@@ -1493,6 +1495,52 @@ function recordBlendAndCompat(
   }
 }
 
+/** 自定义矢量轮廓节点（如十字加号、箭头图标）用内联 SVG 渲染，避免退化成实心矩形块。 */
+function isInlineVectorLayer(node: NodeSnapshot): boolean {
+  return (
+    !node.isFlat &&
+    !node.imageHash &&
+    !node.text &&
+    !node.model &&
+    node.children.length === 0 &&
+    Array.isArray(node.vectorPaths) &&
+    node.vectorPaths.length > 0
+  );
+}
+
+function vectorFillCss(node: NodeSnapshot, colors: ColorRegistry): string {
+  const fills = node.fills && node.fills.length > 0 ? node.fills : node.fill ? [node.fill] : [];
+  if (fills.length === 0) return 'none';
+  const top = fills[fills.length - 1];
+  if (top.type === 'SOLID') return `var(${solidColorVariable(colors, top)})`;
+  if (top.stops.length > 0) {
+    const stop = top.stops[0];
+    return `var(${colorVariable(colors, { ...stop.color, a: stop.color.a * (top.opacity ?? 1) })})`;
+  }
+  return 'none';
+}
+
+function renderInlineVectorSvg(node: NodeSnapshot, colors: ColorRegistry, indent: string): string {
+  const w = Math.max(1, node.w);
+  const h = Math.max(1, node.h);
+  const fill = vectorFillCss(node, colors);
+  const stroke = node.stroke && node.stroke.weight > 0 ? node.stroke : null;
+  const strokeAttrs = stroke
+    ? ` stroke="${escapeHtml(`var(${solidColorVariable(colors, stroke.paint)})`)}" stroke-width="${px(stroke.weight)}" stroke-linejoin="round"${
+        stroke.dashPattern && stroke.dashPattern.length > 0
+          ? ` stroke-dasharray="${stroke.dashPattern.map(px).join(' ')}"`
+          : ''
+      }`
+    : '';
+  const paths = (node.vectorPaths ?? [])
+    .map(path => {
+      const rule = path.windingRule === 'EVENODD' ? 'evenodd' : 'nonzero';
+      return `<path d="${escapeHtml(path.data)}" fill="${escapeHtml(fill)}" fill-rule="${rule}"${strokeAttrs}/>`;
+    })
+    .join('');
+  return `${indent}<svg class="layer-svg" viewBox="0 0 ${px(w)} ${px(h)}" width="100%" height="100%" aria-hidden="true" style="display:block;overflow:visible">${paths}</svg>`;
+}
+
 function renderLayer(node: NodeSnapshot, ctx: RenderContext): string {
   const { depth, state, liftedBlend } = ctx;
   // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
@@ -1511,6 +1559,17 @@ function renderLayer(node: NodeSnapshot, ctx: RenderContext): string {
   state.layers += 1;
   recordDegradedFill(node, state);
   recordBlendAndCompat(node, state, nodeCtx.effectivelyVisible);
+  if (isInlineVectorLayer(node)) {
+    const styleNode: NodeSnapshot = { ...node, fill: null, fills: [], stroke: undefined };
+    const svg = renderInlineVectorSvg(node, state.colors, '  '.repeat(depth + 1));
+    return renderElement({
+      node,
+      depth,
+      className: layerClass(node, 'layer'),
+      style: layerStyle(styleNode, state.colors, { liftedBlend }),
+      inner: [svg]
+    });
+  }
   const background = backgroundFor(node, state.colors, '  '.repeat(depth + 1));
   const modelPart = prepareModelLayer(node, nodeCtx);
   const inner = elementInnerMarkup(node, nodeCtx, background);

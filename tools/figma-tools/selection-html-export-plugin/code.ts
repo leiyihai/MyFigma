@@ -904,6 +904,13 @@ function snapshotNode(
     if (!mask.supported && mask.compatReason) {
       compatIssues.push({ reason: mask.compatReason, feature: 'mask' });
     }
+  } else if (
+    !imageHash &&
+    snapshot.children.length === 0 &&
+    (node.type === 'VECTOR' || node.type === 'STAR' || node.type === 'POLYGON' || node.type === 'LINE')
+  ) {
+    const paths = readVectorPaths(node);
+    if (paths.length > 0) snapshot.vectorPaths = paths;
   }
 
   const text = readText(node);

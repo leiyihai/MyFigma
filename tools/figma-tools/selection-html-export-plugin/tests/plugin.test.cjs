@@ -1005,6 +1005,41 @@ test('未裁剪子树内容超出框顶边时，整块贴图按 absoluteRenderBo
   assert.equal(item.height, 72);
 });
 
+test('非蒙版 VECTOR 路径节点（如绿色加号）拍入 vectorPaths 并在导出稿中渲染为内联 SVG，而非实心方块', async () => {
+  const writes = [];
+  const plus = makeNode({
+    id: '1:9',
+    type: 'VECTOR',
+    name: '可购买标识',
+    x: 52,
+    y: 22,
+    width: 14,
+    height: 14,
+    fills: [solid(0.18, 0.95, 0.16)],
+    strokes: [solid(0, 0, 0)],
+    strokeWeight: 1,
+    vectorPaths: [{ windingRule: 'NONZERO', data: 'M5 0H9V5H14V9H9V14H5V9H0V5H5V0Z' }]
+  }, writes);
+  const frame = makeNode({
+    id: '1:1', type: 'FRAME', name: '货币栏', x: 0, y: 0, width: 120, height: 60,
+    fills: [solid(0.1, 0.1, 0.1)], children: [plus]
+  }, writes);
+  plus.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+  const plusSnap = root.children[0];
+  assert.deepEqual(plusSnap.vectorPaths, [{ windingRule: 'NONZERO', data: 'M5 0H9V5H14V9H9V14H5V9H0V5H5V0Z' }]);
+
+  const { generateExport } = require('../dist/generator.cjs');
+  const out = generateExport({ root, meta: { sourceName: 't', pageName: 'p', exportedAt: '2026-01-01T00:00:00.000Z', promptVersion: 'v4' } });
+  assert.match(out.html, /<svg class="layer-svg" viewBox="0 0 14 14"/);
+  assert.match(out.html, /d="M5 0H9V5H14V9H9V14H5V9H0V5H5V0Z"/);
+  const plusDiv = out.html.match(/<div class="layer" data-layer="可购买标识"[^>]*>/)[0];
+  assert.doesNotMatch(plusDiv, /background-color:/, '外层 div 不再画成实心绿色方块');
+});
+
 test('角度渐变被 #dom 覆盖时不再静默降级：快照带降级原因，颜色按首色标近似', async () => {
   const writes = [];
   const gradient = makeNode({
