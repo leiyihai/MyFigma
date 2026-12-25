@@ -4,10 +4,12 @@ import type {
   ExportMeta,
   NodeKind,
   NodeSnapshot,
+  SnapshotBooleanOperation,
   SnapshotCompatIssue,
   SnapshotEffect,
   SnapshotFill,
   SnapshotGradientFill,
+  SnapshotMaskChild,
   SnapshotMaskShape,
   SnapshotModelRef,
   SnapshotRGBA,
@@ -264,27 +266,94 @@ function readVectorPaths(node: SceneNode): SnapshotVectorPath[] {
   return paths;
 }
 
+const BOOLEAN_OPS = new Set<SnapshotBooleanOperation>(['UNION', 'SUBTRACT', 'INTERSECT', 'EXCLUDE']);
+
+function readBooleanOp(node: SceneNode): SnapshotBooleanOperation | null {
+  const op = (node as Partial<BooleanOperationNode>).booleanOperation;
+  return typeof op === 'string' && BOOLEAN_OPS.has(op as SnapshotBooleanOperation)
+    ? (op as SnapshotBooleanOperation)
+    : null;
+}
+
 /**
- * 检查蒙版节点：#104 支持矢量 Alpha 蒙版（直接读 vectorPaths，不走会返回 1×1 透明图的 exportAsync）。
- * 布尔组合蒙版、非 ALPHA 蒙版或缺少轮廓的蒙版记入 compatReason，由调用方按可见性决定是否报缺项。
+ * 递归从布尔组合节点提取可序列化的蒙版形状（#105）。
+ * Figma 布尔节点自身的 vectorPaths 往往为 null，此时从可见子矢量（或嵌套布尔）提取轮廓，
+ * 并把子层坐标相对布尔节点原点归一（Figma 布尔子层的 x/y/relativeTransform 位于父 Frame 坐标系）。
+ */
+function readBooleanMaskShape(node: SceneNode): { shape?: SnapshotMaskShape; reason?: string } {
+  const ownPaths = readVectorPaths(node);
+  if (ownPaths.length > 0) {
+    return { shape: { kind: 'paths', paths: ownPaths } };
+  }
+  const op = readBooleanOp(node);
+  if (!op) {
+    const rawOp = (node as Partial<BooleanOperationNode>).booleanOperation ?? 'UNKNOWN';
+    return { reason: `布尔组合蒙版（${String(rawOp)}）操作类型暂不支持` };
+  }
+  const visibleChildren = childrenOf(node).filter(child => child.visible !== false);
+  if (visibleChildren.length === 0) {
+    return { reason: `布尔组合蒙版（${op}）缺少可见子轮廓，无法还原` };
+  }
+  const origin: CoordOffset = { x: finite(node.x), y: finite(node.y) };
+  const resultChildren: SnapshotMaskChild[] = [];
+  for (const child of visibleChildren) {
+    let childShape: SnapshotMaskShape;
+    if (child.type === 'BOOLEAN_OPERATION') {
+      const nested = readBooleanMaskShape(child);
+      if (!nested.shape) return { reason: nested.reason };
+      childShape = nested.shape;
+    } else {
+      const paths = readVectorPaths(child);
+      if (paths.length === 0) {
+        return {
+          reason: `布尔组合蒙版（${op}）包含非矢量或缺少 vectorPaths 的子层「${child.name}」（${child.type}），无法还原`
+        };
+      }
+      childShape = { kind: 'paths', paths };
+    }
+    const entry: SnapshotMaskChild = {
+      x: finite(child.x) - origin.x,
+      y: finite(child.y) - origin.y,
+      w: finite(child.width),
+      h: finite(child.height),
+      shape: childShape
+    };
+    const matrix = readCssTransform(child, origin);
+    if (matrix) entry.transform = matrix;
+    resultChildren.push(entry);
+  }
+  return { shape: { kind: 'boolean', operation: op, children: resultChildren } };
+}
+
+/**
+ * 检查蒙版节点：#104 支持矢量 Alpha 蒙版，#105 支持布尔组合 Alpha 蒙版（从子矢量路径构建，
+ * 不走会返回 1×1 透明图的 exportAsync）。非 ALPHA 蒙版或缺少轮廓的蒙版记入 compatReason，
+ * 由调用方按可见性决定是否报缺项。
  */
 function inspectMask(node: SceneNode): MaskInspection | null {
   if ((node as { isMask?: unknown }).isMask !== true) return null;
   const rawType = (node as { maskType?: unknown }).maskType;
   const maskType = typeof rawType === 'string' && rawType ? rawType : 'ALPHA';
-  if (node.type === 'BOOLEAN_OPERATION') {
-    const op = (node as Partial<BooleanOperationNode>).booleanOperation ?? 'UNKNOWN';
-    return {
-      supported: false,
-      maskType,
-      compatReason: `布尔组合蒙版（${op}）暂不支持，已降级处理`
-    };
-  }
   if (maskType !== 'ALPHA') {
     return {
       supported: false,
       maskType,
-      compatReason: `蒙版类型「${maskType}」暂不支持，仅支持 ALPHA 矢量蒙版`
+      compatReason: `蒙版类型「${maskType}」暂不支持，仅支持 ALPHA 矢量／布尔蒙版`
+    };
+  }
+  if (node.type === 'BOOLEAN_OPERATION') {
+    const parsed = readBooleanMaskShape(node);
+    if (!parsed.shape) {
+      return {
+        supported: false,
+        maskType,
+        compatReason: parsed.reason ?? '布尔组合蒙版无法还原，已降级处理'
+      };
+    }
+    return {
+      supported: true,
+      maskType,
+      maskShape: parsed.shape
     };
   }
   const paths = readVectorPaths(node);

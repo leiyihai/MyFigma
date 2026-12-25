@@ -123,7 +123,7 @@ export function flatReasonsOf(node: FlatNodeFacts): string[] {
   };
 
   if (node.isMask === true && node.supportedMask !== true) add('图层蒙版');
-  if (node.type === 'BOOLEAN_OPERATION') add('布尔组合形状');
+  if (node.type === 'BOOLEAN_OPERATION' && node.supportedMask !== true) add('布尔组合形状');
 
   const effects = node.effects ?? [];
   const blurs = effects.filter(isBlurEffect);

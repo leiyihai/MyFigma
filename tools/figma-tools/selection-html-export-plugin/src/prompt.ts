@@ -1,5 +1,5 @@
 /**
- * 固化提示词：随每份导出稿写入的说明，分七段。
+ * 固化提示词：随每份导出稿写入的说明，分八段。
  * 同一份文案写两处——HTML 顶部注释（给 AI，页面上不可见）、
  * 元数据里的版本号。改文案必须升版本号，否则旧文件无法追溯。
  *
@@ -7,12 +7,12 @@
  */
 export type PromptSection = { title: string; lines: string[] };
 
-export const PROMPT_VERSION = 'v3';
+export const PROMPT_VERSION = 'v4';
 
 /**
  * 固化提示词的纯文本形态：面板「复制提示词」与导出稿顶部注释都直接用它，
  * 因此复制出来的内容与文件里固化的那段说明逐字一致，不需要在两处各写一份文案。
- * 七段标题与正文都来自 `PROMPT_SECTIONS`，改文案仍然只改一处。
+ * 八段标题与正文都来自 `PROMPT_SECTIONS`，改文案仍然只改一处。
  */
 export function promptText(version: string = PROMPT_VERSION): string {
   const lines = [`固化提示词 ${version}`];
@@ -52,6 +52,9 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
       '约束写在图层的 data-ch／data-cv 上：MIN 保持左边距、CENTER 保持中心、MAX 保持右边距、STRETCH 跟着拉伸、SCALE 按比例缩放；没有这两个属性的图层按左上对齐，位置与尺寸不变。',
       '带 data-kind="GROUP" 的组按 Figma 的行为整体缩放子层，而不是逐个套约束。',
       '每个图层是一个绝对定位元素，带 data-layer（Figma 图层名）与 data-node-id（Figma 节点 ID）；子图层坐标相对父图层。',
+      '混合模式图层带 data-blend（如 color-dodge、screen、plus-lighter）与对应 mix-blend-mode；不要随意在祖先元素加 isolation、opacity 或 transform，以免切断子层对外部底图的混合。',
+      '矢量与布尔 Alpha 蒙版以静态容器 .layer-mask（带 data-mask-id、data-mask-layer、data-mask-type，布尔组合或混合提升时另带 data-mask-op／data-mask-blend）包住后续同级；蒙版节点自身不画成前景，也不带 data-node-id。',
+      '3D 模型层带 data-model="1" 与 data-model-state（pending／playing／static／unplayed／error），内含 .model-canvas 与降级预览图／.model-diagnostic；加载失败层会明确标 error，不当成正常静态模型。',
       '位置与尺寸一律写死的 px，不用流式布局，也不要换成百分比。',
       '根元素上声明了设计宽度与设计高度两个 CSS 自定义属性，缩放脚本按它们换算。'
     ]
@@ -62,7 +65,8 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
       '只在这份静态稿上叠加交互：按钮态、页签、弹窗可以先做成默认不显示，但首屏渲染必须与设计稿一致。',
       '动效时长参考：轻量反馈 120–160 ms；面板与弹窗 200–260 ms；页面级转场 280–360 ms。',
       '缓动参考：进入用 ease-out（cubic-bezier(0.16, 1, 0.3, 1)），退出用 ease-in（cubic-bezier(0.4, 0, 1, 1)），位移与缩放不要用线性。',
-      '不要改写已有的等比缩放逻辑；新增交互写在同一段脚本里，按功能分块并加注释。'
+      '不要改写已有的等比缩放逻辑；新增交互写在同一段脚本里，按功能分块并加注释。',
+      '编排动效（移动门扇、调整光效透明度、旋转边框高光旋转点）时，按 data-node-id、data-layer 或 data-blend 定位目标图层并改其 transform／opacity；保持 .layer-mask 静态不动，只动其内部子层，不要破坏源嵌套与 data-node-id。'
     ]
   },
   {
@@ -86,6 +90,7 @@ export const PROMPT_SECTIONS: readonly PromptSection[] = [
     title: '7. 元数据指引',
     lines: [
       '文件末尾的 JSON 元数据（id 为 export-metadata）记录源文件显示名、页面名、Frame 名称与尺寸、导出时间、图层数与提示词版本。',
+      '元数据同时列出 blendLayers、maskLayers、modelLayers、flatLayers 与按层 compatIssues／issues，接手前先核对哪些动态层已保留、哪些已整块贴图或存在兼容缺项。',
       '元数据里没有 Figma 链接：拿到文件的人通常没有源文件权限，链接对他们没有意义。',
       '追溯旧文件时先看元数据里的导出时间与提示词版本，再对照文末的变更记录。'
     ]

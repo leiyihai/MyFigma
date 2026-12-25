@@ -93,11 +93,30 @@ export type SnapshotVectorPath = {
   data: string;
 };
 
-/** 蒙版形状快照：#104 支持矢量路径集合，后续 #105 可在此扩展布尔组合。 */
-export type SnapshotMaskShape = {
-  kind: 'paths';
-  paths: SnapshotVectorPath[];
+/** 布尔蒙版支持的操作类型（#105）。 */
+export type SnapshotBooleanOperation = 'UNION' | 'SUBTRACT' | 'INTERSECT' | 'EXCLUDE';
+
+/** 布尔蒙版的子形状：坐标已相对所属布尔节点原点归一。 */
+export type SnapshotMaskChild = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  transform?: CssMatrix;
+  shape: SnapshotMaskShape;
 };
+
+/** 蒙版形状快照：#104 支持矢量路径集合，#105 扩展布尔组合。 */
+export type SnapshotMaskShape =
+  | {
+      kind: 'paths';
+      paths: SnapshotVectorPath[];
+    }
+  | {
+      kind: 'boolean';
+      operation: SnapshotBooleanOperation;
+      children: SnapshotMaskChild[];
+    };
 
 /**
  * 主线程在这一层发现的兼容缺项（#103）：例如投影／模糊效果的 `blendMode` 不是普通模式，
@@ -212,6 +231,15 @@ export type NodeSnapshot = {
   children: NodeSnapshot[];
 };
 
+/** 已保留为 DOM 蒙版的节点摘要（#104／#105）。 */
+export type MaskLayerReport = {
+  id: string;
+  name: string;
+  maskType: string;
+  booleanOperation?: SnapshotBooleanOperation;
+  blendMode?: string;
+};
+
 /** 3D 模型层在报告与元数据里的状态摘要（#106）。 */
 export type ModelLayerReport = {
   id: string;
@@ -261,8 +289,8 @@ export type ExportReport = {
   modelLayers: ModelLayerReport[];
   /** 3D 模型读取/解包/校验失败（#106）：可见层的失败会进入 issues 并置 complete=false。 */
   modelFailures: ModelIssue[];
-  /** 已保留为 DOM 蒙版的节点（蒙版自身不画成前景，#104）。 */
-  maskLayers: { id: string; name: string; maskType: string }[];
+  /** 已保留为 DOM 蒙版的节点（蒙版自身不画成前景，#104／#105）。 */
+  maskLayers: MaskLayerReport[];
   /** 兼容性缺项（如暂不支持的蒙版类型、布尔蒙版等，#104）。 */
   compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[];
   hiddenLayers: string[];
@@ -700,23 +728,24 @@ function clipParts(node: NodeSnapshot): string[] {
   return parts;
 }
 
-/** 已支持的图层混合模式写成 CSS；不支持的模式不写（由 recordBlendAndCompat 逐层报缺项）。 */
-function blendModeParts(node: NodeSnapshot): string[] {
+/** 已支持的图层混合模式写成 CSS；若已提升到祖先蒙版容器，内层不再重复写 mix-blend-mode。 */
+function blendModeParts(node: NodeSnapshot, liftedBlend?: string): string[] {
   const css = layerBlendCss(node.blendMode);
-  return css ? [`mix-blend-mode:${css}`] : [];
+  if (!css || css === liftedBlend) return [];
+  return [`mix-blend-mode:${css}`];
 }
 
 /** 普通图层的行内样式：几何、圆角／裁剪、旋转、混合模式、背景、描边投影与模糊。 */
 function layerStyle(
   node: NodeSnapshot,
   colors: ColorRegistry,
-  options: { stage?: boolean; background?: Background } = {}
+  options: { stage?: boolean; background?: Background; liftedBlend?: string } = {}
 ): string {
   const parts = [
     ...positionParts(node),
     ...clipParts(node),
     ...rotationParts(node, options),
-    ...blendModeParts(node),
+    ...blendModeParts(node, options.liftedBlend),
     ...(options.background ?? backgroundFor(node, colors)).parts,
     ...boxShadowParts(node, colors),
     ...filterParts(node)
@@ -815,7 +844,8 @@ function renderTextLayer(
   node: NodeSnapshot,
   depth: number,
   state: RenderState,
-  effectivelyVisible = true
+  effectivelyVisible = true,
+  liftedBlend?: string
 ): string {
   if (!node.visible) state.hiddenLayers.push(node.name);
   state.layers += 1;
@@ -835,7 +865,7 @@ function renderTextLayer(
     nowrap ? 'white-space:pre' : 'white-space:pre-wrap',
     ...(autoWidth ? ['width:auto'] : []),
     ...rotationParts(node),
-    ...blendModeParts(node)
+    ...blendModeParts(node, liftedBlend)
   ];
   if (truncate) {
     parts.push('overflow:hidden');
@@ -891,42 +921,168 @@ function maskVariable(masks: MaskRegistry, svg: string): string {
   return name;
 }
 
-/** 只有可见且带矢量路径轮廓的 ALPHA 蒙版才在生成器里生成 DOM 蒙版容器。 */
-function isActiveVectorMask(node: NodeSnapshot): boolean {
+/** 校验蒙版形状是否非空有效（支持矢量路径集合与布尔组合，#104／#105）。 */
+function hasValidMaskShape(shape: SnapshotMaskShape | undefined): boolean {
+  if (!shape) return false;
+  if (shape.kind === 'paths') return shape.paths.length > 0;
+  if (shape.kind === 'boolean') {
+    return shape.children.length > 0 && shape.children.every(child => hasValidMaskShape(child.shape));
+  }
+  return false;
+}
+
+/** 只有可见且带有效轮廓的 ALPHA 蒙版才在生成器里生成 DOM 蒙版容器。 */
+function isActiveAlphaMask(node: NodeSnapshot): boolean {
   return (
     node.visible === true &&
     node.isMask === true &&
     node.maskType === 'ALPHA' &&
-    node.maskShape?.kind === 'paths' &&
-    node.maskShape.paths.length > 0
+    hasValidMaskShape(node.maskShape)
   );
 }
 
-/** 把矢量蒙版的路径集拼成白色填充的 SVG，供 CSS mask-image (mask-mode: alpha) 使用。 */
+type MaskSvgContext = {
+  defs: string[];
+  nextId: number;
+  minX: number;
+  minY: number;
+  boxW: number;
+  boxH: number;
+};
+
+function wrapMaskChild(child: SnapshotMaskChild, inner: string): string {
+  if (child.transform) {
+    const [a, b, c, d, e, f] = child.transform.map(value => fixed(value, 4));
+    return `<g transform="matrix(${a} ${b} ${c} ${d} ${e} ${f})">${inner}</g>`;
+  }
+  if (Math.abs(child.x) > 1e-4 || Math.abs(child.y) > 1e-4) {
+    return `<g transform="translate(${fixed(child.x, 3)} ${fixed(child.y, 3)})">${inner}</g>`;
+  }
+  return inner;
+}
+
+function renderMaskShapeMarkup(
+  shape: SnapshotMaskShape,
+  ctx: MaskSvgContext,
+  fillColor: '#fff' | '#000' = '#fff'
+): string {
+  if (shape.kind === 'paths') {
+    return shape.paths
+      .map(entry => {
+        const fillRule = entry.windingRule === 'EVENODD' ? 'evenodd' : 'nonzero';
+        return `<path d="${escapeHtml(entry.data)}" fill="${fillColor}" fill-rule="${fillRule}"/>`;
+      })
+      .join('');
+  }
+
+  const children = shape.children;
+  if (children.length === 0) return '';
+
+  const maskAttrs = `maskUnits="userSpaceOnUse" x="${fixed(ctx.minX, 3)}" y="${fixed(ctx.minY, 3)}" width="${fixed(ctx.boxW, 3)}" height="${fixed(ctx.boxH, 3)}"`;
+  const fullWhiteRect = `<rect x="${fixed(ctx.minX, 3)}" y="${fixed(ctx.minY, 3)}" width="${fixed(ctx.boxW, 3)}" height="${fixed(ctx.boxH, 3)}" fill="#fff"/>`;
+
+  if (shape.operation === 'UNION') {
+    return children
+      .map(child => wrapMaskChild(child, renderMaskShapeMarkup(child.shape, ctx, fillColor)))
+      .join('');
+  }
+
+  if (shape.operation === 'SUBTRACT') {
+    const base = wrapMaskChild(children[0], renderMaskShapeMarkup(children[0].shape, ctx, fillColor));
+    if (children.length === 1) return base;
+    const cutters = children
+      .slice(1)
+      .map(child => wrapMaskChild(child, renderMaskShapeMarkup(child.shape, ctx, '#000')))
+      .join('');
+    const id = `bm-${ctx.nextId++}`;
+    ctx.defs.push(`<mask id="${id}" ${maskAttrs}>${fullWhiteRect}${cutters}</mask>`);
+    return `<g mask="url(#${id})">${base}</g>`;
+  }
+
+  if (shape.operation === 'INTERSECT') {
+    let current = wrapMaskChild(children[0], renderMaskShapeMarkup(children[0].shape, ctx, fillColor));
+    for (let i = 1; i < children.length; i += 1) {
+      const clipShape = wrapMaskChild(children[i], renderMaskShapeMarkup(children[i].shape, ctx, '#fff'));
+      const id = `bm-${ctx.nextId++}`;
+      ctx.defs.push(`<mask id="${id}" ${maskAttrs}>${clipShape}</mask>`);
+      current = `<g mask="url(#${id})">${current}</g>`;
+    }
+    return current;
+  }
+
+  // EXCLUDE (XOR): 逐项折叠 A ⊕ B = (A \ B) ∪ (B \ A)。
+  const renderExcludePair = (
+    leftWhite: string,
+    leftBlack: string,
+    rightWhite: string,
+    rightBlack: string
+  ): string => {
+    const idA = `bm-${ctx.nextId++}`;
+    const idB = `bm-${ctx.nextId++}`;
+    ctx.defs.push(`<mask id="${idA}" ${maskAttrs}>${fullWhiteRect}${rightBlack}</mask>`);
+    ctx.defs.push(`<mask id="${idB}" ${maskAttrs}>${fullWhiteRect}${leftBlack}</mask>`);
+    return `<g mask="url(#${idA})">${leftWhite}</g><g mask="url(#${idB})">${rightWhite}</g>`;
+  };
+  let accWhite = wrapMaskChild(children[0], renderMaskShapeMarkup(children[0].shape, ctx, fillColor));
+  let accBlack = wrapMaskChild(children[0], renderMaskShapeMarkup(children[0].shape, ctx, '#000'));
+  for (let i = 1; i < children.length; i += 1) {
+    const nextWhite = wrapMaskChild(children[i], renderMaskShapeMarkup(children[i].shape, ctx, fillColor));
+    const nextBlack = wrapMaskChild(children[i], renderMaskShapeMarkup(children[i].shape, ctx, '#000'));
+    const combinedWhite = renderExcludePair(accWhite, accBlack, nextWhite, nextBlack);
+    if (i < children.length - 1) {
+      const nextWhiteAsBlack = wrapMaskChild(children[i], renderMaskShapeMarkup(children[i].shape, ctx, '#000'));
+      const accWhiteAsBlack = accBlack;
+      accBlack = renderExcludePair(accWhiteAsBlack, accBlack, nextWhiteAsBlack, nextBlack);
+    }
+    accWhite = combinedWhite;
+  }
+  return accWhite;
+}
+
+/** 估算蒙版形状的坐标覆盖范围，确保布尔 SVG <mask> 的 maskUnits 覆盖全部子路径。 */
+function maskShapeBounds(mask: NodeSnapshot): { minX: number; minY: number; boxW: number; boxH: number } {
+  let minX = 0;
+  let minY = 0;
+  let maxX = Math.max(0.001, mask.w);
+  let maxY = Math.max(0.001, mask.h);
+  const expand = (shape: SnapshotMaskShape | undefined, ox: number, oy: number): void => {
+    if (!shape || shape.kind !== 'boolean') return;
+    for (const child of shape.children) {
+      const cx = ox + child.x;
+      const cy = oy + child.y;
+      minX = Math.min(minX, cx);
+      minY = Math.min(minY, cy);
+      maxX = Math.max(maxX, cx + child.w);
+      maxY = Math.max(maxY, cy + child.h);
+      expand(child.shape, cx, cy);
+    }
+  };
+  expand(mask.maskShape, 0, 0);
+  return { minX, minY, boxW: Math.max(0.001, maxX - minX), boxH: Math.max(0.001, maxY - minY) };
+}
+
+/** 把矢量或布尔蒙版的形状拼成白色填充的 SVG，供 CSS mask-image (mask-mode: alpha) 使用。 */
 function buildMaskSvg(
   mask: NodeSnapshot,
   parentW: number,
   parentH: number
 ): { svg: string; posX: number; posY: number; sizeW: number; sizeH: number } {
-  const paths = mask.maskShape?.paths ?? [];
-  const pathMarkup = paths
-    .map(entry => {
-      const fillRule = entry.windingRule === 'EVENODD' ? 'evenodd' : 'nonzero';
-      return `<path d="${escapeHtml(entry.data)}" fill="#fff" fill-rule="${fillRule}"/>`;
-    })
-    .join('');
+  const bounds = maskShapeBounds(mask);
+  const ctx: MaskSvgContext = { defs: [], nextId: 1, ...bounds };
+  const shapeMarkup = mask.maskShape ? renderMaskShapeMarkup(mask.maskShape, ctx, '#fff') : '';
+  const defsMarkup = ctx.defs.length > 0 ? `<defs>${ctx.defs.join('')}</defs>` : '';
 
   if (mask.transform) {
     const [a, b, c, d, e, f] = mask.transform.map(value => fixed(value, 4));
     const vw = Math.max(0.001, parentW);
     const vh = Math.max(0.001, parentH);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fixed(vw, 3)} ${fixed(vh, 3)}" width="${fixed(vw, 3)}" height="${fixed(vh, 3)}"><g transform="matrix(${a} ${b} ${c} ${d} ${e} ${f})">${pathMarkup}</g></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fixed(vw, 3)} ${fixed(vh, 3)}" width="${fixed(vw, 3)}" height="${fixed(vh, 3)}">${defsMarkup}<g transform="matrix(${a} ${b} ${c} ${d} ${e} ${f})">${shapeMarkup}</g></svg>`;
     return { svg, posX: 0, posY: 0, sizeW: vw, sizeH: vh };
   }
 
   const mw = Math.max(0.001, mask.w);
   const mh = Math.max(0.001, mask.h);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fixed(mw, 3)} ${fixed(mh, 3)}" width="${fixed(mw, 3)}" height="${fixed(mh, 3)}">${pathMarkup}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fixed(mw, 3)} ${fixed(mh, 3)}" width="${fixed(mw, 3)}" height="${fixed(mh, 3)}">${defsMarkup}${shapeMarkup}</svg>`;
   return { svg, posX: mask.x, posY: mask.y, sizeW: mw, sizeH: mh };
 }
 
@@ -945,8 +1101,8 @@ type RenderState = {
   blendLayers: { id: string; name: string; mode: string; css: string }[];
   /** 逐层兼容缺项（#103）；隐藏层（含隐藏祖先）不计。 */
   compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[];
-  /** 已保留为静态 CSS mask wrapper 的蒙版（#104）。 */
-  maskLayers: { id: string; name: string; maskType: string }[];
+  /** 已保留为静态 CSS mask wrapper 的蒙版（#104／#105）。 */
+  maskLayers: MaskLayerReport[];
   /** 渲染过程中登记的颜色变量。 */
   colors: ColorRegistry;
   /** 渲染过程中登记的 SVG 蒙版变量（#104）。 */
@@ -1038,10 +1194,61 @@ function renderElement(options: {
   return [opening, ...inner, `${indent}</div>`].join('\n');
 }
 
+/** 判断图层自身是否绘制可见像素（而非纯结构容器如旋转点 Frame）。 */
+function isPaintedNode(node: NodeSnapshot): boolean {
+  if (node.isFlat) return true;
+  if (node.fill || (node.fills && node.fills.length > 0)) return true;
+  if (node.imageHash || node.text || node.model) return true;
+  if (node.stroke && node.stroke.weight > 0) return true;
+  return Boolean(node.effects && node.effects.length > 0);
+}
+
+type MaskBlendPlan =
+  | { kind: 'none' }
+  | { kind: 'lift'; css: string }
+  | { kind: 'mixed'; blockedLayers: { id: string; name: string; css: string }[] };
+
 /**
- * 按 Figma 同级蒙版作用域渲染子层列表（#104）：
+ * 分析被蒙版包裹的子树内混合模式分布（#105）：
+ * CSS `mask-image` 会建立隔离 stacking context，子层 `mix-blend-mode` 看不到蒙版外的底图。
+ * - 若所有可见绘制层共用同一种支持的混合模式（如自动购买边框内的两层 COLOR_DODGE 高光），
+ *   把该 `mix-blend-mode` 提升到静态 `.layer-mask` 本身，内层不再重复写，即可同时保裁切与外部混合；
+ * - 若同一蒙版子树内混用普通绘制层与混合绘制层（或多种不同混合模式），无法单层提升，
+ *   按受影响的混合层记 compatIssues，绝不静默丢弃外部混合语义。
+ */
+function analyzeMaskBlend(targets: NodeSnapshot[]): MaskBlendPlan {
+  const blendModes = new Set<string>();
+  let hasNormalPainted = false;
+  const blendedLayers: { id: string; name: string; css: string }[] = [];
+
+  const walk = (node: NodeSnapshot, inheritedBlend: string | null): void => {
+    if (!node.visible) return;
+    if (isActiveAlphaMask(node)) return;
+    const ownCss = layerBlendCss(node.blendMode);
+    const effective = ownCss ?? inheritedBlend;
+    if (ownCss) {
+      blendedLayers.push({ id: node.id, name: node.name, css: ownCss });
+    }
+    if (isPaintedNode(node)) {
+      if (effective) blendModes.add(effective);
+      else hasNormalPainted = true;
+    }
+    if (node.isFlat) return;
+    for (const child of node.children) walk(child, effective);
+  };
+
+  for (const target of targets) walk(target, null);
+  if (blendModes.size === 0) return { kind: 'none' };
+  if (blendModes.size === 1 && !hasNormalPainted) {
+    return { kind: 'lift', css: [...blendModes][0] };
+  }
+  return { kind: 'mixed', blockedLayers: blendedLayers };
+}
+
+/**
+ * 按 Figma 同级蒙版作用域渲染子层列表（#104／#105）：
  * - 蒙版前的兄弟不受影响；
- * - 遇到可见矢量 Alpha 蒙版时，不把它画成前景，而是开启一个静态 `.layer-mask` 包住后续同级，
+ * - 遇到可见矢量／布尔 Alpha 蒙版时，不把它画成前景，而是开启一个静态 `.layer-mask` 包住后续同级，
  *   直到父级结束或遇到下一个可见蒙版；
  * - 隐藏蒙版不生效，照常保留隐藏结构。
  */
@@ -1049,7 +1256,8 @@ function renderChildren(
   parent: NodeSnapshot,
   depth: number,
   state: RenderState,
-  effectivelyVisible = true
+  effectivelyVisible = true,
+  liftedBlend?: string
 ): string[] {
   const output: string[] = [];
   let active: { mask: NodeSnapshot; targets: NodeSnapshot[] } | null = null;
@@ -1058,20 +1266,43 @@ function renderChildren(
     if (!active) return;
     const { mask, targets } = active;
     active = null;
+    const blendPlan = analyzeMaskBlend(targets);
+    const wrapperBlend = blendPlan.kind === 'lift' ? blendPlan.css : undefined;
+    if (blendPlan.kind === 'mixed' && effectivelyVisible) {
+      for (const layer of blendPlan.blockedLayers) {
+        state.compatIssues.push({
+          id: layer.id,
+          name: layer.name,
+          reason: `图层混合模式「${layer.css}」位于蒙版「${mask.name}」内且与其它混合模式混用，CSS 蒙版隔离导致无法直接与蒙版外底图混合`,
+          kind: 'compat'
+        });
+      }
+    }
     const rendered = targets
-      .map(target => renderLayer(target, depth + 1, state, effectivelyVisible))
+      .map(target => renderLayer(target, depth + 1, state, effectivelyVisible, wrapperBlend ?? liftedBlend))
       .filter(Boolean);
     if (rendered.length === 0) return;
+
+    const maskEntry: MaskLayerReport = {
+      id: mask.id,
+      name: mask.name,
+      maskType: mask.maskType || 'ALPHA'
+    };
+    if (mask.maskShape?.kind === 'boolean') maskEntry.booleanOperation = mask.maskShape.operation;
+    if (wrapperBlend) maskEntry.blendMode = wrapperBlend;
+    state.maskLayers.push(maskEntry);
+
     const { svg, posX, posY, sizeW, sizeH } = buildMaskSvg(mask, parent.w, parent.h);
     const variable = maskVariable(state.masks, svg);
     const wrapW = Math.max(parent.w, posX + sizeW);
     const wrapH = Math.max(parent.h, posY + sizeH);
-    const style = [
+    const styleParts = [
       'position:absolute',
       'left:0px',
       'top:0px',
       `width:${px(wrapW)}px`,
       `height:${px(wrapH)}px`,
+      ...(wrapperBlend ? [`mix-blend-mode:${wrapperBlend}`] : []),
       `mask-image:var(${variable})`,
       `-webkit-mask-image:var(${variable})`,
       `mask-position:${px(posX)}px ${px(posY)}px`,
@@ -1082,12 +1313,14 @@ function renderChildren(
       '-webkit-mask-repeat:no-repeat',
       'mask-mode:alpha',
       '-webkit-mask-source-type:alpha'
-    ].join(';');
+    ];
     const indent = '  '.repeat(depth);
     const maskType = mask.maskType || 'ALPHA';
+    const opAttr = mask.maskShape?.kind === 'boolean' ? ` data-mask-op="${escapeHtml(mask.maskShape.operation)}"` : '';
+    const blendAttr = wrapperBlend ? ` data-mask-blend="${escapeHtml(wrapperBlend)}"` : '';
     output.push(
       [
-        `${indent}<div class="layer-mask" data-mask-id="${escapeHtml(mask.id)}" data-mask-layer="${escapeHtml(mask.name)}" data-mask-type="${escapeHtml(maskType)}" style="${style}">`,
+        `${indent}<div class="layer-mask" data-mask-id="${escapeHtml(mask.id)}" data-mask-layer="${escapeHtml(mask.name)}" data-mask-type="${escapeHtml(maskType)}"${opAttr}${blendAttr} style="${styleParts.join(';')}">`,
         ...rendered,
         `${indent}</div>`
       ].join('\n')
@@ -1095,16 +1328,15 @@ function renderChildren(
   };
 
   for (const child of parent.children) {
-    if (isActiveVectorMask(child)) {
+    if (isActiveAlphaMask(child)) {
       flushMask();
-      state.maskLayers.push({ id: child.id, name: child.name, maskType: child.maskType || 'ALPHA' });
       active = { mask: child, targets: [] };
       continue;
     }
     if (active) {
       active.targets.push(child);
     } else {
-      const rendered = renderLayer(child, depth, state, effectivelyVisible);
+      const rendered = renderLayer(child, depth, state, effectivelyVisible, liftedBlend);
       if (rendered) output.push(rendered);
     }
   }
@@ -1118,13 +1350,14 @@ function elementInnerMarkup(
   depth: number,
   state: RenderState,
   background: Background,
-  effectivelyVisible = true
+  effectivelyVisible = true,
+  liftedBlend?: string
 ): string[] {
   const indent = '  '.repeat(depth + 1);
   const image = imageFillMarkup(node, state.assets, indent);
   // 整块贴图的子树已经烘进位图；虚线描边对整块贴图层没有意义（位图里已经画好）。
   const dashed = node.isFlat ? null : dashedStrokeMarkup(node, state.colors);
-  const children = node.isFlat ? [] : renderChildren(node, depth + 1, state, effectivelyVisible);
+  const children = node.isFlat ? [] : renderChildren(node, depth + 1, state, effectivelyVisible, liftedBlend);
   return [
     ...(background.markup ? [background.markup] : []),
     ...(image ? [image] : []),
@@ -1237,7 +1470,8 @@ function renderLayer(
   node: NodeSnapshot,
   depth: number,
   state: RenderState,
-  inheritedVisible = true
+  inheritedVisible = true,
+  liftedBlend?: string
 ): string {
   // 空容器不产出任何可见内容，跳过它并在报告里点名（#66）；隐藏层与有子层的容器不走这条路。
   if (isEmptyContainer(node)) {
@@ -1246,7 +1480,7 @@ function renderLayer(
   }
   const effectivelyVisible = inheritedVisible && node.visible;
   // 真实文本是 #64 的主路径；整块贴图优先于逐层还原（#65）。
-  if (!node.isFlat && node.text) return renderTextLayer(node, depth, state, effectivelyVisible);
+  if (!node.isFlat && node.text) return renderTextLayer(node, depth, state, effectivelyVisible, liftedBlend);
   if (!node.visible) state.hiddenLayers.push(node.name);
   if (node.isFlat) state.flatLayers.push({ name: node.name, reason: flatReasonOf(node) });
   state.layers += 1;
@@ -1254,13 +1488,13 @@ function renderLayer(
   recordBlendAndCompat(node, state, effectivelyVisible);
   const background = backgroundFor(node, state.colors, '  '.repeat(depth + 1));
   const modelPart = prepareModelLayer(node, depth, state, effectivelyVisible);
-  const inner = elementInnerMarkup(node, depth, state, background, effectivelyVisible);
+  const inner = elementInnerMarkup(node, depth, state, background, effectivelyVisible, liftedBlend);
   if (modelPart) inner.push(...modelPart.extraInner);
   return renderElement({
     node,
     depth,
     className: `${layerClass(node, 'layer')}${modelPart ? modelPart.classSuffix : ''}`,
-    style: layerStyle(node, state.colors, { background }),
+    style: layerStyle(node, state.colors, { background, liftedBlend }),
     attributes: modelPart?.attributes,
     inner
   });
@@ -1318,7 +1552,7 @@ function renderMetadata(
   assets: number,
   flatLayers: { name: string; reason: string }[],
   blendLayers: { id: string; name: string; mode: string; css: string }[],
-  maskLayers: { id: string; name: string; maskType: string }[],
+  maskLayers: MaskLayerReport[],
   compatIssues: { id?: string; name: string; reason: string; kind: 'compat' | 'model' }[],
   modelLayers: ModelLayerReport[],
   issues: ReportIssue[],
