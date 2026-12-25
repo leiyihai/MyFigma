@@ -643,12 +643,12 @@ function stubExport(node, records, bytes = Uint8Array.from([9, 8, 7])) {
   return node;
 }
 
-test('混合模式把最近的不透明 Frame 整块导出，并以不透明位图走素材管线', async () => {
+test('噪点效果把最近的不透明 Frame 整块导出，并以不透明位图走素材管线', async () => {
   const writes = [];
   const exports = [];
-  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const leaf = makeNode({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE', visible: true }], fills: [solid(1, 0, 0)] }, writes);
   const panel = makeNode({
-    id: '1:2', type: 'FRAME', name: '叠加面板', x: 40, y: 80, width: 400, height: 240,
+    id: '1:2', type: 'FRAME', name: '噪点面板', x: 40, y: 80, width: 400, height: 240,
     fills: [solid(1, 1, 1)]
   }, writes, [leaf]);
   leaf.parent = panel;
@@ -670,7 +670,7 @@ test('混合模式把最近的不透明 Frame 整块导出，并以不透明位�
   assert.equal(flat.id, '1:2');
   assert.equal(flat.kind, 'FLAT');
   assert.equal(flat.isFlat, true);
-  assert.match(flat.flatReason, /MULTIPLY/);
+  assert.match(flat.flatReason, /噪点效果/);
   assert.equal(flat.imageHash, 'flat:1:2');
   assert.deepEqual(flat.children, [], '整块贴图后不再展开子树');
   assert.equal(root.children.some(child => child.id === '1:3'), false);
@@ -686,7 +686,7 @@ test('混合模式把最近的不透明 Frame 整块导出，并以不透明位�
   const items = assetItems(env);
   assert.equal(items.length, 1);
   assert.equal(items[0].hash, 'flat:1:2');
-  assert.equal(items[0].name, '叠加面板');
+  assert.equal(items[0].name, '噪点面板');
   assert.equal(items[0].flat, true);
   assert.equal(
     items[0].background,
@@ -775,7 +775,7 @@ test('超过 400 个节点的实例整块贴图，快照不再展开它的子树
 
 test('整块贴图导出失败只记缺项，快照与导出流程仍然继续', async () => {
   const writes = [];
-  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const leaf = makeNode({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE', visible: true }], fills: [solid(1, 0, 0)] }, writes);
   const panel = makeNode({
     id: '1:2', type: 'FRAME', name: '叠加面板', x: 40, y: 80, width: 400, height: 240,
     fills: [solid(1, 1, 1)]
@@ -805,7 +805,7 @@ test('整块贴图导出失败只记缺项，快照与导出流程仍然继续',
 test('选区帧自身命中触发条件时整块导出整个 Frame', async () => {
   const writes = [];
   const exports = [];
-  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'SCREEN', fills: [solid(0, 1, 0)] }, writes);
+  const leaf = makeNode({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE', visible: true }], fills: [solid(0, 1, 0)] }, writes);
   const frame = makeNode({
     id: '1:1', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 800, height: 600,
     fills: [solid(0, 0, 0)]
@@ -819,7 +819,7 @@ test('选区帧自身命中触发条件时整块导出整个 Frame', async () =>
 
   assert.equal(root.isFlat, true);
   assert.equal(root.kind, 'FLAT');
-  assert.match(root.flatReason, /SCREEN/);
+  assert.match(root.flatReason, /噪点效果/);
   assert.equal(root.imageHash, 'flat:1:1');
   assert.deepEqual(root.children, []);
   assert.deepEqual(exports.map(entry => entry.id), ['1:1']);
@@ -848,7 +848,7 @@ test('不可见图层的混合模式不触发整块贴图', async () => {
 test('#dom 祖先迫使以子树为单位贴图：边界取该祖先的下一层，原因写进快照', async () => {
   const writes = [];
   const exports = [];
-  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const leaf = makeNode({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE', visible: true }], fills: [solid(1, 0, 0)] }, writes);
   const card = makeNode({
     id: '1:4', type: 'GROUP', name: '卡片', x: 20, y: 20, width: 200, height: 100,
     fills: [solid(0.5, 0.5, 0.5)], children: [leaf]
@@ -877,7 +877,7 @@ test('#dom 祖先迫使以子树为单位贴图：边界取该祖先的下一层
   const flat = panelNode.children[0];
   assert.equal(flat.id, '1:4');
   assert.equal(flat.isFlat, true);
-  assert.match(flat.flatReason, /MULTIPLY/);
+  assert.match(flat.flatReason, /噪点效果/);
   assert.match(flat.flatReason, /#dom 祖先迫使以子树为单位贴图/);
   assert.deepEqual(flat.children, [], '子树整体贴图，不再展开子层');
   assert.deepEqual(exports.map(entry => entry.id), ['1:4']);
@@ -887,7 +887,7 @@ test('#dom 祖先迫使以子树为单位贴图：边界取该祖先的下一层
 test('整块贴图底色取 boundary 自身填充；不是不透明纯色时记为近似色并写进原因', async () => {
   const writes = [];
   const exports = [];
-  const leaf = makeNode({ id: '1:3', name: '叠加层', blendMode: 'MULTIPLY', fills: [solid(1, 0, 0)] }, writes);
+  const leaf = makeNode({ id: '1:3', name: '噪点层', effects: [{ type: 'NOISE', visible: true }], fills: [solid(1, 0, 0)] }, writes);
   const panel = makeNode({
     id: '1:2', type: 'FRAME', name: '渐变面板', x: 40, y: 80, width: 400, height: 240,
     fills: [{
@@ -951,4 +951,108 @@ test('角度渐变被 #dom 覆盖时不再静默降级：快照带降级原因�
     color: { r: 1, g: 0.5, b: 0, a: 1 },
     opacity: 1
   });
+});
+
+test('#103 图层混合模式原样拍进快照，不触发整块贴图；普通模式不写 blendMode', async () => {
+  const writes = [];
+  const chestBody = makeNode({
+    id: '2:1', name: '箱体', blendMode: 'PASS_THROUGH', fills: [solid(0.4, 0.3, 0.2)]
+  }, writes);
+  const glow = makeNode({
+    id: '2:2', name: '特效1', blendMode: 'COLOR_DODGE', fills: [solid(0.9, 0.7, 0.3)]
+  }, writes);
+  const screenLayer = makeNode({
+    id: '2:3', name: '特效', blendMode: 'SCREEN', fills: [solid(0.5, 0.5, 0.5)]
+  }, writes);
+  const linearLayer = makeNode({
+    id: '2:4', name: '线性光效', blendMode: 'LINEAR_DODGE', fills: [solid(0.3, 0.3, 0.3)]
+  }, writes);
+  const unsupported = makeNode({
+    id: '2:5', name: '正片叠底', blendMode: 'MULTIPLY', fills: [solid(0.2, 0.2, 0.2)]
+  }, writes);
+  const chest = makeNode({
+    id: '2:0', type: 'FRAME', name: '可领取宝箱', x: 0, y: 0, width: 200, height: 200,
+    fills: [solid(0.1, 0.1, 0.1)],
+    children: [chestBody, glow, screenLayer, linearLayer, unsupported]
+  }, writes);
+  for (const child of chest.children) child.parent = chest;
+
+  const env = setup({ frame: chest, selection: [chest] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.isFlat, undefined);
+  assert.deepEqual(assetItems(env).filter(item => item.flat), []);
+  assert.equal(root.children[0].blendMode, undefined, 'PASS_THROUGH 不写 blendMode');
+  assert.equal(root.children[1].blendMode, 'COLOR_DODGE');
+  assert.equal(root.children[2].blendMode, 'SCREEN');
+  assert.equal(root.children[3].blendMode, 'LINEAR_DODGE');
+  assert.equal(root.children[4].blendMode, 'MULTIPLY');
+});
+
+test('#103 可见效果带非普通混合模式（如 DROP_SHADOW LINEAR_DODGE）时按层记录 compatIssues', async () => {
+  const writes = [];
+  const coin = makeNode({
+    id: '3:1', name: '床币',
+    fills: [solid(0.6, 0.6, 0.6)],
+    effects: [
+      {
+        type: 'DROP_SHADOW',
+        visible: true,
+        blendMode: 'LINEAR_DODGE',
+        color: { r: 0.7, g: 0.6, b: 0.5, a: 1 },
+        offset: { x: 0, y: 0 },
+        radius: 12,
+        spread: 2
+      },
+      {
+        type: 'DROP_SHADOW',
+        visible: false,
+        blendMode: 'MULTIPLY',
+        color: { r: 0, g: 0, b: 0, a: 1 },
+        offset: { x: 0, y: 2 },
+        radius: 4,
+        spread: 0
+      }
+    ]
+  }, writes);
+  const frame = makeNode({
+    id: '3:0', type: 'FRAME', name: '主界面', x: 0, y: 0, width: 400, height: 300,
+    fills: [solid(0, 0, 0)], children: [coin]
+  }, writes);
+  coin.parent = frame;
+
+  const env = setup({ frame, selection: [frame] });
+  const { snapshot } = await exportOnce(env);
+  const node = JSON.parse(JSON.stringify(snapshot)).root.children[0];
+
+  assert.equal(node.isFlat, undefined);
+  assert.deepEqual(node.compatIssues, [{
+    reason: '效果「DROP_SHADOW」的混合模式「LINEAR_DODGE」无法用 CSS 单独还原，已按普通混合渲染',
+    feature: 'blend'
+  }]);
+});
+
+test('#103 宝箱内含布尔图标与 COLOR_DODGE 光效时，宝箱与光效不被布尔触发吞掉', async () => {
+  const writes = [];
+  const exports = [];
+  const boolIcon = makeNode({ id: '4:2', type: 'BOOLEAN_OPERATION', name: '宝箱券图标' }, writes);
+  stubExport(boolIcon, exports);
+  const chestBody = makeNode({ id: '4:3', name: '箱体', fills: [solid(0.5, 0.4, 0.2)] }, writes);
+  const glow = makeNode({ id: '4:4', name: '特效1', blendMode: 'COLOR_DODGE', fills: [solid(0.9, 0.7, 0.3)] }, writes);
+  const chest = makeNode({
+    id: '4:1', type: 'FRAME', name: '可领取宝箱', x: 0, y: 0, width: 300, height: 300,
+    fills: [solid(0.1, 0.1, 0.1)], children: [boolIcon, chestBody, glow]
+  }, writes);
+  for (const child of chest.children) child.parent = chest;
+
+  const env = setup({ frame: chest, selection: [chest] });
+  const { snapshot } = await exportOnce(env);
+  const root = JSON.parse(JSON.stringify(snapshot)).root;
+
+  assert.equal(root.isFlat, undefined, '包含受保护光效的宝箱不整块贴图');
+  assert.equal(root.children[0].isFlat, true, '只贴布尔图标本身');
+  assert.equal(root.children[1].isFlat, undefined);
+  assert.equal(root.children[2].blendMode, 'COLOR_DODGE');
+  assert.deepEqual(exports.map(entry => entry.id), ['4:2']);
 });

@@ -182,8 +182,8 @@
   var downloadUrl = null;
   // 最近一次导出固化的提示词正文：复制按钮直接用它，和 HTML 顶部注释同源。
   var lastPromptText = null;
-  // 缺项种类 → 面板上的中文标签；新增填充降级（#67 评审修复）。
-  var ISSUE_KINDS = { asset: '素材', node: '节点导出', paint: '填充降级', font: '字体' };
+  // 缺项种类 → 面板上的中文标签；新增填充降级（#67 评审修复）与混合兼容（#103）。
+  var ISSUE_KINDS = { asset: '素材', node: '节点导出', paint: '填充降级', font: '字体', compat: '混合兼容' };
   // 一次导出要等两段消息：先快照，再素材字节，最后 assets-done 才开始拼 HTML。
   var pending = null;
 
@@ -464,6 +464,7 @@
     if (counts.node > 0) problems.push(counts.node + ' 个节点导出失败');
     if (counts.paint > 0) problems.push(counts.paint + ' 项填充降级');
     if (counts.font > 0) problems.push(counts.font + ' 项字体缺项');
+    if (counts.compat > 0) problems.push(counts.compat + ' 项混合兼容缺项');
     setStatus(
       problems.length === 0
         ? '导出完成（完整），可以下载。'

@@ -62,3 +62,33 @@ export function isNormalBlendMode(blendMode: unknown): boolean {
 export function isAbnormalBlendMode(blendMode: unknown): boolean {
   return !isNormalBlendMode(blendMode);
 }
+
+/**
+ * 图层混合模式的首批 CSS 映射（#103）。
+ *
+ * 只映射已在样本里逐项用 Chromium 实际合成像素核对过的三种：
+ * - `COLOR_DODGE` → `color-dodge`
+ * - `SCREEN` → `screen`
+ * - `LINEAR_DODGE` → `plus-lighter`（CSS Compositing Level 2；alpha/opacity 按 source alpha 叠加）
+ *
+ * 其余图层混合模式不在首批支持清单里：生成器不写 `mix-blend-mode`，而是按图层记一条
+ * 兼容缺项，图层本身仍以 DOM 普通渲染保留。普通模式（NORMAL／PASS_THROUGH／缺省）不写 CSS。
+ */
+export const SUPPORTED_LAYER_BLEND_MODES: Readonly<Record<string, string>> = {
+  COLOR_DODGE: 'color-dodge',
+  SCREEN: 'screen',
+  LINEAR_DODGE: 'plus-lighter'
+};
+
+/** 图层混合模式的 CSS 值；普通模式与首批之外的模式都返回 null。 */
+export function layerBlendCss(mode: unknown): string | null {
+  if (typeof mode !== 'string') return null;
+  return Object.prototype.hasOwnProperty.call(SUPPORTED_LAYER_BLEND_MODES, mode)
+    ? SUPPORTED_LAYER_BLEND_MODES[mode]
+    : null;
+}
+
+/** 该图层混合模式是否在首批支持清单里。 */
+export function isSupportedLayerBlend(mode: unknown): boolean {
+  return layerBlendCss(mode) !== null;
+}

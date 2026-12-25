@@ -30,11 +30,12 @@ function openPanel(page) {
  */
 function panelPathWithFontPack(pack = EMPTY_FONT_PACK) {
   const source = fs.readFileSync(builtPath('ui'), 'utf8');
+  const pattern = /<script type="application\/json" id="font-packs">[\s\S]*?<\/script>/;
+  if (!pattern.test(source)) throw new Error('面板产物里找不到字体包，无法替换');
   const replaced = source.replace(
-    /<script type="application\/json" id="font-packs">[\s\S]*?<\/script>/,
+    pattern,
     `<script type="application/json" id="font-packs">${JSON.stringify(pack).replace(/</g, '\\u003c')}</script>`
   );
-  if (replaced === source) throw new Error('面板产物里找不到字体包，无法替换');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'selection-panel-'));
   const file = path.join(dir, '面板.html');
   fs.writeFileSync(file, replaced);
