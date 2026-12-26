@@ -3,7 +3,7 @@ import { PROMPT_SECTIONS, PROMPT_VERSION, promptText } from './prompt';
 import { borderRadiusCss } from './css';
 import { isAbnormalBlendMode, layerBlendCss } from './paint';
 import { buildAssetTable, imageFillMarkup } from './assets';
-import type { AssetInput, AssetTable, MissingAsset } from './assets';
+import type { AssetIndexEntry, AssetInput, AssetTable, MissingAsset } from './assets';
 import { chooseAnimation, type ModelAnimationSummary, type ModelIssue, type PreparedModel } from './models';
 
 declare const __GLB_RUNTIME_SOURCE__: string;
@@ -22,7 +22,7 @@ export type VfxRuntimeKind = 'pixi-v8';
 
 export { PROMPT_SECTIONS, PROMPT_VERSION, promptText };
 export type { PromptSection } from './prompt';
-export type { AssetInput, MissingAsset } from './assets';
+export type { AssetIndexEntry, AssetInput, MissingAsset } from './assets';
 export type { FontFailure } from './fonts';
 export type { ModelAnimationSummary, ModelIssue, PreparedModel } from './models';
 // 素材的纯函数助手也对外导出：UI 线程用同一份实现做 base64／降采样判断，Node 测试直接调用。
@@ -256,6 +256,39 @@ export type MaskLayerReport = {
   blendMode?: string;
 };
 
+/** 打包进惰性组件库的关联主组件／变体来源分类。 */
+export type ComponentBundleSource = 'set-variant' | 'prefix-sibling' | 'main';
+
+/** 一条关联主组件／变体快照（随选区导出进入 `<template id="export-components">`）。 */
+export type ComponentBundleEntry = {
+  setName: string;
+  setId?: string;
+  variantName: string;
+  nodeId: string;
+  source: ComponentBundleSource;
+  snapshot: NodeSnapshot;
+};
+
+/** 导出报告与元数据里的组件库摘要。 */
+export type ComponentLibrarySummary = {
+  sets: number;
+  variants: number;
+  skipped: string[];
+};
+
+/** 元数据里的组件库目录项：让 AI 在动工前一眼查清有哪些可克隆原稿变体。 */
+export type ComponentCatalogEntry = {
+  setName: string;
+  setId?: string;
+  variantName: string;
+  nodeId: string;
+  source: ComponentBundleSource;
+  width: number;
+  height: number;
+  assets: string[];
+  layers: string[];
+};
+
 /** 3D 模型层在报告与元数据里的状态摘要（#106／#107）。 */
 export type ModelLayerReport = {
   id: string;
@@ -315,6 +348,8 @@ export type ExportReport = {
   skippedLayers: string[];
   /** 是否内嵌离线特效运行时（ADR-0004）；开启时为 `pixi-v8`，关闭时为 `null`。 */
   vfxRuntime: VfxRuntimeKind | null;
+  /** 随本次导出打包的关联主组件／变体摘要。 */
+  componentLibrary: ComponentLibrarySummary;
 };
 
 /** 缺项的种类（#66／#67／#103／#104／#106）：素材、节点导出、填充降级、字体、兼容性、3D 模型，都会让导出变成「有缺项」。 */
@@ -351,6 +386,10 @@ export type GenerateInput = {
   modelFailures?: ModelIssue[];
   /** 是否内嵌离线 PixiJS v8 + 精选 pixi-filters v6 特效运行时（ADR-0004）；面板默认开启，纯函数调用按需传入。 */
   embedVfxRuntime?: boolean;
+  /** 选区实例关联的主组件与同族变体（打包进惰性 `<template id="export-components">`）。 */
+  components?: ComponentBundleEntry[];
+  /** 收集关联组件时因上限或远程库不可访问而跳过的记录。 */
+  componentSkipped?: string[];
 };
 
 export type GeneratedExport = { html: string; report: ExportReport };
@@ -935,6 +974,24 @@ function renderTextLayer(node: NodeSnapshot, ctx: RenderContext): string {
   else if (text.textCase === 'TITLE') parts.push('text-transform:capitalize');
   const color = textColorOf(node);
   if (color) parts.push(`color:var(${colorVariable(state.colors, color)})`);
+  if (node.stroke && node.stroke.weight > 0) {
+    const strokeVar = solidColorVariable(state.colors, node.stroke.paint);
+    // CSS -webkit-text-stroke 始终居中描边；OUTSIDE 配合 paint-order:stroke fill 用 2× 线宽让填充盖住内半边，
+    // 外露部分恰好等于设计稿描边宽度且不吃字。
+    if (node.stroke.align === 'OUTSIDE') {
+      parts.push(`-webkit-text-stroke:${px(node.stroke.weight * 2)}px var(${strokeVar})`);
+      parts.push('paint-order:stroke fill');
+    } else {
+      parts.push(`-webkit-text-stroke:${px(node.stroke.weight)}px var(${strokeVar})`);
+    }
+  }
+  const textShadows = (node.effects ?? [])
+    .filter((effect): effect is SnapshotShadowEffect => effect.type === 'DROP_SHADOW')
+    .map(effect => {
+      const shadowVar = colorVariable(state.colors, effect.color);
+      return `${px(effect.offsetX)}px ${px(effect.offsetY)}px ${px(Math.max(0, effect.radius))}px var(${shadowVar})`;
+    });
+  if (textShadows.length > 0) parts.push(`text-shadow:${textShadows.join(', ')}`);
 
   const missing =
     assignment?.missingFamily !== undefined ? ` data-font-missing="${escapeHtml(assignment.missingFamily)}"` : '';
@@ -1630,7 +1687,8 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
     inner: [
       `${layerIndent}<div class="vfx-layer vfx-layer-bg" data-vfx-layer="bg" aria-hidden="true"></div>`,
       ...elementInnerMarkup(stage, stageCtx, background),
-      `${layerIndent}<div class="vfx-layer vfx-layer-fg" data-vfx-layer="fg" aria-hidden="true"></div>`
+      `${layerIndent}<div class="vfx-layer vfx-layer-fg" data-vfx-layer="fg" aria-hidden="true"></div>`,
+      `${layerIndent}<div class="vfx-layer vfx-layer-light" data-vfx-layer="light" aria-hidden="true"></div>`
     ]
   });
 }
@@ -1669,6 +1727,9 @@ type MetadataInput = {
   skippedLayers: string[];
   complete: boolean;
   vfxRuntime: VfxRuntimeKind | null;
+  assetIndex: AssetIndexEntry[];
+  components: ComponentCatalogEntry[];
+  componentLibrary: ComponentLibrarySummary;
 };
 
 /** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
@@ -1690,7 +1751,10 @@ function renderMetadata(input: MetadataInput): string {
     hiddenLayers,
     skippedLayers,
     complete,
-    vfxRuntime
+    vfxRuntime,
+    assetIndex,
+    components,
+    componentLibrary
   } = input;
   const metadata = {
     schemaVersion: 1,
@@ -1712,6 +1776,11 @@ function renderMetadata(input: MetadataInput): string {
     complete,
     layers,
     assets,
+    // 素材目录：按变量名映射语义图层名与像素尺寸，方便 AI 直接复用原稿素材。
+    assetIndex,
+    // 关联主组件／变体库目录：对应 <template id="export-components"> 中的惰性原稿节点。
+    componentLibrary,
+    components,
     // 整块贴图层：告诉接手的人哪些元素内部不可拆，以及为什么。
     flatLayers: flatLayers.map(layer => ({ name: layer.name, reason: layer.reason })),
     // 已逐层保留的混合模式：#103 写进 mix-blend-mode 的图层（id／name／原模式／CSS 值）。
@@ -1854,8 +1923,9 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   /* 3D 模型层（#106）：canvas 铺满原图层框；失败降级时显示可见诊断条。 */
   .model-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   .model-canvas[hidden] { display: none; }
-  /* 特效挂载层（ADR-0004）：默认空态隐藏、不拦截交互，随 stage 比例重排自动同步尺寸。 */
+  /* 特效挂载层（ADR-0004／ADR-0005）：默认空态隐藏、不拦截交互，随 stage 比例重排自动同步尺寸。 */
   .vfx-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .vfx-layer-light { mix-blend-mode: screen; z-index: 4; }
   .vfx-layer:empty { display: none; }
   .vfx-layer > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   .model-diagnostic {
@@ -1892,6 +1962,32 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   .ratio-group button { flex: 1 1 0; }
   .screen-tabs { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
   .screen-tab { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .light-panel {
+    border: 1px solid var(--line); border-radius: 6px; padding: 0; background: var(--hover-soft);
+  }
+  .light-panel[hidden] { display: none; }
+  .light-panel > summary {
+    padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--accent);
+    cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between;
+  }
+  .light-panel > summary span { font-size: 11px; font-weight: 400; color: var(--muted); }
+  .light-body { display: grid; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); font-size: 12px; }
+  .light-toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .light-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .light-presets button { min-height: 24px; padding: 0 4px; font-size: 11px; }
+  .light-sliders { display: grid; gap: 6px; }
+  .light-slider-row { display: grid; grid-template-columns: 58px 1fr 34px; align-items: center; gap: 6px; font-size: 11px; }
+  .light-slider-row output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .light-slider-row input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+  .light-emitters { display: flex; flex-wrap: wrap; gap: 4px; max-height: 96px; overflow: auto; }
+  .light-emitter-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+    border: 1px solid var(--line); border-radius: 4px; background: transparent;
+    color: var(--ink); font-size: 11px; cursor: pointer; max-width: 100%;
+  }
+  .light-emitter-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .light-emitter-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .light-empty { color: var(--muted); font-size: 11px; margin: 0; }
   .rail-prompt-toggle { text-align: left; }
   .rail-prompt-toggle[aria-expanded="true"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   .rail-prompt-body {
@@ -1996,20 +2092,24 @@ const SCRIPT = `
 
   // Figma 的约束：切比例时按每个图层自己的对齐方式重排，等价于在 Figma 里改根节点尺寸。
   var BASE = [];
-  Array.prototype.forEach.call(document.querySelectorAll('[data-node-id]'), function (el) {
-    el.__baseIndex = BASE.length;
-    BASE.push({
-      el: el,
-      x: parseFloat(el.style.left) || 0,
-      y: parseFloat(el.style.top) || 0,
-      w: parseFloat(el.style.width) || 0,
-      h: parseFloat(el.style.height) || 0,
-      // 自适应宽度的文本写的是 width:auto；重排时必须原样保留，否则会被改成 0px。
-      autoW: el.style.width === 'auto',
-      autoH: el.style.height === 'auto',
-      transform: el.style.transform || ''
+  function registerBaseNodes(scope) {
+    if (!scope || !scope.querySelectorAll) return;
+    Array.prototype.forEach.call(scope.querySelectorAll('[data-node-id]'), function (el) {
+      el.__baseIndex = BASE.length;
+      BASE.push({
+        el: el,
+        x: parseFloat(el.style.left) || 0,
+        y: parseFloat(el.style.top) || 0,
+        w: parseFloat(el.style.width) || 0,
+        h: parseFloat(el.style.height) || 0,
+        // 自适应宽度的文本写的是 width:auto；重排时必须原样保留，否则会被改成 0px。
+        autoW: el.style.width === 'auto',
+        autoH: el.style.height === 'auto',
+        transform: el.style.transform || ''
+      });
     });
-  });
+  }
+  registerBaseNodes(document);
 
   function matrixOf(text) {
     var hit = /matrix\\(([^)]+)\\)/.exec(text || '');
@@ -2129,11 +2229,10 @@ const SCRIPT = `
     document.dispatchEvent(new CustomEvent('screenchange', { detail: { index: next + 1 } }));
   }
 
-  screenTabs.forEach(function (tab, idx) {
-    tab.addEventListener('click', function () { setActiveScreen(idx); });
-  });
-
-  if (screens.length > 1) {
+  var keyboardBound = false;
+  function ensureKeyboardNav() {
+    if (keyboardBound || screens.length <= 1) return;
+    keyboardBound = true;
     window.addEventListener('keydown', function (event) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       var target = event.target;
@@ -2149,6 +2248,54 @@ const SCRIPT = `
       }
     });
   }
+
+  function bindScreenTabs() {
+    screenTabs = Array.prototype.slice.call(document.querySelectorAll('.screen-tab'));
+    screenTabs.forEach(function (tab, idx) {
+      tab.onclick = function () { setActiveScreen(idx); };
+    });
+  }
+
+  function syncScreenTabsUi() {
+    var metaBlock = document.querySelector('[data-rail="meta"]');
+    if (!metaBlock || screens.length <= 1) return;
+    var tabsBox = metaBlock.querySelector('.screen-tabs');
+    var heading = tabsBox ? tabsBox.previousElementSibling : null;
+    if (!tabsBox) {
+      heading = document.createElement('h2');
+      tabsBox = document.createElement('div');
+      tabsBox.className = 'screen-tabs';
+      tabsBox.setAttribute('role', 'group');
+      tabsBox.setAttribute('aria-label', '屏切换');
+      metaBlock.insertBefore(tabsBox, metaBlock.firstChild);
+      metaBlock.insertBefore(heading, tabsBox);
+    }
+    if (heading && heading.tagName === 'H2') {
+      heading.textContent = '屏切换（' + screens.length + ' 屏）';
+    }
+    tabsBox.innerHTML = '';
+    var origNum = 0;
+    screens.forEach(function (screen, idx) {
+      screen.setAttribute('data-screen-index', String(idx + 1));
+      var name = screen.getAttribute('data-screen-name') || ('屏 ' + (idx + 1));
+      var design = designSizeOf(screen);
+      var isInteractive = screen.getAttribute('data-screen-kind') === 'interactive';
+      if (!isInteractive) origNum += 1;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'screen-tab';
+      btn.setAttribute('data-screen-target', String(idx + 1));
+      btn.setAttribute('aria-pressed', String(idx === activeScreenIndex));
+      btn.title = name + ' · ' + design.w + ' × ' + design.h;
+      btn.textContent = isInteractive ? '★ ' + name : origNum + '. ' + name;
+      tabsBox.appendChild(btn);
+    });
+    bindScreenTabs();
+    ensureKeyboardNav();
+  }
+
+  bindScreenTabs();
+  ensureKeyboardNav();
 
   ratioButtons.forEach(function (button) {
     button.addEventListener('click', function () {
@@ -2199,6 +2346,7 @@ const SCRIPT = `
       stage: stage,
       bgMount: stage ? stage.querySelector(':scope > [data-vfx-layer="bg"]') : null,
       fgMount: stage ? stage.querySelector(':scope > [data-vfx-layer="fg"]') : null,
+      lightMount: stage ? stage.querySelector(':scope > [data-vfx-layer="light"]') : null,
       designWidth: design.w,
       designHeight: design.h,
       width: stage ? (parseFloat(stage.style.width) || stage.offsetWidth || design.w) : design.w,
@@ -2306,27 +2454,272 @@ const SCRIPT = `
     };
   }
 
+  function createInteractiveScreen(options) {
+    var opts = options || {};
+    var origScreens = screens.filter(function (s) { return s.getAttribute('data-screen-kind') !== 'interactive'; });
+    var baseIdx = Math.max(0, (Number(opts.baseScreenIndex) || 1) - 1);
+    var base = origScreens[baseIdx] || screens[0];
+    if (!base || !viewport) return null;
+    var clone = base.cloneNode(true);
+    var name = String(opts.name || '交互体验');
+    clone.setAttribute('data-screen-kind', 'interactive');
+    clone.setAttribute('data-screen-name', name);
+    clone.hidden = true;
+    var canvas = clone.querySelector('.canvas');
+    if (canvas && canvas.id === 'canvas') canvas.removeAttribute('id');
+    var prepend = opts.prepend !== false;
+    if (prepend && viewport.firstElementChild) {
+      viewport.insertBefore(clone, viewport.firstElementChild);
+    } else {
+      viewport.appendChild(clone);
+    }
+    screens = Array.prototype.slice.call(document.querySelectorAll('.screen'));
+    registerBaseNodes(clone);
+    var insertedIdx = screens.indexOf(clone);
+    if (opts.activate !== false) {
+      activeScreenIndex = insertedIdx;
+      syncScreenTabsUi();
+      setActiveScreen(insertedIdx);
+    } else {
+      if (prepend) activeScreenIndex += 1;
+      syncScreenTabsUi();
+    }
+    return screenDescriptor(clone, insertedIdx);
+  }
+
+  var cachedMeta = null;
+  function readExportMetadata() {
+    if (cachedMeta) return cachedMeta;
+    var node = document.getElementById('export-metadata');
+    if (!node) return null;
+    try { cachedMeta = JSON.parse(node.textContent || '{}'); } catch (e) { cachedMeta = null; }
+    return cachedMeta;
+  }
+
+  function listAssets() {
+    var meta = readExportMetadata();
+    return meta && Array.isArray(meta.assetIndex) ? meta.assetIndex.slice() : [];
+  }
+
+  function componentEntries() {
+    var tpl = document.getElementById('export-components');
+    if (!tpl || !tpl.content) return [];
+    return Array.prototype.slice.call(tpl.content.querySelectorAll('.export-component-entry'));
+  }
+
+  function listComponents() {
+    return componentEntries().map(function (entry) {
+      return {
+        setName: entry.getAttribute('data-component-set') || '',
+        setId: entry.getAttribute('data-component-set-id') || '',
+        variantName: entry.getAttribute('data-component-variant') || '',
+        nodeId: entry.getAttribute('data-component-id') || '',
+        source: entry.getAttribute('data-component-source') || 'main',
+        width: parseFloat(entry.getAttribute('data-design-width')) || 0,
+        height: parseFloat(entry.getAttribute('data-design-height')) || 0
+      };
+    });
+  }
+
+  function cloneComponent(query) {
+    var entries = componentEntries();
+    if (entries.length === 0 || !query) return null;
+    var hit = null;
+    if (typeof query === 'object') {
+      var qId = query.nodeId ? String(query.nodeId) : '';
+      var qSet = query.setName ? String(query.setName) : '';
+      var qVar = query.variantName ? String(query.variantName) : '';
+      for (var i = 0; i < entries.length; i += 1) {
+        var e = entries[i];
+        if (qId && e.getAttribute('data-component-id') !== qId) continue;
+        if (qSet && e.getAttribute('data-component-set') !== qSet) continue;
+        if (qVar && e.getAttribute('data-component-variant') !== qVar) continue;
+        hit = e;
+        break;
+      }
+      if (!hit && (qSet || qVar)) {
+        var qSetLo = qSet.toLowerCase();
+        var qVarLo = qVar.toLowerCase();
+        for (var j = 0; j < entries.length; j += 1) {
+          var ej = entries[j];
+          var sLo = (ej.getAttribute('data-component-set') || '').toLowerCase();
+          var vLo = (ej.getAttribute('data-component-variant') || '').toLowerCase();
+          if (qSetLo && sLo.indexOf(qSetLo) === -1) continue;
+          if (qVarLo && vLo.indexOf(qVarLo) === -1) continue;
+          hit = ej;
+          break;
+        }
+      }
+    } else {
+      var key = String(query);
+      var keyLo = key.toLowerCase();
+      for (var a = 0; a < entries.length; a += 1) {
+        if (entries[a].getAttribute('data-component-id') === key) { hit = entries[a]; break; }
+      }
+      if (!hit) {
+        for (var b = 0; b < entries.length; b += 1) {
+          var eb = entries[b];
+          var full = (eb.getAttribute('data-component-set') || '') + '/' + (eb.getAttribute('data-component-variant') || '');
+          if (full === key || eb.getAttribute('data-component-variant') === key || eb.getAttribute('data-component-set') === key) {
+            hit = eb;
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        for (var c = 0; c < entries.length; c += 1) {
+          var ec = entries[c];
+          var fullLo = ((ec.getAttribute('data-component-set') || '') + '/' + (ec.getAttribute('data-component-variant') || '')).toLowerCase();
+          if (fullLo.indexOf(keyLo) !== -1) { hit = ec; break; }
+        }
+      }
+    }
+    if (!hit || !hit.firstElementChild) return null;
+    return hit.firstElementChild.cloneNode(true);
+  }
+
+  function onStageChange(listener) {
+    if (typeof listener !== 'function') return function () {};
+    var wrapped = function (event) { listener(event.detail); };
+    document.addEventListener('stagechange', wrapped);
+    return function () { document.removeEventListener('stagechange', wrapped); };
+  }
+
+  function onScreenChange(listener) {
+    if (typeof listener !== 'function') return function () {};
+    var wrapped = function (event) { listener(event.detail); };
+    document.addEventListener('screenchange', wrapped);
+    return function () { document.removeEventListener('screenchange', wrapped); };
+  }
+
+  var lightController = typeof window.__CREATE_OPTICAL_LIGHT_CONTROLLER__ === 'function'
+    ? window.__CREATE_OPTICAL_LIGHT_CONTROLLER__({
+        getActiveScreen: function () { return screenDescriptor(screens[activeScreenIndex] || screens[0], activeScreenIndex); },
+        getLayerRect: getLayerRect,
+        loadImage: loadImage,
+        onStageChange: onStageChange,
+        onScreenChange: onScreenChange
+      })
+    : null;
+
+  (function bindLightPanel() {
+    var panel = document.getElementById('light-panel');
+    if (!panel || !lightController) return;
+    var badge = document.getElementById('light-badge');
+    var enabledBox = document.getElementById('light-enabled');
+    var emittersBox = document.getElementById('light-emitters');
+    var copyBtn = document.getElementById('light-copy-config');
+    var presetBtns = Array.prototype.slice.call(panel.querySelectorAll('[data-light-preset]'));
+    var sliders = Array.prototype.slice.call(panel.querySelectorAll('input[data-light-param]'));
+
+    function syncPanel() {
+      var active = lightController.isActivated();
+      panel.hidden = !active;
+      if (!active) return;
+      var cfg = lightController.getConfig();
+      var list = lightController.list();
+      if (badge) badge.textContent = (cfg.enabled ? '开' : '关') + ' · ' + list.length + ' 项';
+      if (enabledBox) enabledBox.checked = cfg.enabled;
+      presetBtns.forEach(function (btn) {
+        btn.setAttribute('aria-pressed', String(btn.getAttribute('data-light-preset') === cfg.preset));
+      });
+      sliders.forEach(function (input) {
+        var key = input.getAttribute('data-light-param');
+        var val = cfg[key];
+        if (typeof val === 'number') {
+          input.value = String(val);
+          var out = input.nextElementSibling;
+          if (out) out.textContent = key === 'streakAngle' ? Math.round(val) + '°' : val.toFixed(2);
+        }
+      });
+      if (emittersBox) {
+        emittersBox.innerHTML = '';
+        if (list.length === 0) {
+          var empty = document.createElement('p');
+          empty.className = 'light-empty';
+          empty.textContent = '当前无活跃发光体（休眠）';
+          emittersBox.appendChild(empty);
+        } else {
+          list.forEach(function (item) {
+            var chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'light-emitter-chip';
+            chip.title = item.id + '（' + item.mode + ' / ' + (item.kind === 'pulse' ? '脉冲' : '常驻') + '）';
+            var dot = document.createElement('span');
+            dot.className = 'light-emitter-dot';
+            dot.style.background = item.color;
+            chip.appendChild(dot);
+            chip.appendChild(document.createTextNode(item.id));
+            chip.addEventListener('mouseenter', function () { lightController.highlight(item.id); });
+            chip.addEventListener('mouseleave', function () { lightController.highlight(null); });
+            chip.addEventListener('focus', function () { lightController.highlight(item.id); });
+            chip.addEventListener('blur', function () { lightController.highlight(null); });
+            emittersBox.appendChild(chip);
+          });
+        }
+      }
+    }
+
+    if (enabledBox) {
+      enabledBox.addEventListener('change', function () { lightController.setEnabled(enabledBox.checked); });
+    }
+    presetBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        lightController.setPreset(btn.getAttribute('data-light-preset'));
+      });
+    });
+    sliders.forEach(function (input) {
+      input.addEventListener('input', function () {
+        var patch = {};
+        patch[input.getAttribute('data-light-param')] = parseFloat(input.value);
+        lightController.configure(patch);
+      });
+    });
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var text = JSON.stringify(lightController.getConfig(), null, 2);
+        var done = function () {
+          var prev = copyBtn.textContent;
+          copyBtn.textContent = '已复制参数';
+          setTimeout(function () { copyBtn.textContent = prev; }, 1400);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () { done(); });
+        } else {
+          try {
+            var area = document.createElement('textarea');
+            area.value = text;
+            area.style.position = 'fixed';
+            area.style.top = '-999px';
+            document.body.appendChild(area);
+            area.select();
+            document.execCommand('copy');
+            document.body.removeChild(area);
+          } catch (e) {}
+          done();
+        }
+      });
+    }
+    lightController.subscribe(syncPanel);
+    syncPanel();
+  })();
+
   window.__EXPORT_VFX__ = Object.freeze({
     runtime: typeof window.PIXI === 'object' && window.PIXI ? 'pixi-v8' : null,
     filters: window.PIXI_FILTERS ? Object.keys(window.PIXI_FILTERS) : [],
+    light: lightController,
     getScreens: function () { return screens.map(screenDescriptor); },
     getActiveScreen: function () { return screenDescriptor(screens[activeScreenIndex] || screens[0], activeScreenIndex); },
+    createInteractiveScreen: createInteractiveScreen,
+    listAssets: listAssets,
+    listComponents: listComponents,
+    cloneComponent: cloneComponent,
     getAssetVar: getAssetVar,
     getAssetUrl: getAssetUrl,
     loadImage: loadImage,
     getLayerRect: getLayerRect,
-    onStageChange: function (listener) {
-      if (typeof listener !== 'function') return function () {};
-      var wrapped = function (event) { listener(event.detail); };
-      document.addEventListener('stagechange', wrapped);
-      return function () { document.removeEventListener('stagechange', wrapped); };
-    },
-    onScreenChange: function (listener) {
-      if (typeof listener !== 'function') return function () {};
-      var wrapped = function (event) { listener(event.detail); };
-      document.addEventListener('screenchange', wrapped);
-      return function () { document.removeEventListener('screenchange', wrapped); };
-    }
+    onStageChange: onStageChange,
+    onScreenChange: onScreenChange
   });
 })();
 `.trim();
@@ -2434,6 +2827,26 @@ function renderToolRail(version: string, roots: NodeSnapshot[]): string {
     '        <button type="button" class="ratio" data-ratio="21:9" aria-pressed="false">21:9</button>',
     '        <button type="button" class="ratio" data-ratio="4:3" aria-pressed="false">4:3</button>',
     '      </div>',
+    '      <details class="light-panel" id="light-panel" hidden>',
+    '        <summary>光感增强 <span id="light-badge"></span></summary>',
+    '        <div class="light-body">',
+    '          <label class="light-toggle"><input type="checkbox" id="light-enabled" checked>开启光感增强</label>',
+    '          <div class="light-presets" role="group" aria-label="光感预设">',
+    '            <button type="button" data-light-preset="subtle" aria-pressed="true">克制日常</button>',
+    '            <button type="button" data-light-preset="gacha" aria-pressed="false">抽卡爆发</button>',
+    '            <button type="button" data-light-preset="cinematic" aria-pressed="false">电影光感</button>',
+    '          </div>',
+    '          <div class="light-sliders">',
+    '            <label class="light-slider-row"><span>总强度</span><input type="range" data-light-param="intensity" min="0" max="2" step="0.05" value="0.72"><output>0.72</output></label>',
+    '            <label class="light-slider-row"><span>扩散衰减</span><input type="range" data-light-param="spread" min="0.4" max="2.2" step="0.05" value="1.00"><output>1.00</output></label>',
+    '            <label class="light-slider-row"><span>镜头拉丝</span><input type="range" data-light-param="streakIntensity" min="0" max="1" step="0.02" value="0.14"><output>0.14</output></label>',
+    '            <label class="light-slider-row"><span>拉丝角度</span><input type="range" data-light-param="streakAngle" min="-45" max="45" step="1" value="0"><output>0°</output></label>',
+    '            <label class="light-slider-row"><span>边缘色散</span><input type="range" data-light-param="chromatic" min="0" max="1" step="0.02" value="0.18"><output>0.18</output></label>',
+    '          </div>',
+    '          <div class="light-emitters" id="light-emitters"></div>',
+    '          <button type="button" id="light-copy-config">复制当前参数</button>',
+    '        </div>',
+    '      </details>',
     `      <button type="button" class="rail-prompt-toggle" id="prompt-toggle" aria-expanded="false" aria-controls="prompt-body">说明（固化提示词 ${escapeHtml(version)}）</button>`,
     '      <div class="rail-prompt-body" id="prompt-body" hidden>',
     ...sections,
@@ -2445,13 +2858,102 @@ function renderToolRail(version: string, roots: NodeSnapshot[]): string {
   ].join('\n');
 }
 
+/** 渲染惰性关联组件库 `<template id="export-components">` 与对应元数据目录。 */
+function renderComponentLibrary(
+  components: ComponentBundleEntry[],
+  state: RenderState
+): { templateLines: string[]; catalog: ComponentCatalogEntry[]; summary: ComponentLibrarySummary } {
+  const skipped: string[] = [];
+  if (components.length === 0) {
+    return { templateLines: [], catalog: [], summary: { sets: 0, variants: 0, skipped } };
+  }
+  const isolatedState: RenderState = {
+    layers: 0,
+    hiddenLayers: [],
+    skippedLayers: [],
+    flatLayers: [],
+    degradedPaints: [],
+    blendLayers: [],
+    compatIssues: [],
+    maskLayers: [],
+    colors: state.colors,
+    masks: state.masks,
+    fontPlan: state.fontPlan,
+    fontVariables: state.fontVariables,
+    assets: state.assets,
+    modelsById: state.modelsById,
+    modelFailuresById: state.modelFailuresById,
+    usedModels: [],
+    modelLayers: [],
+    visibleModelFailures: []
+  };
+
+  const entryLines: string[] = [];
+  const catalog: ComponentCatalogEntry[] = [];
+  const setKeys = new Set<string>();
+
+  const collectSummary = (node: NodeSnapshot): { assetVars: string[]; layerNames: string[] } => {
+    const assetVars: string[] = [];
+    const layerNames: string[] = [];
+    const walk = (n: NodeSnapshot): void => {
+      if (n.imageHash) {
+        const asset = state.assets.entries.get(n.imageHash);
+        if (asset && assetVars.indexOf(asset.variable) === -1) assetVars.push(asset.variable);
+      }
+      if (n.name && layerNames.length < 16 && layerNames.indexOf(n.name) === -1) {
+        layerNames.push(n.name);
+      }
+      for (const child of n.children ?? []) walk(child);
+    };
+    walk(node);
+    return { assetVars, layerNames };
+  };
+
+  for (const item of components) {
+    const normalized: NodeSnapshot = { ...item.snapshot, x: 0, y: 0, visible: true };
+    const rendered = renderLayer(normalized, { depth: 3, state: isolatedState, effectivelyVisible: true });
+    if (!rendered) continue;
+    setKeys.add(item.setId || item.setName);
+    const setIdAttr = item.setId ? ` data-component-set-id="${escapeHtml(item.setId)}"` : '';
+    entryLines.push(
+      `    <div class="export-component-entry" data-component-set="${escapeHtml(item.setName)}"${setIdAttr} data-component-variant="${escapeHtml(item.variantName)}" data-component-id="${escapeHtml(item.nodeId)}" data-component-source="${escapeHtml(item.source)}" data-design-width="${px(normalized.w)}" data-design-height="${px(normalized.h)}">`,
+      rendered,
+      '    </div>'
+    );
+    const { assetVars, layerNames } = collectSummary(normalized);
+    catalog.push({
+      setName: item.setName,
+      ...(item.setId ? { setId: item.setId } : {}),
+      variantName: item.variantName,
+      nodeId: item.nodeId,
+      source: item.source,
+      width: normalized.w,
+      height: normalized.h,
+      assets: assetVars,
+      layers: layerNames
+    });
+  }
+
+  const templateLines =
+    entryLines.length > 0
+      ? ['  <template id="export-components">', ...entryLines, '  </template>']
+      : [];
+  return {
+    templateLines,
+    catalog,
+    summary: { sets: setKeys.size, variants: catalog.length, skipped }
+  };
+}
+
 export function generateExport(input: GenerateInput): GeneratedExport {
   const roots = input.roots && input.roots.length > 0 ? input.roots : [input.root];
   const root = roots[0];
   const { meta } = input;
+  const components = input.components ?? [];
+  const allTrees = components.length > 0 ? [...roots, ...components.map(entry => entry.snapshot)] : roots;
   const combinedRoot: NodeSnapshot =
-    roots.length === 1
-      ? root
+    allTrees.length === 1
+      ? allTrees[0]
       : {
           id: '__screens__',
           name: '',
@@ -2462,7 +2964,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
           h: root.h,
           visible: true,
           fill: null,
-          children: roots
+          children: allTrees
         };
   const fontPlan = planFonts(combinedRoot, input.fonts ?? []);
   const assets = buildAssetTable(combinedRoot, input.assets, input.missingAssets);
@@ -2534,6 +3036,14 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       '    </section>'
     );
   }
+
+  // 关联主组件与同族变体：共用样式与素材表，独立渲染进惰性 <template>，不污染展示屏图层统计。
+  const componentLib = renderComponentLibrary(components, state);
+  const componentLibrary: ComponentLibrarySummary = {
+    sets: componentLib.summary.sets,
+    variants: componentLib.summary.variants,
+    skipped: [...(input.componentSkipped ?? []), ...componentLib.summary.skipped]
+  };
 
   // 未挂在图层节点上的独立模型失败（例如调用方直接传入）：同样记入失败清单。
   const recordedFailureIds = new Set(state.visibleModelFailures.map(item => item.nodeId));
@@ -2613,6 +3123,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     ...screenSections,
     '  </main>',
     renderToolRail(version, roots),
+    ...componentLib.templateLines,
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
     ...(embedVfxRuntime ? renderPixiVfxRuntime() : []),
@@ -2634,7 +3145,10 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       hiddenLayers: state.hiddenLayers,
       skippedLayers: state.skippedLayers,
       complete,
-      vfxRuntime
+      vfxRuntime,
+      assetIndex: assets.index,
+      components: componentLib.catalog,
+      componentLibrary
     }),
     ...(state.usedModels.length > 0 ? renderModelPayload(state.usedModels) : []),
     '</body>',
@@ -2666,7 +3180,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       modelFailures: state.visibleModelFailures,
       hiddenLayers: state.hiddenLayers,
       skippedLayers: state.skippedLayers,
-      vfxRuntime
+      vfxRuntime,
+      componentLibrary
     }
   };
 }

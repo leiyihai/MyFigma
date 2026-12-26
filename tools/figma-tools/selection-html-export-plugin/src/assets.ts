@@ -65,6 +65,14 @@ type AssetEntry = {
 /** 报告里的一条缺项：只有名字与原因，种类由所属清单位置表达。 */
 export type MissingEntry = { name: string; reason: string };
 
+/** 导出稿元数据里的素材索引项：让 AI 按语义图层名直接查 `--asset-XX` 变量。 */
+export type AssetIndexEntry = {
+  variable: string;
+  name: string;
+  width: number;
+  height: number;
+};
+
 /**
  * 单个 CSS 声明值的字节上限。Chromium 在 2MB 与 3MB 之间丢弃整个声明
  * （实测 2,000,000 字符仍生效、3,000,000 字符被静默丢弃），留足余量。
@@ -84,6 +92,8 @@ export type AssetTable = {
   payload: PayloadAsset[];
   /** 真正内嵌的图片张数（去重后）。 */
   count: number;
+  /** 按变量顺序排列的素材索引（variable → 语义图层名与像素尺寸）。 */
+  index: AssetIndexEntry[];
   downscaled: { name: string; from: string; to: string }[];
   /** 取字节失败的图片素材（按构建顺序，一次分类，不再回头重过滤）。 */
   missingAssets: MissingEntry[];
@@ -201,6 +211,7 @@ export function buildAssetTable(
     declarations: [],
     payload: [],
     count: 0,
+    index: [],
     downscaled: [],
     missingAssets: [],
     nodeExportFailures: []
@@ -240,6 +251,12 @@ export function buildAssetTable(
       table.declarations.push(declaration);
     }
     table.count += 1;
+    table.index.push({
+      variable: entry.variable,
+      name: usage.name,
+      width: entry.width,
+      height: entry.height
+    });
     if (
       entry.width > 0 && entry.height > 0 &&
       (entry.width !== entry.sourceWidth || entry.height !== entry.sourceHeight)

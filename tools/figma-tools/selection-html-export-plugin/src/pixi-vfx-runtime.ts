@@ -16,6 +16,7 @@ import { GlowFilter } from 'pixi-filters/glow';
 import { KawaseBlurFilter } from 'pixi-filters/kawase-blur';
 import { RGBSplitFilter } from 'pixi-filters/rgb-split';
 import { ShockwaveFilter } from 'pixi-filters/shockwave';
+import { OpticalGlowFilter, createOpticalLightController } from './optical-light-engine';
 
 PIXI.Filter.defaultOptions.resolution = 'inherit';
 PIXI.Assets.setPreferences({ preferWorkers: false });
@@ -30,9 +31,11 @@ const curatedFilters = {
 };
 
 const api = Object.assign({}, PIXI, curatedFilters, {
-  filters: curatedFilters
+  OpticalGlowFilter,
+  filters: Object.assign({}, curatedFilters, { OpticalGlowFilter })
 });
 
 const target = globalThis as Record<string, unknown>;
 target.PIXI = api;
 target.PIXI_FILTERS = curatedFilters;
+target.__CREATE_OPTICAL_LIGHT_CONTROLLER__ = createOpticalLightController;

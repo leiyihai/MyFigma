@@ -381,7 +381,7 @@ test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，�
 
   assert.equal(delivered.meta.sourceName, '示例文件');
   assert.equal(delivered.meta.pageName, '主页面');
-  assert.equal(delivered.meta.promptVersion, 'v6');
+  assert.equal(delivered.meta.promptVersion, 'v8');
   assert.match(delivered.meta.exportedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
   // 导出只读画布：没有写图层、没有改选区。
@@ -696,10 +696,10 @@ test('噪点效果把最近的不透明 Frame 整块导出，并以不透明位�
   assert.deepEqual(flat.children, [], '整块贴图后不再展开子树');
   assert.equal(root.children.some(child => child.id === '1:3'), false);
 
-  // 导出设置：PNG、1x、仅导出节点自身子树（不把画布背后其他层烤进位图），未旋转时按渲染包围盒保留溢出子层与界外阴影。
+  // 导出设置：PNG、2x 高清、仅导出节点自身子树（不把画布背后其他层烤进位图），未旋转时按渲染包围盒保留溢出子层与界外阴影。
   assert.deepEqual(JSON.parse(JSON.stringify(exports.map(entry => entry.settings))), [{
     format: 'PNG',
-    constraint: { type: 'SCALE', value: 1 },
+    constraint: { type: 'SCALE', value: 2 },
     contentsOnly: true,
     useAbsoluteBounds: false
   }]);
@@ -944,12 +944,12 @@ test('整块贴图底色取 boundary 自身填充；不是不透明纯色时记�
 test('透明容器子树被整块贴图时不铺黑底、只导出自身子树（防止背景残影）', async () => {
   const writes = [];
   const exports = [];
-  const boolIcon = makeNode({ id: '1:4', type: 'BOOLEAN_OPERATION', name: '奖券布尔', fills: [solid(0.5, 0.2, 0.8)] }, writes);
+  const noiseChild = makeNode({ id: '1:4', name: '奖券噪点', effects: [{ type: 'NOISE', visible: true }], fills: [solid(0.5, 0.2, 0.8)] }, writes);
   const chestItem = makeNode({
     id: '1:3', type: 'FRAME', name: '5 抽宝箱', x: 0, y: 0, width: 120, height: 64,
-    fills: [], children: [boolIcon]
+    fills: [], children: [noiseChild]
   }, writes);
-  boolIcon.parent = chestItem;
+  noiseChild.parent = chestItem;
   stubExport(chestItem, exports);
   const glow = makeNode({
     id: '1:5', type: 'RECTANGLE', name: '光效', blendMode: 'COLOR_DODGE', fills: [solid(1, 0.8, 0.2)]
@@ -983,14 +983,14 @@ test('透明容器子树被整块贴图时不铺黑底、只导出自身子树�
 test('未裁剪子树内容超出框顶边时，整块贴图按 absoluteRenderBounds 扩展位置与尺寸，不裁切溢出内容', async () => {
   const writes = [];
   const exports = [];
-  const boolIcon = makeNode({ id: '1:4', type: 'BOOLEAN_OPERATION', name: '奖券布尔', fills: [solid(0.5, 0.2, 0.8)] }, writes);
+  const noiseChild = makeNode({ id: '1:4', name: '奖券噪点', effects: [{ type: 'NOISE', visible: true }], fills: [solid(0.5, 0.2, 0.8)] }, writes);
   const chestItem = makeNode({
     id: '1:3', type: 'FRAME', name: '5 抽宝箱', x: 0, y: 0, width: 120, height: 64,
-    fills: [], children: [boolIcon],
+    fills: [], children: [noiseChild],
     absoluteBoundingBox: { x: 527, y: 163, width: 120, height: 64 },
     absoluteRenderBounds: { x: 525, y: 155, width: 124, height: 72 }
   }, writes);
-  boolIcon.parent = chestItem;
+  noiseChild.parent = chestItem;
   stubExport(chestItem, exports);
   const glow = makeNode({
     id: '1:5', type: 'RECTANGLE', name: '光效', blendMode: 'COLOR_DODGE', fills: [solid(1, 0.8, 0.2)]
@@ -1017,8 +1017,128 @@ test('未裁剪子树内容超出框顶边时，整块贴图按 absoluteRenderBo
   assert.equal(flat.h, 72);
   assert.equal(exports[0].settings.useAbsoluteBounds, false);
   const item = assetItems(env)[0];
-  assert.equal(item.width, 124);
-  assert.equal(item.height, 72);
+  assert.equal(item.width, 248, '2× 导出像素宽应为渲染框宽度的 2 倍');
+  assert.equal(item.height, 144, '2× 导出像素高应为渲染框高度的 2 倍');
+});
+
+test('宝箱内的非蒙版布尔勾选仅贴自身（2× 透明 PNG），箱体与红点保持清晰 DOM', async () => {
+  const writes = [];
+  const exports = [];
+  const boolCheck = makeNode({
+    id: '5:3', type: 'BOOLEAN_OPERATION', name: '已领取勾选', x: 40, y: 18, width: 20, height: 20,
+    fills: [solid(0.1, 0.9, 0.2)]
+  }, writes);
+  stubExport(boolCheck, exports);
+  const chestArt = makeNode({
+    id: '5:4', name: '箱体美术', x: 10, y: 6, width: 52, height: 48,
+    fills: [{ type: 'IMAGE', imageHash: 'chest-blue', scaleMode: 'FILL' }]
+  }, writes);
+  const chest = makeNode({
+    id: '5:2', type: 'FRAME', name: '5 抽宝箱', x: 0, y: 0, width: 120, height: 64,
+    fills: [solid(0.1, 0.1, 0.15)], children: [chestArt, boolCheck]
+  }, writes);
+  chestArt.parent = chest;
+  boolCheck.parent = chest;
+  const frame = makeNode({
+    id: '5:1', type: 'FRAME', name: '召唤秘阵', x: 0, y: 0, width: 1280, height: 720,
+    fills: [solid(0.05, 0.05, 0.08)], children: [chest]
+  }, writes);
+  chest.parent = frame;
+
+  const env = setup({
+    frame,
+    selection: [frame],
+    images: { 'chest-blue': { bytes: Uint8Array.from([1, 2, 3]), width: 617, height: 524 } }
+  });
+  const { snapshot } = await exportOnce(env);
+  const chestSnap = JSON.parse(JSON.stringify(snapshot)).root.children[0];
+  assert.equal(chestSnap.isFlat, undefined, '宝箱本身保持 DOM，不被布尔勾选拍扁');
+  assert.equal(chestSnap.children[0].imageHash, 'chest-blue');
+  assert.equal(chestSnap.children[1].isFlat, true);
+  assert.equal(chestSnap.children[1].id, '5:3');
+  assert.deepEqual(exports.map(e => ({ id: e.id, scale: e.settings.constraint.value })), [{ id: '5:3', scale: 2 }]);
+  const flatAsset = assetItems(env).find(item => item.flat);
+  assert.equal(flatAsset.background, undefined, '非矩形布尔节点必须保留透明通道，不铺实心色');
+});
+
+test('导出时自动收集实例关联的主组件变体集与同前缀兄弟组件，复用图片去重且不写画布', async () => {
+  const writes = [];
+  const varS = makeNode({
+    id: '90:1', type: 'COMPONENT', name: '品质=S', x: 100, y: 20, width: 112, height: 80,
+    fills: [{ type: 'IMAGE', imageHash: 'bg-s', scaleMode: 'FILL' }]
+  }, writes);
+  const varC = makeNode({
+    id: '90:2', type: 'COMPONENT', name: '品质=C', x: 240, y: 20, width: 112, height: 80,
+    fills: [{ type: 'IMAGE', imageHash: 'bg-c', scaleMode: 'FILL' }]
+  }, writes);
+  const compSet = makeNode({
+    id: '90:0', type: 'COMPONENT_SET', name: '品质底图', x: 0, y: 0, width: 400, height: 120,
+    children: [varS, varC]
+  }, writes);
+  varS.parent = compSet;
+  varC.parent = compSet;
+
+  const badgeA = makeNode({
+    id: '91:1', type: 'COMPONENT', name: '品质角标/A', x: 0, y: 0, width: 24, height: 24,
+    fills: [{ type: 'IMAGE', imageHash: 'badge-a', scaleMode: 'FILL' }]
+  }, writes);
+  const badgeC = makeNode({
+    id: '91:2', type: 'COMPONENT', name: '品质角标/C', x: 30, y: 0, width: 24, height: 24,
+    fills: [{ type: 'IMAGE', imageHash: 'badge-c', scaleMode: 'FILL' }]
+  }, writes);
+  const compSection = makeNode({
+    id: '91:0', type: 'FRAME', name: '组件区', x: 0, y: 0, width: 400, height: 200,
+    children: [badgeA, badgeC]
+  }, writes);
+  badgeA.parent = compSection;
+  badgeC.parent = compSection;
+
+  const cardInst = makeNode({
+    id: '92:1', type: 'INSTANCE', name: 'C牌实例', x: 40, y: 40, width: 112, height: 80,
+    fills: [{ type: 'IMAGE', imageHash: 'bg-c', scaleMode: 'FILL' }],
+    async getMainComponentAsync() { return varC; }
+  }, writes);
+  const badgeInst = makeNode({
+    id: '92:2', type: 'INSTANCE', name: 'C角标实例', x: 10, y: 10, width: 24, height: 24,
+    fills: [{ type: 'IMAGE', imageHash: 'badge-c', scaleMode: 'FILL' }],
+    async getMainComponentAsync() { return badgeC; }
+  }, writes);
+  const frame = makeNode({
+    id: '92:0', type: 'FRAME', name: '牌阵屏', x: 0, y: 0, width: 1280, height: 720,
+    fills: [solid(0.1, 0.1, 0.15)], children: [cardInst, badgeInst]
+  }, writes);
+  cardInst.parent = frame;
+  badgeInst.parent = frame;
+
+  const env = setup({
+    frame,
+    selection: [frame],
+    images: {
+      'bg-s': { bytes: Uint8Array.from([1, 1]), width: 112, height: 80 },
+      'bg-c': { bytes: Uint8Array.from([2, 2]), width: 112, height: 80 },
+      'badge-a': { bytes: Uint8Array.from([3, 3]), width: 24, height: 24 },
+      'badge-c': { bytes: Uint8Array.from([4, 4]), width: 24, height: 24 }
+    }
+  });
+  const { snapshot } = await exportOnce(env);
+  const snapObj = JSON.parse(JSON.stringify(snapshot));
+  assert.equal(snapObj.components.length, 4, '应打包 品质底图(S/C) 与 品质角标(A/C) 共 4 个关联组件');
+  assert.deepEqual(
+    snapObj.components.map(c => `${c.setName}:${c.variantName}:${c.source}`),
+    ['品质底图:品质=S:set-variant', '品质底图:品质=C:set-variant', '品质角标:A:prefix-sibling', '品质角标:C:prefix-sibling']
+  );
+  assert.equal(snapObj.components[0].snapshot.x, 0, '打包组件坐标归一为 0,0');
+  assert.equal(snapObj.components[0].snapshot.y, 0);
+  // 原屏没出场的 bg-s 与 badge-a 也一并被去重拉取，且 bg-c/badge-c 只发一次。
+  assert.deepEqual(assetItems(env).map(i => i.hash).sort(), ['badge-a', 'badge-c', 'bg-c', 'bg-s']);
+  assert.deepEqual(env.writes, [], '收集关联组件严格只读画布');
+
+  // 关闭开关时不再收集关联组件。
+  env.messages.length = 0;
+  await env.figma.ui.onmessage({ type: 'export', includeComponents: false });
+  await flush();
+  const snapOff = JSON.parse(JSON.stringify(latest(env, 'snapshot')));
+  assert.deepEqual(snapOff.components, []);
 });
 
 test('非蒙版 VECTOR 路径节点（如绿色加号）拍入 vectorPaths 并在导出稿中渲染为内联 SVG，而非实心方块', async () => {

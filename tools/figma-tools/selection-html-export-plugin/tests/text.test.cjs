@@ -238,6 +238,41 @@ test('宽度随文字走的文本节点不换行：字体比设计稿宽时溢�
   assert.match(tag, /width:auto/);
 });
 
+test('文本描边（OUTSIDE／CENTER／INSIDE）与投影正确输出为 -webkit-text-stroke + paint-order 与 text-shadow', () => {
+  const outside = textNode({
+    id: '2:10',
+    name: '数量外描边',
+    text: { ...textNode().text, characters: '100' },
+    stroke: {
+      paint: { type: 'SOLID', color: { r: 0, g: 0, b: 0 }, opacity: 1 },
+      weight: 2,
+      align: 'OUTSIDE'
+    },
+    effects: [
+      { type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.6 }, offsetX: 0, offsetY: 2, radius: 4, spread: 0 }
+    ]
+  });
+  const center = textNode({
+    id: '2:11',
+    name: '居中描边',
+    text: { ...textNode().text, characters: '50' },
+    stroke: {
+      paint: { type: 'SOLID', color: { r: 0.2, g: 0.1, b: 0 }, opacity: 1 },
+      weight: 1.5,
+      align: 'CENTER'
+    }
+  });
+  const { html } = generate(textRoot(outside, [center]));
+  const outTag = tagOf(html, '2:10');
+  assert.match(outTag, /-webkit-text-stroke:4px var\(--color-\d{2}\)/, 'OUTSIDE 描边配合 paint-order 用 2× 线宽保住外露粗细');
+  assert.match(outTag, /paint-order:stroke fill/);
+  assert.match(outTag, /text-shadow:0px 2px 4px var\(--color-\d{2}\)/);
+
+  const centerTag = tagOf(html, '2:11');
+  assert.match(centerTag, /-webkit-text-stroke:1\.5px var\(--color-\d{2}\)/);
+  assert.doesNotMatch(centerTag, /paint-order:stroke fill/);
+});
+
 test('定宽文本仍然换行，且不写 width:auto', () => {
   const fixed = textNode({
     id: '2:4',

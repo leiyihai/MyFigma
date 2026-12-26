@@ -278,7 +278,7 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
     index: depths.get(node.id) ?? 0
   }));
 
-  /** 第二遍：普通触发条件向上找最小可完整渲染的祖先。 */
+  /** 第二遍：普通触发条件向上找最小可完整渲染的祖先；非蒙版布尔形状只贴自身，不拖垮父容器。 */
   for (const node of order) {
     if (hardTargets.has(node.id)) continue;
     if (isForcedDom(node.name)) continue;
@@ -287,6 +287,19 @@ export function planFlatten(root: FlatNodeFacts): FlatPlan {
     if (protectedAncestors.has(node.id)) continue;
     const own = flatReasonsOf(node);
     if (own.length === 0) continue;
+
+    // 独立非蒙版 BOOLEAN_OPERATION（如宝箱内的小勾选／徽标）自包含且不裁切兄弟，
+    // 仅贴自身（2× 透明 PNG），不再向上爬祖先吞掉整棵宝箱／卡片子树；
+    // 若外层祖先因其他原因已整块贴图，后续合并阶段仍会自动吸收本节点原因。
+    const selfContainedBoolean =
+      node.type === 'BOOLEAN_OPERATION' &&
+      node.isMask !== true &&
+      own.length === 1 &&
+      own[0] === '布尔组合形状';
+    if (selfContainedBoolean) {
+      entries.push({ node, reasons: unique(own), index: depths.get(node.id) ?? 0 });
+      continue;
+    }
 
     let boundary = root;
     // below 始终是「当前 cursor 的下一层」：遇到 #dom 或受动态保护（含 3D 模型／混合／蒙版）的祖先时，

@@ -395,7 +395,7 @@ test.describe('面板', () => {
     await expect(runButton).toBeEnabled();
 
     await runButton.click();
-    await expect.poll(() => sentMessages(page, 'export')).toEqual([{ type: 'export' }]);
+    await expect.poll(() => sentMessages(page, 'export')).toEqual([{ type: 'export', includeComponents: true }]);
     await expect(page.locator('#status')).toContainText('正在导出');
 
     await postToUI(page, {

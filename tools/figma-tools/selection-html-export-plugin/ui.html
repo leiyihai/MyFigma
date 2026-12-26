@@ -179,6 +179,13 @@
       <small>离线自带 6 个精选滤镜，便于 AI 直接编写高质感游戏 UI 动效</small>
     </span>
   </label>
+  <label class="option-row" for="opt-components">
+    <input type="checkbox" id="opt-components" checked>
+    <span class="option-text">
+      <strong>打包关联主组件与变体</strong>
+      <small>自动附带实例所属变体集与同组主组件，供 AI 克隆切换状态，避免漏图或自绘</small>
+    </span>
+  </label>
   <button type="button" class="primary" id="run-export" disabled>导出 HTML</button>
   <section id="result" hidden>
     <div class="summary-grid">
@@ -214,6 +221,7 @@
         <div id="report-hidden-row" hidden><dt>隐藏图层</dt><dd id="report-hidden">—</dd></div>
         <div id="report-skipped-row" hidden><dt>跳过图层</dt><dd id="report-skipped">—</dd></div>
         <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
+        <div id="report-components-row" hidden><dt>关联组件</dt><dd id="report-components">—</dd></div>
         <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
         <div><dt>特效运行时</dt><dd id="report-vfx">—</dd></div>
       </dl>
@@ -229,6 +237,7 @@
 (function () {
   var hint = document.getElementById('hint');
   var vfxRuntimeToggle = document.getElementById('opt-vfx-runtime');
+  var componentsToggle = document.getElementById('opt-components');
   var runButton = document.getElementById('run-export');
   var result = document.getElementById('result');
   var reportScreens = document.getElementById('report-screens');
@@ -249,6 +258,8 @@
   var reportSkippedRow = document.getElementById('report-skipped-row');
   var reportBytes = document.getElementById('report-bytes');
   var reportFrame = document.getElementById('report-frame');
+  var reportComponents = document.getElementById('report-components');
+  var reportComponentsRow = document.getElementById('report-components-row');
   var reportFonts = document.getElementById('report-fonts');
   var reportVfx = document.getElementById('report-vfx');
   var reportFontMissing = document.getElementById('report-font-missing');
@@ -354,6 +365,8 @@
     pending = {
       root: roots[0],
       roots: roots,
+      components: Array.isArray(message.components) ? message.components : [],
+      componentSkipped: Array.isArray(message.componentSkipped) ? message.componentSkipped : [],
       meta: message.meta,
       compatIssues: message.compatIssues || [],
       items: [],
@@ -606,6 +619,14 @@
     reportFonts.textContent = fontPack.faces.length === 0
       ? '未放置字体，使用系统字体名'
       : '内嵌 ' + fontInfo.count + ' 个字面 · 未匹配 ' + missingFonts.length + ' 个';
+    var compLib = report.componentLibrary || { sets: 0, variants: 0, skipped: [] };
+    if (reportComponentsRow && reportComponents) {
+      reportComponentsRow.hidden = compLib.variants === 0 && (!compLib.skipped || compLib.skipped.length === 0);
+      reportComponents.textContent = compLib.variants > 0
+        ? compLib.sets + ' 组 · ' + compLib.variants + ' 个变体'
+        : '无';
+      reportComponents.title = (compLib.skipped || []).join('\n');
+    }
     if (reportVfx) {
       reportVfx.textContent = report.vfxRuntime === 'pixi-v8'
         ? 'PixiJS v8（6 个精选滤镜）'
@@ -707,9 +728,10 @@
     var failures = [];
     try {
       if (fontPack.faces.length > 0 && window.SelectionHtmlFontRuntime) {
-        var fontRoot = job.roots.length === 1
-          ? job.root
-          : { id: '__screens__', name: '', kind: 'GROUP', x: 0, y: 0, w: 0, h: 0, visible: true, fill: null, children: job.roots };
+        var fontChildren = job.roots.concat((job.components || []).map(function (c) { return c.snapshot; }));
+        var fontRoot = fontChildren.length === 1
+          ? fontChildren[0]
+          : { id: '__screens__', name: '', kind: 'GROUP', x: 0, y: 0, w: 0, h: 0, visible: true, fill: null, children: fontChildren };
         var prepared = window.SelectionHtmlFontRuntime.prepareExportFonts(fontRoot, fontPack);
         fonts = prepared.fonts;
         failures = prepared.failures;
@@ -758,7 +780,9 @@
         compatIssues: job.compatIssues || [],
         models: models,
         modelFailures: modelFailures,
-        embedVfxRuntime: vfxRuntimeToggle ? vfxRuntimeToggle.checked : true
+        embedVfxRuntime: vfxRuntimeToggle ? vfxRuntimeToggle.checked : true,
+        components: job.components || [],
+        componentSkipped: job.componentSkipped || []
       });
     } catch (error) {
       busy = false;
@@ -784,13 +808,18 @@
       clearResult();
     });
   }
+  if (componentsToggle) {
+    componentsToggle.addEventListener('change', function () {
+      clearResult();
+    });
+  }
 
   runButton.addEventListener('click', function () {
     if (busy || !ready) return;
     busy = true;
     runButton.disabled = true;
     setStatus('正在导出…');
-    post({ type: 'export' });
+    post({ type: 'export', includeComponents: componentsToggle ? componentsToggle.checked : true });
   });
 
   // 「复制提示词」复制的是最近一次导出的固化提示词正文，与文件里那段说明同源。

@@ -363,8 +363,8 @@ test('不可见图层及其子孙都不触发整块贴图', () => {
 });
 
 test('受保护的动态混合图层及其祖先不被其它触发静默整块贴图', () => {
-  const boolIcon = node({ id: '2:3', name: '宝箱券图标', type: 'BOOLEAN_OPERATION' });
-  const iconWrap = frame('2:2', '图标容器', [boolIcon], { opaque: false });
+  const noiseIcon = node({ id: '2:3', name: '噪点装饰', effects: [{ type: 'NOISE' }] });
+  const iconWrap = frame('2:2', '图标容器', [noiseIcon], { opaque: false });
   const chestBody = node({ id: '2:4', name: '箱体' });
   const glow = node({ id: '2:5', name: '特效1', blendMode: 'COLOR_DODGE' });
   const chest = frame('2:1', '可领取宝箱', [iconWrap, chestBody, glow], { opaque: true });
@@ -372,11 +372,24 @@ test('受保护的动态混合图层及其祖先不被其它触发静默整块�
 
   const result = plan(root);
   // 可领取宝箱虽然是不透明 Frame，但包含受保护的 COLOR_DODGE 光效，不能被选作贴图边界；
-  // 布尔图标停在它上面最高的非受保护子树（图标容器），宝箱、箱体与光效都保持 DOM。
+  // 噪点触发停在它上面最高的非受保护子树（图标容器），宝箱、箱体与光效都保持 DOM。
   assert.equal(result.targets.length, 1);
   assert.equal(result.targets[0].id, '2:2');
-  assert.match(result.targets[0].reason, /布尔组合形状/);
+  assert.match(result.targets[0].reason, /噪点效果/);
   assert.match(result.targets[0].reason, /动态/);
+});
+
+test('非蒙版 BOOLEAN_OPERATION 仅贴自身，不拖垮宝箱／卡片等父容器子树', () => {
+  const checkBool = node({ id: '2:30', name: '已领取勾选', type: 'BOOLEAN_OPERATION' });
+  const chestBody = node({ id: '2:31', name: '箱体美术' });
+  const redDot = node({ id: '2:32', name: '红点' });
+  const chest = frame('2:20', '10 抽宝箱', [chestBody, redDot, checkBool], { opaque: true });
+  const root = frame('2:10', '召唤秘阵', [chest], { opaque: true });
+
+  const result = plan(root);
+  assert.equal(result.targets.length, 1);
+  assert.equal(result.targets[0].id, '2:30', '只贴布尔勾选自身，整个宝箱保持 DOM 清晰可交互');
+  assert.equal(result.targets[0].reason, '布尔组合形状');
 });
 
 test('显式 #flat 仍可强制整块贴图包含动态混合图层的祖先（设计者覆盖优先）', () => {

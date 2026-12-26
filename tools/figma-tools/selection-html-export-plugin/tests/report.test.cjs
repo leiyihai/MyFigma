@@ -293,7 +293,7 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
 
   // 面板「复制提示词」复用的就是这个函数，而 HTML 注释也是它的原样输出。
   assert.equal(body, promptText('v1'));
-  assert.equal(PROMPT_VERSION, 'v6');
+  assert.equal(PROMPT_VERSION, 'v8');
   assert.equal(promptText(), promptText(PROMPT_VERSION));
   for (const title of PROMPT_TITLES) {
     assert.ok(body.includes(`【${title}】`), `提示词正文缺少「${title}」`);
@@ -306,9 +306,21 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
   assert.match(body, /data-mask-id/);
   assert.match(body, /data-model-state/);
   assert.match(body, /data-node-id/);
-  // ADR-0004 v6 特效与动效规范：三层分离、精选滤镜、自定义 GLSL ES 3.0 扫光、PixiJS v8 必防坑、物理节奏与特效桥。
+  // ADR-0004 / ADR-0005 v8 特效、独立交互屏、组件库复用、混合模式防黑块与动态光感层规范。
   assert.match(body, /window\.PIXI/);
   assert.match(body, /window\.__EXPORT_VFX__/);
+  assert.match(body, /window\.__EXPORT_VFX__\.light/);
+  assert.match(body, /VFX_LIGHT_CONFIG/);
+  assert.match(body, /VFX_EMITTERS/);
+  assert.match(body, /vfx-layer-light/);
+  assert.match(body, /createInteractiveScreen/);
+  assert.match(body, /export-components/);
+  assert.match(body, /listComponents/);
+  assert.match(body, /cloneComponent/);
+  assert.match(body, /assetIndex/);
+  assert.match(body, /backdrop-filter/);
+  assert.match(body, /will-change/);
+  assert.match(body, /background:none;border:0;box-shadow:none/);
   assert.match(body, /AdvancedBloomFilter/);
   assert.match(body, /RGBSplitFilter/);
   assert.match(body, /ShockwaveFilter/);
@@ -322,6 +334,51 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
   // 文案里不能出现连续连字符，否则顶部注释会被提前截断。
   assert.doesNotMatch(body, /--/);
   assert.equal(PROMPT_SECTIONS.length, PROMPT_TITLES.length);
+});
+
+test('关联主组件与变体写入惰性 template 与元数据目录，共享素材去重且不污染展示屏图层数', () => {
+  const screenCard = layer({
+    id: '1:4',
+    name: 'C 牌',
+    kind: 'IMAGE',
+    imageHash: 'img-c',
+    imageScaleMode: 'FILL'
+  });
+  const components = [
+    {
+      setName: '品质底图',
+      setId: '90:0',
+      variantName: '品质=S',
+      nodeId: '90:1',
+      source: 'set-variant',
+      snapshot: layer({ id: '90:1', name: '品质=S', kind: 'IMAGE', w: 112, h: 80, imageHash: 'img-s', imageScaleMode: 'FILL' })
+    },
+    {
+      setName: '品质底图',
+      setId: '90:0',
+      variantName: '品质=C',
+      nodeId: '90:2',
+      source: 'set-variant',
+      snapshot: layer({ id: '90:2', name: '品质=C', kind: 'IMAGE', w: 112, h: 80, imageHash: 'img-c', imageScaleMode: 'FILL' })
+    }
+  ];
+  const { html, report } = exportWith({
+    children: [screenCard],
+    components,
+    componentSkipped: ['测试跳过提示'],
+    assets: [pngAsset('img-c', { width: 112, height: 80 }), pngAsset('img-s', { width: 112, height: 80 })]
+  });
+
+  assert.equal(report.layers, 2, '组件库不计入展示屏图层数');
+  assert.equal(report.assets, 2, 'img-c 与组件库的 img-c 去重，补进 img-s 共 2 张');
+  assert.deepEqual(report.componentLibrary, { sets: 1, variants: 2, skipped: ['测试跳过提示'] });
+  assert.match(html, /<template id="export-components">/);
+  assert.match(html, /data-component-set="品质底图"/);
+  assert.match(html, /data-component-variant="品质=S"/);
+  const meta = JSON.parse(html.match(/<script type="application\/json" id="export-metadata">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(meta.assetIndex.length, 2);
+  assert.equal(meta.components.length, 2);
+  assert.deepEqual(meta.componentLibrary, { sets: 1, variants: 2, skipped: ['测试跳过提示'] });
 });
 
 test('离线 PixiJS v8 特效运行时按开关内嵌，关闭后产出纯静态小体积 HTML', () => {

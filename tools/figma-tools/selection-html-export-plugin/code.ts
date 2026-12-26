@@ -1,4 +1,6 @@
 import type {
+  ComponentBundleEntry,
+  ComponentBundleSource,
   CssMatrix,
   ExportMeta,
   NodeKind,
@@ -54,7 +56,7 @@ import { PROMPT_VERSION } from './src/prompt';
  * 完成。导出不写 plugin data、不建对象、不改选区。
  */
 
-type PluginMessage = { type?: string };
+type PluginMessage = { type?: string; includeComponents?: boolean };
 
 type SelectionFrameInfo = { id: string; name: string; width: number; height: number };
 
@@ -219,7 +221,23 @@ type FlatBackground = { color: string | null; approximate: boolean };
  * - 自身无可见填充（透明子树，如被动态层保护降级后的独立图标／宝箱项）：返回 `color: null`，
  *   导出透明 PNG，避免把画布背后无关背景烤进位图或铺出黑块残影。
  */
+/** 整块贴图导出默认 2× 清晰度（高分屏与缩放视口不发糊）；超 4096px 时按上限等比收敛。 */
+const FLAT_EXPORT_SCALE = 2;
+const FLAT_MAX_DIMENSION = 4096;
+
+/** 非矩形矢量／形状节点（如独立布尔勾选图标）保留透明通道，不铺矩形实心底色。 */
+const NON_BOX_FLAT_TYPES = new Set([
+  'BOOLEAN_OPERATION',
+  'VECTOR',
+  'STAR',
+  'POLYGON',
+  'LINE',
+  'ELLIPSE',
+  'TEXT'
+]);
+
 function flatBackground(node: SceneNode): FlatBackground {
+  if (NON_BOX_FLAT_TYPES.has(node.type)) return { color: null, approximate: false };
   const paints = visibleFills(node);
   if (paints.length === 0) return { color: null, approximate: false };
   for (const paint of paints) {
@@ -595,7 +613,7 @@ function readEffects(node: SceneNode): { effects: SnapshotEffect[]; compatIssues
 }
 
 function kindOf(node: SceneNode, imageHash?: string): NodeKind {
-  if (node.type === 'FRAME') return 'FRAME';
+  if (node.type === 'FRAME' || node.type === 'COMPONENT') return 'FRAME';
   if (node.type === 'GROUP') return 'GROUP';
   if (node.type === 'TEXT') return 'TEXT';
   if (imageHash) return 'IMAGE';
@@ -1110,9 +1128,19 @@ async function postImageAssets(roots: NodeSnapshot[], flatTasks: Map<string, Fla
         // useAbsoluteBounds: false 按真实渲染包围盒导出，保留未裁剪的溢出子层（如宝箱盖、角色耳朵）与界外阴影，
         // 快照几何已通过 flatRenderFrame 与 absoluteRenderBounds 对齐，不会缩放偏移。
         const useAbsoluteBounds = Math.abs(finite((flat.node as Partial<LayoutMixin>).rotation)) > 0.001;
+        const renderBox = !useAbsoluteBounds
+          ? readRect((flat.node as Partial<{ absoluteRenderBounds: unknown }>).absoluteRenderBounds)
+          : null;
+        const baseW = renderBox ? renderBox.width : finite(flat.node.width);
+        const baseH = renderBox ? renderBox.height : finite(flat.node.height);
+        const maxDim = Math.max(baseW, baseH);
+        const exportScale =
+          maxDim > FLAT_MAX_DIMENSION / FLAT_EXPORT_SCALE
+            ? Math.max(1, Math.floor((FLAT_MAX_DIMENSION / maxDim) * 100) / 100)
+            : FLAT_EXPORT_SCALE;
         const bytes = await flat.node.exportAsync({
           format: 'PNG',
-          constraint: { type: 'SCALE', value: 1 },
+          constraint: { type: 'SCALE', value: exportScale },
           contentsOnly: true,
           useAbsoluteBounds
         });
@@ -1120,14 +1148,11 @@ async function postImageAssets(roots: NodeSnapshot[], flatTasks: Map<string, Fla
           missing.push({ hash: usage.hash, name: usage.name, reason: '整块贴图导出结果为空', kind: 'node' });
           continue;
         }
-        const renderBox = !useAbsoluteBounds
-          ? readRect((flat.node as Partial<{ absoluteRenderBounds: unknown }>).absoluteRenderBounds)
-          : null;
         const assetItem: AssetMessageItem = {
           hash: usage.hash,
           name: usage.name,
-          width: renderBox ? renderBox.width : finite(flat.node.width),
-          height: renderBox ? renderBox.height : finite(flat.node.height),
+          width: Math.round(baseW * exportScale),
+          height: Math.round(baseH * exportScale),
           bytes,
           flat: true
         };
@@ -1232,7 +1257,227 @@ function postModels(root: SceneNode, flatReasons: Map<string, string>): void {
   }
 }
 
-async function exportSelection(): Promise<void> {
+/** 关联主组件／变体打包上限：防止把超大公共组件库整包拖进单文件 HTML。 */
+const MAX_BUNDLED_COMPONENTS = 80;
+const MAX_VARIANTS_PER_SET = 32;
+
+async function resolveMainComponent(node: SceneNode): Promise<ComponentNode | null> {
+  if (node.type !== 'INSTANCE') return null;
+  try {
+    const candidate = node as Partial<{
+      getMainComponentAsync?: () => Promise<ComponentNode | null>;
+      mainComponent?: ComponentNode | null;
+    }>;
+    if (typeof candidate.getMainComponentAsync === 'function') {
+      return await candidate.getMainComponentAsync();
+    }
+    return candidate.mainComponent ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function collectInstances(root: SceneNode, out: SceneNode[]): void {
+  if (root.type === 'INSTANCE') out.push(root);
+  for (const child of childrenOf(root)) collectInstances(child, out);
+}
+
+/**
+ * 收集选区帧内组件实例关联的主组件与同族变体（只读）：
+ * 1. 若主组件属于 COMPONENT_SET，打包该变体集下的全部兄弟变体（如品质 S/A/B/C、宝箱各状态）；
+ * 2. 若主组件为独立 COMPONENT 且带 `/` 分组前缀，打包同父容器下同前缀兄弟组件；否则打包主组件自身；
+ * 3. 对新发现变体做 1 跳嵌套实例扫描，按组件 ID 去重并受上限保护，不因远程库不可读而中断导出。
+ */
+async function collectRelatedComponents(
+  roots: SceneNode[],
+  flatTasks: Map<string, FlatAssetTask>
+): Promise<{ components: ComponentBundleEntry[]; skipped: string[] }> {
+  type PlannedComponent = {
+    setName: string;
+    setId: string;
+    variantName: string;
+    node: ComponentNode;
+    source: ComponentBundleSource;
+  };
+
+  const planned: PlannedComponent[] = [];
+  const seenComponentIds = new Set<string>();
+  const seenSetIds = new Set<string>();
+  const seenPrefixGroups = new Set<string>();
+  const skipped: string[] = [];
+  const skipOnce = (msg: string): void => {
+    if (skipped.indexOf(msg) === -1) skipped.push(msg);
+  };
+
+  let limitHit = false;
+  const enqueueComponent = (entry: PlannedComponent): boolean => {
+    if (seenComponentIds.has(entry.node.id)) return false;
+    if (planned.length >= MAX_BUNDLED_COMPONENTS) {
+      if (!limitHit) {
+        limitHit = true;
+        skipOnce(`关联组件总数超过 ${MAX_BUNDLED_COMPONENTS} 上限，超出部分已省略`);
+      }
+      return false;
+    }
+    seenComponentIds.add(entry.node.id);
+    planned.push(entry);
+    return true;
+  };
+
+  const processInstances = async (instances: SceneNode[]): Promise<ComponentNode[]> => {
+    const newlyAdded: ComponentNode[] = [];
+    for (const inst of instances) {
+      if (limitHit) break;
+      const main = await resolveMainComponent(inst);
+      if (!main) continue;
+      const parent = main.parent as (BaseNode & Partial<ChildrenMixin> & { id?: string; name?: string }) | null;
+      const isRemote = (main as Partial<{ remote?: boolean }>).remote === true;
+
+      if (parent && parent.type === 'COMPONENT_SET') {
+        const setId = parent.id || main.id;
+        if (seenSetIds.has(setId)) continue;
+        seenSetIds.add(setId);
+        const setName = parent.name || main.name;
+        const allVariants = childrenOf(parent as unknown as SceneNode).filter(
+          (child): child is ComponentNode => child.type === 'COMPONENT'
+        );
+        let selected = allVariants;
+        if (allVariants.length > MAX_VARIANTS_PER_SET) {
+          selected = allVariants.slice(0, MAX_VARIANTS_PER_SET);
+          if (!selected.some(v => v.id === main.id)) {
+            selected = [main, ...selected.slice(0, MAX_VARIANTS_PER_SET - 1)];
+          }
+          skipOnce(`变体集「${setName}」共 ${allVariants.length} 个变体，已按上限打包前 ${MAX_VARIANTS_PER_SET} 个`);
+        }
+        for (const variant of selected) {
+          if (
+            enqueueComponent({
+              setName,
+              setId,
+              variantName: variant.name,
+              node: variant,
+              source: 'set-variant'
+            })
+          ) {
+            newlyAdded.push(variant);
+          }
+        }
+        continue;
+      }
+
+      if (isRemote && !parent) {
+        skipOnce(`远程组件「${main.name}」无法读取同族变体，已跳过`);
+        continue;
+      }
+
+      const slashIdx = main.name.lastIndexOf('/');
+      if (slashIdx > 0 && parent && parent.type !== 'DOCUMENT' && Array.isArray(parent.children)) {
+        const prefix = main.name.slice(0, slashIdx + 1);
+        const setName = main.name.slice(0, slashIdx);
+        const groupKey = `${parent.id || ''}\u0000${prefix}`;
+        if (seenPrefixGroups.has(groupKey)) continue;
+        seenPrefixGroups.add(groupKey);
+        const siblings = childrenOf(parent as unknown as SceneNode).filter(
+          (child): child is ComponentNode => child.type === 'COMPONENT' && child.name.startsWith(prefix)
+        );
+        let selected = siblings.length > 0 ? siblings : [main];
+        if (selected.length > MAX_VARIANTS_PER_SET) {
+          selected = selected.slice(0, MAX_VARIANTS_PER_SET);
+          if (!selected.some(v => v.id === main.id)) {
+            selected = [main, ...selected.slice(0, MAX_VARIANTS_PER_SET - 1)];
+          }
+          skipOnce(`组件分组「${setName}」共 ${siblings.length} 个组件，已按上限打包前 ${MAX_VARIANTS_PER_SET} 个`);
+        }
+        for (const sibling of selected) {
+          const variantName = sibling.name.startsWith(prefix) ? sibling.name.slice(prefix.length) || sibling.name : sibling.name;
+          if (
+            enqueueComponent({
+              setName,
+              setId: parent.id || '',
+              variantName,
+              node: sibling,
+              source: sibling.id === main.id && selected.length === 1 ? 'main' : 'prefix-sibling'
+            })
+          ) {
+            newlyAdded.push(sibling);
+          }
+        }
+        continue;
+      }
+
+      if (
+        enqueueComponent({
+          setName: main.name,
+          setId: '',
+          variantName: main.name,
+          node: main,
+          source: 'main'
+        })
+      ) {
+        newlyAdded.push(main);
+      }
+    }
+    return newlyAdded;
+  };
+
+  const rootInstances: SceneNode[] = [];
+  for (const root of roots) collectInstances(root, rootInstances);
+  const firstHop = await processInstances(rootInstances);
+  // 对首轮收集到的变体做 1 跳嵌套实例扫描，补齐未在首屏直接露面的子组件变体。
+  if (!limitHit && firstHop.length > 0) {
+    const nestedInstances: SceneNode[] = [];
+    for (const comp of firstHop) {
+      for (const child of childrenOf(comp)) collectInstances(child, nestedInstances);
+    }
+    if (nestedInstances.length > 0) await processInstances(nestedInstances);
+  }
+
+  const components: ComponentBundleEntry[] = [];
+  for (const item of planned) {
+    try {
+      const nodesById = new Map<string, SceneNode>();
+      const facts = collectFlatFacts(item.node, nodesById);
+      const plan = planFlatten(facts);
+      const flatReasons = new Map<string, string>();
+      for (const target of plan.targets) {
+        const targetNode = nodesById.get(target.id);
+        if (!targetNode) {
+          flatReasons.set(target.id, target.reason);
+          continue;
+        }
+        const hash = `${FLAT_HASH_PREFIX}${target.id}`;
+        const background = flatBackground(targetNode);
+        const task: FlatAssetTask = { hash, node: targetNode };
+        if (background.color) task.background = background.color;
+        if (!flatTasks.has(hash)) flatTasks.set(hash, task);
+        flatReasons.set(
+          target.id,
+          background.approximate && background.color
+            ? `${target.reason}；背景为近似色（图层自身不是不透明纯色，用 ${background.color} 铺底）`
+            : target.reason
+        );
+      }
+      const snap = snapshotNode(item.node, flatReasons);
+      // 归一化组件根坐标到 0,0，便于 AI 克隆后直接定位。
+      snap.x = 0;
+      snap.y = 0;
+      delete snap.transform;
+      components.push({
+        setName: item.setName,
+        ...(item.setId ? { setId: item.setId } : {}),
+        variantName: item.variantName,
+        nodeId: item.node.id,
+        source: item.source,
+        snapshot: snap
+      });
+    } catch (error) {
+      skipOnce(`关联组件「${item.setName}/${item.variantName}」读取失败：${errorMessage(error)}`);
+    }
+  }
+  return { components, skipped };
+}
+
+async function exportSelection(includeComponents = true): Promise<void> {
   const preview = inspectSelection();
   if (preview.state !== 'ready') {
     figma.ui.postMessage({ type: 'export-failed', message: preview.message });
@@ -1263,6 +1508,8 @@ async function exportSelection(): Promise<void> {
   const snapshots: NodeSnapshot[] = [];
   const flatTasks = new Map<string, FlatAssetTask>();
   const screenFlatReasons: Map<string, string>[] = [];
+  let bundledComponents: ComponentBundleEntry[] = [];
+  let componentSkipped: string[] = [];
   try {
     for (const node of sortedNodes) {
       // 先抽判定事实、跑纯函数规则，再拍快照：命中的子树收成 FLAT 节点，不再递归子层。
@@ -1292,7 +1539,19 @@ async function exportSelection(): Promise<void> {
       snapshots.push(snapshotNode(node, flatReasons));
       screenFlatReasons.push(flatReasons);
     }
-    figma.ui.postMessage({ type: 'snapshot', root: snapshots[0], roots: snapshots, meta: exportMeta() });
+    if (includeComponents) {
+      const collected = await collectRelatedComponents(sortedNodes, flatTasks);
+      bundledComponents = collected.components;
+      componentSkipped = collected.skipped;
+    }
+    figma.ui.postMessage({
+      type: 'snapshot',
+      root: snapshots[0],
+      roots: snapshots,
+      components: bundledComponents,
+      componentSkipped,
+      meta: exportMeta()
+    });
     for (let i = 0; i < sortedNodes.length; i += 1) {
       postModels(sortedNodes[i], screenFlatReasons[i]);
     }
@@ -1301,8 +1560,11 @@ async function exportSelection(): Promise<void> {
     figma.ui.postMessage({ type: 'export-failed', message: `读取图层时出错：${reason}` });
     return;
   }
-  // 快照之后单独发素材字节：UI 收到 assets-done 才开始拼 HTML。
-  await postImageAssets(snapshots, flatTasks);
+  // 快照之后单独发素材字节：UI 收到 assets-done 才开始拼 HTML；组件库快照一并去重取图。
+  const assetRoots = bundledComponents.length > 0
+    ? [...snapshots, ...bundledComponents.map(entry => entry.snapshot)]
+    : snapshots;
+  await postImageAssets(assetRoots, flatTasks);
 }
 
 figma.on('selectionchange', () => { postSelection(); });
@@ -1326,6 +1588,6 @@ figma.ui.onmessage = async (message: PluginMessage): Promise<void> => {
     return;
   }
   if (message.type === 'export') {
-    await exportSelection();
+    await exportSelection(message.includeComponents !== false);
   }
 };
