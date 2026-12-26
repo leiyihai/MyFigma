@@ -359,8 +359,9 @@ test.describe('面板素材', () => {
 
     const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
     const saved = await readFile(await file.path(), 'utf8');
-    expect(saved).not.toMatch(/--asset-/);
-    expect(saved).not.toMatch(/data:image/);
+    const withoutPixiRuntime = saved.replace(/<script id="pixi-vfx-runtime">[\s\S]*?<\/script>/, '');
+    expect(withoutPixiRuntime).not.toMatch(/--asset-/);
+    expect(withoutPixiRuntime).not.toMatch(/data:image/);
   });
 });
 

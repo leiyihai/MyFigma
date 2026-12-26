@@ -293,7 +293,7 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
 
   // 面板「复制提示词」复用的就是这个函数，而 HTML 注释也是它的原样输出。
   assert.equal(body, promptText('v1'));
-  assert.equal(PROMPT_VERSION, 'v5');
+  assert.equal(PROMPT_VERSION, 'v6');
   assert.equal(promptText(), promptText(PROMPT_VERSION));
   for (const title of PROMPT_TITLES) {
     assert.ok(body.includes(`【${title}】`), `提示词正文缺少「${title}」`);
@@ -306,9 +306,57 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
   assert.match(body, /data-mask-id/);
   assert.match(body, /data-model-state/);
   assert.match(body, /data-node-id/);
+  // ADR-0004 v6 特效与动效规范：三层分离、精选滤镜、自定义 GLSL ES 3.0 扫光、PixiJS v8 必防坑、物理节奏与特效桥。
+  assert.match(body, /window\.PIXI/);
+  assert.match(body, /window\.__EXPORT_VFX__/);
+  assert.match(body, /AdvancedBloomFilter/);
+  assert.match(body, /RGBSplitFilter/);
+  assert.match(body, /ShockwaveFilter/);
+  assert.match(body, /Filter\.from/);
+  assert.match(body, /app\.init/);
+  assert.match(body, /vTextureCoord \* uInputSize\.xy \/ uOutputFrame\.zw/);
+  assert.match(body, /filterArea/);
+  assert.match(body, /vfx-layer-bg/);
+  assert.match(body, /vfx-layer-fg/);
+  assert.match(body, /onStageChange/);
   // 文案里不能出现连续连字符，否则顶部注释会被提前截断。
   assert.doesNotMatch(body, /--/);
   assert.equal(PROMPT_SECTIONS.length, PROMPT_TITLES.length);
+});
+
+test('离线 PixiJS v8 特效运行时按开关内嵌，关闭后产出纯静态小体积 HTML', () => {
+  const withVfx = exportWith({ children: [layer({ fill: solid(1, 0, 0) })], embedVfxRuntime: true });
+  assert.equal(withVfx.report.vfxRuntime, 'pixi-v8');
+  assert.match(withVfx.html, /<script id="pixi-vfx-runtime">/);
+  assert.match(withVfx.html, /data-vfx-layer="bg"/);
+  assert.match(withVfx.html, /data-vfx-layer="fg"/);
+  const metaWith = JSON.parse(
+    withVfx.html.match(/<script type="application\/json" id="export-metadata">([\s\S]*?)<\/script>/)[1]
+  );
+  assert.equal(metaWith.vfxRuntime, 'pixi-v8');
+  assert.deepEqual(metaWith.vfxFilters, [
+    'AdvancedBloomFilter',
+    'GlowFilter',
+    'KawaseBlurFilter',
+    'RGBSplitFilter',
+    'ShockwaveFilter',
+    'DropShadowFilter'
+  ]);
+
+  const withoutVfx = exportWith({
+    children: [layer({ fill: solid(1, 0, 0) })],
+    embedVfxRuntime: false
+  });
+  assert.equal(withoutVfx.report.vfxRuntime, null);
+  assert.doesNotMatch(withoutVfx.html, /<script id="pixi-vfx-runtime">/);
+  assert.match(withoutVfx.html, /data-vfx-layer="bg"/);
+  assert.match(withoutVfx.html, /data-vfx-layer="fg"/);
+  const metaWithout = JSON.parse(
+    withoutVfx.html.match(/<script type="application\/json" id="export-metadata">([\s\S]*?)<\/script>/)[1]
+  );
+  assert.equal(metaWithout.vfxRuntime, null);
+  assert.deepEqual(metaWithout.vfxFilters, []);
+  assert.ok(withVfx.report.bytes > withoutVfx.report.bytes + 200_000, '关闭特效运行时应明显减小单文件体积');
 });
 
 test('末尾元数据带上完整性、隐藏层与跳过层，接手的人不用回 Figma 判断', () => {

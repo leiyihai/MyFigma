@@ -7,6 +7,18 @@ import type { AssetInput, AssetTable, MissingAsset } from './assets';
 import { chooseAnimation, type ModelAnimationSummary, type ModelIssue, type PreparedModel } from './models';
 
 declare const __GLB_RUNTIME_SOURCE__: string;
+declare const __PIXI_VFX_RUNTIME_SOURCE__: string;
+
+export const PIXI_VFX_FILTERS = [
+  'AdvancedBloomFilter',
+  'GlowFilter',
+  'KawaseBlurFilter',
+  'RGBSplitFilter',
+  'ShockwaveFilter',
+  'DropShadowFilter'
+] as const;
+
+export type VfxRuntimeKind = 'pixi-v8';
 
 export { PROMPT_SECTIONS, PROMPT_VERSION, promptText };
 export type { PromptSection } from './prompt';
@@ -301,6 +313,8 @@ export type ExportReport = {
   hiddenLayers: string[];
   /** 没有任何可见内容、因此不写进导出稿的空容器图层（#66）。 */
   skippedLayers: string[];
+  /** 是否内嵌离线特效运行时（ADR-0004）；开启时为 `pixi-v8`，关闭时为 `null`。 */
+  vfxRuntime: VfxRuntimeKind | null;
 };
 
 /** 缺项的种类（#66／#67／#103／#104／#106）：素材、节点导出、填充降级、字体、兼容性、3D 模型，都会让导出变成「有缺项」。 */
@@ -335,6 +349,8 @@ export type GenerateInput = {
   models?: PreparedModel[];
   /** 3D 模型读取/解包/校验失败清单（#106）。 */
   modelFailures?: ModelIssue[];
+  /** 是否内嵌离线 PixiJS v8 + 精选 pixi-filters v6 特效运行时（ADR-0004）；面板默认开启，纯函数调用按需传入。 */
+  embedVfxRuntime?: boolean;
 };
 
 export type GeneratedExport = { html: string; report: ExportReport };
@@ -1605,12 +1621,17 @@ function renderStage(root: NodeSnapshot, state: RenderState): string {
     'height:var(--design-height)'
   ].join(';');
   const stageCtx: RenderContext = { depth, state, effectivelyVisible: root.visible };
+  const layerIndent = '  '.repeat(depth + 1);
   return renderElement({
     node: stage,
     depth,
     className: layerClass(root, 'stage'),
     style: `${layerStyle(stage, state.colors, { stage: true, background })};${place}`,
-    inner: elementInnerMarkup(stage, stageCtx, background)
+    inner: [
+      `${layerIndent}<div class="vfx-layer vfx-layer-bg" data-vfx-layer="bg" aria-hidden="true"></div>`,
+      ...elementInnerMarkup(stage, stageCtx, background),
+      `${layerIndent}<div class="vfx-layer vfx-layer-fg" data-vfx-layer="fg" aria-hidden="true"></div>`
+    ]
   });
 }
 
@@ -1647,6 +1668,7 @@ type MetadataInput = {
   hiddenLayers: string[];
   skippedLayers: string[];
   complete: boolean;
+  vfxRuntime: VfxRuntimeKind | null;
 };
 
 /** 末尾元数据：只写文件自身的事实，不写 Figma 链接。 */
@@ -1667,11 +1689,14 @@ function renderMetadata(input: MetadataInput): string {
     issueCounts,
     hiddenLayers,
     skippedLayers,
-    complete
+    complete,
+    vfxRuntime
   } = input;
   const metadata = {
     schemaVersion: 1,
     promptVersion: meta.promptVersion,
+    vfxRuntime,
+    vfxFilters: vfxRuntime ? [...PIXI_VFX_FILTERS] : [],
     sourceName: meta.sourceName,
     pageName: meta.pageName,
     frame: { name: root.name, width: root.w, height: root.h },
@@ -1829,6 +1854,10 @@ ${fontFaces ? `${fontFaces}\n` : ''}  * { box-sizing: border-box; }
   /* 3D 模型层（#106）：canvas 铺满原图层框；失败降级时显示可见诊断条。 */
   .model-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   .model-canvas[hidden] { display: none; }
+  /* 特效挂载层（ADR-0004）：默认空态隐藏、不拦截交互，随 stage 比例重排自动同步尺寸。 */
+  .vfx-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .vfx-layer:empty { display: none; }
+  .vfx-layer > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   .model-diagnostic {
     position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 6px 8px;
     border-radius: 6px; background: rgba(189, 41, 21, 0.92); color: #fff;
@@ -2049,18 +2078,29 @@ const SCRIPT = `
     document.documentElement.style.setProperty('--canvas-width', width + 'px');
     document.documentElement.style.setProperty('--canvas-height', height + 'px');
     var screen = screens[activeScreenIndex] || screens[0];
-    if (screen) {
-      var stage = screen.querySelector('.stage');
-      if (stage) {
-        stage.style.width = width + 'px';
-        stage.style.height = height + 'px';
-        // stage 已经等于画布大小，不能再按「画布比设计稿大」去居中，否则会整体偏移半个差值。
-        stage.style.left = '0px';
-        stage.style.top = '0px';
-        relayout(stage, width - design.w, height - design.h, design.w > 0 ? width / design.w : 1, design.h > 0 ? height / design.h : 1);
-      }
+    var stage = screen ? screen.querySelector('.stage') : null;
+    if (stage) {
+      stage.style.width = width + 'px';
+      stage.style.height = height + 'px';
+      // stage 已经等于画布大小，不能再按「画布比设计稿大」去居中，否则会整体偏移半个差值。
+      stage.style.left = '0px';
+      stage.style.top = '0px';
+      relayout(stage, width - design.w, height - design.h, design.w > 0 ? width / design.w : 1, design.h > 0 ? height / design.h : 1);
     }
     layout();
+    if (screen && stage) {
+      document.dispatchEvent(new CustomEvent('stagechange', {
+        detail: {
+          index: activeScreenIndex + 1,
+          screen: screen,
+          stage: stage,
+          width: width,
+          height: height,
+          designWidth: design.w,
+          designHeight: design.h
+        }
+      }));
+    }
   }
 
   function syncRatioButtons() {
@@ -2147,6 +2187,147 @@ const SCRIPT = `
 
   window.addEventListener('resize', layout);
   layout();
+
+  // 只读特效桥（ADR-0004）：暴露素材 URL／图片加载、图层设计坐标与画布变更订阅，静态打开零开销。
+  function screenDescriptor(screen, idx) {
+    var stage = screen ? screen.querySelector('.stage') : null;
+    var design = designSizeOf(screen);
+    return {
+      index: idx + 1,
+      name: screen ? (screen.getAttribute('data-screen-name') || '') : '',
+      screen: screen,
+      stage: stage,
+      bgMount: stage ? stage.querySelector(':scope > [data-vfx-layer="bg"]') : null,
+      fgMount: stage ? stage.querySelector(':scope > [data-vfx-layer="fg"]') : null,
+      designWidth: design.w,
+      designHeight: design.h,
+      width: stage ? (parseFloat(stage.style.width) || stage.offsetWidth || design.w) : design.w,
+      height: stage ? (parseFloat(stage.style.height) || stage.offsetHeight || design.h) : design.h,
+      active: idx === activeScreenIndex
+    };
+  }
+
+  function resolveLayerElement(ref) {
+    if (!ref) return null;
+    if (typeof ref === 'object' && ref.nodeType === 1) return ref;
+    var key = String(ref);
+    var active = screens[activeScreenIndex] || screens[0];
+    var scopes = active ? [active, document] : [document];
+    for (var s = 0; s < scopes.length; s += 1) {
+      var scope = scopes[s];
+      var list = scope.querySelectorAll('[data-node-id]');
+      for (var i = 0; i < list.length; i += 1) {
+        if (list[i].getAttribute('data-node-id') === key) return list[i];
+      }
+      var named = scope.querySelectorAll('[data-layer]');
+      for (var j = 0; j < named.length; j += 1) {
+        if (named[j].getAttribute('data-layer') === key) return named[j];
+      }
+    }
+    return null;
+  }
+
+  var ASSET_VAR_RE = new RegExp('-' + '-asset-\\\\d+');
+  function extractAssetVarFromStyle(text) {
+    var hit = ASSET_VAR_RE.exec(text || '');
+    return hit ? hit[0] : null;
+  }
+
+  function getAssetVar(ref) {
+    if (!ref) return null;
+    if (typeof ref === 'string') {
+      var direct = extractAssetVarFromStyle(ref);
+      if (direct) return direct;
+    }
+    var el = resolveLayerElement(ref);
+    if (!el) return null;
+    var own = extractAssetVarFromStyle(el.getAttribute('style'));
+    if (own) return own;
+    var fill = el.querySelector(':scope > .fill-image, :scope > .fill-image > *');
+    if (fill) {
+      var fromFill = extractAssetVarFromStyle(fill.getAttribute('style'));
+      if (fromFill) return fromFill;
+    }
+    var inner = el.querySelector('.fill-image');
+    if (inner) {
+      var fromInner = extractAssetVarFromStyle(inner.getAttribute('style')) || extractAssetVarFromStyle(inner.innerHTML);
+      if (fromInner) return fromInner;
+    }
+    return null;
+  }
+
+  function unwrapCssUrl(raw) {
+    var trimmed = String(raw || '').trim();
+    var match = /^url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\\s*\\)$/i.exec(trimmed);
+    if (!match) return null;
+    var value = (match[1] || match[2] || match[3] || '').trim();
+    return value || null;
+  }
+
+  function getAssetUrl(ref) {
+    var variable = getAssetVar(ref);
+    if (!variable) return null;
+    var raw = getComputedStyle(document.documentElement).getPropertyValue(variable);
+    return unwrapCssUrl(raw);
+  }
+
+  function loadImage(ref) {
+    var url = getAssetUrl(ref);
+    if (!url) return Promise.reject(new Error('未找到对应的内嵌图片素材'));
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { reject(new Error('图片素材解码失败')); };
+      img.src = url;
+    });
+  }
+
+  function getLayerRect(ref) {
+    var el = resolveLayerElement(ref);
+    if (!el) return null;
+    var stage = el.closest ? el.closest('.stage') : null;
+    if (!stage) return null;
+    var stageBox = stage.getBoundingClientRect();
+    var elBox = el.getBoundingClientRect();
+    var stageW = parseFloat(stage.style.width) || stage.offsetWidth || 1;
+    var stageH = parseFloat(stage.style.height) || stage.offsetHeight || 1;
+    var scaleX = stageBox.width > 0 ? stageBox.width / stageW : 1;
+    var scaleY = stageBox.height > 0 ? stageBox.height / stageH : 1;
+    return {
+      el: el,
+      id: el.getAttribute('data-node-id') || '',
+      name: el.getAttribute('data-layer') || '',
+      x: (elBox.left - stageBox.left) / scaleX,
+      y: (elBox.top - stageBox.top) / scaleY,
+      width: elBox.width / scaleX,
+      height: elBox.height / scaleY,
+      visible: el.getAttribute('data-hidden') !== '1' && !el.hidden,
+      assetVar: getAssetVar(el)
+    };
+  }
+
+  window.__EXPORT_VFX__ = Object.freeze({
+    runtime: typeof window.PIXI === 'object' && window.PIXI ? 'pixi-v8' : null,
+    filters: window.PIXI_FILTERS ? Object.keys(window.PIXI_FILTERS) : [],
+    getScreens: function () { return screens.map(screenDescriptor); },
+    getActiveScreen: function () { return screenDescriptor(screens[activeScreenIndex] || screens[0], activeScreenIndex); },
+    getAssetVar: getAssetVar,
+    getAssetUrl: getAssetUrl,
+    loadImage: loadImage,
+    getLayerRect: getLayerRect,
+    onStageChange: function (listener) {
+      if (typeof listener !== 'function') return function () {};
+      var wrapped = function (event) { listener(event.detail); };
+      document.addEventListener('stagechange', wrapped);
+      return function () { document.removeEventListener('stagechange', wrapped); };
+    },
+    onScreenChange: function (listener) {
+      if (typeof listener !== 'function') return function () {};
+      var wrapped = function (event) { listener(event.detail); };
+      document.addEventListener('screenchange', wrapped);
+      return function () { document.removeEventListener('screenchange', wrapped); };
+    }
+  });
 })();
 `.trim();
 
@@ -2178,6 +2359,14 @@ function renderAssetPayload(payload: { variable: string; mime: string; base64: s
     `  <script type="application/json" id="asset-payload">${json}</script>`,
     `  <script>\n${ASSET_RUNTIME}\n  </script>`
   ];
+}
+
+/** 离线 PixiJS v8 + 精选 pixi-filters v6 特效运行时（ADR-0004）；按需内嵌进单文件 HTML。 */
+function renderPixiVfxRuntime(): string[] {
+  const runtime = (typeof __PIXI_VFX_RUNTIME_SOURCE__ === 'string' ? __PIXI_VFX_RUNTIME_SOURCE__ : '')
+    .replace(/<\/script/gi, '<\\/script');
+  if (!runtime) return [];
+  return [`  <script id="pixi-vfx-runtime">\n${runtime}\n  </script>`];
 }
 
 /** 3D 模型的离线载荷与 WebGL2 运行时（#106／#107）；仅当本屏有已验证的模型时内嵌。 */
@@ -2302,6 +2491,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     visibleModelFailures: []
   };
   const version = meta.promptVersion || PROMPT_VERSION;
+  const embedVfxRuntime = input.embedVfxRuntime === true;
+  const vfxRuntime: VfxRuntimeKind | null = embedVfxRuntime ? 'pixi-v8' : null;
 
   // 逐屏渲染：颜色、蒙版、字体与素材变量跨屏共享去重；多屏明细自动带上屏名前缀。
   const multiScreen = roots.length > 1;
@@ -2424,6 +2615,7 @@ export function generateExport(input: GenerateInput): GeneratedExport {
     renderToolRail(version, roots),
     '  <!-- ================ 变更记录（每次改动追加一条：日期 / 改了什么 / 为什么） ================ -->',
     `  <!-- ${version} / ${meta.exportedAt} / 由「选区导出 HTML」插件从 Figma 首次导出。 -->`,
+    ...(embedVfxRuntime ? renderPixiVfxRuntime() : []),
     `<script>\n${SCRIPT}\n</script>`,
     renderMetadata({
       root,
@@ -2441,7 +2633,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       issueCounts,
       hiddenLayers: state.hiddenLayers,
       skippedLayers: state.skippedLayers,
-      complete
+      complete,
+      vfxRuntime
     }),
     ...(state.usedModels.length > 0 ? renderModelPayload(state.usedModels) : []),
     '</body>',
@@ -2472,7 +2665,8 @@ export function generateExport(input: GenerateInput): GeneratedExport {
       modelLayers: state.modelLayers,
       modelFailures: state.visibleModelFailures,
       hiddenLayers: state.hiddenLayers,
-      skippedLayers: state.skippedLayers
+      skippedLayers: state.skippedLayers,
+      vfxRuntime
     }
   };
 }

@@ -89,6 +89,21 @@
   button:disabled { cursor: not-allowed; opacity: .5; }
   .primary:not(:disabled) { border-color: var(--action); background: var(--action); color: var(--on-action); font-weight: 650; }
   .primary:hover:not(:disabled) { background: var(--action-hover); }
+  .option-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+    user-select: none;
+  }
+  .option-row input { margin: 2px 0 0; flex: none; accent-color: var(--action); }
+  .option-text { display: grid; gap: 2px; min-width: 0; }
+  .option-text strong { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.3; }
+  .option-text small { font-size: 11px; color: var(--muted); line-height: 1.35; }
   #run-export { width: 100%; min-height: 36px; font-size: 13px; }
   #result { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
   #result[hidden] { display: none; }
@@ -157,6 +172,13 @@
 </header>
 <main id="app-scroll">
   <p class="hint" id="hint">正在读取选区…</p>
+  <label class="option-row" for="opt-vfx-runtime">
+    <input type="checkbox" id="opt-vfx-runtime" checked>
+    <span class="option-text">
+      <strong>内嵌特效运行时（PixiJS v8）</strong>
+      <small>离线自带 6 个精选滤镜，便于 AI 直接编写高质感游戏 UI 动效</small>
+    </span>
+  </label>
   <button type="button" class="primary" id="run-export" disabled>导出 HTML</button>
   <section id="result" hidden>
     <div class="summary-grid">
@@ -193,6 +215,7 @@
         <div id="report-skipped-row" hidden><dt>跳过图层</dt><dd id="report-skipped">—</dd></div>
         <div><dt>Frame</dt><dd id="report-frame">—</dd></div>
         <div><dt>字体</dt><dd id="report-fonts">—</dd></div>
+        <div><dt>特效运行时</dt><dd id="report-vfx">—</dd></div>
       </dl>
     </details>
   </section>
@@ -205,6 +228,7 @@
 <script>
 (function () {
   var hint = document.getElementById('hint');
+  var vfxRuntimeToggle = document.getElementById('opt-vfx-runtime');
   var runButton = document.getElementById('run-export');
   var result = document.getElementById('result');
   var reportScreens = document.getElementById('report-screens');
@@ -226,6 +250,7 @@
   var reportBytes = document.getElementById('report-bytes');
   var reportFrame = document.getElementById('report-frame');
   var reportFonts = document.getElementById('report-fonts');
+  var reportVfx = document.getElementById('report-vfx');
   var reportFontMissing = document.getElementById('report-font-missing');
   var reportFontMissingRow = document.getElementById('report-font-missing-row');
   var reportDetails = document.getElementById('report-details');
@@ -581,6 +606,11 @@
     reportFonts.textContent = fontPack.faces.length === 0
       ? '未放置字体，使用系统字体名'
       : '内嵌 ' + fontInfo.count + ' 个字面 · 未匹配 ' + missingFonts.length + ' 个';
+    if (reportVfx) {
+      reportVfx.textContent = report.vfxRuntime === 'pixi-v8'
+        ? 'PixiJS v8（6 个精选滤镜）'
+        : '未内嵌（纯静态）';
+    }
     reportFontMissingRow.hidden = missingFonts.length === 0;
     reportFontMissing.textContent = missingFonts.length === 0
       ? '—'
@@ -727,7 +757,8 @@
         fontFailures: failures,
         compatIssues: job.compatIssues || [],
         models: models,
-        modelFailures: modelFailures
+        modelFailures: modelFailures,
+        embedVfxRuntime: vfxRuntimeToggle ? vfxRuntimeToggle.checked : true
       });
     } catch (error) {
       busy = false;
@@ -746,6 +777,12 @@
     setReady(ready);
     clearResult();
     setStatus(message.message || '导出失败。', 'error');
+  }
+
+  if (vfxRuntimeToggle) {
+    vfxRuntimeToggle.addEventListener('change', function () {
+      clearResult();
+    });
   }
 
   runButton.addEventListener('click', function () {

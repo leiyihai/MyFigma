@@ -107,18 +107,27 @@ async function main() {
     entryPoints: ['src/glb-runtime.ts'],
     bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020'
   });
-  const glbRuntimeDefine = { __GLB_RUNTIME_SOURCE__: JSON.stringify(glbRuntime.outputFiles[0].text.trim()) };
+
+  // 离线 PixiJS v8 + 精选 pixi-filters v6 特效运行时（ADR-0004）：仅在开启特效运行时开关时内嵌进导出 HTML。
+  const pixiVfxRuntime = await build({
+    entryPoints: ['src/pixi-vfx-runtime.ts'],
+    bundle: true, write: false, minify: true, format: 'iife', platform: 'browser', target: 'es2020'
+  });
+  const runtimeDefines = {
+    __GLB_RUNTIME_SOURCE__: JSON.stringify(glbRuntime.outputFiles[0].text.trim()),
+    __PIXI_VFX_RUNTIME_SOURCE__: JSON.stringify(pixiVfxRuntime.outputFiles[0].text.trim())
+  };
 
   // 生成器是插件唯一的 HTML 拼装入口：同一份源码打两份——
   // 一份 IIFE 注入 ui.html（UI 线程拼 HTML），一份 CJS 给 Node 测试直接调用。
   const core = await build({
     entryPoints: ['src/generator.ts'],
     bundle: true, write: false, format: 'iife', globalName: 'SelectionHtmlExport',
-    platform: 'neutral', target: 'es2020', define: glbRuntimeDefine
+    platform: 'neutral', target: 'es2020', define: runtimeDefines
   });
   const forNode = await build({
     entryPoints: ['src/generator.ts'],
-    bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2020', define: glbRuntimeDefine
+    bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2020', define: runtimeDefines
   });
   await writeFile(`${DIST_DIR}/generator.cjs`, forNode.outputFiles[0].text);
 
@@ -215,8 +224,8 @@ async function main() {
   // 只保留插件根目录这一份 canonical manifest；缓存破坏副本见下。
   await rm(`${DIST_DIR}/manifest.json`, { force: true });
   // Figma 会按路径缓存旧 bundle，重新导入同一 manifest 时仍加载旧代码，因此带版本后缀。
-  await copyFile(`${DIST_DIR}/code.js`, `${DIST_DIR}/code-v14.js`);
-  await copyFile(`${DIST_DIR}/ui.html`, `${DIST_DIR}/ui-v14.html`);
+  await copyFile(`${DIST_DIR}/code.js`, `${DIST_DIR}/code-v15.js`);
+  await copyFile(`${DIST_DIR}/ui.html`, `${DIST_DIR}/ui-v15.html`);
 
   const fontSummary = fontPack.faces.length > 0 ? `${fontPack.faces.length} 个字面` : '未内嵌字体';
   console.log(`插件产物：${megabytes(totalBytes)} MB（code ${megabytes(codeBytes)} MB + ui ${megabytes(uiBytes)} MB），` +

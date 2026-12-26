@@ -12,6 +12,8 @@
     "@playwright/test": "1.56.1",
     "esbuild": "0.25.12",
     "fontkit": "3.0.0",
+    "pixi-filters": "^6.1.5",
+    "pixi.js": "^8.24.0",
     "typescript": "5.9.3"
   }
 }

@@ -113,10 +113,24 @@ function setup(options = {}) {
       onmessage: null
     }
   };
-  vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), {
-    figma, __html__: '<html>panel</html>', console, setTimeout, clearTimeout
-  });
-  return { figma, page, frame, selection, messages, writes, events, uiHtml, uiOptions };
+  const intervals = new Map();
+  let nextIntervalId = 1;
+  const fakeSetInterval = (fn, ms) => {
+    const id = nextIntervalId++;
+    intervals.set(id, { fn, ms });
+    return id;
+  };
+  const fakeClearInterval = id => { intervals.delete(id); };
+  const tickIntervals = () => {
+    for (const entry of [...intervals.values()]) entry.fn();
+  };
+  const sandbox = { figma, __html__: '<html>panel</html>', console, setTimeout, clearTimeout };
+  if (options.withIntervals) {
+    sandbox.setInterval = fakeSetInterval;
+    sandbox.clearInterval = fakeClearInterval;
+  }
+  vm.runInNewContext(fs.readFileSync(builtPath('main'), 'utf8'), sandbox);
+  return { figma, page, frame, selection, messages, writes, events, uiHtml, uiOptions, intervals, tickIntervals };
 }
 
 async function flush() {
@@ -367,7 +381,7 @@ test('导出单个 Frame 时把可序列化快照与导出上下文交给 UI，�
 
   assert.equal(delivered.meta.sourceName, '示例文件');
   assert.equal(delivered.meta.pageName, '主页面');
-  assert.equal(delivered.meta.promptVersion, 'v5');
+  assert.equal(delivered.meta.promptVersion, 'v6');
   assert.match(delivered.meta.exportedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
   // 导出只读画布：没有写图层、没有改选区。
@@ -1962,5 +1976,58 @@ test('多屏导出跨屏按 hash 去重图片素材，不重复发送字节', as
   const items = assetItems(env);
   assert.deepEqual(items.map(i => i.hash), ['hash-shared', 'hash-s1', 'hash-s2'], '跨屏共享图片只发一次');
   assert.deepEqual(Array.from(latest(env, 'assets-done').missing), []);
+  assert.deepEqual(env.writes, []);
+});
+
+test('宿主不派发 selectionchange（如 Pigma 控制台 API）时，轮询兜底能感知选区与切页变化且不重复推送', async () => {
+  const writes = [];
+  const f1 = makeNode({ type: 'FRAME', id: '212:1407', name: '屏一', x: 0, y: 0, width: 1280, height: 720, fills: [] }, writes);
+  const f2 = makeNode({ type: 'FRAME', id: '216:11293', name: '屏二', x: 1400, y: 0, width: 1280, height: 720, fills: [] }, writes);
+  const f3 = makeNode({ type: 'FRAME', id: '218:12050', name: '屏三', x: 2800, y: 0, width: 1280, height: 720, fills: [] }, writes);
+
+  const env = setup({ selection: [], withIntervals: true });
+  const initial = await ready(env);
+  assert.equal(initial.state, 'invalid');
+  assert.ok(env.intervals.size > 0, '应注册轻量的选区变化兜底轮询');
+
+  const countBefore = env.messages.filter(m => m.type === 'selection').length;
+  // 选区未变时，轮询不重复发送消息（避免清空导出结果）。
+  env.tickIntervals();
+  assert.equal(env.messages.filter(m => m.type === 'selection').length, countBefore);
+
+  // 模拟 Pigma：用户改选 3 个 Frame，但宿主从未派发 selectionchange。
+  env.page.selection = [f1, f2, f3];
+  env.tickIntervals();
+  const afterSelect = env.messages.filter(m => m.type === 'selection');
+  assert.equal(afterSelect.length, countBefore + 1);
+  assert.equal(afterSelect.at(-1).state, 'ready');
+  assert.deepEqual(Array.from(afterSelect.at(-1).frames, f => f.id), ['212:1407', '216:11293', '218:12050']);
+
+  // 选区保持不变时，下一次轮询不再重复推送。
+  env.tickIntervals();
+  assert.equal(env.messages.filter(m => m.type === 'selection').length, countBefore + 1);
+
+  // 若宿主正常派发 selectionchange 或 currentpagechange，应立刻更新且后续轮询不重复推送。
+  env.page.selection = [f2];
+  env.events.selectionchange();
+  const afterEvent = env.messages.filter(m => m.type === 'selection');
+  assert.equal(afterEvent.length, countBefore + 2);
+  assert.deepEqual(Array.from(afterEvent.at(-1).frames, f => f.id), ['216:11293']);
+  env.tickIntervals();
+  assert.equal(env.messages.filter(m => m.type === 'selection').length, countBefore + 2);
+
+  // 切页监听同样生效。
+  assert.equal(typeof env.events.currentpagechange, 'function');
+  env.figma.currentPage = { type: 'PAGE', id: 'page-2', name: '第二页', selection: [f3], children: [f3], async loadAsync() {} };
+  env.events.currentpagechange();
+  const afterPage = env.messages.filter(m => m.type === 'selection');
+  assert.equal(afterPage.length, countBefore + 3);
+  assert.deepEqual(Array.from(afterPage.at(-1).frames, f => f.id), ['218:12050']);
+
+  // 关闭插件时清理轮询定时器。
+  if (typeof env.events.close === 'function') {
+    env.events.close();
+    assert.equal(env.intervals.size, 0);
+  }
   assert.deepEqual(env.writes, []);
 });

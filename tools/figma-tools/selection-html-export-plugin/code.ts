@@ -1038,7 +1038,26 @@ function inspectSelection(): SelectionState {
   return { state: 'ready', frame: frames[0], frames };
 }
 
-function postSelection(): void {
+const SELECTION_POLL_MS = 250;
+let lastSelectionSignature: string | null = null;
+
+function selectionSignature(): string | null {
+  try {
+    const page = figma.currentPage;
+    if (!page) return null;
+    const items = page.selection.map(
+      node => `${node.id}:${node.type}:${node.name}:${Math.round(finite(node.width))}x${Math.round(finite(node.height))}`
+    );
+    return `${page.id}|${items.join(',')}`;
+  } catch {
+    return null;
+  }
+}
+
+function postSelection(force = false): void {
+  const signature = selectionSignature();
+  if (!force && signature !== null && signature === lastSelectionSignature) return;
+  lastSelectionSignature = signature;
   figma.ui.postMessage({ type: 'selection', ...inspectSelection() });
 }
 
@@ -1287,12 +1306,23 @@ async function exportSelection(): Promise<void> {
 }
 
 figma.on('selectionchange', () => { postSelection(); });
-void postSelection();
+figma.on('currentpagechange', () => { postSelection(); });
+// Pigma 控制台宿主（window.figma）不派发 selectionchange，用轻量只读轮询兜底并按签名去重。
+if (typeof setInterval === 'function') {
+  const selectionPoll = setInterval(() => {
+    const signature = selectionSignature();
+    if (signature !== null && signature !== lastSelectionSignature) postSelection();
+  }, SELECTION_POLL_MS);
+  if (typeof clearInterval === 'function') {
+    figma.on('close', () => { clearInterval(selectionPoll); });
+  }
+}
+void postSelection(true);
 
 figma.ui.onmessage = async (message: PluginMessage): Promise<void> => {
   if (!message) return;
   if (message.type === 'ui-ready') {
-    postSelection();
+    postSelection(true);
     return;
   }
   if (message.type === 'export') {

@@ -1,0 +1,3 @@
+# 导出稿采用「DOM 布局主体 + 离线内联 PixiJS v8 特效叠加层」混合架构
+
+为了在导出稿基础上由 AI 直接叠加高质量游戏 UI 交互与特效、产出可供下游研发离线双击打开的「交互原型稿」，我们决定保留现有绝对定位 DOM 作为界面布局与交互主体，同时在选区导出 HTML 插件中提供可开关（默认开启）的离线内联 PixiJS v8 + 精选 `pixi-filters` v6（`AdvancedBloomFilter`、`GlowFilter`、`KawaseBlurFilter`、`RGBSplitFilter`、`ShockwaveFilter`、`DropShadowFilter`）特效运行时，并在导出稿内预留只读素材／图层几何桥与随画布比例同步缩放的底／顶双层特效挂载位（默认 `pointer-events: none`），配套规则直接固化进导出稿顶部提示词（不侵入早期灰阶沟通用的 `ui-design-prototype` 技能）。相比「纯原生 WebGL2／Canvas 手写滤镜」（AI 手写高级泛光、冲击波与色散易翻车且视觉上限偏低）和「整屏 UI 迁入 PixiJS 渲染」（丢弃既有 DOM 像素还原、子集字体、蒙版、约束重排与直接事件绑定优势），混合架构在保持单文件零外链、零构建步骤的前提下兼顾了还原精度、交互可维护性与特效表现力；代价是开启特效运行时后单文件体积增加约 0.6–0.8 MB，且需要对 DOM 图元施加 Pixi 滤镜时需通过素材桥将目标纹理短暂演播于 Pixi 层后再切回锐利 DOM。

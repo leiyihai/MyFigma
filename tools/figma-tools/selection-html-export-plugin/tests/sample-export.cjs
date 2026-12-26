@@ -197,6 +197,7 @@ function featureRoot() {
 function sampleExport(overrides = {}) {
   const input = { root: sampleRoot(), meta: { ...META, ...(overrides.meta ?? {}) } };
   if (overrides.root) input.root = overrides.root(input.root);
+  if (overrides.embedVfxRuntime !== undefined) input.embedVfxRuntime = overrides.embedVfxRuntime;
   return generateExport(input);
 }
 

@@ -116,7 +116,8 @@ function exportWith({
   assets = [],
   missingAssets = [],
   fonts = [],
-  fontFailures = []
+  fontFailures = [],
+  embedVfxRuntime = false
 } = {}) {
   return generateExport({
     root: root(children, rootOverrides),
@@ -124,7 +125,8 @@ function exportWith({
     assets,
     missingAssets,
     fonts,
-    fontFailures
+    fontFailures,
+    embedVfxRuntime
   });
 }
 

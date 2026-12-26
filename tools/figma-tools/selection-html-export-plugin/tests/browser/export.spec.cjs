@@ -426,7 +426,7 @@ test.describe('面板', () => {
     const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
     expect(file.suggestedFilename()).toBe('主界面-导出稿.html');
     const saved = await readFile(await file.path(), 'utf8');
-    expect(saved).toBe(sampleExport().html);
+    expect(saved).toBe(sampleExport({ embedVfxRuntime: true }).html);
 
     // 选区一变就收起上一次的导出文件，不会让人下载到过时的稿子。
     await postToUI(page, { type: 'selection', state: 'invalid', reason: 'empty', message: '请只选一个 Frame。当前没有选中任何对象。' });
