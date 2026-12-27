@@ -2381,6 +2381,24 @@ const SCRIPT = `
     return hit ? hit[0] : null;
   }
 
+  function isNodeHiddenWithin(node, root) {
+    var cur = node;
+    while (cur && cur !== root) {
+      if (cur.hidden || (cur.getAttribute && cur.getAttribute('data-hidden') === '1')) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function hasBlendWithin(node, root) {
+    var cur = node;
+    while (cur && cur !== root) {
+      if (cur.getAttribute && cur.getAttribute('data-blend')) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
   function getAssetVar(ref) {
     if (!ref) return null;
     if (typeof ref === 'string') {
@@ -2396,12 +2414,24 @@ const SCRIPT = `
       var fromFill = extractAssetVarFromStyle(fill.getAttribute('style'));
       if (fromFill) return fromFill;
     }
-    var inner = el.querySelector('.fill-image');
-    if (inner) {
-      var fromInner = extractAssetVarFromStyle(inner.getAttribute('style')) || extractAssetVarFromStyle(inner.innerHTML);
-      if (fromInner) return fromInner;
+    var allFills = el.querySelectorAll('.fill-image');
+    var fallbackVisibleBlend = null;
+    var fallbackHidden = null;
+    for (var i = 0; i < allFills.length; i += 1) {
+      var item = allFills[i];
+      var hit = extractAssetVarFromStyle(item.getAttribute('style')) || extractAssetVarFromStyle(item.innerHTML);
+      if (!hit) continue;
+      if (isNodeHiddenWithin(item, el)) {
+        if (!fallbackHidden) fallbackHidden = hit;
+        continue;
+      }
+      if (hasBlendWithin(item, el)) {
+        if (!fallbackVisibleBlend) fallbackVisibleBlend = hit;
+        continue;
+      }
+      return hit;
     }
-    return null;
+    return fallbackVisibleBlend || fallbackHidden;
   }
 
   function unwrapCssUrl(raw) {
@@ -2467,6 +2497,19 @@ const SCRIPT = `
     clone.hidden = true;
     var canvas = clone.querySelector('.canvas');
     if (canvas && canvas.id === 'canvas') canvas.removeAttribute('id');
+    // 克隆含 3D 模型的屏时重置模型状态并换上全新 canvas，交由 glb-runtime 重新挂载独立 WebGL2 上下文。
+    Array.prototype.forEach.call(clone.querySelectorAll('[data-model="1"]'), function (modelEl) {
+      modelEl.setAttribute('data-model-state', 'pending');
+      var oldCanvas = modelEl.querySelector('canvas.model-canvas');
+      if (oldCanvas) {
+        var freshCanvas = document.createElement('canvas');
+        freshCanvas.className = 'model-canvas';
+        freshCanvas.setAttribute('aria-hidden', 'true');
+        oldCanvas.replaceWith(freshCanvas);
+      }
+      var preview = modelEl.querySelector('.fill-image');
+      if (preview) preview.hidden = false;
+    });
     var prepend = opts.prepend !== false;
     if (prepend && viewport.firstElementChild) {
       viewport.insertBefore(clone, viewport.firstElementChild);
@@ -2484,6 +2527,7 @@ const SCRIPT = `
       if (prepend) activeScreenIndex += 1;
       syncScreenTabsUi();
     }
+    document.dispatchEvent(new CustomEvent('screenadded', { detail: { index: insertedIdx + 1, screen: clone } }));
     return screenDescriptor(clone, insertedIdx);
   }
 

@@ -51,7 +51,7 @@ export type EmitterRegisterOptions = {
   pulseSpeed?: number;
   pulseAmp?: number;
   screen?: number;
-  dynamicEnergy?: () => number;
+  dynamicEnergy?: number | (() => number);
 };
 
 export type EmitterPulseOptions = EmitterRegisterOptions & {
@@ -103,7 +103,7 @@ export const OPTICAL_LIGHT_PRESETS: Record<OpticalPresetName, Omit<OpticalLightC
     streakLength: 0.35,
     streakAngle: 0,
     chromatic: 0.18,
-    coreMix: 0.35
+    coreMix: 0.08
   },
   gacha: {
     intensity: 1.15,
@@ -113,7 +113,7 @@ export const OPTICAL_LIGHT_PRESETS: Record<OpticalPresetName, Omit<OpticalLightC
     streakLength: 0.65,
     streakAngle: -12,
     chromatic: 0.38,
-    coreMix: 0.45
+    coreMix: 0.14
   },
   cinematic: {
     intensity: 1.32,
@@ -123,7 +123,7 @@ export const OPTICAL_LIGHT_PRESETS: Record<OpticalPresetName, Omit<OpticalLightC
     streakLength: 0.95,
     streakAngle: 0,
     chromatic: 0.52,
-    coreMix: 0.48
+    coreMix: 0.16
   }
 };
 
@@ -201,8 +201,9 @@ void main() {
     streak = acc * uStreakIntensity;
   }
 
-  // 核白外彩双色偏移：高能内核向冷白／青白偏移，中远外晕保留饱和色相避免灰脏。
-  vec3 combined = (core * uCoreMix + halo * 1.45 + streak) * uIntensity;
+  // 核白外彩双色偏移：大幅压低本体实心核遮罩以保持 DOM 暗线锐利，多阶外晕与拉丝向外自然散射。
+  vec3 outerHalo = max(halo - core * 0.22, vec3(0.0));
+  vec3 combined = (core * uCoreMix + outerHalo * 1.65 + streak) * uIntensity;
   float luma = dot(combined, vec3(0.2126, 0.7152, 0.0722));
   vec3 coolWhite = vec3(0.92, 0.97, 1.0);
   float hotFactor = smoothstep(0.45, 1.85, luma);
@@ -246,7 +247,7 @@ export class OpticalGlowFilter extends PIXI.Filter {
           uStreakCos: { value: 1.0, type: 'f32' },
           uStreakSin: { value: 0.0, type: 'f32' },
           uChromatic: { value: 0.18, type: 'f32' },
-          uCoreMix: { value: 0.35, type: 'f32' }
+          uCoreMix: { value: 0.08, type: 'f32' }
         }
       }
     });
@@ -653,6 +654,8 @@ export function createOpticalLightController(host: VfxBridgeHost) {
       if (typeof entry.options.dynamicEnergy === 'function') {
         const custom = Number(entry.options.dynamicEnergy());
         if (Number.isFinite(custom)) envelopeEnergy *= Math.max(0, custom);
+      } else if (typeof entry.options.dynamicEnergy === 'number' && Number.isFinite(entry.options.dynamicEnergy)) {
+        envelopeEnergy *= Math.max(0, entry.options.dynamicEnergy);
       }
 
       const rect = resolveRect(entry);

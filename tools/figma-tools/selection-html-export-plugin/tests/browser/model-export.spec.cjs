@@ -522,3 +522,43 @@ test('插件面板 UI 端到端：收到 model 分块后解包校验并产出单
   expect(downloadedHtml).toContain('data-node-id="bad-1"');
   expect(downloadedHtml).toContain('分块缺失');
 });
+
+test('createInteractiveScreen 克隆含 3D 模型的屏后，原屏与交互屏双侧 3D 均独立挂载渲染', async ({ page }) => {
+  const packed = packModel('cube.glb', { 'cube.glb': buildCubeGlb() });
+  const prepared = await prepareModelSource({
+    nodeId: 'm-clone-1',
+    name: '英雄模型',
+    settings: { ...REAL_SETTINGS, file: 'cube.glb' },
+    chunks: packed.chunks,
+    chunkCount: packed.chunks.length
+  });
+  expect(prepared.ok).toBe(true);
+  const root = makeFrameWithModels([
+    {
+      id: 'm-clone-1',
+      name: '英雄模型',
+      kind: 'IMAGE',
+      x: 40,
+      y: 40,
+      w: 220,
+      h: 220,
+      visible: true,
+      fill: null,
+      fills: [],
+      model: { file: 'cube.glb' },
+      children: []
+    }
+  ]);
+  const { html } = generateExport({ root, meta: META, models: [prepared.model] });
+  const dir = await mkdtemp(path.join(tmpdir(), 'selection-html-model-clone-'));
+  const file = path.join(dir, 'model-clone.html');
+  await writeFile(file, html, 'utf8');
+  await page.goto(pathToFileURL(file).href);
+  await expect(page.locator('[data-node-id="m-clone-1"]').first()).toHaveAttribute('data-model-state', 'static', { timeout: 10000 });
+
+  await page.evaluate(() => {
+    window.__EXPORT_VFX__.createInteractiveScreen({ baseScreenIndex: 1, name: '交互体验' });
+  });
+  await expect(page.locator('.screen[data-screen-kind="interactive"] [data-node-id="m-clone-1"]')).toHaveAttribute('data-model-state', 'static', { timeout: 10000 });
+  await expect(page.locator('.screen:not([data-screen-kind="interactive"]) [data-node-id="m-clone-1"]')).toHaveAttribute('data-model-state', 'static');
+});

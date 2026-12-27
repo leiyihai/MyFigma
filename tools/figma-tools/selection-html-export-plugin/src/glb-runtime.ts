@@ -1524,6 +1524,58 @@ function recordRuntimeFailure(nodeId: string, name: string, reason: string): voi
   }
 }
 
+const mountedModelLayers = new WeakSet<HTMLElement>();
+let cachedModelEntries: RuntimeModelEntry[] | null = null;
+
+async function mountModelLayer(layer: HTMLElement, entry: RuntimeModelEntry): Promise<void> {
+  if (mountedModelLayers.has(layer)) return;
+  const canvas = layer.querySelector('canvas.model-canvas') as HTMLCanvasElement | null;
+  const preview = layer.querySelector('.fill-image') as HTMLElement | null;
+  const diag = layer.querySelector('.model-diagnostic') as HTMLElement | null;
+  if (!canvas) return;
+  mountedModelLayers.add(layer);
+  const markLayerError = (error: unknown): void => {
+    const reason = error instanceof Error ? error.message : String(error);
+    canvas.hidden = true;
+    if (preview) preview.hidden = false;
+    if (diag) {
+      diag.textContent = `3D 模型降级（预览图）：${reason}`;
+      diag.hidden = false;
+    }
+    layer.setAttribute('data-model-state', 'error');
+    layer.setAttribute('data-model-error', reason);
+    if (!layer.closest('[data-hidden="1"]')) {
+      recordRuntimeFailure(entry.nodeId, entry.name, reason);
+    }
+  };
+  try {
+    const result = await renderModelToCanvas(canvas, entry, markLayerError);
+    canvas.hidden = false;
+    if (preview) preview.hidden = true;
+    if (diag) diag.hidden = true;
+    layer.setAttribute('data-model-state', result.state);
+    if (result.animation) {
+      layer.setAttribute('data-model-animation-index', String(result.animation.index));
+      layer.setAttribute('data-model-animation', result.animation.name);
+    }
+    layer.removeAttribute('data-model-error');
+  } catch (error) {
+    markLayerError(error);
+  }
+}
+
+async function mountModelsInScope(scope: ParentNode, entries: RuntimeModelEntry[]): Promise<void> {
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    const layers = scope.querySelectorAll(`[data-node-id="${CSS.escape(entry.nodeId)}"]`);
+    for (let j = 0; j < layers.length; j += 1) {
+      const layer = layers[j] as HTMLElement;
+      if (layer.getAttribute('data-model') !== '1') continue;
+      await mountModelLayer(layer, entry);
+    }
+  }
+}
+
 async function bootModels(): Promise<void> {
   const payloadNode = document.getElementById('model-payload');
   if (!payloadNode) return;
@@ -1543,43 +1595,16 @@ async function bootModels(): Promise<void> {
     return;
   }
 
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
-    const layer = document.querySelector(`[data-node-id="${CSS.escape(entry.nodeId)}"]`) as HTMLElement | null;
-    if (!layer) continue;
-    const canvas = layer.querySelector('canvas.model-canvas') as HTMLCanvasElement | null;
-    const preview = layer.querySelector('.fill-image') as HTMLElement | null;
-    const diag = layer.querySelector('.model-diagnostic') as HTMLElement | null;
-    if (!canvas) continue;
-    const markLayerError = (error: unknown): void => {
-      const reason = error instanceof Error ? error.message : String(error);
-      canvas.hidden = true;
-      if (preview) preview.hidden = false;
-      if (diag) {
-        diag.textContent = `3D 模型降级（预览图）：${reason}`;
-        diag.hidden = false;
-      }
-      layer.setAttribute('data-model-state', 'error');
-      layer.setAttribute('data-model-error', reason);
-      if (!layer.closest('[data-hidden="1"]')) {
-        recordRuntimeFailure(entry.nodeId, entry.name, reason);
-      }
-    };
-    try {
-      const result = await renderModelToCanvas(canvas, entry, markLayerError);
-      canvas.hidden = false;
-      if (preview) preview.hidden = true;
-      if (diag) diag.hidden = true;
-      layer.setAttribute('data-model-state', result.state);
-      if (result.animation) {
-        layer.setAttribute('data-model-animation-index', String(result.animation.index));
-        layer.setAttribute('data-model-animation', result.animation.name);
-      }
-      layer.removeAttribute('data-model-error');
-    } catch (error) {
-      markLayerError(error);
-    }
-  }
+  cachedModelEntries = entries;
+  await mountModelsInScope(document, entries);
 }
+
+// 支持独立交互体验屏（createInteractiveScreen）在运行期克隆后自动挂载 3D 模型，不依赖脚本先后顺序。
+document.addEventListener('screenadded', event => {
+  const detail = (event as CustomEvent<{ screen?: ParentNode }>).detail;
+  if (detail && detail.screen && cachedModelEntries) {
+    void mountModelsInScope(detail.screen, cachedModelEntries);
+  }
+});
 
 void bootModels();

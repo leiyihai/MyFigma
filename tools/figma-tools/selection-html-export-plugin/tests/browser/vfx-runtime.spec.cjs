@@ -600,3 +600,89 @@ test('动态光感层（ADR-0005）：懒初始化零开销、多阶反平方光
   expect(pageErrors).toEqual([]);
   expect(externalRequests).toEqual([]);
 });
+
+test('getAssetVar 跳过隐藏子层与 data-blend 黑底光效，优先取可见美术贴图', async ({ page }) => {
+  const glowPng = makePng(16, 16, () => [0, 0, 0, 255]);
+  const chestPng = makePng(16, 16, () => [40, 120, 240, 255]);
+  const root = {
+    id: '1:0',
+    name: '主界面',
+    kind: 'FRAME',
+    x: 0,
+    y: 0,
+    w: 800,
+    h: 600,
+    visible: true,
+    fill: solid(0.05, 0.06, 0.09),
+    children: [
+      {
+        id: '1:10',
+        name: '宝箱容器',
+        kind: 'FRAME',
+        x: 100,
+        y: 100,
+        w: 96,
+        h: 96,
+        visible: true,
+        fill: null,
+        children: [
+          {
+            id: '1:11',
+            name: '领取特效',
+            kind: 'IMAGE',
+            x: 0,
+            y: 0,
+            w: 96,
+            h: 96,
+            visible: false,
+            blendMode: 'COLOR_DODGE',
+            fill: null,
+            imageHash: 'glow-black',
+            imageScaleMode: 'FILL',
+            children: []
+          },
+          {
+            id: '1:12',
+            name: '宝箱蓝',
+            kind: 'IMAGE',
+            x: 6,
+            y: 6,
+            w: 84,
+            h: 84,
+            visible: true,
+            fill: null,
+            imageHash: 'chest-visible',
+            imageScaleMode: 'FILL',
+            children: []
+          }
+        ]
+      }
+    ]
+  };
+  const { html } = generateExport({
+    root,
+    meta: META,
+    embedVfxRuntime: true,
+    assets: [
+      { hash: 'glow-black', mime: 'image/png', base64: Buffer.from(glowPng).toString('base64'), width: 16, height: 16, sourceWidth: 16, sourceHeight: 16 },
+      { hash: 'chest-visible', mime: 'image/png', base64: Buffer.from(chestPng).toString('base64'), width: 16, height: 16, sourceWidth: 16, sourceHeight: 16 }
+    ]
+  });
+
+  const dir = await mkdtemp(path.join(tmpdir(), 'selection-html-assetvar-'));
+  const file = path.join(dir, 'assetvar.html');
+  await writeFile(file, html, 'utf8');
+  await page.goto(pathToFileURL(file).href);
+
+  const result = await page.evaluate(() => {
+    const vfx = window.__EXPORT_VFX__;
+    const chestVar = vfx.getAssetVar('1:10');
+    const explicitHiddenVar = vfx.getAssetVar('1:11');
+    // 同步验证 dynamicEnergy 支持直接传数值不抛错。
+    vfx.light.register('chest-num-energy', { target: '1:10', color: '#ffd67b', dynamicEnergy: 0.7 });
+    return { chestVar, explicitHiddenVar, emitterCount: vfx.light.list().length };
+  });
+  expect(result.chestVar).toBe('--asset-02');
+  expect(result.explicitHiddenVar).toBe('--asset-01');
+  expect(result.emitterCount).toBe(1);
+});

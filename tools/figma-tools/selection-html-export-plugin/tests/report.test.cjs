@@ -293,7 +293,7 @@ test('复制用提示词与 HTML 内固化提示词逐字一致，且来自同�
 
   // 面板「复制提示词」复用的就是这个函数，而 HTML 注释也是它的原样输出。
   assert.equal(body, promptText('v1'));
-  assert.equal(PROMPT_VERSION, 'v8');
+  assert.equal(PROMPT_VERSION, 'v9');
   assert.equal(promptText(), promptText(PROMPT_VERSION));
   for (const title of PROMPT_TITLES) {
     assert.ok(body.includes(`【${title}】`), `提示词正文缺少「${title}」`);
