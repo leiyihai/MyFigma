@@ -1,6 +1,6 @@
 ---
 name: ui-design-prototype
-description: 制作或修改游戏 UI 的可交互灰阶 HTML 或 HTML 组件画布，并在写入 Figma 前用网页沟通设计。
+description: 制作或修改游戏 UI 的简洁可交互 HTML（6-3-1 配色、禁文档贴图）或 HTML 组件画布，并在写入 Figma 前用网页沟通设计。
 ---
 
 # 制作游戏 UI 交互原型
